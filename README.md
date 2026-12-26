@@ -31,7 +31,7 @@ _Last updated 2026-12-15. Over time: [graph](progress/usa/progress.svg), [`progr
 <!-- progress:usa:end -->
 
 ## Documentation
-- [Native x86-64 course viewer](renderer/course/README.md) for Vulkan terrain, tile animations and scrolling without ARM emulation
+- [Native x86-64 course playtest](renderer/course/README.md) with Vulkan terrain and animated 3D actors, movement and collision without ARM emulation
 - [Play your own DS ROM on Linux](renderer/play/README.md) and benchmark World 1-1 against the melonDS software renderer
 - [Linux Vulkan runtime](renderer/README.md) for native dual-screen and full-screen remaster layouts, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
 - [INSTALL.md](INSTALL.md): setting up and building

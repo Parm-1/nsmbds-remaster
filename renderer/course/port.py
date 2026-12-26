@@ -79,3 +79,23 @@ parts.append(select(cycles, r'^FrameCycles::FrameCycles\(\).*?^\}'))
 parts.append(select(cycles, r'^BOOL UpdateFrameCycles\(void\).*?^\}').replace(
     'BOOL UpdateFrameCycles', 'BOOL FrameCycles::UpdateFrameCycles'))
 Path(sys.argv[1]).write_text('\n'.join(parts) + '\n')
+
+# The movement tables have no pointers. Keep the original member names and
+# initializers so updates to the matching sources also update host physics.
+stats = (root / 'src/ov011/slot_player_facing_power_acceleration.cpp').read_text()
+player = (root / 'src/ov010/slot_player.cpp').read_text()
+contact = (root / 'src/ov000/tile_contact.cpp').read_text()
+bounds = (root / 'include/ov000/tile_contact.h').read_text()
+parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
+         select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
+                r'^typedef struct AccelerationTable \{.*?^\} AccelerationTable;')]
+parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
+parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
+parts.append(select((root / 'include/ov010/slot_player.h').read_text(),
+                    r'^#define SLOT_PLAYER_GROUND_CONTACT_FRAMES \d+$'))
+for source, names in [(stats, ['gPowerRecordRow0', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
+                      (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables']),
+                      (contact, ['gTopSlopeProfiles'])]:
+    for name in names:
+        parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
+Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')

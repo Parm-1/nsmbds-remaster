@@ -1,8 +1,8 @@
 # Native Linux course runtime
 
-`g3_course` loads and renders a course directly from your cartridge on Linux x86-64. It runs the terrain code on the host and uses one Vulkan compute dispatch per frame. It has no melonDS, ARM interpreter, JIT, firmware or trace dependency.
+`g3_course --play` starts at a course entrance and runs the simulation as x86-64 code. Vulkan renders the character models and terrain, composites the scene and presents one 4:3 view. The executable has no melonDS, ARM interpreter, JIT, firmware or trace dependency.
 
-**Scope** — This is a terrain viewer and benchmark. Arrow keys pan the camera. Player movement, actors, enemies, the lower LCD, HUD, audio and saving still require the [playable runtime](../play/README.md). Course loads cover the 176 main-world areas. The initial view and first background settings are used. Some themes, wrapping, water effects, random tile variants, palette changes, transitions between views and event-driven terrain changes are incomplete.
+**Playtest scope** — Start with World 1-1. Walk, run, jump, collect coins, hit blocks and stomp walking Goombas. Falling or taking damage restarts the attempt. This is an early gameplay port. Most enemies and objects, power-ups, pipes, goals, progression, HUD, audio, saving and the second screen still require the [full playable runtime](../play/README.md). The camera, actor activation, animation selection and some contacts are approximate. Backtracking can miss an enemy that should reappear.
 
 ## Build and run
 
@@ -13,32 +13,43 @@ cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE
 cmake --build build/linux -j4
 ctest --test-dir build/linux --output-on-failure
 rom="/path/to/game.nds"
-build/linux/course/g3_course --rom "$rom" --course 1-1
+build/linux/course/g3_course --rom "$rom" --play --course 1-1 --scale 3
 ```
 
 Use the matching uncompressed USA A2DE dump. The program checks its contents against the project's `nsmb_usa.sha1` before invoking original code that trusts the cartridge's object streams. It reads assets into memory and never writes to the ROM or a save.
 
-`--course W-C-A` selects the world, course slot in the game's table and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. For example, `--course 1-1-2` loads the second area of the opening course.
+| Control | Action |
+| --- | --- |
+| Left and Right | Move |
+| Hold X or left Shift | Run |
+| Z or Space | Jump. Release early for a short hop |
+| Home | Restart at the entrance |
+| C | Tint terrain with the base solid flag (`0x10000`) |
+| F11 | Toggle full-screen with 4:3 framing |
+| Escape | Quit |
 
-- Use the arrow keys to move around the starting view. Hold left Shift to move faster. Home returns to the entrance.
-- C toggles a tint for tiles with the base solid flag (`0x10000`). This shows one static tile property. It does not simulate actor collision or power-up rules.
-- F11 switches between a window and full-screen with 4:3 framing. Escape quits.
+`--scale 1` through `--scale 8` sets the internal resolution. Each step multiplies the base 256 × 192 dimensions. Character meshes rasterize at that resolution. Terrain retains the original pixel grid. The default is 1. Add `--fullscreen` to start full-screen.
 
-## Measure camera motion
+Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Only the initial view and first background settings are used. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
+
+## Measure the native runtime
 
 ```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-1 --headless --frames 450
 build/linux/course/g3_course --rom "$rom" --course 1-1 --headless --frames 3000 --timestamps
 build/linux/course/g3_course_tests "$rom"
 ```
 
-Headless mode warms 32 frames and then sweeps the camera horizontally through the starting view at three pixels per frame. Timing includes camera updates, command submission and the final queue drain. It excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the final camera position after timing. `--timestamps` requires device timestamp support.
+The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
-The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. On llvmpipe, process CPU includes the software GPU workers. Use these measurements to compare terrain implementations. Use the player benchmark for gameplay comparisons with melonDS.
+The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
 
-The optional test with a local ROM loads all main-world areas, checks the opening view and tests the tile flags. The normal test suite uses synthetic data and needs no cartridge.
+The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. These tests check movement only. Normal CTest runs use synthetic resources without a ROM.
 
-## Implementation
+## CPU and GPU work
 
-At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules and frame cycles from the matching sources. Native stores replace the original fixed-address page allocator. This keeps the matching project untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
+At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters and slope profiles. Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
 
-Vulkan receives the complete 512 × 256 metatile grid, tile graphics, animation atlas, flags, backgrounds and palettes once at load. Each frame sends 16 bytes of camera and animation state. [The shader](../shaders/terrain.comp) resolves panels in world coordinates, samples the current animation tiles, applies flips and per-row parallax and stops at the first opaque layer. It writes the single 256 × 192 surface used by the Vulkan window. This avoids emulating per-frame DS VRAM updates and reconstructing the scrolling tilemap on the CPU.
+[The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results.
+
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. A frame supplies 16 bytes of camera state plus a draw range and 16 bytes of position, facing and depth per visible actor. [The vertex shader](../shaders/actor.vert) places the cached geometry. The Vulkan graphics pass writes color and depth, then [the compute shader](../shaders/terrain.comp) combines the actors with animated terrain and parallax layers. Presentation stays on the graphics device.

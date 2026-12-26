@@ -171,7 +171,16 @@ void Cartridge::load(Address address, Course &c) const {
             break;
         }
     }
-    c.objects = block(6).size() / 12;
+    auto actors = block(6);
+    c.objects = actors.size() / 12;
+    c.walkers.clear();
+    for (size_t i = 0; i < c.objects; ++i) {
+        auto entry = actors.subspan(i * 12, 12);
+        if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
+            c.walkers.push_back({16 * word(entry, 2) + 8, 16 * word(entry, 4) + 16});
+        }
+    }
+    std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {
         auto bytes = file(id);
         if (!bytes.empty()) {

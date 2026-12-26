@@ -10,6 +10,10 @@ namespace g3 {
 struct Surface;
 struct Terrain;
 struct Camera;
+struct Actor {
+    unsigned first, count;
+    Vec anchor; // screen x, feet y, horizontal sign, depth
+};
 
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
 // Display::bgA, covering both BG and both OBJ banks in layout order.
@@ -29,10 +33,12 @@ public:
     // Present one surface. Preserve the second DS output independently for the host.
     void submitScreens(const Frame &frame, const Display &screen, bool capture = false,
                        const TilePages *tiles = nullptr);
-    // Native single-screen path. Upload once, then send only the camera.
+    // Native single-screen path. Meshes and terrain stay resident across draws.
     // A submitScreens call replaces the resident terrain with DS display state.
     void loadTerrain(const Terrain &terrain);
-    void submitTerrain(const Camera &camera, bool capture = false);
+    void updateCell(unsigned column, unsigned row, std::uint16_t value);
+    void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices);
+    void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
     // Present the last dual output without CPU readback. Optional software
     // LCDs contain two native BGRA planes for DS display-capture frames.
     void present(bool dual, bool bottom, const Word *topPixels = nullptr, const Word *bottomPixels = nullptr);

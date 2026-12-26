@@ -9,6 +9,9 @@ layout(std430,binding=0) readonly buffer Terrain {
     uint panels[3072], cells[65536], flags[1536];
     Layer layers[2];
 };
+#ifdef ACTORS
+layout(rgba8,binding=1) uniform readonly image2D actors;
+#endif
 layout(std430,binding=2) writeonly buffer OutputPixels { uint rgba[]; };
 layout(push_constant) uniform Camera {
     uvec2 origin;
@@ -76,5 +79,12 @@ void main() {
     uint dst=(p.y*256u*scale+p.x)*scale;
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
-            rgba[dst+dy*256u*scale+dx]=color | 0xff000000u;
+        {
+            uint pixel = color | 0xff000000u;
+#ifdef ACTORS
+            vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
+            if(actor.a>0.0) pixel=packUnorm4x8(actor);
+#endif
+            rgba[dst+dy*256u*scale+dx]=pixel;
+        }
 }

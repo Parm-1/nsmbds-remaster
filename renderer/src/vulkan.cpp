@@ -9,6 +9,8 @@
 
 #include "compositor.h"
 #include "terrainShader.h"
+#include "actorTerrain.h"
+#include "actorVertex.h"
 #include "g3/terrain.hpp"
 #include "coverage.hpp"
 #include "swapchain.hpp"
@@ -87,7 +89,12 @@ struct Vulkan::Impl {
     vk::UniqueShaderModule vs, packedVs, fs;
     vk::UniquePipelineCache cache;
     std::array<vk::UniquePipeline, 32 * 9 * 2> pipelines;
-    Buffer vram;
+    Buffer vram, meshes;
+    vk::DeviceSize meshIndexOffset = 0;
+    size_t meshIndices = 0;
+    vk::UniquePipeline actorsPipeline, actorsComposite;
+    void drawActors(Slot &, std::span<const Actor>);
+    void makeReadable(Slot &);
     std::array<std::byte, vramSize> shadow{};
     std::bitset<vramSize / pageSize> dirty;
     vk::UniqueQueryPool queries;
@@ -103,7 +110,7 @@ struct Vulkan::Impl {
     std::uint16_t previousOam[2][128][4]{};
     bool haveOam = false;
     uint64_t secondaryVersion = 1;
-    void initCompositor(bool terrain);
+    void initCompositor(bool terrain, bool actors = false);
     void record3D(Slot &slot, const Frame &f);
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
@@ -122,10 +129,11 @@ struct Vulkan::Impl {
     vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags);
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect);
-    vk::Pipeline pipeline(const Batch &batch, bool packed);
+    vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false);
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
-    void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr);
+    void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr,
+                std::span<const Actor> actors = {});
     void wait(Slot &slot) {
         if (device->waitForFences(*slot.fence, true, UINT64_MAX) != vk::Result::eSuccess) {
             throw std::runtime_error("Vulkan fence timeout");
@@ -210,7 +218,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window)
     setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
     vk::DescriptorPoolSize poolSize(ssbo, slots * 2);
     descriptorPool = device->createDescriptorPoolUnique({{}, slots, poolSize});
-    layout = device->createPipelineLayoutUnique({{}, *setLayout});
+    vk::PushConstantRange anchor(Shader::eVertex, 0, sizeof(Vec));
+    layout = device->createPipelineLayoutUnique({{}, *setLayout, anchor});
     vs = device->createShaderModuleUnique({{}, sizeof(vertex), vertex});
     packedVs = device->createShaderModuleUnique({{}, sizeof(polygonVertex), polygonVertex});
     fs = device->createShaderModuleUnique({{}, sizeof(fragment), fragment});
@@ -329,12 +338,21 @@ void Vulkan::Impl::initSlot(Slot &slot) {
     slot.fence = device->createFenceUnique({vk::FenceCreateFlagBits::eSignaled});
 }
 
-vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed) {
-    auto &p = pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
+vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
+    auto &p = actor ? actorsPipeline : pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
     if (p) {
         return *p;
     }
-    vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, packed ? *packedVs : *vs, "main"},
+    vk::UniqueShaderModule pose;
+    if (actor) {
+        pose = device->createShaderModuleUnique({{}, sizeof(actorVertex), actorVertex});
+    }
+    vk::PipelineShaderStageCreateInfo stages[] = {{{},
+                                                   Shader::eVertex,
+                                                   actor    ? *pose
+                                                   : packed ? *packedVs
+                                                            : *vs,
+                                                   "main"},
                                                   {{}, Shader::eFragment, *fs, "main"}};
     // Retain a generic shader for mixed batches. For homogeneous draws the
     // driver can eliminate all unrelated texture decoders at pipeline creation.
@@ -423,7 +441,7 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
     cmd.pipelineBarrier(Stage::eTransfer, Stage::eFragmentShader | Stage::eComputeShader, {}, {}, barrier, {});
 }
 
-void Vulkan::Impl::initCompositor(bool terrain) {
+void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
     if (!compositeLayout) {
         using Type = vk::DescriptorType;
         vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eStorageBuffer, 1, Shader::eCompute},
@@ -447,21 +465,30 @@ void Vulkan::Impl::initCompositor(bool terrain) {
             device->updateDescriptorSets(writes, {});
         }
     }
-    auto shader = device->createShaderModuleUnique(
-        {{}, terrain ? sizeof(terrainShader) : sizeof(compositor), terrain ? terrainShader : compositor});
+    auto shader = device->createShaderModuleUnique({{},
+                                                    actors    ? sizeof(actorTerrain)
+                                                    : terrain ? sizeof(terrainShader)
+                                                              : sizeof(compositor),
+                                                    actors    ? actorTerrain
+                                                    : terrain ? terrainShader
+                                                              : compositor});
     const vk::SpecializationMapEntry entry(0, 0, sizeof(scale));
     const vk::SpecializationInfo resolution(1, &entry, sizeof(scale), &scale);
     vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *shader, "main", &resolution);
-    auto &pipeline = terrain ? terrainPipeline : compositePipeline;
+    auto &pipeline = actors ? actorsComposite : terrain ? terrainPipeline : compositePipeline;
     pipeline = device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
 }
 
-void Vulkan::Impl::compose(Slot &slot) {
+void Vulkan::Impl::makeReadable(Slot &slot) {
     auto cmd = *slot.cmd;
     vk::ImageMemoryBarrier readable(Access::eColorAttachmentWrite, Access::eShaderRead, Layout::eColorAttachmentOptimal,
                                     Layout::eGeneral, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
                                     *slot.color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
     cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader, {}, {}, {}, readable);
+}
+void Vulkan::Impl::compose(Slot &slot) {
+    auto cmd = *slot.cmd;
+    makeReadable(slot);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *compositePipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
     // The image in this slot can be several frames old. If only OAM changed,
@@ -561,7 +588,8 @@ void Vulkan::Impl::record3D(Slot &slot, const Frame &f) {
     cmd.endRenderPass();
 }
 
-void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera) {
+void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera,
+                          std::span<const Actor> actors) {
     const bool packed = !f.polygons.empty();
     if (packed && (!f.vertices.empty() || f.polygons.size() > 2048)) {
         throw std::invalid_argument("invalid polygon stream");
@@ -608,7 +636,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     uploadVram(slot);
     if (camera) {
         static_assert(sizeof(Camera) == sizeof(SpriteDamage));
-        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *terrainPipeline);
+        if (!actors.empty()) {
+            drawActors(slot, actors);
+        }
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, actors.empty() ? *terrainPipeline : *actorsComposite);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
         cmd.pushConstants(*compositeLayout, Shader::eCompute, 0, sizeof(Camera), camera);
         cmd.dispatch(256 / 8, 192 / 8, 1);
@@ -686,11 +717,71 @@ void Vulkan::loadTerrain(const Terrain &terrain) {
     v.update(0, std::as_bytes(std::span(&terrain, 1)), sizeof(terrain), textureRegion);
     v.terrainLoaded = true;
 }
-void Vulkan::submitTerrain(const Camera &camera, bool capture) {
+void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
+    if (!impl->terrainLoaded || column >= 512 || row >= 256) {
+        throw std::out_of_range("invalid terrain update");
+    }
+    auto offset = offsetof(Terrain, cells) + (row * 512 + column) * sizeof(value);
+    impl->update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion);
+}
+
+void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index> indices) {
+    if (vertices.empty() || vertices.size_bytes() > vertexBytes || indices.empty() ||
+        indices.size_bytes() > indexBytes || *std::max_element(indices.begin(), indices.end()) >= vertices.size()) {
+        throw std::invalid_argument("invalid actor meshes");
+    }
+    auto &v = *impl;
+    if (!v.actorsComposite) {
+        v.initCompositor(true, true);
+    }
+    v.pipeline({0, 0, 0, 3, false, true, false}, false, true);
+    // A single transfer at course load, independent of the per-frame upload ring.
+    const unsigned size = (vertices.size_bytes() + indices.size_bytes() + 3) & ~3u;
+    auto data = v.buffer(size, Usage::eTransferSrc, true);
+    auto meshes = v.buffer(size, Usage::eTransferDst | Usage::eVertexBuffer | Usage::eIndexBuffer, false);
+    std::memcpy(data.mapped, vertices.data(), vertices.size_bytes());
+    std::memcpy(data.mapped + vertices.size_bytes(), indices.data(), indices.size_bytes());
+    auto cmd =
+        std::move(v.device->allocateCommandBuffersUnique({*v.pool, vk::CommandBufferLevel::ePrimary, 1}).front());
+    cmd->begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+    cmd->copyBuffer(*data.buffer, *meshes.buffer, vk::BufferCopy(0, 0, size));
+    vk::MemoryBarrier visible(Access::eTransferWrite, Access::eVertexAttributeRead | Access::eIndexRead);
+    cmd->pipelineBarrier(Stage::eTransfer, Stage::eVertexInput, {}, visible, {}, {});
+    cmd->end();
+    v.queue.submit(vk::SubmitInfo({}, {}, *cmd));
+    v.queue.waitIdle();
+    std::swap(v.meshes, meshes);
+    v.meshIndexOffset = vertices.size_bytes();
+    v.meshIndices = indices.size();
+}
+
+void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors) {
+    auto cmd = *slot.cmd;
+    vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
+    cmd.beginRenderPass({*pass, *slot.framebuffer, {{0, 0}, extent}, clear}, vk::SubpassContents::eInline);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
+    cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
+    cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
+    cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
+    for (auto &a : actors) {
+        cmd.pushConstants(*layout, Shader::eVertex, 0, sizeof(a.anchor), &a.anchor);
+        cmd.drawIndexed(a.count, 1, a.first, 0, 0);
+    }
+    cmd.endRenderPass();
+    makeReadable(slot);
+}
+
+void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors) {
     if (!impl->terrainLoaded) {
         throw std::logic_error("load terrain before submitting a camera");
     }
-    impl->submit({}, capture, false, &camera);
+    for (auto &a : actors) {
+        if (!a.count || a.first > impl->meshIndices || a.count > impl->meshIndices - a.first) {
+            throw std::invalid_argument("invalid actor draw");
+        }
+    }
+    impl->submit({}, capture, false, &camera, actors);
 }
 void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *bottomPixels) {
     auto &v = *impl;

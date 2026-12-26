@@ -2,7 +2,7 @@
 
 The Linux x86-64 executable supports a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its original 4:3 aspect ratio. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
 
-For a native x86-64 terrain viewer independent of the emulator, build [g3_course](course/README.md). It loads levels from the matching ROM and uses Vulkan for tile animation, parallax and compositing.
+For a native x86-64 course playtest independent of the emulator, build [g3_course](course/README.md). Use `--play` for movement, collision and walking Goombas in World 1-1. Vulkan draws animated character meshes and composites them with the scrolling terrain.
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks.
 
