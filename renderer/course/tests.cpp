@@ -280,6 +280,7 @@ static void pixels() {
     g3::Actor draws[] = {{0, 3, {0, 0, 1, 0.5f}}};
     expectError<std::invalid_argument>([&] { gpu.submitTerrain({}, true, draws); });
     gpu.loadActors(vertices, indices);
+    expectError<std::logic_error>([&] { gpu.presentTerrain({}, draws); });
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) == 0x123456 && rgb(1) == 0x123456);
     draws[0].anchor[0] = 2;

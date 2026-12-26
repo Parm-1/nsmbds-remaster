@@ -69,6 +69,15 @@ struct ActorCommand {
 constexpr unsigned actorOffset = vramSize + sizeof(TerrainView);
 constexpr unsigned maxActors = (vertexBytes + indexBytes - sizeof(TerrainView)) / sizeof(ActorCommand);
 
+// The high-resolution window path appends a short indirect draw and
+// its per-instance tile IDs outside the geometry and actor upload ranges.
+constexpr unsigned tileOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+struct TileDraw {
+    vk::DrawIndirectCommand draw{4, 0, 0, 0};
+    uint32_t ids[32 * 24];
+};
+static_assert(offsetof(TileDraw, ids) == sizeof(vk::DrawIndirectCommand));
+
 struct Buffer {
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer buffer;
@@ -110,12 +119,14 @@ struct Slot {
     // Each slot has its own persistent color attachment. Its image is
     // readable in GENERAL until replaced by another render pass.
     bool keepActors = false;
+    unsigned tileCount = 0;
     std::vector<Actor> lastActors;
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
     vk::UniqueCommandBuffer cmd;
     vk::UniqueFence fence;
+    bool pending = false;
     bool captured = false, timed = false;
     unsigned query = 0;
 };
@@ -198,10 +209,18 @@ struct Vulkan::Impl {
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr,
-                std::span<const Actor> actors = {});
-    void wait(Slot &slot) {
-        if (device->waitForFences(*slot.fence, true, UINT64_MAX) != vk::Result::eSuccess) {
-            throw std::runtime_error("Vulkan fence timeout");
+                std::span<const Actor> actors = {}, bool present = false);
+    void terrain(const Camera &camera, std::span<const Actor> actors, bool capture, bool present);
+    void wait(unsigned index) {
+        auto &slot = ring[index];
+        if (swapchain) {
+            swapchain->wait(index);
+        }
+        if (slot.pending) {
+            if (device->waitForFences(*slot.fence, true, UINT64_MAX) != vk::Result::eSuccess) {
+                throw std::runtime_error("Vulkan fence timeout");
+            }
+            slot.pending = false;
         }
         if (slot.timed) {
             std::uint64_t ticks[2];
@@ -310,8 +329,7 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         initSlot(ring[i]);
         if (swapchain) {
             auto &slot = ring[i];
-            vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, sizeof(TerrainView));
-            swapchain->attach(i, *slot.color.view, *slot.upload.buffer, camera);
+            swapchain->attach(i, *slot.color.view, *slot.upload.buffer, tileOffset);
         }
     }
 }
@@ -407,7 +425,7 @@ void Vulkan::Impl::initSlot(Slot &slot) {
         target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth, extent);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
-    slot.upload = buffer(vramSize + vertexBytes + indexBytes,
+    slot.upload = buffer(tileOffset + (swapchain && scale > 1 ? sizeof(TileDraw) : 0),
                          Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
                              Usage::eUniformBuffer | Usage::eIndirectBuffer,
                          true);
@@ -420,7 +438,7 @@ void Vulkan::Impl::initSlot(Slot &slot) {
     device->updateDescriptorSets(writes, {});
     auto cmds = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
     slot.cmd = std::move(cmds.front());
-    slot.fence = device->createFenceUnique({vk::FenceCreateFlagBits::eSignaled});
+    slot.fence = device->createFenceUnique({});
 }
 
 vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
@@ -820,8 +838,8 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
     cmd.end();
 }
 
-void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera,
-                          std::span<const Actor> actors) {
+void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera, std::span<const Actor> actors,
+                          bool present) {
     const bool packed = !f.polygons.empty();
     if (packed && (!f.vertices.empty() || f.polygons.size() > 2048)) {
         throw std::invalid_argument("invalid polygon stream");
@@ -841,10 +859,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     }
     const unsigned next = (current + 1) % slots;
     auto &slot = ring[next];
-    if (swapchain) {
-        swapchain->wait(next);
-    }
-    wait(slot);
+    wait(next);
     if (swapchain && (dual || camera)) {
         prepareLCD(next, dual, capture);
     }
@@ -877,6 +892,19 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
             }
         }
+        if (backgroundPipeline && !capture && !actors.empty()) {
+            // Identical poses in this slot imply the same coverage. A
+            // combined capture has no tile list, so rebuild after one.
+            if (!keep || slot.captured) {
+                TileDraw tiles;
+                slot.tileCount = ActorCoverage::listTiles(view.rows, tiles.ids);
+                tiles.draw.instanceCount = slot.tileCount;
+                std::memcpy(slot.upload.mapped + tileOffset, &tiles,
+                            sizeof(tiles.draw) + slot.tileCount * sizeof(uint32_t));
+            }
+            ++stats.overlayFrames;
+            stats.overlayTiles += slot.tileCount;
+        }
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
         reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture && slot.keepActors == keep &&
@@ -908,9 +936,16 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     } else {
         record(slot, f, capture, dual, camera != nullptr, actors);
     }
-    device->resetFences(*slot.fence);
-    vk::SubmitInfo submit({}, {}, *slot.cmd);
-    queue.submit(submit, *slot.fence);
+    auto source = backgroundPipeline && !actors.empty() ? Scanout::Layers : Scanout::Terrain;
+    if (present && swapchain->draw(next, source, false, false, *slot.cmd)) {
+        ++stats.batchedPresents;
+    } else {
+        // A zero-sized or out-of-date window must still execute pending
+        // terrain uploads. Keep the resulting image available for repaint.
+        device->resetFences(*slot.fence);
+        queue.submit(vk::SubmitInfo({}, {}, *slot.cmd), *slot.fence);
+        slot.pending = true;
+    }
     dirty.reset();
     if (camera) {
         atlasDirty = false;
@@ -1053,7 +1088,16 @@ TerrainStats Vulkan::terrainStats() const {
 }
 
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors) {
-    if (!impl->terrainLoaded) {
+    impl->terrain(camera, actors, capture, false);
+}
+void Vulkan::presentTerrain(const Camera &camera, std::span<const Actor> actors) {
+    if (!impl->swapchain) {
+        throw std::logic_error("Vulkan window unavailable");
+    }
+    impl->terrain(camera, actors, false, true);
+}
+void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, bool capture, bool present) {
+    if (!terrainLoaded) {
         throw std::logic_error("load terrain before submitting a camera");
     }
     if (actors.size() > maxActors) {
@@ -1061,13 +1105,13 @@ void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const A
     }
     for (auto &a : actors) {
         if (!std::isfinite(a.anchor[0]) || !std::isfinite(a.anchor[1]) || !std::isfinite(a.anchor[2]) ||
-            !std::isfinite(a.scaleY) || !a.count || a.first > impl->meshIndices ||
-            a.count > impl->meshIndices - a.first || a.clip.left < 0 || a.clip.top < 0 || a.clip.right > 256 ||
-            a.clip.bottom > 192 || a.clip.left > a.clip.right || a.clip.top > a.clip.bottom) {
+            !std::isfinite(a.scaleY) || !a.count || a.first > meshIndices || a.count > meshIndices - a.first ||
+            a.clip.left < 0 || a.clip.top < 0 || a.clip.right > 256 || a.clip.bottom > 192 ||
+            a.clip.left > a.clip.right || a.clip.top > a.clip.bottom) {
             throw std::invalid_argument("invalid actor draw");
         }
     }
-    impl->submit({}, capture, false, &camera, actors);
+    submit({}, capture, false, &camera, actors, present);
 }
 void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *bottomPixels) {
     auto &v = *impl;
@@ -1081,8 +1125,7 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
         // swizzling them on the CPU. The previous GPU output stays cached.
         index = (index + 1) % slots;
         auto &slot = v.ring[index];
-        v.swapchain->wait(index);
-        v.wait(slot);
+        v.wait(index);
         constexpr auto bytes = 256 * 192 * sizeof(Word);
         std::memcpy(slot.upload.mapped, topPixels, bytes);
         std::memcpy(slot.upload.mapped + bytes, bottomPixels, bytes);
@@ -1099,13 +1142,8 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
     }
 }
 double Vulkan::wait() {
-    if (impl->swapchain) {
-        for (unsigned i = 0; i < slots; ++i) {
-            impl->swapchain->wait(i);
-        }
-    }
-    for (auto &slot : impl->ring) {
-        impl->wait(slot);
+    for (unsigned i = 0; i < slots; ++i) {
+        impl->wait(i);
     }
     double us = impl->timedFrames ? impl->totalUs / impl->timedFrames : 0;
     impl->totalUs = 0;
@@ -1117,7 +1155,7 @@ std::span<const std::byte> Vulkan::pixels() {
     if (!slot.captured) {
         throw std::logic_error("submit with capture enabled before pixels()");
     }
-    impl->wait(slot);
+    impl->wait(impl->current);
     auto *pixels = (slot.dual || slot.terrain) && slot.output.mapped ? slot.output.mapped : slot.readback.mapped;
     return {pixels, impl->extent.width * impl->extent.height * 4u};
 }

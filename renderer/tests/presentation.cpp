@@ -59,10 +59,28 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
     CHECK(scale > 1 || seen.all());
 }
 
+// Simulate a minimized window without depending on a window manager.
+struct TestSurface : g3::Surface {
+    g3::SDLWindow window{"G3 presentation test", 800, 600, true, false, 3, false, g3::Presenter::Vulkan};
+    bool hidden = false;
+    std::vector<const char *> extensions() const override {
+        return window.extensions();
+    }
+    VkSurfaceKHR create(VkInstance instance) const override {
+        return window.create(instance);
+    }
+    VkExtent2D drawable() const override {
+        return hidden ? VkExtent2D{} : window.drawable();
+    }
+    bool uncapped() const override {
+        return window.uncapped();
+    }
+};
+
 // Exercise descriptor and command reuse across source changes. Run with
 // G3_TEST_WSI=x11 or wayland and synchronization validation enabled.
 void checkSwapchain() {
-    g3::SDLWindow window("G3 presentation test", 800, 600, true, false, 3, false, g3::Presenter::Vulkan);
+    TestSurface window;
     g3::Vulkan gpu(3, false, &window);
     auto screen = std::make_unique<g3::Display>();
     screen->mainOnTop = 1;
@@ -77,6 +95,24 @@ void checkSwapchain() {
     gpu.loadActors(vertices, indices);
     for (int cycle = 0; cycle < 2; ++cycle) {
         gpu.loadTerrain(*terrain);
+        // Submit an upload without an available image, then repaint it.
+        auto before = gpu.terrainStats();
+        window.hidden = true;
+        gpu.presentTerrain({}, actor);
+        CHECK(gpu.terrainStats().batchedPresents == before.batchedPresents);
+        window.hidden = false;
+        gpu.present(false, false);
+        for (unsigned i = 0; i < 9; ++i) {
+            gpu.presentTerrain({}, actor);
+        }
+        auto after = gpu.terrainStats();
+        CHECK(after.batchedPresents == before.batchedPresents + 9);
+        CHECK(after.overlayFrames == before.overlayFrames + 10);
+        // The small triangle reaches just four tiles including the guard.
+        CHECK(after.overlayTiles == before.overlayTiles + 40);
+        gpu.presentTerrain({});
+        gpu.present(false, false);
+        CHECK(gpu.terrainStats().overlayTiles == after.overlayTiles);
         // Three slots, first at native scenery size and then with an
         // explicit combined capture at the requested 3D scale.
         for (int i = 0; i < 12; ++i) {
@@ -88,6 +124,11 @@ void checkSwapchain() {
                 CHECK(pixels.size() == 768 * 576 * 4 && pixels[0] == std::byte{0x56});
             }
         }
+        // Switch back from per-slot capture to layered presentation.
+        for (int i = 0; i < 3; ++i) {
+            gpu.presentTerrain({}, actor);
+        }
+        gpu.wait();
         for (int i = 0; i < 6; ++i) {
             gpu.submitScreens({}, *screen, true);
             gpu.present(true, false);

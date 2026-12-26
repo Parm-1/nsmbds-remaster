@@ -13,12 +13,16 @@ static void coverage() {
     g3::ActorCoverage coverage(vertices, indices, ends);
     g3::Actor draw[] = {{0, 3, {4, 4, 1, 0.5f}}};
     std::uint32_t rows[24]{};
+    std::uint32_t ids[32 * 24]{};
+    CHECK(!g3::ActorCoverage::listTiles(rows, ids));
     auto box = coverage.mask(rows, draw);
     CHECK(rows[0] == 1 && rows[1] == 0 && box.right == 8);
     draw[0].anchor = {254, 188, -1, 0.5f};
     draw[0].scaleY = -1;
     coverage.mask(rows, draw);
     CHECK(rows[23] == 0x80000000u);
+    CHECK(g3::ActorCoverage::listTiles(rows, ids) == 2 && ids[0] == 0 && ids[1] == 767);
+    std::fill_n(rows, 24, 0u);
     draw[0].first = 3;
     coverage.mask(rows, draw);
     CHECK(rows[23] != 0x80000000u);
@@ -27,6 +31,11 @@ static void coverage() {
     CHECK(coverage.mask(rows, draw).left == 133);
     draw[0].clip.left = 256;
     CHECK(coverage.mask(rows, draw).right == 0);
+    std::fill_n(rows, 24, ~0u);
+    CHECK(g3::ActorCoverage::listTiles(rows, ids) == std::size(ids));
+    for (unsigned id = 0; id < std::size(ids); ++id) {
+        CHECK(ids[id] == id);
+    }
     ends[0] = 6;
     expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, ends); });
     ends[0] = 3;

@@ -21,6 +21,8 @@ template <unsigned Slots> class Swapchain {
         vk::UniqueSemaphore acquired;
         vk::UniqueFence done;
         vk::DescriptorSet set;
+        vk::Buffer upload;
+        vk::DeviceSize tiles = 0;
         bool pending = false;
     };
     struct Recording {
@@ -61,11 +63,9 @@ template <unsigned Slots> class Swapchain {
         using Type = vk::DescriptorType;
         vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eCombinedImageSampler, 1, Stage::eFragment},
                                                      {1, Type::eStorageBuffer, 1, Stage::eFragment},
-                                                     {2, Type::eCombinedImageSampler, 1, Stage::eFragment},
-                                                     {3, Type::eUniformBuffer, 1, Stage::eVertex}};
+                                                     {2, Type::eCombinedImageSampler, 1, Stage::eFragment}};
         setLayout = device.createDescriptorSetLayoutUnique({{}, bindings});
-        vk::DescriptorPoolSize sizes[] = {
-            {Type::eCombinedImageSampler, 2 * Slots}, {Type::eStorageBuffer, Slots}, {Type::eUniformBuffer, Slots}};
+        vk::DescriptorPoolSize sizes[] = {{Type::eCombinedImageSampler, 2 * Slots}, {Type::eStorageBuffer, Slots}};
         descriptors = device.createDescriptorPoolUnique({{}, Slots, sizes});
         vk::SamplerCreateInfo sampler;
         sampler.magFilter = sampler.minFilter = vk::Filter::eNearest;
@@ -110,6 +110,10 @@ template <unsigned Slots> class Swapchain {
         auto actors = device.createShaderModuleUnique({{}, sizeof(tileFragment), tileFragment});
         stages[0].module = *tiles;
         stages[1].module = *actors;
+        vk::VertexInputBindingDescription binding(0, sizeof(uint32_t), vk::VertexInputRate::eInstance);
+        vk::VertexInputAttributeDescription attribute(0, 0, vk::Format::eR32Uint, 0);
+        input.setVertexBindingDescriptions(binding);
+        input.setVertexAttributeDescriptions(attribute);
         assembly.topology = vk::PrimitiveTopology::eTriangleStrip;
         tilePipeline = device.createGraphicsPipelineUnique({}, info).value;
     }
@@ -189,14 +193,16 @@ public:
         }
         f.pending = false;
     }
-    void attach(unsigned slot, vk::ImageView color, vk::Buffer software, vk::DescriptorBufferInfo camera) {
-        auto set = frames[slot].set;
+    void attach(unsigned slot, vk::ImageView color, vk::Buffer upload, vk::DeviceSize tileOffset) {
+        auto &frame = frames[slot];
+        frame.upload = upload;
+        frame.tiles = tileOffset;
+        auto set = frame.set;
         vk::DescriptorImageInfo actors(*nearest, color, vk::ImageLayout::eGeneral);
-        vk::DescriptorBufferInfo scanout(software, 0, 256 * 384 * sizeof(uint32_t));
+        vk::DescriptorBufferInfo scanout(upload, 0, 256 * 384 * sizeof(uint32_t));
         using Type = vk::DescriptorType;
         vk::WriteDescriptorSet writes[] = {{set, 1, 0, 1, Type::eStorageBuffer, nullptr, &scanout},
-                                           {set, 2, 0, 1, Type::eCombinedImageSampler, &actors},
-                                           {set, 3, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
+                                           {set, 2, 0, 1, Type::eCombinedImageSampler, &actors}};
         device.updateDescriptorSets(writes, {});
     }
     void setLCD(unsigned slot, vk::ImageView lcd) {
@@ -208,16 +214,18 @@ public:
             image.recordings[slot].key = ~0u;
         }
     }
-    void draw(unsigned slot, Scanout source, bool dual, bool bottom) {
+    // An optional render command runs before the window pass. Return
+    // false before submission if the surface cannot accept an image.
+    bool draw(unsigned slot, Scanout source, bool dual, bool bottom, vk::CommandBuffer render = {}) {
         auto requested = window.drawable();
         if (!requested.width || !requested.height) {
-            return;
+            return false;
         }
         if (rebuild || extent.width != requested.width || extent.height != requested.height) {
             resize(requested);
         }
         if (!extent.width || !extent.height) {
-            return;
+            return false;
         }
         auto &f = frames[slot];
         wait(slot);
@@ -225,7 +233,7 @@ public:
         auto status = device.acquireNextImageKHR(*chain, UINT64_MAX, *f.acquired, {}, &index);
         if (status == vk::Result::eErrorOutOfDateKHR) {
             rebuild = true;
-            return;
+            return false;
         }
         if (status != vk::Result::eSuccess && status != vk::Result::eSuboptimalKHR) {
             throw std::runtime_error("Vulkan image acquisition failed");
@@ -261,10 +269,11 @@ public:
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
                 cmd.draw(3, 1, 0, 0);
                 if (source == Scanout::Layers) {
-                    // The vertex shader culls empty 8x8 tiles using the
-                    // existing coverage mask. Never read uncleared texels.
+                    // Both the count and tile IDs can change without
+                    // invalidating the swapchain image's command buffer.
                     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *tilePipeline);
-                    cmd.draw(4, 32 * 24, 0, 0);
+                    cmd.bindVertexBuffers(0, f.upload, f.tiles + sizeof(vk::DrawIndirectCommand));
+                    cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
                 }
             }
             cmd.endRenderPass();
@@ -273,8 +282,15 @@ public:
         }
         vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
         device.resetFences(*f.done);
-        vk::SubmitInfo submit(*f.acquired, stage, cmd, *image.rendered);
-        queue.submit(submit, *f.done);
+        // Keep the acquire wait on the window pass only. A single
+        // fence covers both batches and protects this slot's uploads.
+        vk::SubmitInfo windowPass(*f.acquired, stage, cmd, *image.rendered);
+        if (render) {
+            vk::SubmitInfo batches[] = {vk::SubmitInfo({}, {}, render), windowPass};
+            queue.submit(batches, *f.done);
+        } else {
+            queue.submit(windowPass, *f.done);
+        }
         f.pending = true;
         vk::PresentInfoKHR present(*image.rendered, *chain, index);
         auto result = queue.presentKHR(&present);
@@ -283,6 +299,7 @@ public:
         } else if (result != vk::Result::eSuccess) {
             throw std::runtime_error("Vulkan presentation failed");
         }
+        return true;
     }
 };
 } // namespace g3

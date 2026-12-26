@@ -174,12 +174,12 @@ int main(int argc, char **argv) try {
         camera = stage->camera(opt.collision);
         actors = models->draw(*stage, camera);
     }
-    for (unsigned i = 0; i < (opt.headless ? 32u : 1u); ++i) {
-        renderer.submitTerrain(camera, false, actors);
-    }
-    if (window && !opt.route.empty()) {
-        // Create the swapchain and present the initial view before timing.
-        renderer.present(false, false);
+    if (window) {
+        renderer.presentTerrain(camera, actors);
+    } else {
+        for (unsigned i = 0; i < 32; ++i) {
+            renderer.submitTerrain(camera, false, actors);
+        }
     }
     renderer.wait();
     std::cout << "device=" << renderer.deviceName() << " source=native-course area=" << opt.address.world << '-'
@@ -310,10 +310,13 @@ int main(int argc, char **argv) try {
         // current swapchain image while simulation and input continue at 60 Hz.
         bool changed = !opt.realtime || changes->update(camera, actors, dirty);
         if (changed) {
-            renderer.submitTerrain(camera, false, actors);
+            if (window) {
+                renderer.presentTerrain(camera, actors);
+            } else {
+                renderer.submitTerrain(camera, false, actors);
+            }
             ++rendered;
-        }
-        if (window && (changed || repaint)) {
+        } else if (window && repaint) {
             renderer.present(false, false);
         }
         if (opt.realtime) {
@@ -334,6 +337,11 @@ int main(int argc, char **argv) try {
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
+        if (window) {
+            std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
+                      << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
+                      << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
+        }
         if (opt.realtime) {
             std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed;
         }

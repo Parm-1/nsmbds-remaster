@@ -42,7 +42,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 
 Use `--fullscreen` for the desktop resolution or `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. The [complete 4:3 view](../README.md#display-modes) fits inside it with black bars. The default `--scale 1` keeps all original 256 × 192 pixels. `--scale 2` through `12` increase internal character resolution. A 4K display does not require a high internal scale.
 
-At higher scales the interactive renderer shades scenery just once per native pixel. A second draw samples the detailed actor layer only in occupied 8 × 8 tiles. Both draws run in the same window render pass. Offscreen runs and `--dump` compose the full image at the requested internal scale for comparison.
+At higher scales the interactive renderer shades scenery just once per native pixel. A single indirect draw samples the detailed actor layer only in occupied 8 × 8 tiles. The host enumerates the set bits of the existing mask and sends just those tile IDs. The GPU uses one instanced quad per occupied tile. Both draws run in the same window render pass. Offscreen runs and `--dump` compose the full image at the requested internal scale for comparison.
 
 The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu performance` to prefer a discrete GPU. Both choices require a compatible Vulkan device. GPU preference cannot set a particular clock speed or power state.
 
@@ -65,7 +65,7 @@ The optional ROM run checks the full 2,403-tick input sequence. On Linux x86-64 
 
 ## Measure work at gameplay speed
 
-Input and simulation target 60 Hz. If the camera, scroll positions, tiles, animation and visible actors produce the same image as the last tick, the window retains that image. Clouds and other moving backgrounds still advance. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
+Input and simulation target 60 Hz. If the camera, scroll positions, tiles, animation and visible actors produce the same image as the last tick, the window retains that image. Clouds and other moving backgrounds still advance. For a changed image the player issues one Vulkan queue submission with two batches and one completion fence. Only the window pass waits for the acquired image. A repaint can reuse a finished image. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
 
 Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `pipe` or `finish`.
 
@@ -96,7 +96,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --route finish --scale 4 --tim
 
 The finish route uses ordinary controller inputs. The benchmark checks for 27 coins, two stomps, Super form, zero deaths and a top-of-pole 1-Up at the end. `cleared`, `goal_points` and `goal_one_up` describe the outcome of the standalone sequence. Neither long route has been verified against a DS gameplay trace.
 
-`frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps cover the earlier rendering commands and exclude the window pass. They cannot measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
+`frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. For windowed runs, `batched_presents` counts combined submissions, `overlay_frames` counts images prepared for the separate high-resolution actor pass, and `overlay_tiles` gives their total tile count. The previous pass submitted 768 tile instances per image. At 1× both layers use the same compute pass. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps cover the earlier rendering commands and exclude the window pass. They cannot measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
 
 ## Measure uncapped throughput
 

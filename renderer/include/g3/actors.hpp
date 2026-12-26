@@ -2,6 +2,7 @@
 
 #include "geometry.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -90,6 +91,18 @@ public:
         if (poses.empty() && *std::max_element(indices.begin(), indices.end()) >= vertices.size()) {
             throw std::invalid_argument("invalid actor index");
         }
+    }
+
+    // Preserve the raster order of the native tile grid. The window
+    // pass draws one instanced quad per set bit, including partial rows.
+    static unsigned listTiles(std::span<const std::uint32_t, 24> rows, std::span<std::uint32_t, 32 * 24> out) {
+        unsigned count = 0;
+        for (unsigned y = 0; y < rows.size(); ++y) {
+            for (auto bits = rows[y]; bits; bits &= bits - 1) {
+                out[count++] = y * 32 + std::countr_zero(bits);
+            }
+        }
+        return count;
     }
 
     // The caller supplies a zeroed output mask and validated draw ranges

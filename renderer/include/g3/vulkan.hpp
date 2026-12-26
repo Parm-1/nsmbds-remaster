@@ -20,6 +20,8 @@ struct TerrainStats {
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
     std::uint64_t atlasBuilds = 0;
+    std::uint64_t batchedPresents = 0;
+    std::uint64_t overlayFrames = 0, overlayTiles = 0;
 };
 
 // One graphics queue, three asynchronous offscreen targets. Single producer.
@@ -45,6 +47,8 @@ public:
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
                     std::span<const unsigned> poseEnds = {}) override;
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
+    // Submit the terrain and the window pass together. No readback.
+    void presentTerrain(const Camera &camera, std::span<const Actor> actors = {});
     // Lifetime counters. Command reuse still executes the recorded work.
     TerrainStats terrainStats() const;
     // Present the last dual output without CPU readback. Optional software
