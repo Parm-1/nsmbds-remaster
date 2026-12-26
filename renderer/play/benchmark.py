@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run identical inputs against the two live DS graphics backends."""
+"""Benchmark the DS graphics backends or run the standalone course with matching inputs."""
 import argparse
 from pathlib import Path
 import statistics
@@ -63,11 +63,64 @@ def compare_present(player, common, runs):
         print(f'Median {field}  SDL {sdl:.2f}  Vulkan {direct:.2f}  change {(direct / sdl - 1):+.1%}')
 
 
+def compare_course(args, player, movie):
+    """Report separate end-to-end costs over the same fixed 450 input ticks."""
+    print('World 1-1, headless, same 450 inputs. Workloads differ.')
+    print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
+    print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
+    if args.scale != 1:
+        print('The software path scales completed screens. Only Vulkan rasterizes actors at the higher resolution.')
+    samples = {'melonDS': [], 'g3_course': []}
+    expected = {}
+    common = ['--rom', args.rom, '--headless', '--frames', '450', '--scale', str(args.scale)]
+    for index in range(args.runs):
+        for name in (reversed(samples) if index % 2 else samples):
+            print(f'Run {index + 1}/{args.runs} {name}', flush=True)
+            if name == 'melonDS':
+                cmd = [player, '--renderer', 'software', '--replay-input', movie, '--skip', '4200']
+            else:
+                # Read the final native image once, after draining the measured queue.
+                image = movie.parent / f'course-{index}.ppm'
+                cmd = [args.native_course.resolve(), '--course', '1-1', '--play', '--route', 'run', '--dump', image]
+                if args.timestamps:
+                    cmd.append('--timestamps')
+            output = subprocess.check_output([*cmd, *common], text=True)
+            print(output, end='', flush=True)
+            info = next(line for line in output.splitlines() if line.startswith('device='))
+            fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
+            if fields['frames'] != '450':
+                raise SystemExit('Incomplete input sequence')
+            if name == 'melonDS':
+                if fields['software_frames'] != '450' or fields['skip'] != '4200':
+                    raise SystemExit('Unexpected DS frame selection or renderer')
+                signature = info, fields['ram'], fields['top'], fields['bottom']
+            else:
+                if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
+                    print('Software Vulkan. Process CPU includes software GPU workers.')
+                state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form', 'rendered_frames'))
+                if state != ('958,467', '9', '1', 'small', '450'):
+                    raise SystemExit('Unexpected standalone World 1-1 result')
+                pixels = image.read_bytes()
+                header = f'P6\n{256 * args.scale} {192 * args.scale}\n255\n'.encode()
+                if not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * args.scale**2:
+                    raise SystemExit('Invalid standalone capture')
+                signature = info, state, pixels
+            if expected.setdefault(name, signature) != signature:
+                raise SystemExit(f'{name} device, state or pixels changed across runs. Discarding timings.')
+            samples[name].append(fields)
+    for metric in ('main_cpu_us', 'process_cpu_us', 'mean_us'):
+        medians = [f'{name} {statistics.median(float(f[metric]) for f in group):.2f}'
+                   for name, group in samples.items()]
+        print(f'Median {metric} per tick  ' + '  '.join(medians))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', type=Path, default=Path('build/play/g3_play'))
     parser.add_argument('--compare-present', action='store_true',
                         help='compare SDL readback and direct Vulkan in a native window')
+    parser.add_argument('--native-course', type=Path, metavar='PATH',
+                        help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
     parser.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
                         help='initial 16:9 window for --compare-present or --play')
@@ -84,6 +137,11 @@ def main():
     parser.add_argument('--frames', type=int, help='measured frames, default to end of recording')
     parser.add_argument('--runs', type=int, default=1, help='paired repetitions, alternating order')
     args = parser.parse_args()
+    if args.native_course and args.scale > 12:
+        parser.error('--native-course supports scales from 1 to 12')
+    if args.native_course and (not args.world_1_1 or args.play or args.compare_present or args.previous_vulkan
+                               or args.sync or args.skip is not None or args.frames is not None):
+        parser.error('--native-course needs the fixed --world-1-1 preset with no playback or timing overrides')
     if args.window_height and not (args.compare_present or args.play):
         parser.error('--window-height needs --compare-present or --play')
     if args.runs < 1:
@@ -96,6 +154,8 @@ def main():
         if args.world_1_1:
             movie = Path(temp) / 'world.g3input'
             world_one(player, args.rom, movie)
+            if args.native_course:
+                return compare_course(args, player, movie)
         skip = args.skip if args.skip is not None else (4200 if args.world_1_1 else 0)
         common = ['--rom', args.rom, '--replay-input', movie, '--skip', str(skip), '--scale', str(args.scale)]
         if args.window_height:

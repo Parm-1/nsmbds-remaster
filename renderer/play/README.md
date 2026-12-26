@@ -64,6 +64,16 @@ Run the following with the USA A2DE release listed in the project README. The pr
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --runs 3
 ```
 
+To run the same 450 input ticks through the standalone port and the melonDS software core, also build [g3_course](../course/README.md) and run
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --native-course build/linux/course/g3_course --runs 3
+```
+
+This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course test separately checks the original player trajectory over these 450 ticks.
+
+The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
+
 To measure CPU costs in a window, keep the window size and display configuration fixed and run
 
 ```sh

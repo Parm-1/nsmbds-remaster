@@ -25,4 +25,5 @@ target_link_libraries(g3_play PRIVATE core g3_vulkan SDL2::SDL2 Threads::Threads
 if(BUILD_TESTING)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME player COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_player.py" $<TARGET_FILE:g3_play>)
+    add_test(NAME course_benchmark COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_benchmark.py")
 endif()
