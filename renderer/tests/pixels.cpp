@@ -1,0 +1,108 @@
+#include "g3/vulkan.hpp"
+#include "check.hpp"
+#include <iostream>
+
+using namespace g3;
+
+namespace {
+using Pixel = std::array<int, 4>;
+constexpr Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255}, blue{0, 0, 255, 255}, empty{};
+
+void checkPixel(Vulkan &gpu, Pixel expected, unsigned x = 128, unsigned y = 96, unsigned width = 256) {
+    auto bytes = gpu.pixels().subspan(4 * (width * y + x), 4);
+    for (int i = 0; i < 4; ++i) {
+        int value = std::to_integer<int>(bytes[i]);
+        if (std::abs(value - expected[i]) > 1) {
+            throw std::runtime_error("channel " + std::to_string(i) + " expected " + std::to_string(expected[i]) +
+                                     " got " + std::to_string(value));
+        }
+    }
+}
+
+void quad(Geometry &g, Word color = 0x7fff, Word z = 0, Word attr = 0x1f0080, Word texture = 0, Word uv = 0,
+          Word palette = 0) {
+    g.fifo(std::array{0x2b2a2920u, color, attr, texture, palette, 0x25232240u, 1u, uv, 0x1000f000u, z, 0xf000f000u,
+                      0x00412525u, 0xf0001000u, 0x10001000u});
+}
+
+void textures(Vulkan &gpu) {
+    Geometry g;
+    std::array<std::uint16_t, 4> colors{0x7c00, 0x1f, 0x3e0, 0x7fff};
+    gpu.writePalette(16, std::as_bytes(std::span(colors)));
+    auto sample = [&](Word fmt, Word texels, Pixel expected, Word flags = 0, Word uv = 0) {
+        gpu.writeTexture(0, std::as_bytes(std::span(&texels, 1)));
+        quad(g, 0x7fff, 0, 0x1f00c0, (fmt << 26) | flags, uv, fmt == 2 ? 2 : 1);
+        gpu.submit(g.frame(), true);
+        checkPixel(gpu, expected);
+        g.nextFrame();
+    };
+    sample(1, 0xe1, red);
+    sample(2, 2, green);
+    sample(3, 0x10, red, 0, 16);
+    sample(4, 0, blue);
+    sample(4, 0, empty, 1u << 29);
+    sample(5, 1, red);
+    Word info = 0xc000;
+    gpu.writeTexture(0x20000, std::as_bytes(std::span(&info, 1)));
+    sample(5, 2, {96, 0, 159, 255});
+    sample(6, 0xfa, green);
+    sample(7, 0xfc00, blue);
+    sample(7, 0x7fff, empty);
+    sample(4, 0x0201, green, 1u << 16, 9 * 16);
+    sample(4, 0x0201, red, 5u << 16, 0xfff0); // mirrored -1 maps to 0
+    sample(4, 0x0201, green, 5u << 16, 14 * 16);
+    expectError<std::out_of_range>([&] { gpu.writePalette(98303, std::as_bytes(std::span(colors))); });
+
+    // Mixed formats use the generic fragment shader without splitting the batch.
+    quad(g, 31);
+    quad(g, 0x7fff, 0xf800, 0x1f0080, 4u << 26, 16, 1);
+    CHECK(g.frame().batches.size() == 1 && g.frame().batches[0].format == 8);
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, green);
+    g.nextFrame();
+
+    // Change palette data between submissions without draining the queue.
+    quad(g, 0x7fff, 0, 0x1f00c0, 4u << 26, 0, 1);
+    for (unsigned i = 0; i < 10; ++i) {
+        colors[1] = i & 1 ? 0x3e0 : 0x1f;
+        gpu.writePalette(16, std::as_bytes(std::span(colors)));
+        gpu.submit(g.frame(), i == 9);
+    }
+    checkPixel(gpu, green);
+}
+} // namespace
+
+int main() {
+    Vulkan gpu;
+    std::cout << gpu.deviceName() << std::endl;
+    Geometry g;
+    expectError<std::logic_error>([&] { gpu.pixels(); });
+    g.write(0x04000350, 0x1f7c00);
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, blue);
+    quad(g, 31);
+    quad(g, 0x3e0, 2048);
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, red);
+    quad(g, 0x7c00, 0xf800, 0x100080);
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, {123, 0, 132, 255});
+    g.nextFrame();
+    quad(g, 31, 0, 0x1f0040); // back faces only
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, blue);
+    g.nextFrame();
+    g.write(0x04000580, 0x5f7f0000);
+    quad(g, 31);
+    gpu.submit(g.frame(), true);
+    checkPixel(gpu, blue, 64, 48);
+    checkPixel(gpu, red, 64, 144);
+    gpu.submit(g.frame());
+    expectError<std::logic_error>([&] { gpu.pixels(); });
+    textures(gpu);
+
+    Vulkan scaled(2);
+    scaled.submit(g.frame(), true);
+    CHECK(scaled.pixels().size() == 512 * 384 * 4);
+    checkPixel(scaled, red, 128, 288, 512);
+}
