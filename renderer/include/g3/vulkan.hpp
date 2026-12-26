@@ -19,7 +19,7 @@ enum class DevicePreference { Performance, LowPower };
 struct TerrainStats {
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
-    std::uint64_t atlasBuilds = 0;
+    std::uint64_t atlasBuilds = 0, terrainGroups = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
@@ -50,8 +50,11 @@ public:
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
     // Submit the terrain and the window pass together. No readback.
     // Rows at and below changedRows must match the previous window image.
-    // The default refreshes all 192 rows. A repaint always refreshes all rows.
-    void presentTerrain(const Camera &camera, std::span<const Actor> actors = {}, unsigned changedRows = 192);
+    // A smaller sceneryRows excludes actor changes on the layered path.
+    // Zero scenery rows means only actors changed. Both bounds default to
+    // a full refresh. At 1x the actors share the same image as the terrain.
+    void presentTerrain(const Camera &camera, std::span<const Actor> actors = {}, unsigned changedRows = 192,
+                        unsigned sceneryRows = 192);
     // Lifetime counters. Command reuse still executes the recorded work.
     TerrainStats terrainStats() const;
     // Present the last dual output without CPU readback. Optional software

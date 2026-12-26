@@ -70,9 +70,10 @@ struct ActorCommand {
 constexpr unsigned actorOffset = vramSize + sizeof(TerrainView);
 constexpr unsigned maxActors = (vertexBytes + indexBytes - sizeof(TerrainView)) / sizeof(ActorCommand);
 
-// The high-resolution window path appends a short indirect draw and
-// its per-instance tile IDs outside the geometry and actor upload ranges.
-constexpr unsigned tileOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+// Append the dispatch dimensions after both upload ranges. Layered
+// presentation also needs an indirect draw and its per-instance tile IDs.
+constexpr unsigned dispatchOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+constexpr unsigned tileOffset = dispatchOffset + sizeof(vk::DispatchIndirectCommand);
 struct TileDraw {
     vk::DrawIndirectCommand draw{4, 0, 0, 0};
     uint32_t ids[32 * 24];
@@ -112,6 +113,7 @@ struct Slot {
     Target color, depth, lcd;
     vk::Extent2D lcdSize;
     bool lcdReady = false;
+    unsigned pendingRows = 192;
     vk::UniqueFramebuffer framebuffer;
     Buffer upload, readback, output;
     vk::DescriptorSet graphics, composite;
@@ -212,8 +214,9 @@ struct Vulkan::Impl {
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr,
-                std::span<const Actor> actors = {}, unsigned presentRows = 0);
-    void terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows);
+                std::span<const Actor> actors = {}, unsigned presentRows = 0, unsigned sceneryRows = 192);
+    void terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows,
+                 unsigned sceneryRows = 192);
     void wait(unsigned index) {
         auto &slot = ring[index];
         if (swapchain) {
@@ -822,7 +825,12 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
                                                      : *actorsComposite;
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, shader);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
-        cmd.dispatch(256 / 8, 192 / 8, 1);
+        if (swapchain && !capture) {
+            // Vary the work without re-recording the actor and terrain passes.
+            cmd.dispatchIndirect(*slot.upload.buffer, dispatchOffset);
+        } else {
+            cmd.dispatch(256 / 8, 192 / 8, 1);
+        }
     } else {
         record3D(slot, f);
     }
@@ -864,7 +872,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
 }
 
 void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera, std::span<const Actor> actors,
-                          unsigned presentRows) {
+                          unsigned presentRows, unsigned sceneryRows) {
     const bool packed = !f.polygons.empty();
     if (packed && (!f.vertices.empty() || f.polygons.size() > 2048)) {
         throw std::invalid_argument("invalid polygon stream");
@@ -894,7 +902,25 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     }
     auto *dst = slot.upload.mapped + vramSize;
     bool reuse = false;
+    if (swapchain) {
+        // The LCD slots advance independently of acquired window images.
+        // Each must cover every change since its own previous submission.
+        // A capture or a different source invalidates the sequence.
+        unsigned rows = backgroundPipeline ? std::min(presentRows, sceneryRows) : presentRows;
+        if (!presentRows || dirty.any() || atlasDirty) {
+            rows = 192;
+        }
+        for (auto &target : ring) {
+            target.pendingRows = std::max(target.pendingRows, rows);
+        }
+    }
     if (camera) {
+        unsigned groups = (slot.pendingRows + 7) / 8;
+        stats.terrainGroups += 32 * groups;
+        if (swapchain && !capture) {
+            vk::DispatchIndirectCommand dispatch{32, groups, 1};
+            std::memcpy(slot.upload.mapped + dispatchOffset, &dispatch, sizeof(dispatch));
+        }
         TerrainView view{*camera};
         auto region = bounds.mask(view.rows, actors);
         auto required = renderArea(region, scale);
@@ -905,9 +931,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         if (!required.extent.width) {
             actors = {};
         }
-        // Mark foreground pixels for the separate actor pass only when
-        // an occupied tile can actually cover a counter.
-        if (backgroundPipeline && !capture && (view.rows[0] | view.rows[1])) {
+        // Preserve counter priority in the retained scenery even if an
+        // actor first overlaps the counter several submissions later.
+        if (backgroundPipeline && !capture) {
             view.camera.options |= 1u << 30;
         }
         std::memcpy(dst, &view, sizeof(view));
@@ -981,6 +1007,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     dirty.reset();
     if (camera) {
         atlasDirty = false;
+        if (presentRows) {
+            slot.pendingRows = 0;
+        }
     }
     if (dual) {
         slot.secondaryVersion = secondaryVersion;
@@ -1136,16 +1165,18 @@ TerrainStats Vulkan::terrainStats() const {
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors) {
     impl->terrain(camera, actors, capture, 0);
 }
-void Vulkan::presentTerrain(const Camera &camera, std::span<const Actor> actors, unsigned changedRows) {
-    if (!changedRows || changedRows > 192) {
+void Vulkan::presentTerrain(const Camera &camera, std::span<const Actor> actors, unsigned changedRows,
+                            unsigned sceneryRows) {
+    if (!changedRows || changedRows > 192 || sceneryRows > 192) {
         throw std::invalid_argument("invalid window update height");
     }
     if (!impl->swapchain) {
         throw std::logic_error("Vulkan window unavailable");
     }
-    impl->terrain(camera, actors, false, changedRows);
+    impl->terrain(camera, actors, false, changedRows, sceneryRows);
 }
-void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows) {
+void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows,
+                           unsigned sceneryRows) {
     if (!terrainLoaded) {
         throw std::logic_error("load terrain before submitting a camera");
     }
@@ -1160,7 +1191,7 @@ void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, 
             throw std::invalid_argument("invalid actor draw");
         }
     }
-    submit({}, capture, false, &camera, actors, presentRows);
+    submit({}, capture, false, &camera, actors, presentRows, sceneryRows);
 }
 void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *bottomPixels) {
     auto &v = *impl;

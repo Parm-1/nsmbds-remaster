@@ -102,6 +102,7 @@ void checkSwapchain() {
         gpu.loadTerrain(*terrain);
         expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 0); });
         expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 193); });
+        expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 192, 193); });
         // Submit an upload without an available image, then repaint it.
         auto before = gpu.terrainStats();
         window.hidden = true;
@@ -114,6 +115,8 @@ void checkSwapchain() {
         }
         auto after = gpu.terrainStats();
         CHECK(after.batchedPresents == before.batchedPresents + 9);
+        // Three full LCDs, two 9-row updates and five 89-row updates.
+        CHECK(after.terrainGroups - before.terrainGroups == 32 * (3 * 24 + 2 * 2 + 5 * 12));
         CHECK(after.windowPixels > before.windowPixels && after.partialPresents <= after.batchedPresents);
         CHECK(after.overlayFrames == before.overlayFrames + 10);
         // The small triangle reaches just four tiles including the guard.
@@ -133,10 +136,27 @@ void checkSwapchain() {
                 CHECK(pixels[3] == std::byte{255} && pixels[3 * 4] == std::byte{0x56});
             }
         }
-        // Switch back from per-slot capture to layered presentation.
+        // Switching back from capture initializes all three LCDs. Actor
+        // changes alone need no scenery work. One 17-row edit must reach
+        // each slot once even if the next two submits only move actors.
+        auto layered = [&](unsigned rows, unsigned groups) {
+            auto start = gpu.terrainStats();
+            gpu.presentTerrain({}, actor, 192, rows);
+            CHECK(gpu.terrainStats().terrainGroups - start.terrainGroups == 32 * groups);
+        };
         for (int i = 0; i < 3; ++i) {
-            gpu.presentTerrain({}, actor);
+            layered(0, 24);
         }
+        layered(0, 0);
+        layered(17, 3);
+        layered(0, 3);
+        layered(0, 3);
+        layered(0, 0);
+        gpu.updateCell(0, 10, 1);
+        for (int i = 0; i < 3; ++i) {
+            layered(0, 24);
+        }
+        layered(0, 0);
         gpu.wait();
         for (int i = 0; i < 6; ++i) {
             gpu.submitScreens({}, *screen, true);

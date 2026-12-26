@@ -15,7 +15,7 @@ class FrameChanges {
     std::vector<g3::Actor> lastActors;
     g3::Camera last{};
     bool valid = false;
-    unsigned rows = 192;
+    unsigned rows = 192, scenery = 192;
     unsigned scanY = ~0u;
     struct Animation {
         unsigned coin = 0, block = 0, question = 0;
@@ -113,20 +113,30 @@ public:
         return rows;
     }
 
+    // At higher actor scales the LCD holds only scenery and counters.
+    // A change to the overlaid mesh need not invalidate either.
+    unsigned sceneryRows() const {
+        return scenery;
+    }
+
     bool update(g3::Camera next, std::span<const g3::Actor> actors, bool dirty) {
         bool stationary = valid && !dirty && next.x == last.x && next.y == last.y;
         haveAnimation &= stationary;
-        rows = 192;
-        if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0 &&
-            std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
-            rows = std::max(scrollRows(next), animationRows(next));
+        scenery = rows = 192;
+        if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0) {
+            scenery = std::max(scrollRows(next), animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
-                rows = std::max(rows, 16u);
+                scenery = std::max(scenery, 16u);
             }
-            if (!rows) {
-                return false;
+            if (std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
+                rows = scenery;
+                if (rows) {
+                    last = next;
+                }
+                return rows != 0;
             }
-        } else if (actors.empty()) {
+        }
+        if (actors.empty()) {
             lastActors.clear();
         } else {
             lastActors.assign(actors.begin(), actors.end());

@@ -223,6 +223,7 @@ static void changes() {
     CHECK(check.update({1, 1, 5, 1}, {}, false));
     g3::Actor a[] = {{0, 3, {1, 1, 1, 0.5f}}};
     CHECK(check.update({1, 1, 5, 1}, a, false));
+    CHECK(check.changedRows() == 192 && !check.sceneryRows());
     CHECK(!check.update({1, 1, 5, 1}, a, false));
     a[0].clip.bottom = 1;
     CHECK(check.update({1, 1, 5, 1}, a, false));
@@ -230,6 +231,11 @@ static void changes() {
     a[0].paletteShift = 1;
     CHECK(check.update({1, 1, 5, 1}, a, false));
     CHECK(check.update({1, 1, 5, 1}, {}, false));
+    CHECK(check.changedRows() == 192 && !check.sceneryRows());
+    CHECK(check.update({1, 1, 7, 1}, a, false));
+    CHECK(check.changedRows() == 192 && check.sceneryRows() == 2);
+    CHECK(check.update({1, 1, 8, 1}, {}, true));
+    CHECK(check.changedRows() == 192 && check.sceneryRows() == 192);
 
     // Negative vertical offsets wrap on the 512-row map. A moving
     // band below the viewport should not wake the renderer.
