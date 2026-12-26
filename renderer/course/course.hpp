@@ -38,7 +38,7 @@ struct Course {
     };
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
-    std::vector<Spawn> walkers;
+    std::vector<Spawn> walkers, seesaws;
     struct KoopaSpawn {
         int x, y;
         bool red;
@@ -76,9 +76,16 @@ public:
 // finishes all ROM reads before the first tick, including return trips.
 class Level {
     std::vector<std::unique_ptr<Course>> rooms;
+    std::unique_ptr<Level> following;
 
 public:
     Level(const Cartridge &cart, Address address, std::optional<unsigned> entrance = {}, bool followPipes = true);
+    // Preload only the supported normal exit, while the ROM is
+    // resident. Other courses and single-course benchmarks pay no cost.
+    void preloadNext(const Cartridge &cart);
+    const Level *nextCourse() const {
+        return following.get();
+    }
     Course &start() const {
         return *rooms.front();
     }

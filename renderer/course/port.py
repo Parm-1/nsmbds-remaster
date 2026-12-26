@@ -192,6 +192,29 @@ if len(pairs) != 8192:
 Path(sys.argv[1]).with_name('spin.inc').write_text(''.join(
     f'{{{pairs[i + 1]}, {pairs[i]}}},\n' for i in range(0, len(pairs), 128)))
 
+# Use the attachment angle for both the ground type and slope class.
+parts.append(select(contact, r'^u32 GetSlopeClassForAngle\(.*?^\}'))
+index = select(contact, r'^s32 TileContact::GetSlopeShapeIndex\(.*?^\}')
+parts.append('s32 boardShape(s16 lineAngle) { s16 shapeIndex;')
+parts.append(select(index, r'(if \(lineAngle < 0\).*?)^    \}\n    return shapeIndex;'))
+parts.append('return shapeIndex; }')
+
+# Only the running, visible branch needs to be ticked. Keep the angle
+# integration, rebound and unloaded oscillation from the matching overlay.
+# The caller supplies the single player's torque in place of the rider list.
+seesaw = (root / 'src/ov089/seesaw.cpp').read_text()
+shown = select(seesaw, r'^BOOL Seesaw::AdvanceShownState\(.*?^\}')
+step = select(shown, r'(s32 anglePerCall = mAnglePerCall .*?mRotation\.mAngleZ = newAngle;)')
+parts.append('void advanceBoard(int &angle, int &mAnglePerCall, int &mAngleAcceleration, int torque) {')
+parts.append('constexpr int ANGLE_EIGHTH_TURN = 0x2000;')
+parts.append(step.replace('mRotation.mAngleZ', 'angle').replace('TrySetAngleAccelerationFromRiders()', 'torque'))
+parts.append('if (torque) mAngleAcceleration = torque; }')
+# AngleLine uses twelve angle bits. The seesaw is limited to +/- 45 degrees.
+parts.append('constexpr std::array<s16, 2> boardTurns[] = {')
+for i in range(-1024, 1025, 2):
+    parts.append(f'{{{pairs[i + 1]}, {pairs[i]}}},')
+parts.append('};')
+
 # AdvancePosAlongAngle indexes the original sine table with the upper
 # twelve angle bits. Resolve only the ground shapes used by TileContact.
 slopes = select(contact, r'const SlopeAngles gSlopeAnglesByShape\[19\] = \{(.*?)\};')

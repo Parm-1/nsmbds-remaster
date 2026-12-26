@@ -21,10 +21,10 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A partial standalone port. Play World 1-1 through the underground room, collect all three Star Coins and reach the castle with the original coin and time counters. Many enemies, progression, audio and saves are still missing. |
+| [g3_course](renderer/course/README.md) | A partial standalone port. Finish World 1-1, press Enter and play World 1-2 through its normal exit. The world map, later progression, many enemies, audio and saving remain unfinished. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [World 1-1 comparison](renderer/play/README.md#benchmark-on-a-linux-gpu) replays up to 3,116 controller inputs in the port and the melonDS software core. The `finish` route travels through both pipes, handles the flagpole and reaches the castle. The `stars` detour collects all three Star Coins on the way. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
+The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [two-course benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays 6,072 gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route relay` for the three Star Coins in World 1-1 and both seesaws in World 1-2. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
 
 ## Progress
 
@@ -50,7 +50,7 @@ _Last updated 2026-12-15. Over time: [graph](progress/usa/progress.svg), [`progr
 
 ## Documentation
 - [Native x86-64 course playtest](renderer/course/README.md) with Vulkan terrain and animated 3D actors, movement and collision without ARM emulation
-- [Play your own DS ROM on Linux](renderer/play/README.md) and benchmark World 1-1 against the melonDS software renderer
+- [Play your own DS ROM on Linux](renderer/play/README.md) and benchmark the first two courses against the melonDS software renderer
 - [Linux Vulkan runtime](renderer/README.md) for native dual-screen and full-screen remaster layouts, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
 - [INSTALL.md](INSTALL.md): setting up and building
 - [CONTRIBUTING.md](CONTRIBUTING.md): repository layout, naming and workflow

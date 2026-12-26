@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The current tests reach and play World 1-1. Later levels and full campaign completion remain unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first two castles. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -86,7 +86,16 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route finish --runs 3
 ```
 
-This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per transfer. The `stars` test also checks for 32 regular coins, three Star Coins and a 17,600-point time bonus.
+To play through World 1-2 in the same run, use the relay preset.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route relay --runs 3
+```
+
+The relay compares 6,072 gameplay inputs. The DS movie includes 990 extra ticks of course transitions and map navigation between levels. The harness starts a clean replay for each DS measurement, timing 3,116 frames from frame 4,200 and 2,956 from frame 8,306. It weights the two means by frame count before computing medians. The second seek replays the entire first course and the map to preserve progress. The native program runs continuously with an automatic course change. Its timing includes the World 1-2 terrain upload.
+
+This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per World 1-1 transfer. The `stars` test also checks for 32 regular coins, three Star Coins and a 17,600-point time bonus.
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 

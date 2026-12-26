@@ -412,6 +412,21 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
         }
     }
+    // One mesh and texture for all platform angles and instances.
+    {
+        Model seesaw(gpu, cart.file(FILE_ENEMY_SEESAW_NSBMD), 0, 0x17000, 0x6000);
+        Pose p(Pose::View::Front);
+        // The one static node has identity translation and rotation.
+        // Apply its nonuniform scale before baking the display list.
+        auto node = seesaw.mdl.at(64).item(0, 0);
+        for (unsigned offset : {4, 8, 12}) {
+            p.send(0x1b, node.word(offset));
+        }
+        p.send(0x13, 0);
+        seesaw.shape(p, 0, 0, 0);
+        board = cache.append(p, 1.f);
+        board.rotateZ = true;
+    }
     // The Star Coin has a four-byte LZ77 wrapper. Both shapes use
     // the same environment map and rotate about the model origin.
     {
@@ -485,7 +500,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = pound.frame < 4 ? character.impact[pound.frame] : character.dive.back();
             break;
         case GroundPound::Phase::Land:
-            pose = character.impact[pound.frame];
+            pose = character.impact[std::min<unsigned>(pound.frame, character.impact.size() - 1)];
             break;
         default:
             break;
@@ -540,6 +555,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         const auto &wave = flag[goal->secret];
         Body banner{(goal->x - 2) * Body::unit, (goal->y - 106) * Body::unit + stage.goal.drop};
         add(wave[stage.ticks / 8 % wave.size()], banner, 1, 0.6f, 32);
+    }
+    for (auto &s : stage.seesaws) {
+        if (!s.active) {
+            continue;
+        }
+        int x = s.pivot.x - int(view.x), y = s.pivot.y - int(view.y);
+        if (x >= -144 && x <= 256 + 144 && y >= -112 && y <= 192 + 112) {
+            auto draw = board;
+            draw.anchor = {float(x), float(y), 1, 0.65f};
+            draw.turn = s.turn;
+            visible.push_back(draw);
+        }
     }
     for (auto &coin : stage.starCoins) {
         static constexpr std::array<std::int16_t, 2> turns[] = {

@@ -68,6 +68,74 @@ static void coverage() {
     expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, ends); });
 }
 
+static void boardCoverage() {
+    g3::Vertex mesh[] = {{{-128, -8}}, {{128, -8}}, {{-128, 8}}, {{128, 8}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    g3::Actor board{0, 6, {128, 96, 1, 0.5f}};
+    board.rotateZ = true;
+    for (int sign : {-1, 1}) {
+        board.turn = {2896, std::int16_t(sign * 2896)};
+        std::uint32_t rows[24]{};
+        bounds.mask(rows, std::span(&board, 1));
+        unsigned count = 0;
+        for (auto row : rows) {
+            count += std::popcount(row);
+        }
+        // A diagonal's full bounding box covers over 500 tiles.
+        CHECK(count > 60 && count < 210);
+        // Independently project a dense grid including all four edges.
+        for (int x = -128; x <= 128; ++x) {
+            for (int y = -8; y <= 8; ++y) {
+                int u = 128 + ((x - sign * y) * 2896 >> 12);
+                int v = 96 + ((-sign * x - y) * 2896 >> 12);
+                if (v >= 0 && v < 192) {
+                    CHECK(rows[v / 8] & (1u << (u / 8)));
+                }
+            }
+        }
+    }
+}
+
+static void boards() {
+    constexpr int unit = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 288;
+    room->spawnX = 88;
+    room->spawnY = 80;
+    room->seesaws.push_back({160, 120});
+    Stage stage(*room);
+    for (int i = 0; i < 24 && !stage.onBoard(); ++i) {
+        stage.step({});
+    }
+    CHECK(stage.onBoard() && stage.player.grounded && stage.seesaws[0].acceleration == 2);
+    int y = stage.player.y;
+    for (int i = 0; i < 40; ++i) {
+        stage.step({});
+    }
+    CHECK(stage.onBoard() && stage.player.y > y && stage.seesaws[0].angle > 0);
+    stage.step({1, true, true});
+    CHECK(!stage.onBoard() && !stage.player.grounded && stage.player.vy < 0);
+    stage.restart();
+    CHECK(!stage.onBoard() && !stage.seesaws[0].angle);
+    stage.player = {216 * unit, 128 * unit, 0, -5 * unit};
+    for (int i = 0; i < 6; ++i) {
+        stage.step({});
+        CHECK(!stage.onBoard());
+    }
+    CHECK(stage.player.row() < 112);
+    for (int i = 0; i < 40 && !stage.onBoard(); ++i) {
+        stage.step({});
+    }
+    CHECK(stage.onBoard() && stage.seesaws[0].acceleration == -2);
+    Seesaw board{{0, 0}};
+    for (int i = 0; i < 1000; ++i) {
+        board.advance(i < 500 ? 1 : -1);
+        CHECK(std::abs(board.angle) <= 0x2000 && std::abs(board.speed) <= 127);
+    }
+}
+
 // Validate the resources a graphics backend receives without creating a
 // device. Keep only the data needed for visibility checks after upload.
 struct Resources final : g3::ActorUpload {
@@ -552,9 +620,66 @@ static void route(const Cartridge &cart, bool stars) {
               << " vertices=" << resources.vertexCount << " indices=" << resources.indexCount << '\n';
 }
 
+static void relay(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    CHECK(!level.nextCourse());
+    level.preloadNext(cart);
+    CHECK(level.nextCourse() && level.nextCourse()->size() == 4);
+    auto &cave = level.nextCourse()->start();
+    CHECK(cave.seesaws.size() == 2 && cave.seesaws[0].x == 2272 && cave.seesaws[1].x == 3792);
+    Stage stage(level);
+    Resources gpu;
+    Models models(cart, gpu, stage.room());
+    CHECK(!stage.canAdvance() && !stage.advance());
+    for (unsigned i = 0; i < Controls::starTicks; ++i) {
+        stage.step(Controls::relay(i));
+        stage.dirty.clear();
+    }
+    CHECK(stage.canAdvance() && stage.starCoinMask == 7);
+    CHECK(stage.advance());
+    CHECK(!stage.canAdvance() && !stage.cleared() && !stage.advance());
+    CHECK(&stage.room() == &cave && stage.form == Form::Super && stage.coins == 32 && stage.extraLives == 1);
+    CHECK(!stage.starCoinMask && stage.completedStars == 3 && stage.seconds() == 400 && !stage.transfers);
+    CHECK(!stage.ticks && !stage.deaths && !stage.stomps && stage.dirty.empty());
+    CHECK(level.start().terrain.cells[27][183] == 0x50);
+    unsigned riding = 0;
+    std::uint32_t hash = 2166136261u;
+    for (unsigned i = Controls::starTicks; i < Controls::relayTicks; ++i) {
+        CHECK(!stage.cleared());
+        stage.step(Controls::relay(i));
+        auto actors = models.draw(stage, stage.camera());
+        if (stage.onBoard()) {
+            ++riding;
+            CHECK(std::ranges::any_of(actors, [](auto &a) { return a.rotateZ && a.count; }));
+        }
+        if (i == Controls::starTicks + 79) {
+            CHECK(stage.coins == 41 && stage.player.row() == 480 && !cave.terrain.cells[26][2]);
+        }
+        // Clean A2DE replay at frames 8306..11261, including the room
+        // load and dismount. Compare the same fields as the first castle.
+        hash = playerHash(hash, stage);
+        for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+            hash = (hash ^ std::uint32_t(v)) * 16777619u;
+        }
+        stage.dirty.clear();
+    }
+    CHECK(hash == 0xaec66196u && riding == 185 && stage.transfers == 1);
+    CHECK(stage.cleared() && !stage.canAdvance() && !stage.advance());
+    CHECK(stage.room().address.area == 2 && !stage.room().goal->secret && !stage.deaths);
+    CHECK(stage.coins == 54 && stage.starCoinMask == 1 && stage.extraLives == 1);
+    CHECK(stage.goal.timeBonus == 17450 && stage.goal.points == 200 && !stage.goal.oneUp);
+    stage.restart();
+    CHECK(&stage.room() == &cave && stage.coins == 32 && stage.extraLives == 1 && stage.form == Form::Super);
+    CHECK(cave.terrain.cells[26][2] && !stage.starCoinMask && !stage.cleared() && stage.completedStars == 3);
+    std::cout << "relay_frames=" << Controls::relayTicks << " second_course_hash=" << std::hex << hash << std::dec
+              << " riding=" << riding << '\n';
+}
+
 int main(int argc, char **argv) {
     pacing();
     coverage();
+    boardCoverage();
+    boards();
     shells();
     starContacts();
     groundPound();
@@ -568,5 +693,6 @@ int main(int argc, char **argv) {
         damageRoute(cart);
         route(cart, false);
         route(cart, true);
+        relay(cart);
     }
 }

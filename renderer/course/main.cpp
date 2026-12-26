@@ -22,7 +22,7 @@ struct Route {
     std::string_view name;
     Controls (*read)(unsigned);
     unsigned ticks;
-    bool worldOne = false;
+    bool worldOne = false, advance = false;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
@@ -34,6 +34,7 @@ constexpr Route routes[] = {
     {"pipe", Controls::pipeRoute, Controls::pipeTicks, true},
     {"finish", Controls::finishRoute, Controls::finishTicks, true},
     {"stars", Controls::starRoute, Controls::starTicks, true},
+    {"relay", Controls::relay, Controls::relayTicks, true, true},
 };
 
 struct Options {
@@ -71,7 +72,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
-                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, finish or stars");
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, finish, stars or relay");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -119,7 +120,7 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars]\n"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -184,6 +185,9 @@ int main(int argc, char **argv) try {
     }
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
+    if (opt.play && (opt.route ? opt.route->advance : !opt.headless)) {
+        level.preloadNext(*cart);
+    }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;
     if (!opt.headless) {
@@ -285,6 +289,10 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_c) {
                         opt.collision = !opt.collision;
                     }
+                    if ((e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && stage &&
+                        stage->advance()) {
+                        SDL_SetWindowTitle(window->handle(), "Native course");
+                    }
                     if (e.key.keysym.sym == SDLK_HOME) {
                         if (stage) {
                             stage->restart();
@@ -321,10 +329,15 @@ int main(int argc, char **argv) try {
         }
         bool dirty = false;
         if (stage) {
+            if (opt.route && opt.route->advance && stage->cleared()) {
+                stage->advance();
+            }
             bool wasClear = stage->cleared();
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {
-                SDL_SetWindowTitle(window->handle(), "Course clear! Press Home to restart");
+                SDL_SetWindowTitle(window->handle(), stage->canAdvance()
+                                                         ? "Course clear! Press Enter for World 1-2 or Home to replay"
+                                                         : "Course clear! Press Home to replay");
             }
             if (course != &stage->room()) {
                 course = &stage->room();
@@ -396,7 +409,9 @@ int main(int argc, char **argv) try {
                       << " final_area=" << course->address.area << " final_view=" << course->viewId
                       << " cleared=" << stage->cleared() << " goal_points=" << stage->goal.points
                       << " goal_one_up=" << stage->goal.oneUp << " star_coins=" << std::popcount(stage->starCoinMask)
-                      << " star_mask=" << stage->starCoinMask;
+                      << " star_mask=" << stage->starCoinMask << " final_course=" << course->address.world << '-'
+                      << course->address.course
+                      << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
         }
         if (opt.timestamps) {
             std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);

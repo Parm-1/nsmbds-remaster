@@ -229,6 +229,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
+    c.seesaws.clear();
     c.koopas.clear();
     c.goal.reset();
     c.starCoins.clear();
@@ -240,6 +241,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
+        }
+        // Kind 0x4b maps to process 0xab. The object row places the
+        // pivot eight tiles to the right. Flag-gated boards start hidden.
+        if (word(entry, 0) == 0x4b && !(dword(entry, 8) & 0x10000000)) {
+            c.seesaws.push_back({x + 128, y});
         }
         // Plain green and red ground walkers. Other creation parameters
         // select special states, such as a shell already at rest.
@@ -393,6 +399,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         } else {
             writer.WriteRectFromRowEntries(&w);
         }
+    }
+}
+
+void Level::preloadNext(const Cartridge &cart) {
+    auto address = start().address;
+    if (!following && address.world == 1 && address.course == 1) {
+        following = std::make_unique<Level>(cart, Address{1, 2, 1});
     }
 }
 

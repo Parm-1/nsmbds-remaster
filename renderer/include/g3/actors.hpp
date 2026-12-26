@@ -18,9 +18,10 @@ struct Actor {
         std::int16_t left = 0, top = 0, right = 256, bottom = 192;
         bool operator==(const Clip &) const = default;
     } clip{};
-    // Fixed12 cosine and sine for rigid environment-mapped meshes.
-    // The zero pair selects an ordinary pre-lit pose.
+    // Fixed12 cosine and sine. Coins rotate about Y with environment
+    // mapping. Pre-lit platforms rotate about Z with authored UVs.
     std::array<std::int16_t, 2> turn{};
+    bool rotateZ = false;
     bool operator==(const Actor &) const = default;
 };
 
@@ -115,20 +116,11 @@ public:
     // and scissors. The transforms can mirror either axis.
     Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors) const {
         int left = 256, top = 192, right = 0, bottom = 0;
-        for (const auto &a : actors) {
-            const auto &box = lookup(a);
-            float x0 = box.left, x1 = box.right;
-            if (a.turn[0] || a.turn[1]) {
-                // Project both X endpoints and include the full Z extent.
-                float c = a.turn[0] / 4096.f;
-                float extent = std::abs(a.turn[1] / 4096.f) * box.depth;
-                x0 = std::min(box.left * c, box.right * c) - extent;
-                x1 = std::max(box.left * c, box.right * c) + extent;
-            }
+        auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {
             x0 = a.anchor[0] + x0 * a.anchor[2];
             x1 = a.anchor[0] + x1 * a.anchor[2];
-            float y0 = a.anchor[1] - box.top * a.scaleY;
-            float y1 = a.anchor[1] - box.bottom * a.scaleY;
+            y0 = a.anchor[1] - y0 * a.scaleY;
+            y1 = a.anchor[1] - y1 * a.scaleY;
             // Round outwards, allowing a native pixel for subpixel snapping.
             auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
             auto c = a.clip;
@@ -137,7 +129,7 @@ public:
             int t = clip(std::min(y0, y1) - 1, c.top, c.bottom);
             int b = clip(std::max(y0, y1) + 2, c.top, c.bottom);
             if (l >= r || t >= b) {
-                continue;
+                return;
             }
             std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
             for (int row = t / 8; row <= (b - 1) / 8; ++row) {
@@ -147,6 +139,36 @@ public:
             top = std::min(t, top);
             right = std::max(r, right);
             bottom = std::max(b, bottom);
+        };
+        for (const auto &a : actors) {
+            const auto &box = lookup(a);
+            float x0 = box.left, x1 = box.right;
+            if (a.rotateZ) {
+                // A single bounding box for a long diagonal platform
+                // would cause hundreds of empty tiles to be shaded.
+                // Cover it in short strips using the shader's XY rotation.
+                float c = a.turn[0] / 4096.f, s = a.turn[1] / 4096.f;
+                float y = (box.top + box.bottom) * .5f;
+                float dy = (box.bottom - box.top) * .5f;
+                int strips = std::clamp(int(std::min(16.f, std::abs(s) * (x1 - x0) / 8.f)), 1, 16);
+                float dx = (x1 - x0) / (2 * strips);
+                float rx = std::abs(c) * dx + std::abs(s) * dy;
+                float ry = std::abs(s) * dx + std::abs(c) * dy;
+                for (int i = 0; i < strips; ++i) {
+                    float x = x0 + (2 * i + 1) * dx;
+                    float u = c * x - s * y, v = s * x + c * y;
+                    cover(a, u - rx, u + rx, v - ry, v + ry);
+                }
+                continue;
+            }
+            if (a.turn[0] || a.turn[1]) {
+                // Project both X endpoints and include the full Z extent.
+                float c = a.turn[0] / 4096.f;
+                float extent = std::abs(a.turn[1] / 4096.f) * box.depth;
+                x0 = std::min(box.left * c, box.right * c) - extent;
+                x1 = std::max(box.left * c, box.right * c) + extent;
+            }
+            cover(a, x0, x1, box.top, box.bottom);
         }
         if (left >= right) {
             return {0, 0, 0, 0};

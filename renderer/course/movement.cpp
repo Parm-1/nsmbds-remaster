@@ -1,6 +1,7 @@
 #include "movement.hpp"
 #include "types.h"
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 
 namespace native {
@@ -79,6 +80,11 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape) {
     if (!ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
         return speed;
     }
+    // UpdateTargetSpeed drops excess downhill speed once the player
+    // returns to flat ground.
+    if (ground && shape == flat) {
+        speed = std::clamp(speed, -stats.mRunSpeed, stats.mRunSpeed);
+    }
     int v = std::abs(speed);
     int delta;
     if (ground && shape != flat) {
@@ -126,7 +132,7 @@ int gravity(int vy, bool held) {
 Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
     level = &rooms;
 }
-Stage::Stage(Course &room) : home(room), course(&room) {
+Stage::Stage(Course &room) : home(&room), course(&room) {
     enemies.reserve(course->walkers.size());
     koopas.reserve(course->koopas.size());
     shots.reserve(2);
@@ -136,37 +142,57 @@ Stage::Stage(Course &room) : home(room), course(&room) {
     dirty.reserve(8);
     restart();
 }
-void Stage::restart() {
-    coins = extraLives = 0;
-    respawn();
+bool Stage::canAdvance() const {
+    return cleared() && level && level->nextCourse() && course->goal && !course->goal->secret;
 }
 
-void Stage::respawn() {
+bool Stage::advance() {
+    if (!canAdvance()) {
+        return false;
+    }
+    completedStars += std::popcount(starCoinMask);
+    entrance = {form, coins, extraLives};
+    level = level->nextCourse();
+    home = &level->start();
+    // Reuse the simulation buffers. Restart undoes old-room writes before
+    // positioning the player and beginning a fresh course clock.
+    restart();
+    return true;
+}
+
+void Stage::restart() {
+    coins = entrance.coins;
+    extraLives = entrance.extraLives;
+    respawn(entrance.form);
+}
+
+void Stage::respawn(Form initial) {
     // A bump can write the same cell twice. Undo writes in reverse,
     // including changes in rooms visited earlier in this attempt.
-    if (course != &home) {
+    if (course != home) {
         dirty.clear();
     }
     for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
         auto c = *it;
         c.room->terrain.cells[c.y][c.x] = c.original;
-        if (c.room == &home) {
+        if (c.room == home) {
             dirty.push_back({c.x, c.y});
         }
     }
-    course = &home;
+    course = home;
     changes.clear();
     coinBlocks.clear();
-    remaining = home.startTime * unit;
+    remaining = home->startTime * unit;
     // The reference World 1-1 start is four idle ticks into the
     // course clock when control begins at the surface entrance.
-    if (home.address.world == 1 && home.address.course == 1 && home.address.area == 1 && !home.spawnId && remaining) {
+    if (home->address.world == 1 && home->address.course == 1 && home->address.area == 1 && !home->spawnId &&
+        remaining) {
         remaining -= 4 * timerStep;
     }
     stomps = ticks = transfers = starCoinMask = 0;
     recovery = transform = protection = star = 0;
-    requested = form = previous = Form::Small;
-    place(home.find(home.spawnId));
+    requested = form = previous = initial;
+    place(home->find(home->spawnId));
 }
 
 void Stage::place(const Course::Entrance *entry) {
@@ -186,6 +212,12 @@ void Stage::place(const Course::Entrance *entry) {
     bumps.clear();
     items.clear();
     shots.clear();
+    riding = false;
+    seesaws.clear();
+    seesaws.reserve(course->seesaws.size());
+    for (auto pivot : course->seesaws) {
+        seesaws.push_back({pivot});
+    }
     starCoins.clear();
     for (auto coin : course->starCoins) {
         if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
@@ -197,6 +229,14 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
+    if (entry && entry->type == 8) {
+        // Ground-pound entrance. The lead-in has already taken two halt
+        // steps when the course clock starts at the top of the shaft.
+        player.x += 2 * unit;
+        player.y += 15 * unit;
+        player.vy = 1;
+        pound = {GroundPound::Phase::Halt, 1, 0, true};
+    }
     if (entry && entry->pipe() != Pipe::None) {
         transit.mouth = entry->pipe();
         transit.edge = entry->edge(transit.mouth);
@@ -282,16 +322,8 @@ bool Stage::enterPipe(Controls input) {
     return true;
 }
 
-// World 1-1 reference timings, in simulation ticks. The source stays
-// resident during the close. The destination is ready before the reveal.
-namespace {
-constexpr unsigned closeTicks(bool bottom) {
-    return bottom ? 84 : 77;
-}
-constexpr unsigned openTicks(bool bottom) {
-    return bottom ? 73 : 72;
-}
-} // namespace
+// World 1-1 swaps screens. World 1-2 keeps the same display during
+// its return to the surface, with a different close and reveal length.
 void Stage::advancePipe() {
     if (transit.wait) {
         if (!--transit.wait && transit.destination) {
@@ -315,8 +347,8 @@ void Stage::advancePipe() {
         return;
     }
     if (transit.destination) {
-        if (transit.swapScreens) {
-            transit.wait = closeTicks(transit.fromBottom);
+        if (transit.swapScreens || transit.destination != course) {
+            transit.wait = transit.closeTicks();
         } else {
             transfer();
         }
@@ -336,25 +368,27 @@ void Stage::transfer() {
     for (auto &b : bumps) {
         replace(b.body.x, b.homeY - tileSize, b.result);
     }
-    if (course != transit.destination) {
+    bool changeRoom = course != transit.destination;
+    if (changeRoom) {
         dirty.clear();
     }
     course = transit.destination;
     ++transfers;
     bool swap = transit.swapScreens, bottom = transit.fromBottom;
     place(transit.exit);
-    if (swap && transit.mouth != Pipe::None) {
+    if ((swap || changeRoom) && transit.mouth != Pipe::None) {
+        transit.swapScreens = swap;
         transit.fromBottom = bottom;
-        transit.wait = openTicks(bottom);
+        transit.wait = transit.openTicks();
     }
 }
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
     if (transit.wait) {
         bool closing = transit.destination != nullptr;
-        int phase = closing ? int(closeTicks(transit.fromBottom) - transit.wait) : int(transit.wait) - 35;
+        int phase = closing ? int(transit.closeTicks() - transit.wait) : int(transit.wait) - 35;
         if (phase >= 2) {
-            view.setWipe(closing ? transit.fromBottom : !transit.fromBottom,
+            view.setWipe(closing || !transit.swapScreens ? transit.fromBottom : !transit.fromBottom,
                          std::min(unsigned(phase), g3::Camera::blackPhase));
             return view;
         }
@@ -423,26 +457,37 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
     int x = b.x + b.vx, y = b.y + b.vy;
     bool onSlope = controlled && b.grounded && floorShape != flat;
     if (controlled) {
-        if (onSlope) {
+        if (riding && b.grounded) {
+            // AdvancePosAlongAngle uses the previous contact, even
+            // on takeoff or a nearly horizontal moving line.
+            auto [cosine, sine] = boardTurns[(boardAngle + 0x2000) >> 4];
+            x = b.x + scaled(b.vx, cosine);
+            y -= scaled(b.vx, sine);
+        } else if (onSlope) {
             auto step = slopeSteps[floorShape];
             x = b.x + scaled(b.vx, step.cosine);
             y -= scaled(b.vx, step.sine);
         }
         floorShape = flat;
     }
-    int edge = x + dx * side - (dx < 0);
+    // The mirrored player probe ends on the first free pixel at
+    // the left wall. The right edge is exclusive at subpixel precision.
+    int probe = controlled && dx < 0 ? -8 * unit : dx * side - (dx < 0);
+    int edge = x + probe;
     bool wall = ((flags(edge, y - 4 * unit) | flags(edge, y - upper)) & solid) != 0;
     // A vertical dive can cross the four-pixel side probe before the foot
     // probe lands. Only horizontal movement needs a sideways correction.
     // When the leading edge is already under an overhang, an upward
     // step can enter it with both the side and head sensors. Resolve
     // the underside without snapping the player back out of the column.
-    if (wall && controlled && b.vy < 0 && ((b.x + dx * side - (dx < 0)) & -tileSize) == (edge & -tileSize) &&
+    if (wall && controlled && b.vy < 0 && ((b.x + probe) & -tileSize) == (edge & -tileSize) &&
         (flags(x, y - height) & solid) && ((y - upper) & -tileSize) == ((y - height) & -tileSize)) {
         wall = false;
     }
-    if (wall && b.vx) {
-        x = (edge & -tileSize) + (dx < 0 ? tileSize + side : -side - 1);
+    // The forced dive can break the middle brick of a shaft and
+    // touch an adjacent brick before horizontal control is unlocked.
+    if (wall && (b.vx || (controlled && pound.entrance && pound.phase == GroundPound::Phase::Break))) {
+        x = (edge & -tileSize) + (dx < 0 ? tileSize + (controlled ? 8 * unit : side) : -side - 1);
         b.vx = controlled ? 0 : -b.vx;
     }
     if (controlled) {
@@ -533,6 +578,79 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
                 startFall = true;
             }
         }
+    }
+}
+
+void Seesaw::advance(int riderSide) {
+    advanceBoard(angle, speed, acceleration, -2 * riderSide);
+    turn = boardTurns[(angle + 0x2000) >> 4];
+}
+
+namespace {
+// AngleLine::SetupFromArgs attaches a 264-pixel line eight pixels
+// above the pivot. Its local X axis runs along the tilted platform.
+constexpr int boardHalf = 132;
+int boardLeft(const Seesaw &s) {
+    return s.pivot.x * unit - boardHalf * s.turn[0] - 8 * s.turn[1];
+}
+int boardTop(const Seesaw &s) {
+    return s.pivot.y * unit + boardHalf * s.turn[1] - 8 * s.turn[0];
+}
+
+// LineAttachment::TrySnapToRotatedLine, for ordinary single-player
+// boards. Angle truncation must follow negation for the inverse turn.
+int snap(const Seesaw &s, const Body &p, int oldX, int oldY) {
+    auto [c, sn] = boardTurns[(0x2000 - s.angle) >> 4];
+    int left = boardLeft(s), top = boardTop(s);
+    int x = p.x - left, y = top - p.y;
+    int d = scaled(x, c) - scaled(y, sn);
+    int depth = scaled(x, sn) + scaled(y, c);
+    if (d < 0 || depth > unit || depth < -8 * unit || (p.grounded && depth >= 0)) {
+        return -1;
+    }
+    int span = scaled(2 * boardHalf * s.turn[0], c) - scaled(2 * boardHalf * s.turn[1], sn);
+    if (d >= span || scaled(oldX - left, sn) + scaled(top - oldY, c) <= -unit) {
+        return -1;
+    }
+    return d;
+}
+} // namespace
+
+void Stage::advanceBoards(int viewX, int oldX, int oldY) {
+    auto &p = player;
+    riding = false;
+    for (auto &s : seesaws) {
+        if (s.pivot.x + 192 < viewX || s.pivot.x - 192 >= viewX + 256) {
+            if (s.active) {
+                s = {s.pivot};
+            }
+            continue;
+        }
+        if (!s.active) {
+            s.active = true;
+            continue;
+        }
+        int distance = -1;
+        if (!riding && p.vy >= 0 && std::abs(p.column() - s.pivot.x) <= boardHalf + 8) {
+            distance = snap(s, p, oldX, oldY);
+        }
+        if (distance < 0) {
+            s.advance(0);
+            continue;
+        }
+        riding = true;
+        boardAngle = s.angle;
+        floorShape = boardShape(boardAngle);
+        p.grounded = true;
+        p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+        groundTimer = 0;
+        // Seesaw::AdvanceNormalState follows the player. Pick the
+        // rider's side on the old line, then carry the same distance
+        // from the new left endpoint (PointLine::CarryRidersAlongLine).
+        int x = boardLeft(s) + scaled(distance, s.turn[0]);
+        s.advance(x < s.pivot.x * unit ? -1 : 1);
+        p.x = boardLeft(s) + scaled(distance, s.turn[0]);
+        p.y = boardTop(s) - scaled(distance, s.turn[1]);
     }
 }
 
@@ -946,7 +1064,7 @@ bool Stage::advancePound(Controls input) {
             break;
         case Phase::Halt:
             if (++pound.frame == 5) {
-                pound = {Phase::Dive};
+                pound = {Phase::Dive, 0, 0, pound.entrance};
                 p.vy = -gVerticalTargetTables[0][3];
             }
             break;
@@ -958,14 +1076,18 @@ bool Stage::advancePound(Controls input) {
             ++pound.frame;
             break;
         case Phase::Break:
-            if (++pound.frame == 1) {
+            // A forced entrance resumes the dive immediately after
+            // breaking through, without the player-initiated hit pause.
+            if (++pound.frame == 1 && pound.entrance) {
+                p.vy = 4 * unit - gVerticalAccelerationTables[0][0];
+            } else if (pound.frame == 1) {
                 p.vy = 0;
             } else {
                 p.vy = std::min(p.vy - gVerticalAccelerationTables[0][0], -gVerticalTargetTables[0][3]);
             }
             break;
         case Phase::Land:
-            if (++pound.frame >= 6 || (input.jump && !held) || !p.grounded) {
+            if (++pound.frame >= (pound.entrance ? 15u : 6u) || (input.jump && !held) || !p.grounded) {
                 pound = {};
                 return false;
             }
@@ -991,11 +1113,11 @@ void Stage::landPound() {
             // the impact, with the faster ground-pound fall limit.
             p.grounded = false;
             groundTimer = 0;
-            pound = {GroundPound::Phase::Break};
+            pound = {GroundPound::Phase::Break, 0, 0, pound.entrance};
             return;
         }
     }
-    pound = {GroundPound::Phase::Land};
+    pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
 }
 
 bool Stage::tryGoal() {
@@ -1030,10 +1152,12 @@ bool Stage::tryGoal() {
     }
     pound = {};
     goal.phase = Finish::Grab;
-    // The horizontal blocker is two pixels to the right of the
-    // animation target. Vertical motion continues through the contact.
-    player.x = (pole.x + 2) * unit;
-    player.vx = 0;
+    // Only a grab from above reaches the top blocker. Approaching
+    // from the side retains horizontal speed until the dismount.
+    if (goal.topContact) {
+        player.x = (pole.x + 2) * unit;
+        player.vx = 0;
+    }
     player.grounded = false;
     facing = 1;
     star = protection = 0;
@@ -1063,11 +1187,12 @@ void Stage::advanceGoal() {
                 // GoalFlag processes the preceding collision after one
                 // last movement and clock update.
                 remaining = std::max(0, remaining - timerStep);
+                p.x += p.vx;
                 p.y = std::min(p.y + p.vy, (pole.y + 16) * unit);
             } else if (goal.frame == 2) {
                 p.x = pole.x * unit; // StartTreeStartAtTargetPosX
                 p.vy = 0;
-            } else if (goal.frame == 3) {
+            } else if (goal.frame == 3 && goal.topContact) {
                 p.x = (pole.x + 2) * unit;
             } else if (goal.frame == 21) {
                 p.vy = 0x1800;
@@ -1309,9 +1434,16 @@ void Stage::step(Controls input) {
     held = input.jump;
     updateShots(!pounding && input.run && !runHeld);
     runHeld = input.run;
-    int oldY = p.y;
+    int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
+    if (!seesaws.empty()) {
+        bool steppedOff = riding && !p.grounded && p.vy >= 0;
+        advanceBoards(int(old.x), oldX, oldY);
+        if (steppedOff && !riding) {
+            startFall = true;
+        }
+    }
     if (jumpChain) {
         --jumpChain;
     }
@@ -1323,8 +1455,8 @@ void Stage::step(Controls input) {
         landPound();
     } else if (pound.phase == GroundPound::Phase::Break) {
         if (p.grounded) {
-            pound = {GroundPound::Phase::Land};
-        } else if (pound.frame <= 3) {
+            pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
+        } else if (!pound.entrance && pound.frame <= 3) {
             // The impact state clears velocity after movement, before
             // the next falling step accumulates acceleration.
             p.vy = 0;
@@ -1333,7 +1465,7 @@ void Stage::step(Controls input) {
     if (course->goal && tryGoal()) {
         return;
     }
-    if (p.grounded && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
+    if (p.grounded && !onBoard() && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;
     }
     stride += std::abs(p.vx);

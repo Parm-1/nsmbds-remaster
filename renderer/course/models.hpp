@@ -20,7 +20,7 @@ class Models {
     using Rising = std::array<g3::Actor, 16>;
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
-    g3::Actor brick{}, starCoin{};
+    g3::Actor brick{}, starCoin{}, board{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 8> walk{};
     std::array<g3::Actor, 23> koopa{};

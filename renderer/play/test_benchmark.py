@@ -14,7 +14,8 @@ import benchmark
 
 class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None):
-        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116}.get(route, 450)
+        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+                 'relay': 6072}.get(route, 450)
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
                                native_route=route, native_gpu=gpu, runs=2, timestamps=False)
@@ -22,13 +23,18 @@ class CourseBenchmark(unittest.TestCase):
         def run(command, text):
             course = '--dump' in command
             calls.append(course)
-            self.assertEqual(command[command.index('--frames') + 1], str(ticks))
+            length = ticks
+            skip = 4200
+            if route == 'relay' and not course:
+                skip, length = [(4200, 3116), (8306, 2956)][(calls.count(False) - 1) % 2]
+            self.assertEqual(command[command.index('--frames') + 1], str(length))
             self.assertIn('--headless', command)
             if course and gpu:
                 self.assertEqual(command[command.index('--gpu') + 1], gpu)
             else:
                 self.assertNotIn('--gpu', command)
-            metrics = f'main_cpu_us=50 process_cpu_us=90 mean_us=100 frames={ticks}'
+            cpu = 180 if skip == 8306 else 90
+            metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
                 image = Path(command[command.index('--dump') + 1])
@@ -43,28 +49,33 @@ class CourseBenchmark(unittest.TestCase):
                         'pipe': ('3336,451', 26, 'super', 2, 1, 2, 0),
                         'finish': ('4248,480', 29, 'super', 2, 1, 2, 18050),
                         'stars': ('4248,480', 32, 'super', 5, 7, 2, 17600),
+                        'relay': ('744,240', 54, 'small', 0, 1, 1, 17450),
                     }[route]
                     coins += int(fault == 'state')
                     if fault == 'star':
                         mask = 0
                     if fault == 'goal':
                         bonus = 0
+                    one_up = int(route != 'relay' or fault == 'one_up')
                     return (f'device=GPU\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared=1 goal_one_up=1 time_bonus={bonus} rendered_frames={ticks}\n')
+                            f'cleared=1 goal_one_up={one_up} seconds=0 time_bonus={bonus} rendered_frames={ticks} '
+                            'final_course=1-2 final_area=2 total_star_coins=4 bonus_lives=1 goal_points=200\n')
                 coins = 8 if fault == 'state' else 9
                 return (f'device=GPU\n{metrics} player=958,467 coins={coins} deaths=1 '
                         'form=small rendered_frames=450\n')
-            self.assertEqual(command[command.index('--skip') + 1], '4200')
+            self.assertEqual(command[command.index('--skip') + 1], str(skip))
             self.assertEqual(command[command.index('--renderer') + 1], 'software')
             ram = int(fault == 'ram' and len(calls) > 2)
-            frames = ticks - 1 if fault == 'frames' else ticks
-            return f'device=DS\n{metrics} skip=4200 software_frames={frames} ram={ram} top=1 bottom=2\n'
+            frames = length - 1 if fault == 'frames' else length
+            return f'device=DS\n{metrics} skip={skip} software_frames={frames} ram={ram} top=1 bottom=2\n'
 
         with TemporaryDirectory() as folder, patch('subprocess.check_output', run), redirect_stdout(StringIO()) as log:
             benchmark.compare_course(args, Path('ds'), Path(folder) / 'inputs')
-        self.assertEqual(calls, [False, True, True, False])
-        self.assertIn('Median process_cpu_us per tick  melonDS 90.00  g3_course 90.00', log.getvalue())
+        ds = [False, False] if route == 'relay' else [False]
+        self.assertEqual(calls, ds + [True, True] + ds)
+        cpu = (3116 * 90 + 2956 * 180) / 6072 if route == 'relay' else 90
+        self.assertIn(f'Median process_cpu_us per tick  melonDS {cpu:.2f}  g3_course 90.00', log.getvalue())
 
     def test_alternating_order(self):
         self.compare()
@@ -79,16 +90,28 @@ class CourseBenchmark(unittest.TestCase):
             self.compare('star', 'hill')
 
     def test_contact(self):
-        for route in ('damage', 'triple', 'pipe', 'finish', 'stars'):
+        for route in ('damage', 'triple', 'pipe', 'finish', 'stars', 'relay'):
             with self.subTest(route=route):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
                     self.compare('state', route)
 
     def test_castle_bonus(self):
-        for route in ('finish', 'stars'):
+        for route in ('finish', 'stars', 'relay'):
             with self.subTest(route=route), self.assertRaises(SystemExit):
                 self.compare('goal', route)
+        with self.assertRaises(SystemExit):
+            self.compare('one_up', 'relay')
+
+    def test_map_navigation(self):
+        keys = [2031] * 3116 + [2047] * 2956
+        movie = benchmark.relay_movie(keys)
+        self.assertEqual(len(movie), 7062)
+        self.assertEqual(movie[:3116], keys[:3116])
+        self.assertEqual(movie[4106:], keys[3116:])
+        self.assertEqual(movie[3620:3720], [4095 ^ 16] * 100)
+        self.assertEqual(movie[3776:3782], [4095 ^ 1] * 6)
+        self.assertEqual(movie[4102:4106], [4095] * 4)
 
     def test_controller_sequence(self):
         keys = [2031, 2030, 4095] * 339

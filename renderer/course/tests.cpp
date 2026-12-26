@@ -563,6 +563,17 @@ static void pixels() {
         CHECK(rgb(0) == (side ? 0x848484u : 0xffffffu));
         CHECK((rgb(17) == 0x848484u) == side);
     }
+    // A positive Z quarter turn sends the +X edge up the screen.
+    // Preserve vertex color and restore the old edge on all slots.
+    auto flat = draws[0];
+    flat.anchor = {16, 16, 1, 0.5f};
+    flat.rotateZ = true;
+    for (int i = 0; i < 8; ++i) {
+        flat.turn = i % 2 ? std::array<std::int16_t, 2>{0, 4096} : std::array<std::int16_t, 2>{4096, 0};
+        gpu.submitTerrain({}, true, std::span(&flat, 1));
+        CHECK((rgb(512 * 28 + 33) == 0xffffffu) == bool(i % 2));
+        CHECK((rgb(512 * 34 + 33) == 0xffffffu) != bool(i % 2));
+    }
     // Last texel of a 16x32 OBJ, including a palette change on an
     // otherwise identical draw and index zero over a moving camera.
     for (auto &v : vertices) {
@@ -798,14 +809,19 @@ static void pipeRoute(const Cartridge &rom) {
 static void verifyTiles(const char *path) {
     Cartridge cart(path);
     Level level(cart, {1, 1, 1});
+    level.preloadNext(cart);
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse, full;
     Models models(cart, sparse, *room), reference(cart, full, *room);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    for (unsigned i = 0; i < Controls::starTicks; ++i) {
-        stage.step(Controls::starRoute(i));
+    for (unsigned i = 0; i < Controls::relayTicks; ++i) {
+        if (i == Controls::starTicks) {
+            CHECK(stage.cleared() && stage.starCoinMask == 7);
+            CHECK(stage.advance());
+        }
+        stage.step(Controls::relay(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -836,8 +852,9 @@ static void verifyTiles(const char *path) {
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
-    CHECK(stage.cleared() && stage.starCoinMask == 7 && skipped && groups < (Controls::starTicks - skipped) * 768u);
-    std::cout << "verified_frames=" << Controls::starTicks << " skipped=" << skipped << " terrain_groups=" << groups
+    CHECK(stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 3 && skipped &&
+          groups < (Controls::relayTicks - skipped) * 768u);
+    std::cout << "verified_frames=" << Controls::relayTicks << " skipped=" << skipped << " terrain_groups=" << groups
               << " full_groups=" << full.terrainStats().terrainGroups << '\n';
 }
 

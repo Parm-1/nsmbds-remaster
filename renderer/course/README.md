@@ -8,13 +8,17 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
-The active 4:3 view shows the coin count and time remaining. Every 100 regular coins earns a 1-Up. The clock runs through power changes and pauses during pipe travel. Running out of time costs an attempt even when powered up. Regular coins and earned 1-Ups survive a death. Home resets both. Timed levels start with the time specified by the starting area.
+The active 4:3 view shows the coin count and time remaining. Every 100 regular coins earns a 1-Up. The clock runs through power changes and pauses during pipe travel. Running out of time costs an attempt even when powered up. Regular coins and earned 1-Ups survive a death. Home restores the form and counters from the start of the current course. Timed levels start with the time specified by the starting area.
 
 The World 1-1 route descends into the underground room and takes a side pipe back to the surface. Where the DS switches the gameplay display, the port keeps the action in the same 4:3 view. A Super jump can break two adjacent bricks and release both coins resting on top. Regular coins, the three Star Coins, spent blocks and power state survive room transfers. Star Coins reset on a new attempt. The first is above ground, the second is in the cave and the third is under bricks to the left of the return pipe. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
 
-The route continues up the final staircase to the flagpole. The port reads the goal in the active view, scores the grab height, lowers the flag and runs the player toward the castle. Reaching the top before grabbing the pole earns a 1-Up. During the celebration each remaining second earns 50 points. The port stops at the castle and waits for input during manual play. Press Home to replay or Escape to quit.
+The route continues up the final staircase to the flagpole. The port reads the goal in the active view, scores the grab height, lowers the flag and runs the player toward the castle. Reaching the top before grabbing the pole earns a 1-Up. During the celebration each remaining second earns 50 points. The port waits at the castle during manual play.
 
-Flying Koopas, carrying shells, most other enemies and objects, Mini and Mega forms, reserve items, special and path-based pipes, fireworks, world progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+**Continuing into World 1-2** — Press Enter at the first castle. The game skips the world map and carries your form, regular coins, bonus lives and death count into the next course. The clock and local Star Coin mask start fresh. With Super or Fire you break through the opening brick and fall into the coin shaft. Jump back up through the opening. As Small, you land on the bricks. To start there directly with no carryover, use `--play --course 1-2`.
+
+The two seesaws tilt under the player. Cross the first by running along the top of the brick arch and landing on the left edge of the board. Jump off the second before the low ceiling. Take the lower side pipe to the surface and climb the steps to the flagpole. Progression stops at this castle. Home replays the current course and Escape quits.
+
+Flying Koopas, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, reserve items, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ## Build and run
 
@@ -37,7 +41,8 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Down in midair | Release Left and Right and hold Down for five ticks to ground pound. Up cancels the dive. Super and Fire can break plain bricks from above |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
-| Home | Restart at the entrance |
+| Enter | Continue after clearing World 1-1 |
+| Home | Restart the current course at its entrance |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
 | F11 | Toggle full-screen with 4:3 framing |
@@ -64,7 +69,7 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks a two-course relay, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -81,24 +86,26 @@ A full refresh uses a direct 32 × 24 compute dispatch. For smaller updates, Vul
 
 A single queue submission contains the rendering and window batches. Only the latter waits for the acquired image. Each swapchain image tracks changes independently of the source images. After the first clear the [window pass](../src/window_damage.hpp) preserves the bars and can redraw one or two rectangles. A second rectangle lets clouds and a moving actor update separately, preserving the gap between them. The driver receives these rectangles when it supports `VK_KHR_incremental_present`.
 
+For the relay, the loader prepares the four reachable World 1-2 room views before releasing the ROM. Single-course benchmarks skip this preload. Both courses share the resident meshes and textures. The [matching seesaw code](../../src/ov089/seesaw.cpp) supplies the angle update. The CPU projects player contact onto the moving line in fixed-point coordinates. Vulkan rotates a single platform mesh with the same sine and cosine. Short strips bound tilted boards so empty corners of their bounding boxes can skip shading.
+
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image on every tick of the three-Star-Coin route, including frames reused on screen. It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the full RGBA image on all 6,072 ticks of the relay, including frames reused on screen. It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
 build/linux/course/g3_course_tests --verify-tiles "$rom"
-python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route stars --runs 3
+python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route relay --runs 3
 ```
 
 The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish` or `stars`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars` or `relay`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
 ```
 
-To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The three short routes run for 450 ticks. The hill route runs for 1,017 ticks and the two Koopa routes for 1,293 each. The pipe route runs for 1,932 ticks. The two routes to the castle take 2,725 ticks for `finish` and 3,116 for `stars`. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
+To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The three short routes run for 450 ticks. The hill route runs for 1,017 ticks and the two Koopa routes for 1,293 each. The pipe route runs for 1,932 ticks. The World 1-1 castle routes take 2,725 ticks for `finish` and 3,116 for `stars`. The two-course `relay` takes 6,072 ticks. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route run --window-height 720 --scale 4 --runs 3
@@ -130,6 +137,15 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --time
 
 The 51.9-second route at 60 Hz uses a high jump in the cave and a ground pound on the surface. It finishes with 32 regular coins, five stomps, Super form, zero deaths and a 1-Up. `star_coins` counts collected Star Coins and `star_mask` gives their bits in course order. A mask of 7 means all three. `cleared`, `goal_points` and `goal_one_up` describe the goal result. `seconds` reports the time left rounded up and `time_bonus` reports points from the countdown separately from the flagpole award.
 
+### Play both courses with scripted controls
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route relay --window-height 720 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route relay --timestamps --runs 3
+```
+
+The relay uses the 3,116 inputs of `stars` followed by 2,956 inputs in World 1-2. It starts the second course in Super form, collects nine coins in the shaft, takes the first Star Coin and loses the power-up to a Koopa before the low pipe. It rides the seesaws for 185 ticks in total. The expected result is Small at the second castle with 54 regular coins, four Star Coins across both courses, one bonus life and zero deaths. The final pole earns 200 points and the second countdown earns 17,450. `final_course` identifies the last course. `star_mask`, `star_coins`, `pipes` and `stomps` refer to that course. `total_star_coins` includes earlier clears.
+
 ### Compare with the original game
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
@@ -142,7 +158,7 @@ The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the s
 
 These checksums cover fixed-point X and Y, form, regular coins and Star Coin count at every tick. All three sequences match fresh runs of the USA game from input frame 4,200. Each collects the first Star Coin. `hill` ends just before the hit on `damage`. The hit triggers a 40-tick power change and two recovery ticks. A second stomp leads to the hidden block. The coin counts after the rise animation. Holding jump on ticks 1,012 through 1,027 instead gives the `triple` route used to start both castle runs.
 
-The three longer checks add both velocity components and the fixed-point clock to each sample. The route starts four clock updates after the level timer begins. During a clean boot, the DS has no player object on ticks 1,369 and 1,782 for `pipe` and `finish`, or 1,369 and 1,831 for `stars`, counting from zero. The checksum omits those two ticks. The controller stream still includes them.
+The three longer World 1-1 checks add both velocity components and the fixed-point clock to each sample. The route starts four clock updates after the level timer begins. During a clean boot, the DS has no player object on ticks 1,369 and 1,782 for `pipe` and `finish`, or 1,369 and 1,831 for `stars`, counting from zero. The checksum omits those two ticks. The controller stream still includes them.
 
 | Route | Input ticks | Player samples checked | Final position | Regular coins | State checksum |
 | --- | ---: | ---: | --- | ---: | --- |
@@ -150,7 +166,9 @@ The three longer checks add both velocity components and the fixed-point clock t
 | `finish` | 2,725 | 2,723 | 4248, 480 | 29 | `eb764437` |
 | `stars` | 3,116 | 3,114 | 4248, 480 | 32 | `34f9e115` |
 
-All three sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
+The relay adds a World 1-2 checksum of `aec66196` over all 2,956 ticks, from DS frame 8,306 through 11,261 inclusive. The first course uses the `stars` checksum above. The two checks cover 6,070 player samples across 6,072 gameplay ticks. The remaining two ticks have no player object during World 1-1 room loads. The DS movie adds 990 ticks for the map and course entry. The paired benchmark excludes those ticks in both programs.
+
+These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
 
 ### Read the counters
 

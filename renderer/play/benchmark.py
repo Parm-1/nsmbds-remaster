@@ -8,7 +8,9 @@ import struct
 import subprocess
 import tempfile
 
-COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116}
+COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+                'relay': 6072}
+MAP_TICKS = 990
 
 
 def course_inputs(course, route):
@@ -21,6 +23,19 @@ def course_inputs(course, route):
     if len(masks) != COURSE_TICKS[route] or any(key < 0 or key > 4095 for key in masks):
         raise SystemExit('Invalid standalone controller sequence')
     return masks
+
+
+def relay_movie(inputs):
+    # The native handoff skips the DS map. Keep the two control
+    # sequences intact and add the map navigation only to the DS movie.
+    first = COURSE_TICKS['stars']
+    bridge = [4095] * MAP_TICKS
+    for i in range(504, 604):
+        bridge[i] ^= 16  # Right
+    for start in range(660, MAP_TICKS, 64):
+        for i in range(start, start + 6):
+            bridge[i] ^= 1  # A
+    return inputs[:first] + bridge + inputs[first:]
 
 
 def world_one(player, rom, path, inputs=None):
@@ -78,23 +93,50 @@ def compare_present(player, common, runs):
         print(f'Median {field}  SDL {sdl:.2f}  Vulkan {direct:.2f}  change {(direct / sdl - 1):+.1%}')
 
 
+def measure_ds(player, movie, common, route):
+    # Each DS measurement boots the same clean movie. The second seek
+    # includes the first course and map so it inherits the actual state.
+    first = COURSE_TICKS['stars']
+    segments = [(4200, COURSE_TICKS[route])]
+    if route == 'relay':
+        segments = [(4200, first), (4200 + first + MAP_TICKS, COURSE_TICKS[route] - first)]
+    signatures = []
+    totals = dict.fromkeys(('main_cpu_us', 'process_cpu_us', 'mean_us'), 0.)
+    for skip, length in segments:
+        output = subprocess.check_output([player, '--renderer', 'software', '--replay-input', movie,
+                                          '--skip', str(skip), '--frames', str(length), *common], text=True)
+        print(output, end='', flush=True)
+        info = next(line for line in output.splitlines() if line.startswith('device='))
+        fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
+        if (fields['software_frames'] != str(length) or fields['frames'] != str(length)
+                or fields['skip'] != str(skip)):
+            raise SystemExit('Unexpected DS frame selection or renderer')
+        signatures.append((info, fields['ram'], fields['top'], fields['bottom']))
+        for key in totals:
+            totals[key] += float(fields[key]) * length
+    return signatures, {k: v / COURSE_TICKS[route] for k, v in totals.items()}
+
+
 def compare_course(args, player, movie):
     """Report separate end-to-end costs over the same fixed input ticks."""
     route = args.native_route or 'run'
     ticks = str(COURSE_TICKS[route])
-    print(f'World 1-1 {route}, headless, same {ticks} inputs. Workloads differ.')
+    levels = 'World 1-1 and 1-2' if route == 'relay' else 'World 1-1'
+    print(f'{levels} {route}, headless, same {ticks} inputs. Workloads differ.')
+    if route == 'relay':
+        print(f'DS timings weight the two gameplay segments by length and exclude {MAP_TICKS} map ticks.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
     if args.scale != 1:
         print('The software path scales completed screens. Only Vulkan rasterizes actors at the higher resolution.')
     samples = {'melonDS': [], 'g3_course': []}
     expected = {}
-    common = ['--rom', args.rom, '--headless', '--frames', ticks, '--scale', str(args.scale)]
+    common = ['--rom', args.rom, '--headless', '--scale', str(args.scale)]
     for index in range(args.runs):
         for name in (reversed(samples) if index % 2 else samples):
             print(f'Run {index + 1}/{args.runs} {name}', flush=True)
             if name == 'melonDS':
-                cmd = [player, '--renderer', 'software', '--replay-input', movie, '--skip', '4200']
+                signature, fields = measure_ds(player, movie, common, route)
             else:
                 # Read the final native image once, after draining the measured queue.
                 image = movie.parent / f'course-{index}.ppm'
@@ -103,17 +145,12 @@ def compare_course(args, player, movie):
                     cmd.extend(['--gpu', args.native_gpu])
                 if args.timestamps:
                     cmd.append('--timestamps')
-            output = subprocess.check_output([*cmd, *common], text=True)
-            print(output, end='', flush=True)
-            info = next(line for line in output.splitlines() if line.startswith('device='))
-            fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
-            if fields['frames'] != ticks:
-                raise SystemExit('Incomplete input sequence')
-            if name == 'melonDS':
-                if fields['software_frames'] != ticks or fields['skip'] != '4200':
-                    raise SystemExit('Unexpected DS frame selection or renderer')
-                signature = info, fields['ram'], fields['top'], fields['bottom']
-            else:
+                output = subprocess.check_output([*cmd, '--frames', ticks, *common], text=True)
+                print(output, end='', flush=True)
+                info = next(line for line in output.splitlines() if line.startswith('device='))
+                fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
+                if fields['frames'] != ticks:
+                    raise SystemExit('Incomplete input sequence')
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
                 state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form', 'rendered_frames'))
@@ -127,14 +164,20 @@ def compare_course(args, player, movie):
                     'pipe': ('3336,451', '26', '0', 'super', ticks, '2', '1', '2'),
                     'finish': ('4248,480', '29', '0', 'super', ticks, '2', '1', '2'),
                     'stars': ('4248,480', '32', '0', 'super', ticks, '5', '7', '2'),
+                    'relay': ('744,240', '54', '0', 'small', ticks, '0', '1', '1'),
                 }[route]
                 if route in ('finish', 'stars'):
                     bonus = '17600' if route == 'stars' else '18050'
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
+                if route == 'relay':
+                    goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
+                                                     'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
+                    if goal != ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'):
+                        raise SystemExit('Unexpected standalone World 1-2 result')
                 if state != target:
-                    raise SystemExit('Unexpected standalone World 1-1 result')
+                    raise SystemExit(f'Unexpected standalone {levels} result')
                 pixels = image.read_bytes()
                 header = f'P6\n{256 * args.scale} {192 * args.scale}\n255\n'.encode()
                 if not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * args.scale**2:
@@ -157,7 +200,7 @@ def main():
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
-                        help='replay a verified World 1-1 route, up to 3116 ticks through the castle')
+                        help='replay a verified route starting in World 1-1, up to 6072 ticks through World 1-2')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
@@ -198,6 +241,8 @@ def main():
             movie = Path(temp) / 'world.g3input'
             # Keep the original 450-tick preset compatible with earlier binaries.
             inputs = course_inputs(args.native_course, args.native_route) if args.native_route else None
+            if args.native_route == 'relay':
+                inputs = relay_movie(inputs)
             world_one(player, args.rom, movie, inputs)
             if args.native_course:
                 return compare_course(args, player, movie)

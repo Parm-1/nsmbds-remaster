@@ -8,7 +8,7 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116, 'relay': 6072,
 }
 
 
@@ -73,10 +73,15 @@ def measure(executable, args, route, full_redraw=False):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
+    if route == 'relay':
+        state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
+                                           'star_mask', 'goal_points', 'goal_one_up'))
+        if state != ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'):
+            raise SystemExit('Unexpected relay result at the World 1-2 castle')
     if 'seconds' in fields:
         state += (fields['seconds'], fields['time_bonus'])
-        if route in ('finish', 'stars'):
-            expected = '17600' if route == 'stars' else '18050'
+        if route in ('finish', 'stars', 'relay'):
+            expected = {'stars': '17600', 'finish': '18050', 'relay': '17450'}[route]
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
     return (info, state, pixels), fields
@@ -146,7 +151,7 @@ def main():
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.runs < 1:
         parser.error('--runs must be positive')
-    print('Native course playtest, World 1-1. ' +
+    print('Native course playtest starting in World 1-1. ' +
           ('Includes presentation.' if args.window_height or args.fullscreen else 'Offscreen.'))
     for route in [args.route] if args.route else ['run', 'mushroom']:
         compare(args, route)

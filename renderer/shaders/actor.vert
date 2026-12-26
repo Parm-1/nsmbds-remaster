@@ -10,13 +10,16 @@ layout(location=1) out vec4 color;
 layout(location=2) flat out uvec2 material;
 layout(location=4) in vec4 anchor;
 layout(location=5) in float scaleY;
-layout(location=6) in uint paletteShift;
+layout(location=6) in uint appearance;
 layout(location=7) in ivec2 turn;
 void main() {
     vec3 local = position.xyz;
     uv = coord;
     color = rgba;
-    if (any(notEqual(turn,ivec2(0)))) {
+    if ((appearance & 0x80000000u) != 0u) {
+        vec2 cs = vec2(turn) / 4096.0;
+        local.xy = mat2(cs.x,cs.y,-cs.y,cs.x) * local.xy;
+    } else if (any(notEqual(turn,ivec2(0)))) {
         // Rigid rotation and normal-based UVs for the 16x16 coin material.
         // Each model shares one resident vertex buffer across all angles.
         vec2 cs = vec2(turn) / 4096.0;
@@ -34,5 +37,5 @@ void main() {
     material = params;
     // The eyes have their own compressed texture. Only 8-bit indexed
     // materials switch palette for power changes and enemy variants.
-    if (((params.x>>26)&7u)==4u) material.y += paletteShift;
+    if (((params.x>>26)&7u)==4u) material.y += appearance & 0x7fffffffu;
 }

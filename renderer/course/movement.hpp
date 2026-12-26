@@ -74,6 +74,30 @@ struct Controls {
                     (tick >= 2302 && tick < 2312);
         return {left ? -1 : 1, true, jump};
     }
+    // Play both courses with real controls. The native handoff replaces
+    // the world map between the last starRoute tick and the shaft drop.
+    static constexpr unsigned relayTicks = starTicks + 2956;
+    static Controls relay(unsigned tick) {
+        if (tick < starTicks) {
+            return starRoute(tick);
+        }
+        unsigned t = tick - starTicks;
+        static constexpr struct {
+            unsigned start, end;
+        } jumps[] = {{95, 130},    {193, 225},   {294, 324},   {346, 353},   {405, 430},   {473, 477},
+                     {776, 787},   {891, 895},   {1113, 1134}, {1160, 1169}, {1434, 1463}, {1481, 1521},
+                     {1566, 1595}, {1611, 1639}, {1753, 1772}, {1803, 1815}, {1848, 1862}, {1957, 1968},
+                     {2333, 2360}, {2396, 2423}, {2437, 2466}, {2477, 2510}};
+        bool jump = false;
+        for (auto interval : jumps) {
+            if (t < interval.end) {
+                jump = t >= interval.start;
+                break;
+            }
+        }
+        bool neutral = t < 110 || (t >= 1553 && t < 1563);
+        return {neutral ? 0 : t >= 641 && t < 711 ? -1 : 1, true, jump};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -95,6 +119,15 @@ struct Body {
 
 enum class Form { Small, Super, Fire };
 enum class Reward { None, Mushroom, Flower, Star, Life, Coin };
+
+struct Seesaw {
+    // Pivot in pixels, signed DS angle units and fixed12 cosine/sine.
+    Course::Spawn pivot;
+    int angle = 0, speed = 0, acceleration = 0;
+    std::array<std::int16_t, 2> turn{4096, 0};
+    bool active = false;
+    void advance(int riderSide);
+};
 
 struct Item {
     Body body;
@@ -134,6 +167,7 @@ struct GroundPound {
     enum class Phase { None, Flip, Halt, Dive, Break, Land };
     Phase phase = Phase::None;
     unsigned frame = 0, down = 0;
+    bool entrance = false;
 };
 
 enum class Finish { Playing, Grab, Slide, Wait, Turn, Leap, Land, Celebrate, Run, Clear };
@@ -146,7 +180,7 @@ struct GoalState {
 };
 
 class Stage {
-    Course &home;
+    Course *home;
     Course *course;
     const Level *level = nullptr;
     struct Transit {
@@ -158,6 +192,12 @@ class Stage {
         // The two DS displays trade roles during an ordinary cross-screen pipe.
         bool swapScreens = false, fromBottom = false;
         unsigned wait = 0;
+        unsigned closeTicks() const {
+            return swapScreens ? (fromBottom ? 84 : 77) : 80;
+        }
+        unsigned openTicks() const {
+            return swapScreens && !fromBottom ? 72 : 73;
+        }
     } transit;
     int horizontalFrames = 0;
     unsigned turnTicks = 0;
@@ -170,7 +210,14 @@ class Stage {
     void advanceGoal();
     void addCoin();
     void die();
-    void respawn();
+    struct {
+        Form form = Form::Small;
+        unsigned coins = 0, extraLives = 0;
+    } entrance;
+    void respawn(Form initial = Form::Small);
+    bool riding = false;
+    int boardAngle = 0;
+    void advanceBoards(int viewX, int oldX, int oldY);
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -227,6 +274,7 @@ public:
     std::vector<Item> items;
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;
+    std::vector<Seesaw> seesaws;
     unsigned starCoinMask = 0;
     Form form = Form::Small;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;
@@ -238,6 +286,12 @@ public:
     unsigned transfers = 0;
     explicit Stage(Course &room);
     explicit Stage(const Level &rooms);
+    unsigned completedStars = 0;
+    bool canAdvance() const;
+    bool advance();
+    bool onBoard() const {
+        return riding;
+    }
     Course &room() const {
         return *course;
     }
