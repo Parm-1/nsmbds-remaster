@@ -316,7 +316,7 @@ int main(int argc, char **argv) try {
         bool changed = !opt.realtime || changes->update(camera, actors, dirty);
         if (changed) {
             if (window) {
-                renderer.presentTerrain(camera, actors);
+                renderer.presentTerrain(camera, actors, repaint ? 192 : changes->changedRows());
             } else {
                 renderer.submitTerrain(camera, false, actors);
             }
@@ -344,6 +344,8 @@ int main(int argc, char **argv) try {
                   << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
+                      << " partial_presents=" << stats.partialPresents - warmup.partialPresents
+                      << " window_pixels=" << stats.windowPixels - warmup.windowPixels
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
         }

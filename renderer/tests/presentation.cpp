@@ -95,6 +95,8 @@ void checkSwapchain() {
     gpu.loadActors(vertices, indices);
     for (int cycle = 0; cycle < 2; ++cycle) {
         gpu.loadTerrain(*terrain);
+        expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 0); });
+        expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 193); });
         // Submit an upload without an available image, then repaint it.
         auto before = gpu.terrainStats();
         window.hidden = true;
@@ -103,10 +105,11 @@ void checkSwapchain() {
         window.hidden = false;
         gpu.present(false, false);
         for (unsigned i = 0; i < 9; ++i) {
-            gpu.presentTerrain({}, actor);
+            gpu.presentTerrain({}, actor, i < 4 ? 9 : 89);
         }
         auto after = gpu.terrainStats();
         CHECK(after.batchedPresents == before.batchedPresents + 9);
+        CHECK(after.windowPixels > before.windowPixels && after.partialPresents <= after.batchedPresents);
         CHECK(after.overlayFrames == before.overlayFrames + 10);
         // The small triangle reaches just four tiles including the guard.
         CHECK(after.overlayTiles == before.overlayTiles + 40);

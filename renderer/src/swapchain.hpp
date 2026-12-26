@@ -34,7 +34,10 @@ template <unsigned Slots> class Swapchain {
         vk::UniqueFramebuffer fb;
         vk::UniqueSemaphore rendered;
         // Acquired images and producer slots advance independently.
-        std::array<Recording, Slots> recordings;
+        // One command per area variant, populated only on demand.
+        std::array<std::array<Recording, 4>, Slots> recordings;
+        unsigned changedRows = 192;
+        bool terrainReady = false;
     };
     struct Layout {
         float height, first;
@@ -47,7 +50,10 @@ template <unsigned Slots> class Swapchain {
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptors;
     vk::UniquePipelineLayout layout;
-    vk::UniqueRenderPass pass;
+    vk::UniqueRenderPass pass, retain;
+    bool incremental;
+    bool partialFrame = false;
+    uint64_t pixels = 0;
     vk::CommandPool pool;
     vk::UniqueSampler nearest;
     vk::UniquePipeline pipeline, softwarePipeline, tilePipeline;
@@ -85,6 +91,11 @@ template <unsigned Slots> class Swapchain {
         vk::SubpassDependency acquired(VK_SUBPASS_EXTERNAL, 0, output, output, {},
                                        vk::AccessFlagBits::eColorAttachmentWrite);
         pass = device.createRenderPassUnique({{}, target, subpass, acquired});
+        // Once initialized, the opaque screen triangle replaces every pixel
+        // inside the render area. Preserve the bars and unchanged rows outside.
+        target.initialLayout = vk::ImageLayout::ePresentSrcKHR;
+        target.loadOp = Load::eDontCare;
+        retain = device.createRenderPassUnique({{}, target, subpass, acquired});
         auto vs = device.createShaderModuleUnique({{}, sizeof(presentVertex), presentVertex});
         auto fs = device.createShaderModuleUnique({{}, sizeof(presentFragment), presentFragment});
         vk::PipelineShaderStageCreateInfo stages[] = {{{}, Stage::eVertex, *vs, "main"},
@@ -148,7 +159,7 @@ template <unsigned Slots> class Swapchain {
         auto alpha = static_cast<vk::CompositeAlphaFlagBitsKHR>(flags & (0u - flags));
         vk::SwapchainCreateInfoKHR info({}, surface, count, format.format, format.colorSpace, extent, 1,
                                         vk::ImageUsageFlagBits::eColorAttachment, vk::SharingMode::eExclusive, {},
-                                        caps.currentTransform, alpha, mode, true, chain.get());
+                                        caps.currentTransform, alpha, mode, false, chain.get());
         auto replacement = device.createSwapchainKHRUnique(info);
         images.clear();
         chain = std::move(replacement);
@@ -165,8 +176,8 @@ template <unsigned Slots> class Swapchain {
 
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
-              vk::CommandPool pool)
-        : window(w), gpu(physical), device(d), queue(q), surface(s), pool(pool) {
+              vk::CommandPool pool, bool incremental)
+        : window(w), gpu(physical), device(d), queue(q), surface(s), incremental(incremental), pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
         auto selected = std::find_if(formats.begin(), formats.end(), [](auto f) {
             return (f.format == vk::Format::eB8G8R8A8Unorm || f.format == vk::Format::eR8G8B8A8Unorm) &&
@@ -211,12 +222,31 @@ public:
         device.updateDescriptorSets(write, {});
         // A descriptor update invalidates all recordings that reference it.
         for (auto &image : images) {
-            image.recordings[slot].key = ~0u;
+            for (auto &rec : image.recordings[slot]) {
+                rec.key = ~0u;
+            }
         }
+    }
+    bool partial() const {
+        return partialFrame;
+    }
+    uint64_t drawnPixels() const {
+        return pixels;
     }
     // An optional render command runs before the window pass. Return
     // false before submission if the surface cannot accept an image.
-    bool draw(unsigned slot, Scanout source, bool dual, bool bottom, vk::CommandBuffer render = {}) {
+    bool draw(unsigned slot, Scanout source, bool dual, bool bottom, vk::CommandBuffer render = {},
+              unsigned changedRows = 192) {
+        bool terrain = source == Scanout::Terrain || source == Scanout::Layers;
+        // Acquired images need not follow presentation order. Each must
+        // catch up with all changes since its own previous presentation,
+        // including an update skipped while the surface was unavailable.
+        for (auto &image : images) {
+            image.changedRows = std::max(image.changedRows, changedRows);
+            if (!terrain) {
+                image.terrainReady = false;
+            }
+        }
         auto requested = window.drawable();
         if (!requested.width || !requested.height) {
             return false;
@@ -239,9 +269,26 @@ public:
             throw std::runtime_error("Vulkan image acquisition failed");
         }
         auto &image = images[index];
-        auto &rec = image.recordings[slot];
         bool software = source == Scanout::Software;
-        bool terrain = source == Scanout::Terrain || source == Scanout::Layers;
+        int count = dual ? 2 : 1;
+        auto r = firstLCD(extent.width, extent.height, count);
+        vk::Rect2D area({0, 0}, extent);
+        unsigned variant = 0;
+        partialFrame = false;
+        if (image.terrainReady && r.w) {
+            // Keep command buffers reusable across different scroll rates.
+            // Round outwards with one pixel of guard at fractional scales.
+            variant = image.changedRows <= 24 ? 1 : image.changedRows <= 96 ? 2 : 3;
+            unsigned h = r.h;
+            if (variant != 3) {
+                unsigned rows = variant == 1 ? 24 : 96;
+                h = std::min(h, (h * rows + 191) / 192 + 1);
+                partialFrame = h < unsigned(r.h);
+            }
+            area = vk::Rect2D({r.x, r.y}, {unsigned(r.w), h});
+        }
+        pixels = uint64_t(area.extent.width) * area.extent.height;
+        auto &rec = image.recordings[slot][variant];
         unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
         if (!rec.cmd) {
             rec.cmd =
@@ -256,15 +303,13 @@ public:
                                     vk::PipelineStageFlagBits::eFragmentShader, {}, readable, {}, {});
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
-            cmd.beginRenderPass({*pass, *image.fb, {{0, 0}, extent}, black}, vk::SubpassContents::eInline);
+            cmd.beginRenderPass({variant ? *retain : *pass, *image.fb, area, black}, vk::SubpassContents::eInline);
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, software ? *softwarePipeline : *pipeline);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, f.set, {});
-            int count = dual ? 2 : 1;
-            auto r = firstLCD(extent.width, extent.height, count);
             if (r.w) {
                 int h = r.h * count;
                 cmd.setViewport(0, vk::Viewport(float(r.x), float(r.y), float(r.w), float(h), 0, 1));
-                cmd.setScissor(0, vk::Rect2D({r.x, r.y}, {unsigned(r.w), unsigned(h)}));
+                cmd.setScissor(0, variant ? area : vk::Rect2D({r.x, r.y}, {unsigned(r.w), unsigned(h)}));
                 Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f};
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
                 cmd.draw(3, 1, 0, 0);
@@ -293,7 +338,15 @@ public:
         }
         f.pending = true;
         vk::PresentInfoKHR present(*image.rendered, *chain, index);
+        vk::RectLayerKHR rect(area.offset, area.extent, 0);
+        vk::PresentRegionKHR region(rect);
+        vk::PresentRegionsKHR regions(region);
+        if (incremental && variant) {
+            present.pNext = &regions;
+        }
         auto result = queue.presentKHR(&present);
+        image.changedRows = 0;
+        image.terrainReady = terrain;
         if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
             rebuild = true;
         } else if (result != vk::Result::eSuccess) {

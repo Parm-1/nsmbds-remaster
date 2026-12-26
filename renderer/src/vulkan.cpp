@@ -212,8 +212,8 @@ struct Vulkan::Impl {
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr,
-                std::span<const Actor> actors = {}, bool present = false);
-    void terrain(const Camera &camera, std::span<const Actor> actors, bool capture, bool present);
+                std::span<const Actor> actors = {}, unsigned presentRows = 0);
+    void terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows);
     void wait(unsigned index) {
         auto &slot = ring[index];
         if (swapchain) {
@@ -295,15 +295,20 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         indirectLimit = properties.limits.maxDrawIndirectCount;
         spec.pEnabledFeatures = &enable;
     }
-    const char *swapExt = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    const char *windowExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME};
+    bool incremental = false;
     if (window) {
-        spec.setPEnabledExtensionNames(swapExt);
+        for (const auto &ext : selected.enumerateDeviceExtensionProperties()) {
+            incremental |= std::strcmp(ext.extensionName, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME) == 0;
+        }
+        spec.enabledExtensionCount = incremental ? 2 : 1;
+        spec.ppEnabledExtensionNames = windowExtensions;
     }
     device = selected.createDeviceUnique(spec);
     queue = device->getQueue(family, 0);
     pool = device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, family});
     if (window) {
-        swapchain = std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool);
+        swapchain = std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental);
     }
     initPass();
 
@@ -859,7 +864,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
 }
 
 void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera *camera, std::span<const Actor> actors,
-                          bool present) {
+                          unsigned presentRows) {
     const bool packed = !f.polygons.empty();
     if (packed && (!f.vertices.empty() || f.polygons.size() > 2048)) {
         throw std::invalid_argument("invalid polygon stream");
@@ -957,7 +962,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         record(slot, f, capture, dual, camera != nullptr, actors);
     }
     auto source = backgroundPipeline && !actors.empty() ? Scanout::Layers : Scanout::Terrain;
-    if (present && swapchain->draw(next, source, false, false, *slot.cmd)) {
+    if (presentRows && swapchain->draw(next, source, false, false, *slot.cmd, presentRows)) {
+        stats.partialPresents += swapchain->partial();
+        stats.windowPixels += swapchain->drawnPixels();
         ++stats.batchedPresents;
     } else {
         // A zero-sized or out-of-date window must still execute pending
@@ -1122,15 +1129,18 @@ TerrainStats Vulkan::terrainStats() const {
 }
 
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors) {
-    impl->terrain(camera, actors, capture, false);
+    impl->terrain(camera, actors, capture, 0);
 }
-void Vulkan::presentTerrain(const Camera &camera, std::span<const Actor> actors) {
+void Vulkan::presentTerrain(const Camera &camera, std::span<const Actor> actors, unsigned changedRows) {
+    if (!changedRows || changedRows > 192) {
+        throw std::invalid_argument("invalid window update height");
+    }
     if (!impl->swapchain) {
         throw std::logic_error("Vulkan window unavailable");
     }
-    impl->terrain(camera, actors, false, true);
+    impl->terrain(camera, actors, false, changedRows);
 }
-void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, bool capture, bool present) {
+void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, bool capture, unsigned presentRows) {
     if (!terrainLoaded) {
         throw std::logic_error("load terrain before submitting a camera");
     }
@@ -1145,7 +1155,7 @@ void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, 
             throw std::invalid_argument("invalid actor draw");
         }
     }
-    submit({}, capture, false, &camera, actors, present);
+    submit({}, capture, false, &camera, actors, presentRows);
 }
 void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *bottomPixels) {
     auto &v = *impl;

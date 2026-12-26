@@ -78,7 +78,7 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds',
-                'batched_presents', 'overlay_frames', 'overlay_tiles'):
+                'batched_presents', 'partial_presents', 'window_pixels', 'overlay_frames', 'overlay_tiles'):
         group = samples['current']
         if key in group[0]:
             n = statistics.median(int(row[key]) for row in group)

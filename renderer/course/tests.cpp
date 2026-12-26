@@ -206,7 +206,9 @@ static void changes() {
     CHECK(!check.update({0, 0, 1, 0}, {}, false));
     CHECK(!check.update({0, 0, 2, 0}, {}, false));
     CHECK(check.update({0, 0, 3, 0}, {}, false)); // line one updates a tick earlier
+    CHECK(check.changedRows() == 2);
     CHECK(check.update({0, 0, 4, 0}, {}, false)); // line zero also moves
+    CHECK(check.changedRows() == 1);
     CHECK(!check.update({0, 0, 5, 0}, {}, false));
     CHECK(check.update({0, 0, 5, 0}, {}, true));
     CHECK(check.update({1, 0, 5, 0}, {}, false));
@@ -222,12 +224,41 @@ static void changes() {
     CHECK(check.update({1, 1, 5, 1}, a, false));
     CHECK(check.update({1, 1, 5, 1}, {}, false));
 
+    // Negative vertical offsets wrap on the 512-row map. A moving
+    // band below the viewport should not wake the renderer.
+    t->layers[0] = {};
+    auto &layer = t->layers[1];
+    layer.offset = -3;
+    layer.verticalRate = 4096;
+    layer.rows[190].velocity = -4096;
+    FrameChanges wrap(*t);
+    CHECK(wrap.update({}, {}, false));
+    CHECK(!wrap.update({0, 0, 1}, {}, false) && !wrap.changedRows());
+    CHECK(wrap.update({0, 3, 1}, {}, false));
+    CHECK(wrap.update({0, 3, 2}, {}, false) && wrap.changedRows() == 192);
+    CHECK(wrap.update({0, 12, 3}, {}, false));
+    CHECK(wrap.update({0, 12, 4}, {}, false) && wrap.changedRows() == 183);
+    CHECK(wrap.update({0, 12, 5}, {}, true) && wrap.changedRows() == 192);
+
     auto fixed = std::make_unique<g3::Terrain>();
+    fixed->panels[1][0] = 2;
+    fixed->panels[2][1] = 15;
+    fixed->panels[3][2] = 34;
+    fixed->cells[2][0] = 1;
+    fixed->cells[14][0] = 2;
+    fixed->cells[6][15] = 3;
     FrameChanges stable(*fixed);
     CHECK(stable.update({0, 0, 10, 0}, {}, false));
     CHECK(stable.update({0, 0, 11, 0}, {}, false));
+    CHECK(stable.changedRows() == 40);
     CHECK(!stable.update({0, 0, 50, 0}, {}, false));
-    CHECK(stable.update({0, 0, 51, 2}, {}, false));
+    CHECK(!stable.update({0, 0, 51, 2}, {}, false)); // only offscreen coins
+    CHECK(stable.update({0, 0, 52, 8}, {}, false) && stable.changedRows() == 112);
+    fixed->cells[1][1] = 2;
+    CHECK(stable.update({0, 0, 53, 8}, {}, true));
+    CHECK(stable.update({0, 0, 54, 10}, {}, false) && stable.changedRows() == 24);
+    CHECK(stable.update({8187, 4092, 55, 10}, {}, false));
+    CHECK(stable.update({8187, 4092, 56, 8}, {}, false) && stable.changedRows() == 28);
 }
 
 static void pixels() {
