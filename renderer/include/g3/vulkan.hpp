@@ -15,7 +15,6 @@ struct Actor {
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
     float scaleY = 1;
     Word paletteShift = 0; // 16-byte units for indexed character textures
-    static constexpr unsigned pushSize = sizeof(Vec) + sizeof(float) + sizeof(Word);
 };
 
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
@@ -42,6 +41,8 @@ public:
     void updateCell(unsigned column, unsigned row, std::uint16_t value);
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices);
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
+    // Lifetime counter. A reused command buffer still renders the whole view.
+    std::uint64_t terrainCommandReuses() const;
     // Present the last dual output without CPU readback. Optional software
     // LCDs contain two native BGRA planes for DS display-capture frames.
     void present(bool dual, bool bottom, const Word *topPixels = nullptr, const Word *bottomPixels = nullptr);

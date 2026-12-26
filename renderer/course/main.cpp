@@ -143,6 +143,7 @@ int main(int argc, char **argv) try {
               << " scale=" << opt.scale << " play=" << opt.play << " objects=" << course->objects
               << " camera=" << camera.x << ',' << camera.y << std::endl;
     using Clock = std::chrono::steady_clock;
+    auto warmupReuses = renderer.terrainCommandReuses();
     auto start = Clock::now(), deadline = start;
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
@@ -218,7 +219,8 @@ int main(int argc, char **argv) try {
     double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     if (frames) {
         std::cout << "frames=" << frames << " main_cpu_us=" << cpu / frames << " process_cpu_us=" << process / frames
-                  << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed;
+                  << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed
+                  << " reused_commands=" << renderer.terrainCommandReuses() - warmupReuses;
         if (stage) {
             auto form = stage->form == native::Form::Fire    ? "fire"
                         : stage->form == native::Form::Super ? "super"

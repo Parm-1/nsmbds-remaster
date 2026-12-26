@@ -9,15 +9,33 @@ layout(std430,binding=0) readonly buffer Terrain {
     uint panels[3072], cells[65536], flags[1536];
     Layer layers[2];
 };
+// RGBA8 panels and the two unscrolled 512x512 maps. The only dynamic
+// foreground entries are tagged references to the shared animation tiles.
+layout(std430,binding=3)
+#ifdef BUILD_ATLAS
+writeonly
+#else
+readonly
+#endif
+buffer Atlas {
+    uint panelPixels[393216];
+    uint backdrop[2][262144];
+};
+const uint animated = 0x01000000u;
+#ifndef BUILD_ATLAS
 #ifdef ACTORS
 layout(rgba8,binding=1) uniform readonly image2D actors;
 #endif
 layout(std430,binding=2) writeonly buffer OutputPixels { uint rgba[]; };
-layout(push_constant) uniform Camera {
+layout(std140,binding=4) uniform Camera {
     uvec2 origin;
     uint frame, options;
+#ifdef ACTORS
+    uvec4 rows[6];
+#endif
 } view;
 
+#endif
 uint halfAt(uint packed, uint index) {
     return (packed >> ((index & 1u) * 16u)) & 65535u;
 }
@@ -26,7 +44,14 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     uint character = tile & 1023u;
     // The course's shared animation atlas starts at byte 0x16000.
     // Each frame holds two adjacent tiles, with its lower row eight tiles later.
+#ifdef BUILD_ATLAS
     if(base==0u && character<38u) {
+        uint pair=character>>1;
+        if ((pair>=1u && pair<=4u) || pair==7u || pair==8u || pair>=17u)
+            return animated | tile;
+    }
+#else
+    {
         uint pair = character>>1;
         uint column = character&1u;
         if(pair==7u || pair==8u) {
@@ -38,6 +63,7 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
             character=1440u+(pair-1u)*8u+((view.options>>4)&6u)+column;
         }
     }
+#endif
     uint addr = base + character*64u + p.y*8u + p.x;
     uint idx = (characters[addr>>2] >> ((addr&3u)*8u)) & 255u;
     if (idx==0) return 0;
@@ -47,7 +73,25 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     rgb = (rgb<<2) | (rgb>>4);
     return 0xff000000u | rgb.r | (rgb.g<<8) | (rgb.b<<16);
 }
-uvec2 scroll(uint layer, uvec2 p) {
+#ifdef BUILD_ATLAS
+void main() {
+    // A dispatch of 512x1792 pixels covers two maps and 32x48 panels.
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if (p.y<1024u) {
+        uint layer=p.y>>9;
+        p.y &= 511u;
+        uint i=(p.y>>3)*64u+(p.x>>3);
+        uint tile=halfAt(layer==0u ? distantMap[i>>1] : nearMap[i>>1],i);
+        backdrop[layer][p.y*512u+p.x]=sampleTile(tile,p,32768,12288);
+    } else {
+        p.y-=1024u;
+        uint id=(p.y>>4)*32u+(p.x>>4);
+        uint tile=halfAt(panels[id*2u+((p.y>>3)&1u)],p.x>>3);
+        panelPixels[id*256u+(p.y&15u)*16u+(p.x&15u)]=sampleTile(tile,p,0,8192);
+    }
+}
+#else
+uint scroll(uint layer, uvec2 p) {
     ivec4 a = layers[layer].params;
     int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
     uint line = (p.y+uint(v))&511u;
@@ -55,36 +99,36 @@ uvec2 scroll(uint layer, uvec2 p) {
     ivec2 rate = layers[layer].rates[(line-uint(p.y!=0u))&511u];
     uint tick = view.frame+uint(p.y!=0u);
     uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
-    return uvec2((p.x+(dx>>12))&511u,line);
+    return line*512u+((p.x+(dx>>12))&511u);
 }
 void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
     uvec2 world=(view.origin+p)&uvec2(8191,4095);
     uint index=(world.y>>4)*512u+(world.x>>4);
-    uint id=halfAt(cells[index>>1],index);
-    uint row=min(id,1535u)*2u+((world.y>>3)&1u);
-    uint color=sampleTile(halfAt(panels[row],world.x>>3),world,0,8192);
-    if(color==0) {
-        uvec2 n=scroll(1,p);
-        uint i=(n.y>>3)*64u+(n.x>>3);
-        color=sampleTile(halfAt(nearMap[i>>1],i),n,32768,12288);
-    }
-    if(color==0) {
-        uvec2 d=scroll(0,p);
-        uint i=(d.y>>3)*64u+(d.x>>3);
-        color=sampleTile(halfAt(distantMap[i>>1],i),d,32768,12288);
-    }
-    if((view.options&1u)!=0 && (flags[min(id,1535u)]&0x10000u)!=0)
+    uint id=min(halfAt(cells[index>>1],index),1535u);
+    uint color=panelPixels[id*256u+(world.y&15u)*16u+(world.x&15u)];
+    if((color&0xff000000u)==animated)
+        color=sampleTile(color&65535u,world,0,8192);
+    if(color==0) color=backdrop[1][scroll(1,p)];
+    if(color==0) color=backdrop[0][scroll(0,p)];
+    if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
     uint dst=(p.y*256u*scale+p.x)*scale;
+    color |= 0xff000000u;
+#ifdef ACTORS
+    // A workgroup shares one occupancy bit, even at high output scales.
+    // Unmarked groups never sample the uncleared part of the attachment.
+    if ((view.rows[gl_WorkGroupID.y>>2][gl_WorkGroupID.y&3u] & (1u<<gl_WorkGroupID.x)) != 0u) {
+        for(uint dy=0;dy<scale;++dy)
+            for(uint dx=0;dx<scale;++dx) {
+                vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
+                rgba[dst+dy*256u*scale+dx]=actor.a>0.0 ? packUnorm4x8(actor) : color;
+            }
+        return;
+    }
+#endif
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
-        {
-            uint pixel = color | 0xff000000u;
-#ifdef ACTORS
-            vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
-            if(actor.a>0.0) pixel=packUnorm4x8(actor);
-#endif
-            rgba[dst+dy*256u*scale+dx]=pixel;
-        }
+            rgba[dst+dy*256u*scale+dx]=color;
 }
+#endif

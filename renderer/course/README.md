@@ -45,7 +45,16 @@ build/linux/course/g3_course_tests "$rom"
 
 The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second uses a shorter run and a late jump to collect the mushroom. Both routes start from the entrance. Use `--route run` (the default) or `--route mushroom` with `--play --headless`. The third command sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
-The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. Each frame is still rendered. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+
+To compare two native builds, run
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --scale 3 --runs 5 \
+  --previous /path/to/older/g3_course
+```
+
+Both builds must support the World 1-1 routes. This runs each route five times per executable, alternates order, and reports medians. The script checks the Vulkan device, final gameplay counters and final RGB image before comparing timings. The temporary image is captured after the timer stops. Omit `--previous` for a single build or select a route with `--route run` or `--route mushroom`.
 
 The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. The checksums do not cover visual parity. Normal CTest runs use synthetic resources without a ROM.
 
@@ -55,4 +64,10 @@ At build time, [port.py](port.py) selects the original course index functions, o
 
 [The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results.
 
-[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. A frame supplies 16 bytes of camera state plus a draw range and 24 bytes of position, scale, facing, depth and palette information per visible actor. [The vertex shader](../shaders/actor.vert) places the cached geometry. The Vulkan graphics pass writes color and depth, then [the compute shader](../shaders/terrain.comp) combines the actors with animated terrain and parallax layers. Presentation stays on the graphics device.
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses into a bounded color and depth attachment. The host tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
+
+On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin or hitting a block does not rebuild the atlas.
+
+Each frame slot holds a 112-byte camera and coverage uniform followed by a 44-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for the visible list within their draw limit. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+
+After the slot fence signals, the host can reuse its command buffer when the actor count and capture mode match and the previous render area still covers the actors. If keeping that area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.

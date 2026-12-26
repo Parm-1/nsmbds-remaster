@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <limits>
 
 using namespace native;
 
@@ -237,8 +238,56 @@ static void pixels() {
     draws[0].anchor[0] = 2;
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) != 0x123456 && rgb(4) == 0x123456);
+    // All three slots may reuse an indirect draw even after a change of
+    // position. The actor crosses an 8x8 workgroup boundary in the same
+    // render area. Clear the old position, including when only coverage moves.
+    auto initial = gpu.terrainCommandReuses();
+    for (int i = 0; i < 9; ++i) {
+        unsigned x = i % 2 ? 4 : 15;
+        draws[0].anchor[0] = float(x);
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(x * 2) == 0x123456 && rgb(x == 4 ? 30 : 8) != 0x123456);
+    }
+    CHECK(gpu.terrainCommandReuses() >= initial + 6);
+    auto reused = gpu.terrainCommandReuses();
+    // A changed cell forces a one-shot transfer. The transfer must not replay
+    // once the ring wraps, even when the draw list and camera are identical.
+    gpu.updateCell(1, 1, 2);
+    gpu.submitTerrain({16, 16}, true, draws);
+    CHECK(gpu.terrainCommandReuses() == reused && rgb(0) == 251);
+    gpu.updateCell(1, 1, 0);
+    for (int i = 0; i < 6; ++i) {
+        gpu.submitTerrain({16, 16}, true, draws);
+        CHECK(rgb(0) == 0 && rgb(30) == 0x123456);
+    }
+    // Different poses, opposite sides, mirrored X and negative Y scale.
+    // Exercise the last mask bit, bottom row and a completely offscreen actor.
+    g3::Actor pair[] = {draws[0], {0, 3, {256, 192, -1, 0.5f}, -1}};
+    for (int i = 0; i < 7; ++i) {
+        pair[0].anchor[0] = float(i);
+        gpu.submitTerrain({}, true, pair);
+        CHECK(rgb(i * 2) == 0x123456 && rgb(512 * 384 - 1) == 0x123456);
+    }
+    pair[0].anchor[0] = -100;
+    pair[1].anchor[0] = 300;
+    gpu.submitTerrain({}, true, pair);
+    CHECK(rgb(512 * 384 - 1) != 0x123456 && rgb(0) != 0x123456);
+    pair[0].anchor[0] = std::numeric_limits<float>::quiet_NaN();
+    expectError<std::invalid_argument>([&] { gpu.submitTerrain({}, true, pair); });
+
+    // Replacing the immutable buffers invalidates all recorded mesh bindings.
+    for (int i = 0; i < 4; ++i) {
+        gpu.submitTerrain({}, true, draws);
+    }
+    for (auto &v : vertices) {
+        v.rgba = 0xff224466;
+    }
+    gpu.loadActors(vertices, indices);
+    reused = gpu.terrainCommandReuses();
+    gpu.submitTerrain({}, true, draws);
+    CHECK(rgb(30) == 0x224466 && gpu.terrainCommandReuses() == reused);
     // A 16-pixel camera step crosses a cell. Animate the coin atlas entry
-    // using only the push constants, without uploading another map.
+    // using only the camera uniform, without uploading another map.
     t.cells[1][2] = 3;
     t.panels[3][0] = 14;
     t.characters[0x16000 + 128] = 1;
@@ -251,6 +300,14 @@ static void pixels() {
         gpu.submitTerrain({unsigned(i), 0, 0, 0});
     }
     expectError<std::logic_error>([&] { gpu.pixels(); });
+    // Reload while uncaptured camera work is queued. The palette and
+    // animation map change, while the resident mesh buffer stays valid.
+    t.palette[8192 + 1] = 31 << 5;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true, draws);
+    CHECK(rgb(0) == (251 << 8) && rgb(30) == 0x224466);
+    t.palette[8192 + 1] = 31;
+
     auto display = std::make_unique<g3::Display>();
     gpu.submitScreens({}, *display, true);
     CHECK(rgb(0) == 0xffffff);

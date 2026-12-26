@@ -8,7 +8,9 @@ layout(location=3) in uvec2 params;
 layout(location=0) out vec2 uv;
 layout(location=1) out vec4 color;
 layout(location=2) flat out uvec2 material;
-layout(push_constant) uniform Instance { vec4 anchor; float scaleY; uint paletteShift; };
+layout(location=4) in vec4 anchor;
+layout(location=5) in float scaleY;
+layout(location=6) in uint paletteShift;
 void main() {
     vec2 p = anchor.xy + position.xy * vec2(anchor.z,-scaleY);
     gl_Position = vec4(p / vec2(128,96) - 1.0, anchor.w - position.z/128.0, 1);
