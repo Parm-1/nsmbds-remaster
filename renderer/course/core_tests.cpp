@@ -1,8 +1,14 @@
 #include "models.hpp"
+#include "frame_changes.hpp"
 #include "frame_clock.hpp"
 #include "../tests/check.hpp"
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <ctime>
 #include <iostream>
+#include <optional>
+#include <string_view>
 
 using namespace native;
 
@@ -1216,14 +1222,33 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.room().address.course == 4 && s.room().address.area == 1 && s.completedStars == 10 && !s.atCheckpoint() &&
           s.boss.phase == TowerBoss::Absent && !s.starCoinMask && s.coins == 17 && s.form == Form::Small &&
           s.extraLives == 2 && !s.doors && s.seconds() == s.room().startTime);
-    auto start = s.player.x;
-    for (unsigned i = 0; i < 60; ++i) {
-        s.step({1, true});
-        for (auto &actor : models.draw(s, s.camera())) {
-            CHECK(gpu.coverage.valid(actor));
+    // A2DE World 1-4. The fourth jump crosses the gap on the last
+    // grounded tick (287). One tick later the fall timer still holds
+    // vertical velocity at zero, but the jump button has no effect.
+    auto ledge = [&](unsigned fourth, unsigned ticks) {
+        std::uint32_t sample = 2166136261u;
+        for (unsigned i = 0; i < ticks; ++i) {
+            bool jump = (i >= 38 && i < 70) || (i >= 165 && i < 197) || (i >= 233 && i < 265) ||
+                        (i >= fourth && i < fourth + 32);
+            s.step({1, true, jump});
+            s.dirty.clear();
+            sample = towerSample(sample, s);
+            CHECK(!s.dying());
+            if (i == fourth) {
+                CHECK(!s.player.grounded && s.player.vy == (fourth == 288 ? 0 : -15872));
+            }
+            for (auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
         }
-    }
-    CHECK(s.player.x > start && !s.dying());
+        return sample;
+    };
+    CHECK(ledge(285, 522) == 0x2b8f64f4u);
+    CHECK(s.player.x == 1273 * Body::unit - 1 && s.player.y == 480 * Body::unit && s.coins == 22);
+    s.restart();
+    CHECK(ledge(287, 320) == 0x6f375649u);
+    s.restart();
+    CHECK(ledge(288, 320) == 0x5f4ecc9au);
 }
 
 static void tower(const Cartridge &cart) {
@@ -1308,7 +1333,70 @@ static void tower(const Cartridge &cart) {
               << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
 }
 
+// Time a complete route with no graphics API, presentation waits or per-tick
+// timing calls. Each run starts with fresh terrain and preloaded model data.
+template <bool prepare> static double cpuSample(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 3);
+    Stage stage(level);
+    Resources resources;
+    Models models(cart, resources, level);
+    const Course *room = nullptr;
+    std::optional<FrameChanges> changes;
+    unsigned skipped = 0;
+    auto begin = std::clock();
+    for (unsigned i = 0; i < Controls::duelTicks; ++i) {
+        if (stage.cleared()) {
+            CHECK(stage.advance());
+        }
+        stage.step(Controls::duel(i));
+        if constexpr (prepare) {
+            if (room != &stage.room()) {
+                room = &stage.room();
+                changes.emplace(room->terrain);
+            }
+            auto view = stage.camera();
+            auto actors = models.draw(stage, view);
+            skipped += !changes->updateScene(view, actors, !stage.dirty.empty());
+        }
+        stage.dirty.clear();
+    }
+    auto end = std::clock();
+    CHECK(begin != std::clock_t(-1) && end != std::clock_t(-1) && end > begin);
+    CHECK(stage.cleared() && !stage.deaths && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
+          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1502u : 0u));
+    return 1e9 * double(end - begin) / CLOCKS_PER_SEC / Controls::duelTicks;
+}
+
+static void benchmarkCore(const Cartridge &cart) {
+    std::array<double, 11> simulation{}, prepared{};
+    cpuSample<false>(cart);
+    cpuSample<true>(cart);
+    for (unsigned i = 0; i < simulation.size(); ++i) {
+        if (i % 2) {
+            prepared[i] = cpuSample<true>(cart);
+            simulation[i] = cpuSample<false>(cart);
+        } else {
+            simulation[i] = cpuSample<false>(cart);
+            prepared[i] = cpuSample<true>(cart);
+        }
+    }
+    std::ranges::sort(simulation);
+    std::ranges::sort(prepared);
+    std::cout << "route=duel ticks=" << Controls::duelTicks << " runs=" << simulation.size()
+              << " median_simulation_ns=" << simulation[simulation.size() / 2]
+              << " median_simulation_and_scene_ns=" << prepared[prepared.size() / 2] << '\n';
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--benchmark") {
+        benchmarkCore(Cartridge(argv[2]));
+        return 0;
+    }
+    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) == "--benchmark")) {
+        std::cerr << "Usage: g3_course_core_tests [[--benchmark] ROM]\n";
+        return 2;
+    }
     pacing();
     coverage();
     boardCoverage();

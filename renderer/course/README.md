@@ -82,7 +82,10 @@ cmake -S renderer -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=
 cmake --build build/core -j4
 ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
+build/core/course/g3_course_core_tests --benchmark "$rom"
 ```
+
+The benchmark measures process CPU time per tick across the complete `duel` replay. It warms up both paths and alternates their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes the camera, draw lists and frame change detection. The second number includes the first workload. Both exclude course loading, model baking, Vulkan submission and display waits. Run a release build on the target device when comparing CPU costs.
 
 The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena and the transition into World 1-4, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
@@ -244,6 +247,8 @@ python3 renderer/course/benchmark.py --rom "$rom" --route duel --compare-redraw 
 ```
 
 The `duel` route adds 1,532 ticks. Its jumps produce three hits, with the second rebound setting up the last jump. It finishes at (353, 496) after the boss leaves the screen. The final state includes 17 regular coins, ten Star Coins, two bonus lives, zero deaths and a time bonus of 19,600. The benchmark stops before the transition to World 1-4.
+
+The portable tests continue into World 1-4. They check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
 
 ### Compare with the original game
 

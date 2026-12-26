@@ -2452,7 +2452,9 @@ void Stage::step(Controls input) {
                 landing += 2;
             }
         }
-        if ((p.grounded || groundTimer) && input.jump && !held) {
+        // TryStartJumpOrSwimStroke requires current floor contact.
+        // The contact timer only delays the fall after a step off.
+        if (p.grounded && pressed) {
             landing = -1;
             // RefreshJumpChain and RefreshJumpVelocityY. Only a full-speed
             // takeoff inside the landing window advances the chain.
