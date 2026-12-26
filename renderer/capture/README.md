@@ -27,13 +27,14 @@ Load your own game and play or load a prepared save state. Recording starts afte
 ## Inspect and measure
 
 ```sh
-build/renderer/g3_linux --trace build/captures/scene.g3trace --window
+build/renderer/g3_linux --trace build/captures/scene.g3trace --mode native
+build/renderer/g3_linux --trace build/captures/scene.g3trace --mode remaster
 build/renderer/g3_linux --trace build/captures/scene.g3trace --verify
 build/renderer/g3_linux --trace build/captures/scene.g3trace --frames 1200
 build/renderer/g3_linux --trace build/captures/scene.g3trace --frames 1200 --timestamps
 ```
 
-The window displays a single gameplay surface. Headless replay defaults to one pass. With a larger frame count the sequence loops from a cleared state. The player loads the trace before timing. Captures are limited to 36,000 frames and about 2 GiB of decoded records. Use shorter runs if memory use is high.
+Native mode stacks both LCDs. Remaster mode displays the primary LCD full-screen. Each LCD keeps its original 4:3 shape. Press F11 to toggle full-screen within either mode. Headless replay defaults to one pass. With a larger frame count the sequence loops from a cleared state. The player loads the trace before timing. Captures are limited to 36,000 frames and about 2 GiB of decoded records. Use shorter runs if memory use is high.
 
 - `--verify` runs a separate untimed pass at native resolution. It compares both output planes against the software renderer. `rgb_mae` is mean absolute channel error on a 0–255 scale. `pixels_over_8_percent` is the percentage of pixels with any channel off by more than eight. Investigate discrepancies before interpreting speed.
 - `drained_mean_us` includes replay state updates, polygon conversion, GPU submission, composition and the final drain. Headless mode warms up to 32 frames. No window, readback or verification is included in headless timing. `loop_p95_us` measures submission-loop latency, including waits for frame slots.

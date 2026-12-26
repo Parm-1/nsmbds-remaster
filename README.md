@@ -31,7 +31,7 @@ _Last updated 2026-12-15. Over time: [graph](progress/usa/progress.svg), [`progr
 <!-- progress:usa:end -->
 
 ## Documentation
-- [Linux Vulkan runtime](renderer/README.md) for single-screen rendering, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
+- [Linux Vulkan runtime](renderer/README.md) for native dual-screen and full-screen remaster layouts, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
 - [INSTALL.md](INSTALL.md): setting up and building
 - [CONTRIBUTING.md](CONTRIBUTING.md): repository layout, naming and workflow
 - [docs/codebase.md](docs/codebase.md): what is where: modules, overlays and the classes in each area

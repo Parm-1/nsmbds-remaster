@@ -6,7 +6,7 @@
 #include <iostream>
 #include <string>
 #ifdef G3_SDL
-    #include <SDL.h>
+    #include "presentation.hpp"
 #endif
 
 void initScene(g3::Display &);
@@ -17,13 +17,23 @@ using namespace g3;
 using Clock = std::chrono::steady_clock;
 struct Options {
     unsigned frames = 0, scale = 1;
-    bool window = false, verify = false, timestamps = false;
+    bool window = false, fullscreen = false, native = true, verify = false, timestamps = false;
     const char *trace = nullptr;
     Options(int argc, char **argv) {
+        bool modeSet = false, windowed = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view key(argv[i]);
             if (key == "--window") {
-                window = true;
+                windowed = true;
+            } else if (key == "--fullscreen") {
+                fullscreen = true;
+            } else if (key == "--mode" && i + 1 < argc) {
+                std::string_view mode(argv[++i]);
+                if (mode != "native" && mode != "remaster") {
+                    throw std::invalid_argument("expected --mode native or remaster");
+                }
+                native = mode == "native";
+                modeSet = true;
             } else if (key == "--verify") {
                 verify = true;
             } else if (key == "--timestamps") {
@@ -44,8 +54,19 @@ struct Options {
                 }
             } else {
                 throw std::invalid_argument(
-                    "usage: g3_linux [--trace FILE] [--window] [--frames N] [--scale N] [--timestamps] [--verify]");
+                    "usage: g3_linux [--trace FILE] [--mode native|remaster] [--window|--fullscreen] [--frames N] "
+                    "[--scale N] [--timestamps] [--verify]");
             }
+        }
+        if (windowed && fullscreen) {
+            throw std::invalid_argument("choose either --window or --fullscreen");
+        }
+        window = modeSet || windowed || fullscreen;
+        if (!modeSet) {
+            native = !fullscreen;
+        }
+        if (!windowed && !native) {
+            fullscreen = true;
         }
         if (verify && (!trace || scale != 1)) {
             throw std::invalid_argument("verification requires --trace and scale 1");
@@ -57,19 +78,30 @@ class Window {
 #ifdef G3_SDL
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
     std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer{nullptr, SDL_DestroyRenderer};
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{nullptr, SDL_DestroyTexture};
+    std::unique_ptr<Presentation> presentation;
+    bool native;
 #endif
 public:
     int x = 0, y = 0;
     bool paused = false;
-    explicit Window(unsigned scale) {
+    explicit Window(const Options &opts) {
 #ifdef G3_SDL
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
             throw std::runtime_error(SDL_GetError());
         }
         std::atexit(SDL_Quit);
-        window.reset(SDL_CreateWindow("DS graphics runtime", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 576,
-                                      SDL_WINDOW_RESIZABLE));
+        native = opts.native;
+        int width = native ? 512 : 768, height = native ? 768 : 576;
+        SDL_Rect bounds;
+        if (SDL_GetDisplayUsableBounds(0, &bounds) == 0) {
+            int unit = std::max(1, std::min({width / 4, bounds.w / 4, (bounds.h - 64) / (native ? 6 : 3)}));
+            width = unit * 4;
+            height = unit * (native ? 6 : 3);
+        }
+        window.reset(SDL_CreateWindow(native ? "DS graphics runtime - Native" : "DS graphics runtime - Remaster",
+                                      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
+                                      SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+                                          (opts.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)));
         if (!window) {
             throw std::runtime_error(SDL_GetError());
         }
@@ -77,15 +109,10 @@ public:
         if (!renderer) {
             throw std::runtime_error(SDL_GetError());
         }
-        SDL_RenderSetLogicalSize(renderer.get(), 256 * scale, 192 * scale);
-        texture.reset(SDL_CreateTexture(renderer.get(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                        256 * scale, 192 * scale));
-        if (!texture) {
-            throw std::runtime_error(SDL_GetError());
-        }
+        presentation = std::make_unique<Presentation>(renderer.get(), native, opts.scale);
 #else
-        (void) scale;
-        throw std::runtime_error("rebuild with SDL2 development headers for --window");
+        (void) opts;
+        throw std::runtime_error("rebuild with SDL2 development headers for display modes");
 #endif
     }
     bool poll() {
@@ -95,9 +122,20 @@ public:
             if (e.type == SDL_QUIT) {
                 return false;
             }
+            if (e.type == SDL_WINDOWEVENT &&
+                (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) &&
+                paused) {
+                presentation->redraw();
+            }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.keysym.sym == SDLK_ESCAPE) {
                     return false;
+                }
+                if (e.key.keysym.sym == SDLK_F11) {
+                    bool full = SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN;
+                    if (SDL_SetWindowFullscreen(window.get(), full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
+                        throw std::runtime_error(SDL_GetError());
+                    }
                 }
                 if (e.key.keysym.sym == SDLK_SPACE) {
                     paused = !paused;
@@ -113,17 +151,15 @@ public:
 #endif
         return true;
     }
-    void present(std::span<const std::byte> pixels, unsigned width) {
+    void present(Vulkan &gpu) {
 #ifdef G3_SDL
-        if (SDL_UpdateTexture(texture.get(), nullptr, pixels.data(), width * 4) != 0 ||
-            SDL_RenderClear(renderer.get()) != 0 ||
-            SDL_RenderCopy(renderer.get(), texture.get(), nullptr, nullptr) != 0) {
-            throw std::runtime_error(SDL_GetError());
+        if (native) {
+            presentation->present(gpu.pixels(), gpu.secondaryPixels());
+        } else {
+            presentation->present(gpu.pixels());
         }
-        SDL_RenderPresent(renderer.get());
 #else
-        (void) pixels;
-        (void) width;
+        (void) gpu;
 #endif
     }
 };
@@ -158,7 +194,7 @@ struct Session {
                 std::memset(state.get(), 0, sizeof(*state));
             }
             auto &record = data[index];
-            record.apply(*state,readback && !window);
+            record.apply(*state, readback && !window);
             gpu.writeTexture(0, std::as_bytes(std::span(state->texture)));
             gpu.writePalette(0, std::as_bytes(std::span(state->palette)));
             f = replay.decode(record);
@@ -196,10 +232,11 @@ int main(int argc, char **argv) try {
     Session session(opts);
     std::unique_ptr<Window> window;
     if (opts.window) {
-        window = std::make_unique<Window>(opts.scale);
+        window = std::make_unique<Window>(opts);
     }
     auto count = session.data.size();
     std::cout << "device=" << session.gpu.deviceName() << " source=" << (count ? "trace" : "synthetic")
+              << " layout=" << (window ? (opts.native ? "native" : "remaster") : "headless")
               << " trace_frames=" << count << " scale=" << opts.scale << std::endl;
     if (opts.verify) {
         session.verify();
@@ -229,7 +266,7 @@ int main(int argc, char **argv) try {
         auto before = Clock::now();
         session.submit(frames, !!window, window.get());
         if (window) {
-            window->present(session.gpu.pixels(), 256 * opts.scale);
+            window->present(session.gpu);
         }
         if (count) {
             reference += session.data[frames % count].header.referenceNs / 1000.;

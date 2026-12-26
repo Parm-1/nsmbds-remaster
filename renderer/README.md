@@ -1,6 +1,6 @@
 # Linux Vulkan graphics runtime
 
-The Linux x86-64 executable presents a single 4:3 surface. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
+The Linux x86-64 executable supports a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its original 4:3 aspect ratio. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
 
 The native sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The runtime also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
@@ -15,7 +15,8 @@ cmake -S renderer -B build/renderer -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_NAT
 cmake --build build/renderer
 ctest --test-dir build/renderer --output-on-failure
 build/renderer/g3_linux --frames 300
-build/renderer/g3_linux --window  # optional SDL2 window
+build/renderer/g3_linux --mode native    # two stacked screens
+build/renderer/g3_linux --mode remaster  # primary screen, borderless full-screen
 ```
 
 `G3_NATIVE` enables `-march=native`. Leave it off for a binary that travels between CPUs. For a decoder-only build, set `-DG3_VULKAN=OFF` in a separate build directory. This removes all Vulkan and shader tool dependencies.
@@ -28,7 +29,16 @@ VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 ctest --test-dir build/renderer -V
 ```
 
-## Single-screen presentation
+## Display modes
+
+| Option | Layout | Default presentation |
+| --- | --- | --- |
+| `--mode native` | Top LCD above bottom LCD, 2:3 combined | Resizable window |
+| `--mode remaster` | Primary LCD only, 4:3 | Borderless full-screen |
+
+**F11** toggles full-screen without switching layouts. Combine a mode with `--window` or `--fullscreen` to override its default. On their own, `--window` opens native mode and `--fullscreen` opens remaster mode. Omitting all display options runs the headless benchmark.
+
+The presenter fits the largest exact 4:3 rectangle per screen, centers the result and clears unused pixels to black. No content is stretched or cropped. For example, on a 1920 × 1080 monitor, remaster mode draws a 1440 × 1080 image with 240-pixel side bars. Native full-screen mode stacks two 720 × 540 images.
 
 `g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Pass `--scale 2` for a 512 × 384 render target. Windowed mode uses synchronous RGBA readback to an SDL streaming texture. Use headless mode for throughput measurements.
 
@@ -40,7 +50,7 @@ auto gameplay = renderer.pixels();
 auto secondary = renderer.secondaryPixels();
 ```
 
-Both spans are independent RGBA8 planes of the same dimensions. The primary follows the physical top LCD through screen swaps. Only this surface is displayed by the Linux executable. The remaster can consume the secondary plane or the original display data. Capture is optional. For headless measurements, omit the final `true` and both CPU accessors.
+Both spans are independent RGBA8 planes of the same dimensions. The primary follows the physical top LCD through screen swaps. Native mode displays both surfaces in LCD order. Remaster mode displays the primary alone. The remaster can consume the secondary plane or the original display data. Capture is optional. For headless measurements, omit the final `true` and both CPU accessors.
 
 An 8 × 8 compute dispatch evaluates background layers, OBJ and BG0 geometry in priority order. Precomputed horizontal and vertical OAM masks restrict sprite evaluation to intersecting pixels. Each frame slot can retain an unchanged sub-engine image when the main engine is on top. Palette, tile, sprite, scanline and routing updates invalidate that cache.
 
