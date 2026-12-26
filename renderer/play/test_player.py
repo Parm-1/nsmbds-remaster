@@ -1,0 +1,84 @@
+"""Exercise boot, keys and LCDs with an original, asset-free ARM test program."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def test_cartridge():
+    code = []
+    pool = []
+
+    def literal(reg, value):
+        pool.append((len(code), value))
+        code.append(0xE59F0000 | reg << 12)  # LDR from PC-relative literal pool
+
+    for display in (0x04000000, 0x04001000):
+        literal(0, display)
+        literal(1, 0x10000)
+        code.append(0xE5801000)  # STR r1,[r0]
+    literal(0, 0x05000400)
+    literal(1, 0x3E0)  # green backdrop on engine B
+    code.append(0xE5801000)
+    literal(0, 0x05000000)
+    literal(2, 0x04000130)
+    code.extend([
+        0xE1D230B0,  # LDRH r3,[r2] (KEYINPUT)
+        0xE3130001,  # TST r3,#1
+        0x13A0101F,  # MOVNE r1,#31 (red)
+        0x03A01000,  # MOVEQ r1,#0  (black while A is down)
+        0xE5801000,  # STR r1,[r0]
+        0xEAFFFFF9,  # repeat
+    ])
+    for index, value in pool:
+        code[index] |= 4 * (len(code) - index - 2)
+        code.append(value)
+    image = bytearray(128 * 1024)
+    image[:16] = b'G3 TEST     ####'
+    for header, offset, address, program in (
+        (0x20, 0x8000, 0x02000000, code),
+        (0x30, 0x9000, 0x03800000, [0xEAFFFFFE]),
+    ):
+        struct.pack_into('<4I', image, header, offset, address, address, 4 * len(program))
+        struct.pack_into(f'<{len(program)}I', image, offset, *program)
+    struct.pack_into('<2I', image, 0x80, len(image), 0x4000)
+    return image
+
+
+def run(*args, fail=False):
+    result = subprocess.run([exe, '--rom', 'test.nds', *args], capture_output=True,
+                            text=True, timeout=30)
+    print(result.stdout, result.stderr)
+    assert (result.returncode == 1 if fail else result.returncode == 0)
+    return result.stdout
+
+
+exe = Path(sys.argv[1]).resolve()
+os.environ.update(SDL_AUDIODRIVER='dummy', SDL_VIDEODRIVER='dummy')
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
+    os.chdir(work)
+    rom = Path('test.nds')
+    rom.write_bytes(bytes(0x4000))
+    run('--renderer', 'software', '--frames', '1', fail=True)
+    rom.write_bytes(test_cartridge())
+    recording = Path('keys.g3input')
+    run('--frames', '8', '--renderer', 'software', '--record-input', recording, '--dump', 'idle.ppm')
+    idle = Path('idle.ppm').read_bytes().split(b'\n', 3)[-1]
+    assert idle[:3] == bytes([251, 0, 0]) and idle[-3:] == bytes([0, 251, 0]), (idle[:3], idle[-3:])
+    run('--headless', '--frames', '8', '--record-input', recording, fail=True)
+    data = recording.read_bytes()
+    recording.write_bytes(data[:-16] + struct.pack('<HBB', 0xFFE, 0, 255) * 4)
+    for mode in ['software', 'vulkan']:
+        stats = run('--headless', '--renderer', mode, '--replay-input', recording,
+                    '--skip', '4', '--dump', mode + '.ppm')
+        assert f'{mode}_frames=4' in stats
+        final = Path(mode + '.ppm').read_bytes().split(b'\n', 3)[-1]
+        assert final == bytes(256 * 192 * 3) + idle[256 * 192 * 3:]
+    run('--replay-input', recording, '--take-over', '--skip', '8', '--frames', '4', '--dump', 'live.ppm')
+    assert Path('live.ppm').read_bytes() == Path('idle.ppm').read_bytes()
+    run('--mode', 'remaster', '--frames', '4', '--unlimited')
+    run('--headless', '--replay-input', recording, '--frames', '9', fail=True)
+    recording.write_bytes(data[:-1])
+    run('--headless', '--replay-input', recording, fail=True)

@@ -36,6 +36,11 @@ public:
         }
     }
 
+    SDL_Rect firstLCD(int width, int height) const {
+        int unit = std::min(width / 4, height / (3 * count));
+        return {(width - unit * 4) / 2, (height - unit * 3 * count) / 2, unit * 4, unit * 3};
+    }
+
     void redraw() const {
         if (!ready) {
             return;
@@ -48,9 +53,8 @@ public:
 
         // Use the largest exact 4:3 rectangle that fits each LCD. Both
         // halves share an integer boundary even at odd window sizes.
-        int unit = std::min(width / 4, height / (3 * count));
-        SDL_Rect dst{(width - unit * 4) / 2, (height - unit * 3 * count) / 2, unit * 4, unit * 3};
-        for (int i = 0; unit > 0 && i < count; ++i) {
+        auto dst = firstLCD(width, height);
+        for (int i = 0; dst.w > 0 && i < count; ++i) {
             if (SDL_RenderCopy(renderer, textures[i].get(), nullptr, &dst) != 0) {
                 throw std::runtime_error(SDL_GetError());
             }

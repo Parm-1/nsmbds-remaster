@@ -2,7 +2,9 @@
 
 The Linux x86-64 executable supports a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its original 4:3 aspect ratio. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
 
-The native sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The runtime also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
+For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks.
+
+The separate `g3_linux` sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The sample also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
 ## Build and check
 

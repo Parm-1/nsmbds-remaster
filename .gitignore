@@ -4,6 +4,9 @@
 *.bin
 *.sav
 *.g3trace
+*.g3input
+*.ppm
+*.g3.sav.tmp
 extract/*
 !extract/README.md
 

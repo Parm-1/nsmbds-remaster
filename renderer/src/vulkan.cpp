@@ -23,7 +23,7 @@ using Format = vk::Format;
 using Shader = vk::ShaderStageFlagBits;
 
 constexpr unsigned textureSize = 512 * 1024, paletteSize = 96 * 1024;
-constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = 4096;
+constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = tilePageSize;
 constexpr unsigned vramSize =
     (textureRegion + sizeof(Display) + 2 * sizeof(Coverage) + pageSize - 1) / pageSize * pageSize;
 constexpr unsigned vertexBytes = Geometry::maxVertices * sizeof(Vertex);
@@ -94,7 +94,7 @@ struct Vulkan::Impl {
     uint64_t secondaryVersion = 1;
     void initCompositor();
     void compose(Slot &slot);
-    void display(const Display &screen);
+    void display(const Display &screen, const TilePages *tiles);
     std::array<Slot, slots> ring;
     unsigned current = slots - 1;
     unsigned scale;
@@ -107,7 +107,7 @@ struct Vulkan::Impl {
     void initPass();
     void initSlot(Slot &slot);
     vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags);
-    Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped);
+    Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect);
     vk::Pipeline pipeline(const Batch &batch);
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
@@ -211,11 +211,23 @@ vk::UniqueDeviceMemory Vulkan::Impl::allocate(vk::MemoryRequirements req, vk::Me
     throw std::runtime_error("no suitable Vulkan memory type");
 }
 
-Buffer Vulkan::Impl::buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped) {
+Buffer Vulkan::Impl::buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified) {
     Buffer out;
     out.buffer = device->createBufferUnique({{}, bytes, flags});
-    out.memory = allocate(device->getBufferMemoryRequirements(*out.buffer),
-                          mapped ? Memory::eHostVisible | Memory::eHostCoherent : Memory::eDeviceLocal);
+    auto req = device->getBufferMemoryRequirements(*out.buffer);
+    auto required =
+        mapped ? Memory::eHostVisible | Memory::eHostCoherent : vk::MemoryPropertyFlags(Memory::eDeviceLocal);
+    if (unified) {
+        auto direct = Memory::eDeviceLocal | Memory::eHostCached | Memory::eHostVisible | Memory::eHostCoherent;
+        for (unsigned i = 0; i < memory.memoryTypeCount; ++i) {
+            if ((req.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & direct) == direct) {
+                required = direct;
+                mapped = true;
+                break;
+            }
+        }
+    }
+    out.memory = allocate(req, required);
     device->bindBufferMemory(*out.buffer, *out.memory, 0);
     if (mapped) {
         out.mapped = static_cast<std::byte *>(device->mapMemory(*out.memory, 0, bytes));
@@ -384,7 +396,8 @@ void Vulkan::Impl::initCompositor() {
     compositeLayout = device->createPipelineLayoutUnique({{}, *compositeSet});
     auto shader = device->createShaderModuleUnique({{}, sizeof(compositor), compositor});
     for (auto &slot : ring) {
-        slot.output = buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false);
+        slot.output =
+            buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false, true);
         slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
         vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, sizeof(Display) + sizeof(masks));
         vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
@@ -411,7 +424,7 @@ void Vulkan::Impl::compose(Slot &slot) {
     cmd.dispatch(extent.width / 8, extent.height / 8, slot.secondaryVersion == secondaryVersion ? 1 : 2);
 }
 
-void Vulkan::Impl::display(const Display &screen) {
+void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
     if (!compositePipeline) {
         initCompositor();
     }
@@ -428,10 +441,22 @@ void Vulkan::Impl::display(const Display &screen) {
     };
     upload(0, sizeof(Engine));
     bool changed = upload(sizeof(Engine), sizeof(Engine));
-    upload(offsetof(Display, bgA), sizeof(screen.bgA));
-    changed |= upload(offsetof(Display, bgB), sizeof(screen.bgB));
-    upload(offsetof(Display, objA), sizeof(screen.objA));
-    changed |= upload(offsetof(Display, objB), sizeof(screen.objB));
+    auto bank = [&](unsigned base, unsigned length) {
+        if (!tiles) {
+            return upload(base, length);
+        }
+        bool modified = false;
+        for (unsigned offset = 0; offset < length; offset += pageSize) {
+            if ((*tiles)[(base + offset - offsetof(Display, bgA)) / pageSize]) {
+                modified |= upload(base + offset, pageSize);
+            }
+        }
+        return modified;
+    };
+    bank(offsetof(Display, bgA), sizeof(screen.bgA));
+    changed |= bank(offsetof(Display, bgB), sizeof(screen.bgB));
+    bank(offsetof(Display, objA), sizeof(screen.objA));
+    changed |= bank(offsetof(Display, objB), sizeof(screen.objB));
     changed |= upload(offsetof(Display, mainOnTop), sizeof(screen.mainOnTop));
     // A swapped secondary can contain 3D geometry, which changes independently.
     if (changed || !screen.mainOnTop) {
@@ -457,7 +482,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     const unsigned next = (current + 1) % slots;
     auto &slot = ring[next];
     wait(slot);
-    if (capture && !slot.readback.buffer) {
+    bool direct = dual && slot.output.mapped;
+    if (capture && !direct && !slot.readback.buffer) {
         slot.readback = buffer(extent.width * extent.height * 8, Usage::eTransferDst, true);
     }
     auto *dst = slot.upload.mapped + vramSize;
@@ -509,7 +535,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     if (queries) {
         cmd.writeTimestamp(Stage::eBottomOfPipe, *queries, slot.query + 1);
     }
-    if (capture) {
+    if (capture && direct) {
+        vk::MemoryBarrier visible(Access::eShaderWrite, Access::eHostRead);
+        cmd.pipelineBarrier(Stage::eComputeShader, Stage::eHost, {}, visible, {}, {});
+    } else if (capture) {
         if (dual) {
             vk::MemoryBarrier readable(Access::eShaderWrite, Access::eTransferRead);
             cmd.pipelineBarrier(Stage::eComputeShader, Stage::eTransfer, {}, readable, {}, {});
@@ -556,8 +585,8 @@ void Vulkan::writePalette(unsigned offset, std::span<const std::byte> data) {
 void Vulkan::submit(const Frame &frame, bool capture) {
     impl->submit(frame, capture);
 }
-void Vulkan::submitScreens(const Frame &frame, const Display &screen, bool capture) {
-    impl->display(screen);
+void Vulkan::submitScreens(const Frame &frame, const Display &screen, bool capture, const TilePages *tiles) {
+    impl->display(screen, tiles);
     impl->submit(frame, capture, true);
 }
 double Vulkan::wait() {
@@ -575,7 +604,8 @@ std::span<const std::byte> Vulkan::pixels() {
         throw std::logic_error("submit with capture enabled before pixels()");
     }
     impl->wait(slot);
-    return {slot.readback.mapped, impl->extent.width * impl->extent.height * 4u};
+    auto *pixels = slot.dual && slot.output.mapped ? slot.output.mapped : slot.readback.mapped;
+    return {pixels, impl->extent.width * impl->extent.height * 4u};
 }
 std::span<const std::byte> Vulkan::secondaryPixels() {
     auto &slot = impl->ring[impl->current];

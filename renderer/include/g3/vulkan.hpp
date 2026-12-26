@@ -2,10 +2,16 @@
 
 #include "geometry.hpp"
 #include "display.hpp"
+#include <bitset>
 #include <memory>
 #include <string_view>
 
 namespace g3 {
+
+// Optional live VRAM change mask. Indices are 4 KiB pages relative to
+// Display::bgA, covering both BG and both OBJ banks in layout order.
+constexpr unsigned tilePageSize = 4096;
+using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, bgA)) / tilePageSize>;
 
 // One graphics queue, three asynchronous offscreen targets. Single producer.
 class Vulkan {
@@ -18,7 +24,8 @@ public:
     // Copies CPU geometry before returning. Readback is opt-in.
     void submit(const Frame &frame, bool capture = false);
     // Present one surface. Preserve the second DS output independently for the host.
-    void submitScreens(const Frame &frame, const Display &screen, bool capture = false);
+    void submitScreens(const Frame &frame, const Display &screen, bool capture = false,
+                       const TilePages *tiles = nullptr);
     // Wait for the most recent submission. RGBA8 span expires on the next submit.
     std::span<const std::byte> pixels();
     // Optional second surface for a host-supplied overlay. Same size and lifetime.

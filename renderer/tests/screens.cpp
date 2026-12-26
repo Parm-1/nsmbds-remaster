@@ -53,10 +53,40 @@ int main() {
     check(gpu, 7, 0, red);
     check(gpu, 0, 8, green);
     check(gpu, 1, 192, white);
+    // Only the indicated tile pages have changed since the initial upload.
+    TilePages changes;
+    changes.set(0);
+    display->bgA[0] = 0x11;
+    gpu.submitScreens(g.frame(), *display, true, &changes);
+    check(gpu, 6, 0, red);
+    display->bgA[0] = 0x21;
+    gpu.submitScreens(g.frame(), *display, true, &changes);
+    check(gpu, 6, 0, green);
     // Let all three slots cache the secondary plane, then invalidate it.
     for (int i = 0; i < 6; ++i) {
         render();
         check(gpu, 1, 192, white);
+    }
+    // Changing a secondary tile alone invalidates all cached LCD copies.
+    for (auto &l : b.line) {
+        l.control |= 0x100;
+        l.bg[0] = 0x100;
+    }
+    b.palette[1] = 0x3e0;
+    render();
+    check(gpu, 1, 192, white);
+    changes.reset();
+    changes.set(sizeof(display->bgA) / tilePageSize);
+    display->bgB[0] = 0x11;
+    gpu.submitScreens(g.frame(), *display, true, &changes);
+    check(gpu, 1, 192, green);
+    changes.reset();
+    for (unsigned i = 0; i < 4; ++i) {
+        gpu.submitScreens(g.frame(), *display, true, &changes);
+        check(gpu, 1, 192, green);
+    }
+    for (auto &l : b.line) {
+        l.control = 0x10000;
     }
     b.palette[0] = 31;
     for (int i = 0; i < 4; ++i) {
