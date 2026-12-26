@@ -15,13 +15,18 @@ public:
     g3::Surface *surface() const {
         return window->direct() ? window.get() : nullptr;
     }
-    Frontend(bool native, bool fullscreen, unsigned scale, bool sound, bool unlimited, g3::Presenter presenter)
+    VkExtent2D drawable() const {
+        return window->drawable();
+    }
+    Frontend(bool native, bool fullscreen, unsigned scale, bool sound, bool unlimited, g3::Presenter presenter,
+             g3::WindowSize size)
         : native(native) {
         SDL_SetMainReady();
         if (SDL_Init(SDL_INIT_VIDEO)) {
             throw std::runtime_error(SDL_GetError());
         }
-        window = std::make_unique<g3::SDLWindow>("G3 Play", 512, native ? 768 : 384, native, fullscreen, scale,
+        size = g3::initialSize(size, native, 512);
+        window = std::make_unique<g3::SDLWindow>("G3 Play", size.width, size.height, native, fullscreen, scale,
                                                  unlimited, presenter);
         if (sound) {
             SDL_AudioSpec spec{};
@@ -107,15 +112,15 @@ public:
         int x, y, w, h;
         if ((native || bottom) && SDL_GetMouseState(&x, &y) & SDL_BUTTON_LMASK) {
             SDL_GetWindowSize(window->handle(), &w, &h);
-            if (w > 0 && h > 0) {
+            if (x >= 0 && x < w && y >= 0 && y < h) {
                 auto size = window->drawable();
                 int dw = size.width, dh = size.height;
                 auto rect = g3::firstLCD(dw, dh, native ? 2 : 1);
-                x = x * dw / w - rect.x;
-                y = y * dh / h - rect.y - (native ? rect.h : 0);
+                x = g3::lcdCoordinate(x, w, dw) - rect.x;
+                y = g3::lcdCoordinate(y, h, dh) - rect.y - (native ? rect.h : 0);
                 if (x >= 0 && x < rect.w && y >= 0 && y < rect.h) {
-                    input.x = x * 256 / rect.w;
-                    input.y = y * 192 / rect.h;
+                    input.x = g3::lcdCoordinate(x, rect.w, 256);
+                    input.y = g3::lcdCoordinate(y, rect.h, 192);
                 }
             }
         }

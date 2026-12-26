@@ -48,9 +48,10 @@ def compare_present(player, common, runs):
                 raise SystemExit('Unexpected presentation or capture mode.')
             fields = dict(token.split('=', 1) for token in output.strip().splitlines()[-1].split())
             device = next(line for line in output.splitlines() if line.startswith('device='))
-            signature = device, fields['frames'], fields['vulkan_frames'], fields['ram']
+            drawable = next(line for line in output.splitlines() if line.startswith('drawable='))
+            signature = device, drawable, fields['frames'], fields['vulkan_frames'], fields['ram']
             if expected and expected != signature:
-                raise SystemExit('Device, CPU mode, frames or final RAM diverged. Discarding the comparison.')
+                raise SystemExit('Device, drawable, CPU mode, frames or final RAM diverged. Discarding the comparison.')
             if not int(fields['vulkan_frames']):
                 raise SystemExit('All frames used software fallback.')
             expected = signature
@@ -68,6 +69,8 @@ def main():
     parser.add_argument('--compare-present', action='store_true',
                         help='compare SDL readback and direct Vulkan in a native window')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
+    parser.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
+                        help='initial 16:9 window for --compare-present or --play')
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 17), metavar='1..16',
                         help='internal resolution multiplier (software uses nearest-neighbor output scaling)')
     parser.add_argument('--rom', type=Path, required=True)
@@ -81,6 +84,8 @@ def main():
     parser.add_argument('--frames', type=int, help='measured frames, default to end of recording')
     parser.add_argument('--runs', type=int, default=1, help='paired repetitions, alternating order')
     args = parser.parse_args()
+    if args.window_height and not (args.compare_present or args.play):
+        parser.error('--window-height needs --compare-present or --play')
     if args.runs < 1:
         parser.error('--runs must be positive')
     if args.compare_present and (args.previous_vulkan or args.play or args.sync):
@@ -93,6 +98,8 @@ def main():
             world_one(player, args.rom, movie)
         skip = args.skip if args.skip is not None else (4200 if args.world_1_1 else 0)
         common = ['--rom', args.rom, '--replay-input', movie, '--skip', str(skip), '--scale', str(args.scale)]
+        if args.window_height:
+            common += ['--window-height', str(args.window_height)]
         if args.timestamps:
             common.append('--timestamps')
         if args.sync:
@@ -106,6 +113,7 @@ def main():
                 parser.error('--previous-vulkan is only valid for benchmarks')
             subprocess.run([player, *common, '--take-over'], check=True)
             return
+        print('DS game runtime with the melonDS 1.1 core.')
         if args.compare_present:
             return compare_present(player, common, args.runs)
         common.append('--headless')

@@ -1,6 +1,10 @@
-#include "../src/presentation.hpp"
+#include "../src/sdl_window.hpp"
+#include "g3/vulkan.hpp"
+#include "g3/terrain.hpp"
 #include "check.hpp"
 #include <vector>
+#include <bitset>
+#include <cstdlib>
 
 namespace {
 using Color = std::array<unsigned char, 4>;
@@ -25,14 +29,23 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
     view.present(std::as_bytes(std::span(first)), std::as_bytes(std::span(second)));
     std::vector<Color> output(width * height);
     CHECK(SDL_RenderReadPixels(renderer.get(), nullptr, SDL_PIXELFORMAT_RGBA32, output.data(), width * 4) == 0);
+    std::bitset<256 * 192> seen;
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             Color expected = bars;
             if (x >= lcd.x && x < lcd.x + lcd.w && y >= lcd.y) {
                 if (y < lcd.y + lcd.h) {
                     if (scale == 1) {
-                        int zoom = lcd.w / 256;
-                        expected = first[((y - lcd.y) / zoom) * 256 + (x - lcd.x) / zoom];
+                        // SDL's fixed-point stretch can select either neighbour
+                        // near a tie. Check that each texel covers the output pixel
+                        // at least in part, and that no source texel is lost.
+                        auto pixel = output[y * width + x];
+                        int u = pixel[1], v = pixel[2];
+                        CHECK(v < 192);
+                        CHECK(std::abs((2 * (x - lcd.x) + 1) * 256 - (2 * u + 1) * lcd.w) <= lcd.w + 256);
+                        CHECK(std::abs((2 * (y - lcd.y) + 1) * 192 - (2 * v + 1) * lcd.h) <= lcd.h + 192);
+                        expected = first[v * 256 + u];
+                        seen.set(v * 256 + u);
                     } else {
                         expected = top;
                     }
@@ -43,19 +56,76 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
             CHECK(output[y * width + x] == expected);
         }
     }
+    CHECK(scale > 1 || seen.all());
+}
+
+// Exercise descriptor and command reuse across source changes. Run with
+// G3_TEST_WSI=x11 or wayland and synchronization validation enabled.
+void checkSwapchain() {
+    g3::SDLWindow window("G3 presentation test", 800, 600, true, false, 3, false, g3::Presenter::Vulkan);
+    g3::Vulkan gpu(3, false, &window);
+    auto screen = std::make_unique<g3::Display>();
+    screen->mainOnTop = 1;
+    std::vector<g3::Word> software(256 * 192, 0xff123456);
+    gpu.present(true, false, software.data(), software.data());
+    const g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                                   {{12, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                                   {{0, -8, 0, 1}, 0, 0, 0xff123456, 0, 0}};
+    const g3::Index indices[] = {0, 1, 2};
+    const g3::Actor actor[] = {{0, 3, {0, 0, 1, 0.5f}}};
+    auto terrain = std::make_unique<g3::Terrain>();
+    gpu.loadActors(vertices, indices);
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        gpu.loadTerrain(*terrain);
+        // Three slots, first at native scenery size and then with an
+        // explicit combined capture at the requested 3D scale.
+        for (int i = 0; i < 12; ++i) {
+            bool capture = i >= 9;
+            gpu.submitTerrain({}, capture, actor);
+            gpu.present(false, false);
+            if (capture) {
+                auto pixels = gpu.pixels();
+                CHECK(pixels.size() == 768 * 576 * 4 && pixels[0] == std::byte{0x56});
+            }
+        }
+        for (int i = 0; i < 6; ++i) {
+            gpu.submitScreens({}, *screen, true);
+            gpu.present(true, false);
+            gpu.present(false, i % 2);
+            CHECK(gpu.secondaryPixels().size() == 768 * 576 * 4);
+            gpu.present(false, true, software.data(), software.data());
+        }
+    }
+    gpu.wait();
 }
 } // namespace
 
 int main() {
+    auto driver = std::getenv("G3_TEST_WSI");
+    if (driver) {
+        CHECK(SDL_setenv("SDL_VIDEODRIVER", driver, 1) == 0);
+    }
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     checkLayout(true, 512, 768, {0, 0, 512, 384});
-    checkLayout(true, 1280, 720, {512, 168, 256, 192}, 2);
-    checkLayout(true, 401, 815, {72, 215, 256, 192});
-    checkLayout(false, 1920, 1080, {320, 60, 1280, 960});
+    checkLayout(true, 401, 815, {0, 107, 400, 300});
     checkLayout(false, 768, 1024, {0, 224, 768, 576}, 2);
     checkLayout(false, 1025, 769, {0, 0, 1024, 768});
-    checkLayout(true, 1024, 900, {256, 66, 512, 384});
+    checkLayout(true, 1024, 900, {212, 0, 600, 450});
     checkLayout(false, 256, 192, {0, 0, 256, 192});
-    checkLayout(false, 767, 575, {127, 95, 512, 384});
+    checkLayout(false, 767, 575, {1, 1, 764, 573});
+    for (int height : {720, 1080, 1440, 2160}) {
+        int width = height * 16 / 9;
+        auto preset = g3::WindowSize::preset(std::to_string(height));
+        CHECK(preset.height == height && preset.width == width);
+        checkLayout(false, width, height, {(width - height * 4 / 3) / 2, 0, height * 4 / 3, height});
+        checkLayout(true, width, height, {(width - height * 2 / 3) / 2, 0, height * 2 / 3, height / 2});
+    }
+    CHECK(g3::lcdCoordinate(0, 480, 256) == 0);
+    CHECK(g3::lcdCoordinate(479, 480, 256) == 255);
+    CHECK(g3::lcdCoordinate(7, 480, 256) == 4);
+    CHECK(g3::lcdCoordinate(359, 360, 192) == 191);
+    if (driver) {
+        checkSwapchain();
+    }
     SDL_Quit();
 }

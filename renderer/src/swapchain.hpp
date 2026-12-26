@@ -7,27 +7,35 @@
 #include <stdexcept>
 #include "presentVertex.h"
 #include "presentFragment.h"
+#include "presentSoftware.h"
+#include "tileVertex.h"
+#include "tileFragment.h"
 
 namespace g3 {
+enum class Scanout { Software, Screens, Terrain, Layers };
+
 // One graphics/present queue. The acquire semaphore follows the producer
 // slot, while the present semaphore follows the swapchain image.
 template <unsigned Slots> class Swapchain {
     struct Frame {
-        vk::UniqueCommandBuffer cmd;
         vk::UniqueSemaphore acquired;
         vk::UniqueFence done;
         vk::DescriptorSet set;
-        vk::Buffer source;
         bool pending = false;
+    };
+    struct Recording {
+        vk::UniqueCommandBuffer cmd;
+        unsigned key = ~0u;
     };
     struct Image {
         vk::UniqueImageView view;
         vk::UniqueFramebuffer fb;
         vk::UniqueSemaphore rendered;
+        // Acquired images and producer slots advance independently.
+        std::array<Recording, Slots> recordings;
     };
     struct Layout {
-        float x, y, texelsPerPixel;
-        uint32_t width, first, software;
+        float height, first;
     };
     Surface &window;
     vk::PhysicalDevice gpu;
@@ -38,7 +46,9 @@ template <unsigned Slots> class Swapchain {
     vk::UniqueDescriptorPool descriptors;
     vk::UniquePipelineLayout layout;
     vk::UniqueRenderPass pass;
-    vk::UniquePipeline pipeline;
+    vk::CommandPool pool;
+    vk::UniqueSampler nearest;
+    vk::UniquePipeline pipeline, softwarePipeline, tilePipeline;
     vk::UniqueSwapchainKHR chain;
     std::vector<Image> images;
     std::array<Frame, Slots> frames;
@@ -49,11 +59,19 @@ template <unsigned Slots> class Swapchain {
     void initPipeline() {
         using Stage = vk::ShaderStageFlagBits;
         using Type = vk::DescriptorType;
-        vk::DescriptorSetLayoutBinding binding(0, Type::eStorageBuffer, 1, Stage::eFragment);
-        setLayout = device.createDescriptorSetLayoutUnique({{}, binding});
-        vk::DescriptorPoolSize size(Type::eStorageBuffer, Slots);
-        descriptors = device.createDescriptorPoolUnique({{}, Slots, size});
-        vk::PushConstantRange range(Stage::eFragment, 0, sizeof(Layout));
+        vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eCombinedImageSampler, 1, Stage::eFragment},
+                                                     {1, Type::eStorageBuffer, 1, Stage::eFragment},
+                                                     {2, Type::eCombinedImageSampler, 1, Stage::eFragment},
+                                                     {3, Type::eUniformBuffer, 1, Stage::eVertex}};
+        setLayout = device.createDescriptorSetLayoutUnique({{}, bindings});
+        vk::DescriptorPoolSize sizes[] = {
+            {Type::eCombinedImageSampler, 2 * Slots}, {Type::eStorageBuffer, Slots}, {Type::eUniformBuffer, Slots}};
+        descriptors = device.createDescriptorPoolUnique({{}, Slots, sizes});
+        vk::SamplerCreateInfo sampler;
+        sampler.magFilter = sampler.minFilter = vk::Filter::eNearest;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+        nearest = device.createSamplerUnique(sampler);
+        vk::PushConstantRange range(Stage::eVertex, 0, sizeof(Layout));
         layout = device.createPipelineLayoutUnique({{}, *setLayout, range});
         using Load = vk::AttachmentLoadOp;
         using Store = vk::AttachmentStoreOp;
@@ -85,6 +103,15 @@ template <unsigned Slots> class Swapchain {
         vk::GraphicsPipelineCreateInfo info({}, stages, &input, &assembly, nullptr, &view, &raster, &samples, nullptr,
                                             &blending, &dynamic, *layout, *pass);
         pipeline = device.createGraphicsPipelineUnique({}, info).value;
+        auto software = device.createShaderModuleUnique({{}, sizeof(presentSoftware), presentSoftware});
+        stages[1].module = *software;
+        softwarePipeline = device.createGraphicsPipelineUnique({}, info).value;
+        auto tiles = device.createShaderModuleUnique({{}, sizeof(tileVertex), tileVertex});
+        auto actors = device.createShaderModuleUnique({{}, sizeof(tileFragment), tileFragment});
+        stages[0].module = *tiles;
+        stages[1].module = *actors;
+        assembly.topology = vk::PrimitiveTopology::eTriangleStrip;
+        tilePipeline = device.createGraphicsPipelineUnique({}, info).value;
     }
     void resize(vk::Extent2D requested) {
         auto caps = gpu.getSurfaceCapabilitiesKHR(surface);
@@ -135,7 +162,7 @@ template <unsigned Slots> class Swapchain {
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
               vk::CommandPool pool)
-        : window(w), gpu(physical), device(d), queue(q), surface(s) {
+        : window(w), gpu(physical), device(d), queue(q), surface(s), pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
         auto selected = std::find_if(formats.begin(), formats.end(), [](auto f) {
             return (f.format == vk::Format::eB8G8R8A8Unorm || f.format == vk::Format::eR8G8B8A8Unorm) &&
@@ -149,7 +176,6 @@ public:
         for (auto &f : frames) {
             f.acquired = device.createSemaphoreUnique({});
             f.done = device.createFenceUnique({});
-            f.cmd = std::move(device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1}).front());
             f.set = device.allocateDescriptorSets({*descriptors, *setLayout}).front();
         }
     }
@@ -163,7 +189,26 @@ public:
         }
         f.pending = false;
     }
-    void draw(unsigned slot, vk::Buffer source, unsigned width, bool software, bool dual, bool bottom) {
+    void attach(unsigned slot, vk::ImageView color, vk::Buffer software, vk::DescriptorBufferInfo camera) {
+        auto set = frames[slot].set;
+        vk::DescriptorImageInfo actors(*nearest, color, vk::ImageLayout::eGeneral);
+        vk::DescriptorBufferInfo scanout(software, 0, 256 * 384 * sizeof(uint32_t));
+        using Type = vk::DescriptorType;
+        vk::WriteDescriptorSet writes[] = {{set, 1, 0, 1, Type::eStorageBuffer, nullptr, &scanout},
+                                           {set, 2, 0, 1, Type::eCombinedImageSampler, &actors},
+                                           {set, 3, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
+        device.updateDescriptorSets(writes, {});
+    }
+    void setLCD(unsigned slot, vk::ImageView lcd) {
+        vk::DescriptorImageInfo sampled(*nearest, lcd, vk::ImageLayout::eGeneral);
+        vk::WriteDescriptorSet write(frames[slot].set, 0, 0, 1, vk::DescriptorType::eCombinedImageSampler, &sampled);
+        device.updateDescriptorSets(write, {});
+        // A descriptor update invalidates all recordings that reference it.
+        for (auto &image : images) {
+            image.recordings[slot].key = ~0u;
+        }
+    }
+    void draw(unsigned slot, Scanout source, bool dual, bool bottom) {
         auto requested = window.drawable();
         if (!requested.width || !requested.height) {
             return;
@@ -186,37 +231,46 @@ public:
             throw std::runtime_error("Vulkan image acquisition failed");
         }
         auto &image = images[index];
-        unsigned plane = width * (width * 3 / 4);
-        if (f.source != source) {
-            vk::DescriptorBufferInfo input(source, 0, plane * 8);
-            vk::WriteDescriptorSet update(f.set, 0, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &input);
-            device.updateDescriptorSets(update, {});
-            f.source = source;
+        auto &rec = image.recordings[slot];
+        bool software = source == Scanout::Software;
+        bool terrain = source == Scanout::Terrain || source == Scanout::Layers;
+        unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
+        if (!rec.cmd) {
+            rec.cmd =
+                std::move(device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1}).front());
         }
-        auto cmd = *f.cmd;
-        cmd.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-        if (!software) {
-            vk::MemoryBarrier readable(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead);
-            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eFragmentShader,
-                                {}, readable, {}, {});
+        auto cmd = *rec.cmd;
+        if (rec.key != key) {
+            cmd.begin(vk::CommandBufferBeginInfo{});
+            if (!software) {
+                vk::MemoryBarrier readable(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead);
+                cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                                    vk::PipelineStageFlagBits::eFragmentShader, {}, readable, {}, {});
+            }
+            vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
+            cmd.beginRenderPass({*pass, *image.fb, {{0, 0}, extent}, black}, vk::SubpassContents::eInline);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, software ? *softwarePipeline : *pipeline);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, f.set, {});
+            int count = dual ? 2 : 1;
+            auto r = firstLCD(extent.width, extent.height, count);
+            if (r.w) {
+                int h = r.h * count;
+                cmd.setViewport(0, vk::Viewport(float(r.x), float(r.y), float(r.w), float(h), 0, 1));
+                cmd.setScissor(0, vk::Rect2D({r.x, r.y}, {unsigned(r.w), unsigned(h)}));
+                Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f};
+                cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
+                cmd.draw(3, 1, 0, 0);
+                if (source == Scanout::Layers) {
+                    // The vertex shader culls empty 8x8 tiles using the
+                    // existing coverage mask. Never read uncleared texels.
+                    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *tilePipeline);
+                    cmd.draw(4, 32 * 24, 0, 0);
+                }
+            }
+            cmd.endRenderPass();
+            cmd.end();
+            rec.key = key;
         }
-        vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
-        cmd.beginRenderPass({*pass, *image.fb, {{0, 0}, extent}, black}, vk::SubpassContents::eInline);
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, f.set, {});
-        int count = dual ? 2 : 1;
-        auto r = firstLCD(extent.width, extent.height, count);
-        for (int i = 0; r.w && i < count; ++i) {
-            cmd.setViewport(0, vk::Viewport(float(r.x), float(r.y), float(r.w), float(r.h), 0, 1));
-            cmd.setScissor(0, vk::Rect2D({r.x, r.y}, {unsigned(r.w), unsigned(r.h)}));
-            Layout params{float(r.x), float(r.y), float(width) / r.w, width, (i || (!dual && bottom)) ? plane : 0u,
-                          software};
-            cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(params), &params);
-            cmd.draw(3, 1, 0, 0);
-            r.y += r.h;
-        }
-        cmd.endRenderPass();
-        cmd.end();
         vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
         device.resetFences(*f.done);
         vk::SubmitInfo submit(*f.acquired, stage, cmd, *image.rendered);

@@ -10,6 +10,12 @@ import tempfile
 def measure(executable, args, route):
     scale = args.scale
     options = []
+    if args.window_height:
+        options.extend(['--window-height', str(args.window_height)])
+    elif args.fullscreen:
+        options.append('--fullscreen')
+    else:
+        options.append('--headless')
     if args.realtime:
         options.append('--realtime')
     if args.timestamps:
@@ -18,12 +24,14 @@ def measure(executable, args, route):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'end.ppm'
         output = subprocess.check_output([
-            executable, '--rom', args.rom, '--course', '1-1', '--play', '--headless',
+            executable, '--rom', args.rom, '--course', '1-1', '--play',
             '--route', route, '--frames', '450', '--scale', str(scale), '--dump', path, *options,
         ], text=True)
         pixels = path.read_bytes()
     info = next(line for line in output.splitlines() if line.startswith('device='))
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
+    if (args.window_height or args.fullscreen) and ' drawable=' not in info:
+        raise SystemExit('Missing window dimensions')
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
@@ -72,14 +80,21 @@ def main():
     parser.add_argument('--player', type=Path, default=Path('build/linux/course/g3_course'))
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
-    parser.add_argument('--scale', type=int, default=1, choices=range(1, 9))
+    parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--route', choices=['run', 'mushroom', 'idle'], help='default runs run and mushroom')
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
+                         help='include Vulkan presentation in a paced 16:9 window')
+    display.add_argument('--fullscreen', action='store_true', help='include paced fullscreen presentation')
     parser.add_argument('--realtime', action='store_true', help='pace simulation at 60 Hz, skipping unchanged images')
     parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
+    args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.runs < 1:
         parser.error('--runs must be positive')
+    print('Native course playtest, World 1-1. ' +
+          ('Includes presentation.' if args.window_height or args.fullscreen else 'Offscreen.'))
     for route in [args.route] if args.route else ['run', 'mushroom']:
         compare(args, route)
 

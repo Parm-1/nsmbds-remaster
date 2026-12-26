@@ -2,6 +2,8 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
+Use this player for the original menus, campaign, sound and saves. The current tests reach and play World 1-1. Later levels and full campaign completion remain unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+
 ## Build
 
 Use a clean [melonDS 1.1](https://github.com/melonDS-emu/melonDS/tree/1.1) checkout at `b86390e4428bf38ce4c1ce0e9ca446d6d25955e8`. Keep any checkout with the trace hook separate. On Debian, install `build-essential git cmake ninja-build python3 libsdl2-dev libvulkan-dev glslang-tools` and a Vulkan 1.1 driver for your GPU. From the repository root run
@@ -24,12 +26,13 @@ With a Vulkan-capable X11 display, run `G3_TEST_WSI=x11 ctest --test-dir build/p
 rom="/path/to/your game.nds"
 build/play/g3_play --rom "$rom"
 build/play/g3_play --rom "$rom" --mode remaster
+build/play/g3_play --rom "$rom" --window-height 1080 --scale 2
 build/play/g3_play --rom "$rom" --renderer software
 ```
 
 The player defaults to `--present auto`. It uses the Vulkan swapchain on hardware and SDL presentation when the Vulkan device is a CPU or the surface cannot be initialized. This keeps Vulkan rendering enabled on software drivers while avoiding an extra software fullscreen shader pass. With direct presentation, the log shows `present=vulkan readback=0`. The window shader reads the composited LCDs from device memory. It applies nearest-neighbor scaling and converts the channel order of any software fallback frames. No readback, per-frame host texture upload or CPU wait for the current LCDs is required on the normal Vulkan path. SDL still manages the window, events and audio. Force `--present vulkan` to require a Vulkan swapchain or `--present sdl` to use the SDL streaming textures. The software renderer always uses SDL. Adding `--dump` or `--sync` enables readback and final LCD checksums.
 
-Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. Interactive play always renders at 256 × 192 per LCD and enlarges each pixel by a whole number in both directions. Higher internal resolutions via `--scale` are available for headless tests. Pausing or minimizing the player suspends audio and waits for window events.
+Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. Use `--window-height 720`, `1080`, `1440` or `2160` to start in a 16:9 window. Both modes fit the [entire LCD image](../README.md#display-modes) with nearest-neighbor sampling and black bars. Full-screen follows the desktop. The default `--scale 1` retains the original 256 × 192 grid and keeps the workload low. `--scale 2` through `16` raise internal resolution and memory use independently of the window size. Vulkan rasterizes 3D geometry at that resolution. The software path enlarges the completed LCDs. Pausing or minimizing the player suspends audio and waits for window events.
 
 | Host control | Action |
 |---|---|
@@ -64,10 +67,10 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --runs 3
 To measure CPU costs in a window, keep the window size and display configuration fixed and run
 
 ```sh
-python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --compare-present --runs 3
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --compare-present --window-height 720 --runs 3
 ```
 
-This runs the Vulkan renderer twice per pair, alternating SDL texture upload and direct Vulkan presentation. Every measured frame is presented. The test checks the rendering device, frame counts, CPU mode and final RAM. Use the headless tests for image comparisons. The script requests uncapped presentation, although the compositor or driver may still impose a refresh limit.
+This runs the Vulkan renderer twice per pair, alternating SDL texture upload and direct Vulkan presentation. Every measured frame is presented. The test checks the rendering device, drawable size, frame counts, CPU mode and final RAM. Use the headless tests for image comparisons. The script requests uncapped presentation, although the compositor or driver may still impose a refresh limit.
 
 - `main_cpu_us` measures the player thread's CPU time per measured frame.
 - `process_cpu_us` sums CPU time across player and driver threads, including any software GPU workers. Both clocks exclude time asleep or blocked. They include input handling and the final queue drain.

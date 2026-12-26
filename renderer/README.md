@@ -2,9 +2,9 @@
 
 The Linux x86-64 executable supports a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its original 4:3 aspect ratio. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
 
-For a native x86-64 course playtest independent of the emulator, build [g3_course](course/README.md). Use `--play` for movement, collision, block rewards, power changes and walking Goombas in World 1-1. Vulkan draws animated character meshes and composites them with the scrolling terrain.
+For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. The complete campaign has yet to be tested.
 
-For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks.
+The independent [g3_course](course/README.md) x86-64 port is a World 1-1 playtest. Use `--play` for movement, collision, block rewards, power changes and walking Goombas. Vulkan draws animated character meshes and composites them with the scrolling terrain. Its benchmarks cover a subset of gameplay.
 
 The separate `g3_linux` sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The sample also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
@@ -33,6 +33,8 @@ VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 ctest --test-dir build/renderer -V
 ```
 
+Set `G3_TEST_WSI=x11` or `G3_TEST_WSI=wayland` on a Vulkan-capable display to extend `presentation_pixels` with live swapchain tests. This covers transitions between software frames, layered native gameplay, scaled readback, dual LCDs and individual screens.
+
 ## Display modes
 
 | Option | Layout | Default presentation |
@@ -42,9 +44,18 @@ ctest --test-dir build/renderer -V
 
 **F11** toggles full-screen without switching layouts. Combine a mode with `--window` or `--fullscreen` to override its default. On their own, `--window` opens native mode and `--fullscreen` opens remaster mode. Omitting all display options runs the headless benchmark.
 
-Interactive output uses the original 256 × 192 grid per LCD. Both presenters use the largest whole-pixel enlargement that fits, center the image and clear unused pixels to black. On a 1920 × 1080 monitor, remaster mode displays a 1280 × 960 image. Native full-screen mode stacks two 512 × 384 images. The stylus uses the same boundaries.
+Both presenters fit each complete 4:3 LCD inside the drawable and leave black bars outside. Nearest-neighbor sampling preserves the original tile colors. A fractional enlargement can give adjacent source pixels different widths by one display pixel. Stylus input uses the same viewport and excludes the bars. In full-screen mode the renderer follows the desktop resolution. Use `--window-height` to request a resizable 16:9 window at one of these sizes.
 
-`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Offscreen benchmarks accept `--scale 2` for a 512 × 384 render target. The window normally reads both LCDs directly from the Vulkan compositor through a swapchain pass. The SDL dummy driver uses the streaming texture path for tests. Use headless mode for throughput measurements.
+| Window height | Drawable at 1× display density | Single LCD | Each LCD when stacked |
+| --- | --- | --- | --- |
+| 720 | 1280 × 720 | 960 × 720 | 480 × 360 |
+| 1080 | 1920 × 1080 | 1440 × 1080 | 720 × 540 |
+| 1440 | 2560 × 1440 | 1920 × 1440 | 960 × 720 |
+| 2160 | 3840 × 2160 | 2880 × 2160 | 1440 × 1080 |
+
+`--scale` controls internal rendering independently of the display size. The default of 1 minimizes GPU work and retains every original LCD pixel at the sizes above. Higher values increase 3D detail and memory use. For example, `--scale 2` selects a 512 × 384 internal grid per LCD. Scaling cannot add source detail to a 2D tile.
+
+`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. The window normally reads both LCDs directly from the Vulkan compositor through a swapchain pass. The SDL dummy driver uses the streaming texture path for tests. Use headless mode for throughput measurements.
 
 For a host integrating the renderer, fill a [Display](include/g3/display.hpp) with logical background, object and palette memory, per-scanline registers and OAM. Allocate it on the heap. Supply an already decoded geometry frame and call
 
@@ -83,7 +94,7 @@ void render(g3::Geometry &geometry, g3::Vulkan &renderer,
 - Keep both objects alive across frames. Use a single producer. Supply **logical** texture and palette offsets in bytes. Writes affect the next submission. Only change the ranges that need updating. Empty spans are fine.
 - Stream packed FIFO data in chunks, including splits inside a matrix. Direct writes use the full MMIO address. Complete each command before switching ports. End the input at `SWAP_BUFFERS` or an explicit frame boundary. `nextFrame()` retains registers and matrices. Recreate the decoder after a malformed stream.
 - For host-compiled C++ draw functions, link `g3_ports`, include the generated `g3_ports.hpp` before project headers and bind a `g3::Capture` for the duration of the call. CMake derives the addresses from [registers.h](../include/registers.h). Only the selected write ports are redirected. SDK reads, DMA and functions taking register addresses need host implementations. See [the integration fixture](tests/strip_source.cpp) and [its caller](tests/strip.cpp).
-- Frame spans borrow decoder storage. `submit` copies the geometry before returning. Use `submit(frame, true)` followed by `pixels()` for a synchronous capture of the latest frame. The image is tightly packed RGBA8, top row first, at 256 × 192 times the integer scale (1–16). The span expires at the next submission. Normal submissions stay on the device. There is no swapchain or public GPU image export yet.
+- Frame spans borrow decoder storage. `submit` copies the geometry before returning. Use `submit(frame, true)` followed by `pixels()` for a synchronous capture of the latest frame. The image is tightly packed RGBA8, top row first, at 256 × 192 times the integer scale (1–16). The span expires at the next submission. Normal submissions stay on the device. With a window, `present` samples the composited LCD image on the GPU. Each slot and swapchain image pair reuses its recorded presentation commands until the layout, source, image or window size changes.
 - The backend-independent [frame layout](include/g3/geometry.hpp) carries DS clip coordinates, texel coordinates, color, packed material state, 16-bit indices and ordered batches. A future Metal encoder can reuse this boundary. The Vulkan vertex shader handles the clip-space conversion. Captured and live DS frames use a packed polygon stream with 16-bit polygon and point indices. A separate vertex shader reconstructs the vertex attributes directly from those records. Metal has not been implemented.
 
 ## Performance and replay

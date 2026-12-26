@@ -19,7 +19,17 @@ layout(std430, binding=0) readonly buffer State {
     Coverage coverage[2];
 };
 layout(binding=1, rgba8) uniform readonly image2D geometry;
-layout(std430, binding=2) writeonly buffer Pixels { uint pixels[]; };
+#ifdef WINDOW
+layout(binding=2, rgba8) uniform writeonly image2D lcd;
+void storePixel(uvec2 at, uint color) {
+    imageStore(lcd, ivec2(at), unpackUnorm4x8(color));
+}
+#else
+layout(std430,binding=2) writeonly buffer OutputPixels { uint rgba[]; };
+void storePixel(uvec2 at, uint color) {
+    rgba[at.y*256u*scale+at.x]=color;
+}
+#endif
 
 uint unit, x, y, ctrl;
 #define line engines[unit].line[y]
@@ -239,8 +249,7 @@ void main() {
     bool three=!blank && geoKey<second.key && sx<256;
     uint flatColor=0xffffffffu;
     if(!blank && !three) flatColor=shade(first,second,mask);
-    uint width=256*scale;
-    uint base=((surface*192+y)*width+x)*scale;
+    uvec2 base=uvec2(x,surface*192+y)*scale;
     for(uint dy=0;dy<scale;++dy) {
         for(uint dx=0;dx<scale;++dx) {
             uint result=flatColor;
@@ -250,7 +259,7 @@ void main() {
                 if(texel.a!=0) insertLayer(a,b,Layer(geoKey,1,texel,true));
                 result=shade(a,b,mask);
             }
-            pixels[base+dy*width+dx]=result;
+            storePixel(base+uvec2(dx,dy),result);
         }
     }
 }

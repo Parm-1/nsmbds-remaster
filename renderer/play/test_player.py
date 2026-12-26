@@ -82,6 +82,13 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
     assert Path('live.ppm').read_bytes() == Path('idle.ppm').read_bytes()
     stats = run('--mode', 'remaster', '--frames', '4', '--unlimited')
     assert 'present=sdl readback=1' in stats
+    stats = run('--window-height', '720', '--scale', '2', '--frames', '4', '--dump', 'scaled.ppm')
+    assert 'drawable=1280x720' in stats and 'scale=2' in stats
+    scaled = Path('scaled.ppm').read_bytes()
+    assert scaled.startswith(b'P6\n512 768\n255\n')
+    run('--window-height', '999', '--frames', '1', fail=True)
+    run('--window-height', '1080', '--fullscreen', '--frames', '1', fail=True)
+    run('--window-height', '720', '--headless', '--frames', '1', fail=True)
     run('--headless', '--present', 'vulkan', '--frames', '1', fail=True)
     run('--renderer', 'software', '--present', 'vulkan', '--frames', '1', fail=True)
     run('--headless', '--replay-input', recording, '--frames', '9', fail=True)
@@ -96,6 +103,10 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
                     '--dump', 'direct.ppm')
         assert 'present=vulkan readback=1' in stats
         assert Path('direct.ppm').read_bytes() == Path('idle.ppm').read_bytes()
+        stats = run('--present', 'vulkan', '--window-height', '720', '--scale', '2',
+                    '--frames', '4', '--dump', 'direct2.ppm')
+        assert 'scale=2' in stats and 'present=vulkan readback=1' in stats
+        assert Path('direct2.ppm').read_bytes() == scaled
         output = subprocess.check_output([sys.executable, benchmark, '--player', exe, '--input', recording,
                                           '--rom', rom, '--compare-present'], text=True, timeout=30)
         assert 'present=vulkan readback=0' in output and 'Median process_cpu_us' in output

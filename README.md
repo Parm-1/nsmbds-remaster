@@ -10,7 +10,25 @@ own dump of the game; see [INSTALL.md](INSTALL.md).
 | --- | --- | --- |
 | USA | `A2DE` | `a22713711b5cd58dfbafc9688dadea66c59888ce` |
 
+## Playing on Linux
+
+To play from the title screen with your own DS ROM, [build the Linux player](renderer/play/README.md) and run
+
+```sh
+build/play/g3_play --rom "/path/to/game.nds"
+```
+
+| Program | What runs |
+| --- | --- |
+| [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
+| [g3_course](renderer/course/README.md) | A standalone x86-64 playtest focused on World 1-1. Other areas can load terrain. Enemies, progression, audio and other systems are incomplete. |
+| [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
+
+The native display mode selects two screens. The standalone native port refers to the separate x86-64 gameplay implementation.
+
 ## Progress
+
+The percentages below measure the matching DS build. They do not measure Linux gameplay coverage.
 The section below is recorded from a build (`python3 tools/configure.py`):
 `ninja report && python3 tools/progress.py update`.
 

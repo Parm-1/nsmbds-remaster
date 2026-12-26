@@ -18,6 +18,7 @@ struct Options {
     std::string_view route;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
     bool realtime = false;
+    g3::WindowSize size;
     native::Address address{1, 1, 1};
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
@@ -56,6 +57,8 @@ struct Options {
                 dump = value();
             } else if (key == "--collision") {
                 collision = true;
+            } else if (key == "--window-height") {
+                size = g3::WindowSize::preset(value());
             } else if (key == "--fullscreen") {
                 fullscreen = true;
             } else if (key == "--headless") {
@@ -65,8 +68,8 @@ struct Options {
             } else if (key == "--scale") {
                 std::string_view n = value();
                 auto [p, err] = std::from_chars(n.data(), n.data() + n.size(), scale);
-                if (err != std::errc{} || p != n.end() || !scale || scale > 8) {
-                    throw std::invalid_argument("Scale must be 1..8");
+                if (err != std::errc{} || p != n.end() || !scale || scale > 12) {
+                    throw std::invalid_argument("Scale must be 1..12");
                 }
             } else if (key == "--frames") {
                 std::string_view n = value();
@@ -77,7 +80,7 @@ struct Options {
             } else if (key == "--help") {
                 std::cout
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] "
-                       "[--fullscreen] [--collision]\n"
+                       "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route run|mushroom|idle]\n"
                        "          [--frames N] [--timestamps] [--dump NEW.ppm]\n";
                 std::exit(0);
@@ -85,18 +88,14 @@ struct Options {
                 throw std::invalid_argument("Unknown option " + std::string(key));
             }
         }
-        if (!rom || (headless && fullscreen)) {
+        if (!rom || (headless && fullscreen) || (size.height && (headless || fullscreen))) {
             throw std::invalid_argument("Supply --rom GAME.nds and choose one display mode");
         }
-        if (!route.empty() && (!play || !headless)) {
-            throw std::invalid_argument("--route requires --play --headless");
-        }
-        if (!headless && scale != 1) {
-            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
-            scale = 1;
+        if (!route.empty() && !play) {
+            throw std::invalid_argument("--route requires --play");
         }
         realtime |= !headless;
-        if (headless && !frames) {
+        if ((headless || !route.empty()) && !frames) {
             frames = play ? 450 : 600;
         }
     }
@@ -136,8 +135,10 @@ int main(int argc, char **argv) try {
             throw std::runtime_error(SDL_GetError());
         }
         std::atexit(SDL_Quit);
-        window = std::make_unique<g3::SDLWindow>(opt.play ? "Native course" : "Native course terrain", 768, 576, false,
-                                                 opt.fullscreen, opt.scale, false, g3::Presenter::Vulkan);
+        auto size = g3::initialSize(opt.size, false, 768);
+        window = std::make_unique<g3::SDLWindow>(opt.play ? "Native course" : "Native course terrain", size.width,
+                                                 size.height, false, opt.fullscreen, opt.scale, false,
+                                                 g3::Presenter::Vulkan);
     }
     g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu);
     native::FrameChanges changes(course->terrain);
@@ -158,11 +159,20 @@ int main(int argc, char **argv) try {
     for (unsigned i = 0; i < (opt.headless ? 32u : 1u); ++i) {
         renderer.submitTerrain(camera, false, actors);
     }
+    if (window && !opt.route.empty()) {
+        // Create the swapchain and present the initial view before timing.
+        renderer.present(false, false);
+    }
     renderer.wait();
     std::cout << "device=" << renderer.deviceName() << " source=native-course area=" << opt.address.world << '-'
               << opt.address.course << '-' << opt.address.area << " view=" << course->width << 'x' << course->height
               << " scale=" << opt.scale << " play=" << opt.play << " objects=" << course->objects
-              << " camera=" << camera.x << ',' << camera.y << std::endl;
+              << " camera=" << camera.x << ',' << camera.y;
+    if (window) {
+        auto size = window->drawable();
+        std::cout << " drawable=" << size.width << 'x' << size.height;
+    }
+    std::cout << std::endl;
     using Clock = std::chrono::steady_clock;
     auto warmup = renderer.terrainStats();
     auto start = Clock::now(), deadline = start;
@@ -205,6 +215,9 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
                         quit = true;
                     }
+                    if (!opt.route.empty()) {
+                        continue;
+                    }
                     if (e.key.keysym.sym == SDLK_F11) {
                         repaint = true;
                         window->toggleFullscreen();
@@ -233,13 +246,15 @@ int main(int argc, char **argv) try {
                 }
                 continue;
             }
-            auto keys = SDL_GetKeyboardState(nullptr);
-            input = {keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT],
-                     bool(keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_X]),
-                     bool(keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z])};
-            int step = input.run ? 8 : 2;
-            x += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * step;
-            y += (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]) * step;
+            if (opt.route.empty()) {
+                auto keys = SDL_GetKeyboardState(nullptr);
+                input = {keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT],
+                         bool(keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_X]),
+                         bool(keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z])};
+                int step = input.run ? 8 : 2;
+                x += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * step;
+                y += (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]) * step;
+            }
         } else if (!stage) {
             unsigned distance = std::max(1, course->width - 256);
             unsigned phase = frames * 3 % (distance * 2);

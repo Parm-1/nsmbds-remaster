@@ -13,6 +13,7 @@ struct Options {
     bool timestamps = false, sync = false, takeover = false, fresh = false, vulkan = true, headless = false,
          native = true, unlimited = false, mute = false, interpreter = false;
     std::optional<bool> fullscreen;
+    g3::WindowSize size;
     unsigned scale = 1, frames = 0, skip = 0;
     Options(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
@@ -59,6 +60,8 @@ struct Options {
                 mute = true;
             } else if (arg == "--interpreter") {
                 interpreter = true;
+            } else if (arg == "--window-height") {
+                size = g3::WindowSize::preset(value());
             } else if (arg == "--fullscreen") {
                 fullscreen = true;
             } else if (arg == "--window") {
@@ -78,20 +81,22 @@ struct Options {
                 check(name == "vulkan" || name == "software", "Expected vulkan or software");
                 vulkan = name == "vulkan";
             } else if (arg == "--help") {
-                std::cout << "g3_play --rom GAME.nds [--renderer vulkan|software] [--mode native|remaster]\n"
-                             "  [--present auto|vulkan|sdl] [--window|--fullscreen] [--scale 1..16] [--fresh-save] "
-                             "[--mute] [--unlimited] "
-                             "[--interpreter]\n"
-                             "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over]]\n"
-                             "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n";
+                std::cout
+                    << "g3_play --rom GAME.nds [--renderer vulkan|software] [--mode native|remaster]\n"
+                       "  [--present auto|vulkan|sdl] [--window|--fullscreen] [--window-height 720|1080|1440|2160]\n"
+                       "  [--scale 1..16] [--fresh-save] "
+                       "[--mute] [--unlimited] "
+                       "[--interpreter]\n"
+                       "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over]]\n"
+                       "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
                 throw std::runtime_error("Unknown option " + arg);
             }
         }
-        if (!headless && scale != 1) {
-            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
-            scale = 1;
+        if (size.height) {
+            check(!headless && !fullscreen.value_or(false), "--window-height requires windowed play");
+            fullscreen = false;
         }
         check(presenter == g3::Presenter::Auto || !headless, "--present requires a window");
         check(vulkan || presenter != g3::Presenter::Vulkan, "Vulkan presentation requires the Vulkan renderer");
@@ -154,7 +159,7 @@ int play(const Options &opt) {
     auto open = [&](g3::Presenter presenter) {
         if (!opt.headless) {
             ui = std::make_unique<Frontend>(opt.native, opt.fullscreen.value_or(!opt.native), opt.scale,
-                                            !opt.mute && !opt.unlimited, opt.unlimited, presenter);
+                                            !opt.mute && !opt.unlimited, opt.unlimited, presenter, opt.size);
         }
         return std::make_unique<Video>(opt.vulkan, opt.scale, opt.timestamps, ui ? ui->surface() : nullptr,
                                        opt.sync || !opt.dump.empty());
@@ -183,6 +188,8 @@ int play(const Options &opt) {
               "Recording too short for requested frame range");
     }
     if (ui) {
+        auto size = ui->drawable();
+        std::cout << "drawable=" << size.width << 'x' << size.height << std::endl;
         std::cout << "present=" << (ui->surface() ? "vulkan" : "sdl") << " readback=" << video.captured() << std::endl;
     }
     std::cout << "device=" << video.device() << " scale=" << opt.scale

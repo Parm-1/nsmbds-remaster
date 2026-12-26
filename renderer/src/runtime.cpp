@@ -1,5 +1,6 @@
 #include "g3/vulkan.hpp"
 #include "g3/host.hpp"
+#include "g3/layout.hpp"
 #include "replay.hpp"
 #include <charconv>
 #include <chrono>
@@ -17,6 +18,7 @@ using namespace g3;
 using Clock = std::chrono::steady_clock;
 struct Options {
     unsigned frames = 0, scale = 1;
+    WindowSize size;
     bool window = false, fullscreen = false, native = true, verify = false, timestamps = false;
     const char *trace = nullptr;
     Options(int argc, char **argv) {
@@ -24,6 +26,9 @@ struct Options {
         for (int i = 1; i < argc; ++i) {
             std::string_view key(argv[i]);
             if (key == "--window") {
+                windowed = true;
+            } else if (key == "--window-height" && i + 1 < argc) {
+                size = WindowSize::preset(argv[++i]);
                 windowed = true;
             } else if (key == "--fullscreen") {
                 fullscreen = true;
@@ -55,7 +60,7 @@ struct Options {
             } else {
                 throw std::invalid_argument(
                     "usage: g3_linux [--trace FILE] [--mode native|remaster] [--window|--fullscreen] [--frames N] "
-                    "[--scale N] [--timestamps] [--verify]");
+                    "[--window-height 720|1080|1440|2160] [--scale N] [--timestamps] [--verify]");
             }
         }
         if (windowed && fullscreen) {
@@ -67,10 +72,6 @@ struct Options {
         }
         if (!windowed && !native) {
             fullscreen = true;
-        }
-        if (window && scale != 1) {
-            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
-            scale = 1;
         }
         if (verify && (!trace || scale != 1)) {
             throw std::invalid_argument("verification requires --trace and scale 1");
@@ -93,15 +94,9 @@ public:
         }
         std::atexit(SDL_Quit);
         native = opts.native;
-        int width = native ? 512 : 768, height = native ? 768 : 576;
-        SDL_Rect bounds;
-        if (SDL_GetDisplayUsableBounds(0, &bounds) == 0) {
-            int unit = std::max(1, std::min({width / 4, bounds.w / 4, (bounds.h - 64) / (native ? 6 : 3)}));
-            width = unit * 4;
-            height = unit * (native ? 6 : 3);
-        }
+        auto size = initialSize(opts.size, native, native ? 512 : 768);
         window = std::make_unique<SDLWindow>(native ? "DS graphics runtime - Native" : "DS graphics runtime - Remaster",
-                                             width, height, native, opts.fullscreen, opts.scale, false,
+                                             size.width, size.height, native, opts.fullscreen, opts.scale, false,
                                              Presenter::PreferVulkan);
 #else
         (void) opts;

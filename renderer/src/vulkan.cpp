@@ -11,6 +11,9 @@
 #include "compositor.h"
 #include "terrainShader.h"
 #include "terrainAtlas.h"
+#include "windowTerrain.h"
+#include "windowActors.h"
+#include "windowScreens.h"
 #include "actorTerrain.h"
 #include "actorVertex.h"
 #include "g3/terrain.hpp"
@@ -131,7 +134,9 @@ bool covers(vk::Rect2D old, vk::Rect2D next) {
 }
 
 struct Slot {
-    Target color, depth;
+    Target color, depth, lcd;
+    vk::Extent2D lcdSize;
+    bool lcdReady = false;
     vk::UniqueFramebuffer framebuffer;
     Buffer upload, readback, output;
     vk::DescriptorSet graphics, composite;
@@ -195,7 +200,7 @@ struct Vulkan::Impl {
     vk::UniqueDescriptorSetLayout compositeSet;
     vk::UniqueDescriptorPool compositePool;
     vk::UniquePipelineLayout compositeLayout;
-    vk::UniquePipeline compositePipeline, terrainPipeline;
+    vk::UniquePipeline compositePipeline, terrainPipeline, backgroundPipeline;
     Buffer atlas;
     vk::UniquePipeline atlasPipeline;
     bool terrainLoaded = false, atlasDirty = false;
@@ -220,9 +225,10 @@ struct Vulkan::Impl {
     }
     void initPass();
     void initSlot(Slot &slot);
+    void prepareLCD(unsigned index, bool dual, bool capture);
     vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags);
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
-    Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect);
+    Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect, vk::Extent2D size);
     vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false);
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
@@ -337,6 +343,11 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     for (unsigned i = 0; i < slots; ++i) {
         ring[i].query = i * 2;
         initSlot(ring[i]);
+        if (swapchain) {
+            auto &slot = ring[i];
+            vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, sizeof(TerrainView));
+            swapchain->attach(i, *slot.color.view, *slot.upload.buffer, camera);
+        }
     }
 }
 
@@ -373,12 +384,13 @@ Buffer Vulkan::Impl::buffer(unsigned bytes, vk::BufferUsageFlags flags, bool map
     return out;
 }
 
-Target Vulkan::Impl::target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect) {
+Target Vulkan::Impl::target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect,
+                            vk::Extent2D size) {
     Target out;
     out.image = device->createImageUnique({{},
                                            vk::ImageType::e2D,
                                            format,
-                                           {extent.width, extent.height, 1},
+                                           {size.width, size.height, 1},
                                            1,
                                            1,
                                            vk::SampleCountFlagBits::e1,
@@ -421,8 +433,13 @@ void Vulkan::Impl::initPass() {
 void Vulkan::Impl::initSlot(Slot &slot) {
     using Image = vk::ImageUsageFlagBits;
     using Aspect = vk::ImageAspectFlagBits;
-    slot.color = target(colorFormat, Image::eColorAttachment | Image::eTransferSrc | Image::eStorage, Aspect::eColor);
-    slot.depth = target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth);
+    auto usage = Image::eColorAttachment | Image::eTransferSrc | Image::eStorage;
+    if (swapchain) {
+        usage |= Image::eSampled;
+    }
+    slot.color = target(colorFormat, usage, Aspect::eColor, extent);
+    slot.depth =
+        target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth, extent);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
     slot.upload = buffer(vramSize + vertexBytes + indexBytes,
@@ -548,33 +565,59 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
     cmd.pipelineBarrier(Stage::eTransfer, Stage::eFragmentShader | Stage::eComputeShader, {}, {}, barrier, {});
 }
 
+// Called only after both the render and present fences for this slot.
+// Interactive terrain needs one native plane regardless of actor scale.
+// Full-resolution captures and the dual-screen compositor use their own size.
+void Vulkan::Impl::prepareLCD(unsigned index, bool dual, bool capture) {
+    auto &slot = ring[index];
+    auto size = dual ? vk::Extent2D(extent.width, extent.height * 2) : capture ? extent : vk::Extent2D(256, 192);
+    if (slot.lcdSize == size) {
+        return;
+    }
+    using Image = vk::ImageUsageFlagBits;
+    auto lcd = target(colorFormat, Image::eStorage | Image::eSampled | Image::eTransferSrc,
+                      vk::ImageAspectFlagBits::eColor, size);
+    vk::DescriptorImageInfo image({}, *lcd.view, Layout::eGeneral);
+    vk::WriteDescriptorSet write(slot.composite, 2, 0, 1, vk::DescriptorType::eStorageImage, &image);
+    device->updateDescriptorSets(write, {});
+    swapchain->setLCD(index, *lcd.view);
+    std::swap(slot.lcd, lcd);
+    slot.lcdSize = size;
+    slot.reusable = slot.lcdReady = false;
+    slot.secondaryVersion = 0;
+}
+
 void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
     if (!compositeLayout) {
         using Type = vk::DescriptorType;
+        auto outputType = swapchain ? Type::eStorageImage : Type::eStorageBuffer;
         vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eStorageBuffer, 1, Shader::eCompute},
                                                      {1, Type::eStorageImage, 1, Shader::eCompute},
-                                                     {2, Type::eStorageBuffer, 1, Shader::eCompute},
+                                                     {2, outputType, 1, Shader::eCompute},
                                                      {3, Type::eStorageBuffer, 1, Shader::eCompute},
                                                      {4, Type::eUniformBuffer, 1, Shader::eCompute}};
         compositeSet = device->createDescriptorSetLayoutUnique({{}, bindings});
         vk::DescriptorPoolSize sizes[] = {
-            {Type::eStorageBuffer, slots * 3}, {Type::eStorageImage, slots}, {Type::eUniformBuffer, slots}};
+            {Type::eStorageBuffer, slots * 3}, {Type::eStorageImage, slots * 2}, {Type::eUniformBuffer, slots}};
         compositePool = device->createDescriptorPoolUnique({{}, slots, sizes});
         vk::PushConstantRange region(Shader::eCompute, 0, sizeof(SpriteDamage));
         compositeLayout = device->createPipelineLayoutUnique({{}, *compositeSet, region});
         for (auto &slot : ring) {
-            slot.output = buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false,
-                                 !swapchain);
+            if (!swapchain) {
+                slot.output =
+                    buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false, true);
+            }
             slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
             vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, sizeof(TerrainView));
             vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, coverageOffset + sizeof(masks));
             vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
-            vk::DescriptorBufferInfo output(*slot.output.buffer, 0, extent.width * extent.height * 8);
+            vk::DescriptorBufferInfo output(slot.output.buffer.get(), 0, extent.width * extent.height * 8);
             vk::WriteDescriptorSet writes[] = {{slot.composite, 0, 0, 1, Type::eStorageBuffer, nullptr, &state},
                                                {slot.composite, 1, 0, 1, Type::eStorageImage, &image},
-                                               {slot.composite, 2, 0, 1, Type::eStorageBuffer, nullptr, &output},
-                                               {slot.composite, 4, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
-            device->updateDescriptorSets(writes, {});
+                                               {slot.composite, 4, 0, 1, Type::eUniformBuffer, nullptr, &camera},
+                                               {slot.composite, 2, 0, 1, outputType, nullptr, &output}};
+            // Window binding 2 is assigned by prepareLCD on first use.
+            device->updateDescriptorSets(swapchain ? 3u : 4u, writes, 0, nullptr);
         }
     }
     if (terrain && !atlas.buffer) {
@@ -595,18 +638,23 @@ void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
         vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *bake, "main");
         atlasPipeline = device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
     }
-    auto shader = device->createShaderModuleUnique({{},
-                                                    actors    ? sizeof(actorTerrain)
-                                                    : terrain ? sizeof(terrainShader)
-                                                              : sizeof(compositor),
-                                                    actors    ? actorTerrain
-                                                    : terrain ? terrainShader
-                                                              : compositor});
+    auto select = [&](std::span<const Word> offscreen, std::span<const Word> window) {
+        return swapchain ? window : offscreen;
+    };
+    auto code = actors    ? select(actorTerrain, windowActors)
+                : terrain ? select(terrainShader, windowTerrain)
+                          : select(compositor, windowScreens);
+    auto shader = device->createShaderModuleUnique({{}, code.size_bytes(), code.data()});
     const vk::SpecializationMapEntry entry(0, 0, sizeof(scale));
     const vk::SpecializationInfo resolution(1, &entry, sizeof(scale), &scale);
     vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *shader, "main", &resolution);
     auto &pipeline = actors ? actorsComposite : terrain ? terrainPipeline : compositePipeline;
     pipeline = device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
+    if (swapchain && terrain && !actors && scale > 1) {
+        // Use the shader's default 1x specialization for the scenery.
+        stage.pSpecializationInfo = nullptr;
+        backgroundPipeline = device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
+    }
 }
 
 // Decode palette and tile references on the GPU once per course. The
@@ -628,7 +676,8 @@ void Vulkan::Impl::makeReadable(Slot &slot) {
     vk::ImageMemoryBarrier readable(Access::eColorAttachmentWrite, Access::eShaderRead, Layout::eColorAttachmentOptimal,
                                     Layout::eGeneral, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
                                     *slot.color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
-    cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader, {}, {}, {}, readable);
+    cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader | Stage::eFragmentShader, {}, {}, {},
+                        readable);
 }
 void Vulkan::Impl::compose(Slot &slot) {
     auto cmd = *slot.cmd;
@@ -736,11 +785,20 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
                           std::span<const Actor> actors) {
     bool direct = (dual || camera) && slot.output.mapped;
     auto cmd = *slot.cmd;
-    slot.reusable = camera && dirty.none() && !atlasDirty && actors.size() <= indirectLimit;
+    bool firstUse = swapchain && (camera || dual) && !slot.lcdReady;
+    slot.reusable = !firstUse && camera && dirty.none() && !atlasDirty && actors.size() <= indirectLimit;
     cmd.begin({slot.reusable ? vk::CommandBufferUsageFlags{} : vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
     if (queries) {
         cmd.resetQueryPool(*queries, slot.query, 2);
         cmd.writeTimestamp(Stage::eTopOfPipe, *queries, slot.query);
+    }
+    if (firstUse) {
+        // Keep both LCDs in GENERAL so the next partial secondary pass
+        // retains previous pixels and the presentation sampler can read them.
+        vk::ImageMemoryBarrier initialize({}, Access::eShaderWrite, Layout::eUndefined, Layout::eGeneral,
+                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *slot.lcd.image,
+                                          {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
+        cmd.pipelineBarrier(Stage::eTopOfPipe, Stage::eComputeShader, {}, {}, {}, initialize);
     }
     uploadVram(slot);
     if (camera) {
@@ -750,7 +808,10 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
         if (!actors.empty() && !slot.keepActors) {
             drawActors(slot, actors, slot.area);
         }
-        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, actors.empty() ? *terrainPipeline : *actorsComposite);
+        auto shader = backgroundPipeline && !capture ? *backgroundPipeline
+                      : actors.empty()               ? *terrainPipeline
+                                                     : *actorsComposite;
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, shader);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
         cmd.dispatch(256 / 8, 192 / 8, 1);
     } else {
@@ -769,8 +830,14 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
         if (dual || camera) {
             vk::MemoryBarrier readable(Access::eShaderWrite, Access::eTransferRead);
             cmd.pipelineBarrier(Stage::eComputeShader, Stage::eTransfer, {}, readable, {}, {});
-            vk::BufferCopy copy(0, 0, extent.width * extent.height * (dual ? 8 : 4));
-            cmd.copyBuffer(*slot.output.buffer, *slot.readback.buffer, copy);
+            if (swapchain) {
+                vk::BufferImageCopy copy(0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {},
+                                         {extent.width, extent.height * (dual ? 2u : 1u), 1});
+                cmd.copyImageToBuffer(*slot.lcd.image, Layout::eGeneral, *slot.readback.buffer, copy);
+            } else {
+                vk::BufferCopy copy(0, 0, extent.width * extent.height * (dual ? 8 : 4));
+                cmd.copyBuffer(*slot.output.buffer, *slot.readback.buffer, copy);
+            }
         } else {
             vk::ImageMemoryBarrier toCopy(Access::eColorAttachmentWrite, Access::eTransferRead,
                                           Layout::eColorAttachmentOptimal, Layout::eTransferSrcOptimal,
@@ -812,6 +879,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         swapchain->wait(next);
     }
     wait(slot);
+    if (swapchain && (dual || camera)) {
+        prepareLCD(next, dual, capture);
+    }
     bool direct = (dual || camera) && slot.output.mapped;
     if (capture && !direct && !slot.readback.buffer) {
         slot.readback = buffer(extent.width * extent.height * 8, Usage::eTransferDst, true);
@@ -875,6 +945,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     if (dual) {
         slot.secondaryVersion = secondaryVersion;
         std::memcpy(slot.secondaryOam, previousOam[1], sizeof(slot.secondaryOam));
+    }
+    if (swapchain && (dual || camera)) {
+        slot.lcdReady = true;
     }
     slot.dual = dual;
     slot.terrain = camera != nullptr;
@@ -1023,13 +1096,16 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
         constexpr auto bytes = 256 * 192 * sizeof(Word);
         std::memcpy(slot.upload.mapped, topPixels, bytes);
         std::memcpy(slot.upload.mapped + bytes, bottomPixels, bytes);
-        v.swapchain->draw(index, *slot.upload.buffer, 256, true, dual, bottom);
+        v.swapchain->draw(index, Scanout::Software, dual, bottom);
     } else {
         auto &slot = v.ring[index];
         if (!slot.dual && !(slot.terrain && !dual && !bottom)) {
             throw std::logic_error("No composed frame to present");
         }
-        v.swapchain->draw(index, *slot.output.buffer, v.extent.width, false, dual, bottom);
+        auto source = slot.dual                                                            ? Scanout::Screens
+                      : v.backgroundPipeline && !slot.captured && !slot.lastActors.empty() ? Scanout::Layers
+                                                                                           : Scanout::Terrain;
+        v.swapchain->draw(index, source, dual, bottom);
     }
 }
 double Vulkan::wait() {

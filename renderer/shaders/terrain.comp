@@ -26,7 +26,17 @@ const uint animated = 0x01000000u;
 #ifdef ACTORS
 layout(rgba8,binding=1) uniform readonly image2D actors;
 #endif
+#ifdef WINDOW
+layout(binding=2, rgba8) uniform writeonly image2D lcd;
+void storePixel(uvec2 at, uint color) {
+    imageStore(lcd, ivec2(at), unpackUnorm4x8(color));
+}
+#else
 layout(std430,binding=2) writeonly buffer OutputPixels { uint rgba[]; };
+void storePixel(uvec2 at, uint color) {
+    rgba[at.y*256u*scale+at.x]=color;
+}
+#endif
 layout(std140,binding=4) uniform Camera {
     uvec2 origin;
     uint frame, options;
@@ -113,7 +123,7 @@ void main() {
     if(color==0) color=backdrop[0][scroll(0,p)];
     if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
-    uint dst=(p.y*256u*scale+p.x)*scale;
+
     color |= 0xff000000u;
 #ifdef ACTORS
     // A workgroup shares one occupancy bit, even at high output scales.
@@ -122,13 +132,13 @@ void main() {
         for(uint dy=0;dy<scale;++dy)
             for(uint dx=0;dx<scale;++dx) {
                 vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
-                rgba[dst+dy*256u*scale+dx]=actor.a>0.0 ? packUnorm4x8(actor) : color;
+                storePixel(p*scale+uvec2(dx,dy), actor.a>0.0 ? packUnorm4x8(actor) : color);
             }
         return;
     }
 #endif
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
-            rgba[dst+dy*256u*scale+dx]=color;
+            storePixel(p*scale+uvec2(dx,dy), color);
 }
 #endif

@@ -8,6 +8,21 @@ namespace g3 {
 // The standalone trace viewer prefers Vulkan on all devices.
 enum class Presenter { Auto, PreferVulkan, Vulkan, SDL };
 
+// Leave room for window decorations on shorter desktops. In particular,
+// the usual 512x768 dual-screen window is taller than a 720p display.
+inline WindowSize initialSize(WindowSize requested, bool native, int preferredWidth) {
+    if (requested.height) {
+        return requested;
+    }
+    int rows = native ? 6 : 3;
+    int unit = preferredWidth / 4;
+    SDL_Rect bounds;
+    if (SDL_GetDisplayUsableBounds(0, &bounds) == 0) {
+        unit = std::max(64, std::min({unit, bounds.w / 4, (bounds.h - 64) / rows}));
+    }
+    return {unit * 4, unit * rows};
+}
+
 class SDLWindow final : public Surface {
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
     std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer{nullptr, SDL_DestroyRenderer};

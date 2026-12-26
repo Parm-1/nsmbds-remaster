@@ -31,7 +31,9 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | F11 | Toggle full-screen with 4:3 framing |
 | Escape | Quit |
 
-Windowed and full-screen play always render one 256 × 192 LCD. Each native pixel fills an equal square of physical pixels, with black borders as needed. Use `--fullscreen` to start full-screen. The offscreen stress test alone accepts `--scale 1` through `--scale 8` to rasterize the characters at higher resolution.
+Use `--fullscreen` for the desktop resolution or `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. The [complete 4:3 view](../README.md#display-modes) fits inside it with black bars. The default `--scale 1` keeps all original 256 × 192 pixels. `--scale 2` through `12` increase internal character resolution. A 4K display does not require a high internal scale.
+
+At higher scales the interactive renderer shades scenery just once per native pixel. A second draw samples the detailed actor layer only in occupied 8 × 8 tiles. Both draws run in the same window render pass. Offscreen runs and `--dump` compose the full image at the requested internal scale for comparison.
 
 The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu performance` to prefer a discrete GPU. Both choices require a compatible Vulkan device. GPU preference cannot set a particular clock speed or power state.
 
@@ -47,7 +49,13 @@ Run the paced test without a window to measure the cost of the simulation and re
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
 ```
 
-`frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. These timings exclude presentation and do not measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
+To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The route supplies all gameplay inputs for 450 ticks. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route run --window-height 720 --scale 4 --runs 3
+```
+
+`frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps cover the earlier rendering commands and exclude the window pass. They cannot measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
 
 ## Measure uncapped throughput
 

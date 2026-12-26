@@ -1,17 +1,32 @@
 #version 450
-layout(std430, binding=0) readonly buffer OutputPixels { uint rgba[]; };
-layout(push_constant) uniform Layout {
-    vec2 offset;
-    float texelsPerPixel;
-    uint width;
-    uint first;
-    uint software;
-} lcd;
+layout(location=0) in vec2 uv;
 layout(location=0) out vec4 color;
-
+#ifdef SOFTWARE
+// DS display-capture frames already arrive as two native BGRA planes.
+layout(std430,binding=1) readonly buffer Scanout { uint bgra[]; };
 void main() {
-    // Pixel-center nearest sampling, including the seam between native LCDs.
-    uvec2 src=uvec2((gl_FragCoord.xy-lcd.offset)*lcd.texelsPerPixel);
-    vec4 sampleColor=unpackUnorm4x8(rgba[lcd.first+src.y*lcd.width+src.x]);
-    color=vec4(lcd.software!=0 ? sampleColor.bgr : sampleColor.rgb,1);
+    uvec2 p=uvec2(uv*vec2(256,384));
+    color=vec4(unpackUnorm4x8(bgra[p.y*256u+p.x]).bgr,1);
 }
+#elif defined(ACTORS)
+layout(binding=0) uniform sampler2D scenery;
+layout(binding=2) uniform sampler2D actors;
+layout(location=1) flat in ivec2 tile;
+void main() {
+    // At fractional zoom a tile and the full-screen triangle can round
+    // opposite ways on a texel boundary. Resolve both layers from the
+    // same sample and stay inside this initialized tile on an edge tie.
+    ivec2 size=textureSize(actors,0);
+    int scale=size.x>>8;
+    int side=8*scale;
+    ivec2 first=tile*side;
+    ivec2 p=clamp(ivec2(uv*size),first,first+side-1);
+    color=texelFetch(actors,p,0);
+    if (color.a==0.0) color=texelFetch(scenery,p/scale,0);
+}
+#else
+layout(binding=0) uniform sampler2D lcd;
+void main() {
+    color=texture(lcd,uv);
+}
+#endif
