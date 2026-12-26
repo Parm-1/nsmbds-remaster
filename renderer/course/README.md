@@ -26,7 +26,9 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 **Upper tower** — The `spire` replay continues from the return door. Climb the moving steps to the right of the first launch pipe for the third Star Coin. Wait for the blocks overhead to open, then jump through the gap. Jump again as each pair closes beneath you. Climb the ledges on the right, jump onto the second green pipe and press Down. The launch takes you to the boss door. This is where `spire` stops.
 
-**First tower boss** — Stand still at the red door and press Up. You drop into a separate room. When the boss starts moving, jump so you land on his exposed head. Stay clear of the shell while he guards. Three stomps win the fight. If you die, the checkpoint returns you to the tower with the Star Coins you had at the flag. Press Enter after the boss escapes to carry your progress into World 1-4. Only the opening of that course has been tested.
+**First tower boss** — Stand still at the red door and press Up. You drop into a separate room. When the boss starts moving, jump so you land on his exposed head. Stay clear of the shell while he guards. Three stomps win the fight. If you die, the checkpoint returns you to the tower with the Star Coins you had at the flag. Press Enter after the boss escapes to carry your progress into World 1-4. The standalone player currently stops at the World 1-4 castle.
+
+**World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The side pipes, enemy generators and alternate paths still need work.
 
 To practice just the fight, use `--play --course 1-7-2`. A direct start has a fresh timer and no earlier checkpoint. The simulation uses [the original actor's](../../src/ov028/koopa_jr.cpp) chase speeds and acceleration tables. It covers the first tower variant. It uses a local timer for long chases. Turn timing, shell contacts and sampled animation poses are approximate. Later boss variants are unfinished.
 
@@ -87,7 +89,7 @@ build/core/course/g3_course_core_tests --benchmark "$rom"
 
 The benchmark measures process CPU time per tick across the complete `duel` replay. It warms up both paths and alternates their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes the camera, draw lists and frame change detection. The second number includes the first workload. Both exclude course loading, model baking, Vulkan submission and display waits. Run a release build on the target device when comparing CPU costs.
 
-The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena and the transition into World 1-4, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena and a complete World 1-4 run, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -122,7 +124,7 @@ With `--window-tiles auto` (the default), the [presentation pass](../src/swapcha
 
 Each swapchain image keeps its own [snapshot and draw list](../src/window_history.hpp), about 198 KiB per image. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Once Vulkan acquires the image, the host writes its mask into the current frame slot. Partial updates preserve the snapshot. Recreating the swapchain or switching from software output requires a new snapshot.
 
-The [compute shader](../shaders/changes.comp) checks each group of eight adjacent tiles. If the mask is empty for that group, it skips all pixel reads. For the selected tiles it compares all four channels directly, writes changed pixels to the snapshot and joins neighboring tiles into runs up to eight tiles wide. One indirect draw scales the runs. The detailed actor layer supplies its own background behind transparent texels, so the shader omits those tiles and restores them when the actor moves away. Interactive play needs no readback.
+The [compute shader](../shaders/changes.comp) checks each group of eight adjacent tiles. If the mask is empty for that group, it skips all pixel reads. For the selected tiles it compares all four channels directly, writes changed pixels to the snapshot and joins neighboring tiles into runs up to eight tiles wide. Each run uses the smallest rectangle that contains its changes. The shader packs the four native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw. One indirect draw scales the rectangles. The detailed actor layer supplies its own background behind transparent texels, so the shader omits those tiles and restores them when the actor moves away. Interactive play needs no readback.
 
 To measure both paths on the same GPU, alternate run order with
 
@@ -134,9 +136,10 @@ Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `-
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
+build/linux/course/g3_course_tests --verify-ridge "$rom"
 build/linux/course/g3_course_tests --verify-duel "$rom"
 build/linux/course/g3_course_tests --verify-spire "$rom"
 build/linux/course/g3_course_tests --verify-vault "$rom"
@@ -149,7 +152,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canop
 
 The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire` or `duel`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel` or `ridge`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -248,7 +251,14 @@ python3 renderer/course/benchmark.py --rom "$rom" --route duel --compare-redraw 
 
 The `duel` route adds 1,532 ticks. Its jumps produce three hits, with the second rebound setting up the last jump. It finishes at (353, 496) after the boss leaves the screen. The final state includes 17 regular coins, ten Star Coins, two bonus lives, zero deaths and a time bonus of 19,600. The benchmark stops before the transition to World 1-4.
 
-The portable tests continue into World 1-4. They check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route ridge --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route ridge --compare-redraw --runs 1
+```
+
+The `ridge` replay adds 2,036 ticks after the tower. It keeps the ten earlier Star Coins, takes the upper route in World 1-4 and finishes at (3816, 480) with 27 regular coins, two bonus lives, zero deaths, 8,000 flagpole points and a time bonus of 18,250. It does not collect a Star Coin in World 1-4.
+
+The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
 
 ### Compare with the original game
 
@@ -286,6 +296,8 @@ The `spire` route measures DS frames 15,657 through 20,196 inclusive for the tow
 
 The `duel` route measures DS frames 15,657 through 21,728 inclusive for the tower. The input checksum is `20ed5f41`. The native tower checksum is `fe7fd3b1`. The clean boot has the same two earlier differences as `spire` and no readable player at tower tick 4,705 during the area change. Across the 1,531 readable samples from pressing Up through the clear, position, velocity, form, coin counts and clock agree with the DS replay. This segment gives `45d93894`. The boss's fixed-point X and Y agree on all 1,365 samples from tick 4,707 onward, giving `83d3bced`. These checks cover the measured route. The separate pixel test compares two rendering paths within the port.
 
+The `ridge` route adds DS frames 23,255 through 25,290 inclusive. Its input checksum is `67989659`. All 2,036 additional samples of position, velocity, form, regular coins, Star Coin count and fixed-point clock match a clean boot of the USA ROM. The checksum for this segment is `a84a8017`. The hopping Koopa’s position and velocity match for ticks 440 through 494, including the transition to walking on tick 493 (`9426d275`). Moving the jump one tick earlier causes a lethal side hit (`abc9a434` through tick 493). These checks apply to the recorded input sequences.
+
 These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
 
 ### Read the counters
@@ -301,10 +313,10 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `partial_presents` | Window submissions with damage confined to smaller rectangles. The compositor can use these hints when incremental presentation is available |
 | `window_pixels` | Potential background pixels before tile comparison. Counts the whole 4:3 view for a tiled draw, scissor rectangles for a direct draw and the entire window for initialization |
 | `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
-| `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including regions covered by the detailed actor overlay |
+| `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including trimmed edges and regions covered by the detailed actor overlay |
 | `background_pixels` | With `--timestamps`, the benchmark subtracts `skipped_window_pixels` from `window_pixels`. Includes clears and excludes the separate actor draw |
-| `background_tiles` | With `--timestamps`, number of native background tiles drawn through the indirect path |
-| `background_runs` | With `--timestamps`, quads drawn for those tiles. One quad covers one to eight consecutive tiles |
+| `background_tiles` | With `--timestamps`, native background tiles touched by the indirect draw, including partially shaded tiles |
+| `background_runs` | With `--timestamps`, quads drawn for those tiles. One quad covers the changed rectangle within one to eight consecutive tiles |
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
@@ -348,7 +360,7 @@ The optional Vulkan test checks two 16×32 Koopa sprites against RGB samples fro
 
 At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. It also adapts the original entrance offsets, standing contact bounds, pipe sensors, target-position functions, [flagpole score bands and colliders](../../src/ov012/goal_flag.cpp) and [Star Coin contacts, masks and hold duration](../../src/ov054/star_coin.cpp). Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
 
-[The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. The player retains the previous slope contact for acceleration, braking and the first step of a jump. At build time the port selects 19 sine and cosine pairs from the original table. Movement projects speed along the slope with fixed-point multiplies. At each entrance a binary search separates the sorted Goomba records. Two indices track new spawns as the player travels left or right. Stomps use the [original Goomba contact box and bounce speed](../../src/ov010/goomba.cpp) and [vertical overlap limit](../../src/ov000/reactive_object.cpp). The port reads [Koopa ground speed, contact bounds and shell timing](../../src/ov010/koopa_troopa.cpp) and [kick speed](../../src/ov000/reactive_object.cpp) from the matching sources. Star Coins use the [body rectangles](../../src/ov010/slot_player_value_tables.cpp) and consume the preceding tick’s contact before the player moves. A ground pound lowers this rectangle. When the supporting bricks break, the player drops through the opening under gravity. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results. At startup the loader decodes one room per reachable area and view, then releases the ROM buffer. A transfer switches the active room and uploads only changed pages.
+[The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. The player retains the previous slope contact for acceleration, braking and the first step of a jump. At build time the port selects 19 sine and cosine pairs from the original table. Movement projects speed along the slope with fixed-point multiplies. At each entrance a binary search separates the sorted Goomba records. Two indices track new spawns as the player travels left or right. Stomps use the [original Goomba contact box and bounce speed](../../src/ov010/goomba.cpp) and [vertical overlap limit](../../src/ov000/reactive_object.cpp). The port reads [Koopa walking and hopping speeds, contact bounds and shell timing](../../src/ov010/koopa_troopa.cpp) and [kick speed](../../src/ov000/reactive_object.cpp) from the matching sources. A hopping Koopa checks contact after the player moves. The [sprite loader](models.cpp) combines the body, feet and wings into one indexed quad per pose at load time. Courses without hopping Koopas skip this upload. Star Coins use the [body rectangles](../../src/ov010/slot_player_value_tables.cpp) and consume the preceding tick’s contact before the player moves. A ground pound lowers this rectangle. When the supporting bricks break, the player drops through the opening under gravity. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results. At startup the loader decodes one room per reachable area and view, then releases the ROM buffer. A transfer switches the active room and uploads only changed pages.
 
 The clock uses the [original timer step and goal conversion loop](../../src/ov000/course_scene.cpp). The loader reads the original layout anchors, [sprite entries](../../src/ov054/counter_digit_gauge_cell_oam_entries.cpp), four-bit graphics and palettes. This adds 2,400 bytes to each resident terrain record. Five decimal digits fit in the existing camera uniform. Vulkan resolves the visible counter pixels in the terrain pass. At higher window scales, the scenery alpha channel marks opaque counter pixels so actors crossing the first 16 rows stay behind them. The capture path writes fully opaque RGBA.
 

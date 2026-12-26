@@ -43,6 +43,7 @@ constexpr Route routes[] = {
     {"vault", Controls::vault, Controls::vaultTicks, true, 3},
     {"spire", Controls::spire, Controls::spireTicks, true, 3},
     {"duel", Controls::duel, Controls::duelTicks, true, 3},
+    {"ridge", Controls::ridge, Controls::ridgeTicks, true, 4},
 };
 
 struct Options {
@@ -82,7 +83,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument(
                         "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire or duel");
+                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, duel or ridge");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -143,7 +144,7 @@ struct Options {
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|duel]"
+                       "spire|duel|ridge]"
                        "\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";

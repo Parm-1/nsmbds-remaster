@@ -241,6 +241,22 @@ struct Controls {
                                          {19, 0, true},      {174, 0}, {32, 0, true}, {614, 0}};
         return sprint(tick - spireTicks, inputs);
     }
+    // After the tower, stomp the hopping Koopa, break through the
+    // brick column and take the high path to the top of the flagpole.
+    static constexpr unsigned ridgeTicks = duelTicks + 2036;
+    static Controls ridge(unsigned tick) {
+        if (tick < duelTicks) {
+            return duel(tick);
+        }
+        static constexpr Run inputs[] = {
+            {38, 1},       {32, 1, true},  {95, 1},       {32, 1, true}, {36, 1},       {32, 1, true}, {20, 1},
+            {32, 1, true}, {127, 1},       {32, 1, true}, {184, 1},      {32, 1, true}, {33, 1},       {32, 1, true},
+            {3, 1},        {23, -1, true}, {19, 0, true}, {4, 0},        {46, 0, true}, {1, 1},        {33, 1, true},
+            {17, 1},       {32, 1, true},  {42, 1},       {33, 1, true}, {160, 1},      {32, 1, true}, {47, 1},
+            {32, 1, true}, {103, 1},       {32, 1, true}, {15, 1},       {23, -1},      {36, 1, true}, {18, 1},
+            {32, 1, true}, {496, 1}};
+        return sprint(tick - duelTicks, inputs);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -336,12 +352,15 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide };
+    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse };
     Body body;
     bool red;
     int direction;
     Phase phase = Phase::Walk;
     unsigned age = 0, grace = 0;
+    bool winged() const {
+        return phase == Phase::Hop || phase == Phase::Reverse;
+    }
 };
 
 struct StarCoin {
@@ -437,6 +456,7 @@ class Stage {
     bool advancePound(Controls);
     void landPound();
     bool tryGoal();
+    void stopAtGoalBlocker();
     void advanceGoal();
     void addCoin();
     void die();
@@ -491,7 +511,7 @@ class Stage {
     void strike(int x, int y, unsigned info);
     void updateRewards();
     void updateShots(bool fire);
-    void updateKoopas(int viewX);
+    bool updateKoopas(int viewX, bool winged);
     void updateStarCoins();
     void changeForm(Form target);
     int height() const {

@@ -313,22 +313,54 @@ struct Cache {
         return attr;
     }
 
-    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false) {
+    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false,
+                   int bottom = 0) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
             indices.push_back(vertices.size() - base + offset);
         }
-        float height = float(8u << ((texture >> 23) & 7));
+        float width = float(8u << ((texture >> 20) & 7));
+        float height = float(8u << ((texture >> 23) & 7)) - bottom;
         // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
         auto material = 0x8000u | (paletteBase / 16 + palette * 64);
         for (float v : {0.f, float(rows)}) {
-            for (float u : {0.f, 16.f}) {
+            for (float u : {0.f, width}) {
                 vertices.push_back(
-                    {{u + left, height - v, 0, 1}, flip ? 16 - u : u, v, 0xffffffffu, texture, material});
+                    {{u + left, height - v, 0, 1}, flip ? width - u : u, v, 0xffffffffu, texture, material});
             }
         }
         return finish(a, base);
+    }
+
+    // Flatten the wing, body and feet once. A pose is a single indexed
+    // quad, with the same palette and horizontal mirror as a ground walker.
+    g3::Actor wingPose(g3::ActorUpload &gpu, Bytes source, unsigned frame) {
+        std::array<std::uint8_t, 32 * 32> pixels{};
+        for (auto &part : wingPieces[frame]) {
+            if (!part.width) {
+                continue;
+            }
+            auto tiles = Resource{source}.range(part.offset, part.width * part.height);
+            for (unsigned y = 0; y < part.height; ++y) {
+                for (unsigned x = 0; x < part.width; ++x) {
+                    unsigned tile = (y / 8) * (part.width / 8) + x / 8;
+                    auto color = tiles[tile * 64 + y % 8 * 8 + x % 8];
+                    if (color) {
+                        int col = 16 + part.x + int(part.flip ? part.width - 1 - x : x);
+                        int row = 31 + part.y + int(y);
+                        if (unsigned(col) >= 32 || unsigned(row) >= 32) {
+                            throw std::runtime_error("Winged Koopa pixel outside pose");
+                        }
+                        pixels[row * 32 + col] = color;
+                    }
+                }
+            }
+        }
+        unsigned base = 0x60000 + frame * 1024;
+        gpu.writeTexture(base, std::as_bytes(std::span(pixels)));
+        auto texture = (base / 8) | (2u << 20) | (2u << 23) | (4u << 26) | (1u << 29);
+        return quad(texture, 2, 32, -16, false, 1);
     }
 
     // Reuse the same material and geometry for all instances of a
@@ -527,6 +559,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
+    bool winged = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -537,6 +570,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 return e.door() && e.view == room->viewId && e.targetArea == room->address.area;
             });
             bones |= !room->dryBones.empty();
+            winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             checkpoints |= room->checkpoint.has_value();
             if (!(palettes & (1u << room->paletteIndex))) {
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
@@ -820,6 +854,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         textures[i] =
             first == koopaFrames + i ? cache.sprite(gpu, tiles, offset, height) : textures[first - koopaFrames];
         koopa[i] = cache.quad(textures[i], 2, height, left, flip);
+    }
+    if (winged) {
+        wings = std::make_unique<std::array<g3::Actor, std::size(wingPieces)>>();
+        for (unsigned i = 0; i < wings->size(); ++i) {
+            (*wings)[i] = cache.wingPose(gpu, tiles, i);
+        }
     }
     // Only load variants used in the selected rooms and normal exits.
     Material caps[2]{}, stem{};
@@ -1192,11 +1232,21 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         using Phase = Koopa::Phase;
         // The current entry is displayed before the walking timer advances.
         unsigned age = k.age ? k.age - 1 : 0;
-        unsigned frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]
+        g3::Actor draw;
+        if (k.winged()) {
+            if (!wings) {
+                throw std::logic_error("Missing winged Koopa poses for this course");
+            }
+            auto frame = k.phase == Phase::Hop ? koopaHop[age % std::size(koopaHop)]
+                                               : koopaReverse[k.age % std::size(koopaReverse)];
+            draw = (*wings)[frame];
+        } else {
+            auto frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]
                          : k.phase == Phase::Turn  ? koopaTurn[k.age % std::size(koopaTurn)]
                          : k.phase == Phase::Slide ? koopaSpin[(2 * k.age) % std::size(koopaSpin)]
                                                    : koopaSpin[0];
-        auto draw = koopa[frame];
+            draw = koopa[frame];
+        }
         draw.paletteShift = k.red ? 64 : 0;
         sprite(draw, k.body, k.direction, 0.75f);
     }

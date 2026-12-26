@@ -130,7 +130,7 @@ for name in ['KOOPA_JR_GUARD_FRAMES', 'KOOPA_JR_PLAYER_RELEASE_FRAMES', 'KOOPA_J
     parts.append(select(junior, rf'^#define {name} \w+$'))
 for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
-                      (koopa, ['gGroundVelocityXByDirection']),
+                      (koopa, ['gGroundVelocityXByDirection', 'gJumpVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),
                       (junior, ['gKoopaJrRunSpeedPerCallOther', 'gKoopaJrSlowSpeedPerCallOther',
                                 'gKoopaJrRunVelocityXOtherLow', 'gKoopaJrRunVelocityXOtherMid',
@@ -156,12 +156,23 @@ stomp = select(goomba, r's32 stompJumpSpeed = (0x[0-9a-f]+);')
 parts.append(f'constexpr s32 stompJumpAdd = {stomp};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
+hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')
+for field, pattern in [('hopGravity', r'mVerticalAcceleration = -(0x\w+);'),
+                       ('hopVelocity', r'mVelocity.y = (0x\w+);'),
+                       ('wingOffset', r'mOffsetY = (0x\w+);'),
+                       ('wingWidth', r'mHalfWidth = (0x\w+);')]:
+    source = hop.split('} else if')[0] if field.startswith('wing') else hop
+    parts.append(f'constexpr int {field} = {select(source, pattern)};')
+oam = (root / 'src/ov011/file_table_slot_oam_entries.cpp').read_text()
+reverse = select(oam, r'^EntryTableRow gKoopaEntryTables5Rows\[4\] = \{(.*?)\};')
+turn_ticks = sum(int(t) for t in re.findall(r'Entry\d+, (\d+), 0', reverse))
+parts.append(f'constexpr unsigned wingTurnTicks = {turn_ticks};')
 karon = (root / 'src/ov024/karon.cpp').read_text()
 for name in ('gKaronVelocityXByFacing', 'gKaronRotateYawPerCallByFacing'):
     parts.append('constexpr ' + select(karon, rf'^const (s\d+ {name}\[2\] = .*?;)'))
 parts.append('constexpr int boneHold = ' + select(karon, r'else \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
 parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact\(collider, (0x\w+), 1, 0\)') + ';')
-for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']),
+for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
                       (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
                       (koopa, ['gKoopaTroopaColliderParams']),
@@ -289,7 +300,6 @@ Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 
 # Compile slot 17's OBJ records to a resident pose table. Offsets are in
 # 128-byte character units. Two poses reuse a previous tile with a flip.
-oam = (root / 'src/ov011/file_table_slot_oam_entries.cpp').read_text()
 file_id = select(oam, r'^FileTableEntry gFileTableSlot17Table\[2\] = \{\{(0x\w+),')
 parts = [f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
          'constexpr struct { unsigned offset, height; int left; bool flip; } koopaFrames[] = {']
@@ -302,11 +312,32 @@ for i in range(23):
         raise SystemExit('Unexpected Koopa OBJ bounds or color depth')
     parts.append(f'    {{{(tile & 1023) * 128}, {height}, {left}, {(attr >> 28) & 1}}},')
 parts.append('};')
-for i, name in enumerate(('koopaWalk', 'koopaSpin', 'koopaTurn')):
+# Unlike the walking poses, each winged pose uses two or three overlapping
+# OBJs. Keep the priority and placement from the cartridge's OAM records.
+parts.append('constexpr struct { unsigned offset, width, height; int x, y; bool flip; } wingPieces[][3] = {')
+sizes = {0: (8, 8), 1: (16, 8), 2: (8, 16), 4: (16, 16), 5: (32, 8), 9: (32, 16), 10: (16, 32)}
+for i in range(29, 41):
+    count, row = select(oam, rf'^OamSourceEntry gFileTableSlot17Tables0Entry{i}\[(\d+)\] = \{{(.*?)\}};')
+    records = re.findall(r'\{(0x\w+), (0x\w+)\}', row)
+    if len(records) != int(count) or len(records) not in (2, 3):
+        raise SystemExit('Unexpected winged Koopa OBJ count')
+    parts.append('    {')
+    for a, b in reversed(records):
+        attr, tile = int(a, 16), int(b, 16)
+        shape = (attr >> 30) * 4 + ((attr >> 14) & 3)
+        if shape not in sizes or not attr & 0x2000 or attr & 0x20000000:
+            raise SystemExit('Unexpected winged Koopa OBJ format')
+        width, height = sizes[shape]
+        left, top = ((attr >> 16) & 511) - 512, (attr & 255) - 256
+        parts.append(f'        {{{(tile & 1023) * 128}, {width}, {height}, {left}, {top}, {(attr >> 28) & 1}}},')
+    parts.append('    },')
+parts.append('};')
+for i, name in [(0, 'koopaWalk'), (1, 'koopaSpin'), (2, 'koopaTurn'), (4, 'koopaHop'), (5, 'koopaReverse')]:
     count, rows = select(oam, rf'^EntryTableRow gKoopaEntryTables{i}Rows\[(\d+)\] = \{{(.*?)\}};')
-    sequence = re.findall(r'&gFileTableSlot17Tables0Entry(\d+), (\d+), 0', rows)
-    if len(sequence) != int(count) or any(int(frame) >= 23 for frame, _ in sequence):
+    sequence = re.findall(r'gFileTableSlot17Tables0Entry(\d+), (\d+), 0', rows)
+    low, high = (29, 41) if i >= 4 else (0, 23)
+    if len(sequence) != int(count) or any(not low <= int(frame) < high for frame, _ in sequence):
         raise SystemExit('Invalid Koopa animation')
-    indices = ', '.join(frame for frame, length in sequence for _ in range(int(length)))
+    indices = ', '.join(str(int(frame) - low) for frame, length in sequence for _ in range(int(length)))
     parts.append(f'constexpr unsigned char {name}[] = {{{indices}}};')
 Path(sys.argv[1]).with_name('koopa.inc').write_text('\n'.join(parts) + '\n')

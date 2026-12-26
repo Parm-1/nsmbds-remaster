@@ -714,6 +714,18 @@ static void pipeContacts(const Cartridge &rom) {
     CHECK(left.transfers == 1 && &left.room() == side.destination(1, 3));
 }
 
+static std::uint32_t spriteHash(std::span<const std::byte> pixels, unsigned x, unsigned y, unsigned width) {
+    std::uint32_t h = 2166136261u;
+    for (unsigned row = y; row < y + 32; ++row) {
+        for (unsigned col = x; col < x + width; ++col) {
+            for (unsigned c = 0; c < 3; ++c) {
+                h = (h ^ std::uint32_t(pixels[(row * 256 + col) * 4 + c])) * 16777619u;
+            }
+        }
+    }
+    return h;
+}
+
 // DS OBJ samples from World 1-1 on the damage route, ticks 1010 and 1090.
 // Check the full 16x32 RGB rectangles with transparent pixels over black.
 static void koopaPixels(Stage &s, Models &models, g3::Vulkan &gpu) {
@@ -724,18 +736,24 @@ static void koopaPixels(Stage &s, Models &models, g3::Vulkan &gpu) {
     gpu.loadTerrain(*std::make_unique<g3::Terrain>());
     gpu.submitTerrain({}, true, models.draw(s, {}));
     auto pixels = gpu.pixels();
-    auto hash = [&](unsigned x, unsigned y) {
-        std::uint32_t h = 2166136261u;
-        for (unsigned row = y; row < y + 32; ++row) {
-            for (unsigned col = x; col < x + 16; ++col) {
-                for (unsigned c = 0; c < 3; ++c) {
-                    h = (h ^ std::uint32_t(pixels[(row * 256 + col) * 4 + c])) * 16777619u;
-                }
-            }
-        }
-        return h;
-    };
-    CHECK(hash(125, 144) == 0xb30b3146u && hash(187, 80) == 0x180b5e7fu);
+    CHECK(spriteHash(pixels, 125, 144, 16) == 0xb30b3146u && spriteHash(pixels, 187, 80, 16) == 0x180b5e7fu);
+}
+
+// World 1-4, tick 485. The wings, feet and body are separate DS
+// objects. Check the combined image and its mirror over black.
+static void wingPixels(const Cartridge &rom) {
+    constexpr int u = Body::unit;
+    Level level(rom, {1, 4, 1});
+    Stage s(level);
+    g3::Vulkan gpu;
+    Models models(rom, gpu, level);
+    s.player.x = 600 * u;
+    s.koopas = {{{80 * u, 100 * u}, false, -1, Koopa::Phase::Hop, 47},
+                {{176 * u, 100 * u}, false, 1, Koopa::Phase::Hop, 47}};
+    gpu.loadTerrain(*std::make_unique<g3::Terrain>());
+    gpu.submitTerrain({}, true, models.draw(s, {}));
+    auto pixels = gpu.pixels();
+    CHECK(spriteHash(pixels, 64, 69, 32) == 0xade4175bu && spriteHash(pixels, 160, 69, 32) == 0x4ab80bbbu);
 }
 
 static void mushroomPixels(const Cartridge &rom) {
@@ -909,7 +927,8 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode) {
-    bool duel = mode == "--verify-duel";
+    bool ridge = mode == "--verify-ridge";
+    bool duel = ridge || mode == "--verify-duel";
     bool spire = duel || mode == "--verify-spire";
     bool vault = spire || mode == "--verify-vault";
     bool ascent = vault || mode == "--verify-ascent";
@@ -918,14 +937,15 @@ static void verifyTiles(const char *path, std::string_view mode) {
     bool third = mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, tower ? 3 : third ? 2 : 1);
+    level.preloadNext(cart, ridge ? 4 : tower ? 3 : third ? 2 : 1);
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse, full;
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = duel     ? Controls::duelTicks
+    auto ticks = ridge    ? Controls::ridgeTicks
+                 : duel   ? Controls::duelTicks
                  : spire  ? Controls::spireTicks
                  : vault  ? Controls::vaultTicks
                  : ascent ? Controls::ascentTicks
@@ -934,11 +954,12 @@ static void verifyTiles(const char *path, std::string_view mode) {
                  : third  ? Controls::canopyTicks
                           : Controls::relayTicks;
     for (unsigned i = 0; i < ticks; ++i) {
-        if (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks) {
+        if (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks ||
+            i == Controls::duelTicks) {
             CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::relayTicks ? 1u : 7u));
             CHECK(stage.advance());
         }
-        stage.step(vault ? Controls::duel(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
+        stage.step(vault ? Controls::ridge(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -970,7 +991,11 @@ static void verifyTiles(const char *path, std::string_view mode) {
     }
     auto groups = sparse.terrainStats().terrainGroups;
     CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
-    if (duel) {
+    if (ridge) {
+        CHECK(stage.cleared() && !stage.starCoinMask && stage.completedStars == 10 && stage.coins == 27 &&
+              stage.room().address.course == 4 && stage.atCheckpoint() && stage.goal.points == 8000 &&
+              !stage.goal.oneUp && stage.extraLives == 2 && stage.goal.timeBonus == 18250 && stage.stomps == 2);
+    } else if (duel) {
         CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
               stage.doors == 3 && stage.room().address.area == 2 && stage.boss.phase == TowerBoss::Gone &&
               stage.stomps == 4 && stage.goal.timeBonus == 19600);
@@ -1000,13 +1025,14 @@ int main(int argc, char **argv) {
     if (argc == 3 && (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
                       std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower" ||
                       std::string_view(argv[1]) == "--verify-ascent" || std::string_view(argv[1]) == "--verify-vault" ||
-                      std::string_view(argv[1]) == "--verify-spire" || std::string_view(argv[1]) == "--verify-duel")) {
+                      std::string_view(argv[1]) == "--verify-spire" || std::string_view(argv[1]) == "--verify-duel" ||
+                      std::string_view(argv[1]) == "--verify-ridge")) {
         verifyTiles(argv[2], argv[1]);
         return 0;
     }
     if (argc > 2) {
         throw std::invalid_argument(
-            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel} ROM");
+            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge} ROM");
     }
     parser();
     movement();
@@ -1018,6 +1044,7 @@ int main(int argc, char **argv) {
         pipeContacts(rom);
         pipeRoute(rom);
         mushroomPixels(rom);
+        wingPixels(rom);
         unsigned entrances = 0, links = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {

@@ -86,9 +86,9 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
     if (!spinning && !ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
         return speed;
     }
-    // UpdateTargetSpeed drops excess downhill speed when the player
-    // leaves the slope, including a jump off a moving platform.
-    if (!spinning && (!ground || shape == flat)) {
+    // UpdateTargetSpeed caps takeoff speed. On flat ground after a
+    // descent, UpdateAccelerationOnGround instead brakes toward target.
+    if (!spinning && !ground) {
         speed = std::clamp(speed, -stats.mRunSpeed, stats.mRunSpeed);
     }
     int v = std::abs(speed);
@@ -96,7 +96,9 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
     // A moving line can have a shallow incline (class 1) while
     // retaining the flat target-speed shape (10).
     unsigned kind = lineAngle ? GetSlopeClassForAngle(lineAngle) : gSlopeClassByShape[shape];
-    if (ground && kind) {
+    if (ground && shape == flat && !lineAngle && v > stats.mRunSpeed) {
+        delta = a.mBrakeAcceleration << 2;
+    } else if (ground && kind) {
         bool left = key.direction ? key.direction < 0 : speed < 0;
         bool uphill = ((lineAngle ? lineAngle : slopeSteps[shape].sine) > 0) != left;
         if (key.direction) {
@@ -626,11 +628,19 @@ void Stage::spawn() {
         walker(course->walkers[next++]);
     }
     // Activate when the inner edge of the spawn reaches the view margin.
-    while (nextKoopa < course->koopas.size() && course->koopas[nextKoopa].x - 4 <= int(view.x) + 256 + 64) {
-        auto p = course->koopas[nextKoopa++];
+    while (nextKoopa < course->koopas.size()) {
+        const auto &p = course->koopas[nextKoopa];
+        if (p.x - (p.winged ? wingWidth / unit : 4) > int(view.x) + 256 + 64) {
+            break;
+        }
+        ++nextKoopa;
         if (p.x >= int(view.x) - 64) {
             bool left = player.x < p.x * unit;
-            koopas.push_back({{p.x * unit, p.y * unit, gGroundVelocityXByDirection[left]}, p.red, left ? -1 : 1});
+            int vx = p.winged ? gJumpVelocityXByDirection[left] : gGroundVelocityXByDirection[left];
+            koopas.push_back({{p.x * unit, p.y * unit, vx},
+                              p.red,
+                              left ? -1 : 1,
+                              p.winged ? Koopa::Phase::Hop : Koopa::Phase::Walk});
         }
     }
 }
@@ -750,10 +760,22 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
                     (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u))) &&
                    (y & -tileSize) >= b.y - 4 * unit) {
             y &= -tileSize;
+            // While running across a narrow opening, the leading foot
+            // catches the opposite edge a pixel below the surface. The
+            // next grounded step snaps flush without interrupting the run.
+            if (controlled && !grounded && groundTimer && !(flags(x, y) & solid)) {
+                y += unit;
+            }
             b.vy = controlled ? 0x2000 : 0;
             b.grounded = true;
         }
     } else {
+        // A foot can cross a ledge just before the apex. Correct a
+        // subpixel overlap without ending the rise or starting the
+        // landing animation until the first descending step.
+        if (controlled && (y & (tileSize - 1)) < unit && ((flags(x - foot, y) | flags(x + 4 * unit, y)) & solid)) {
+            y &= -tileSize;
+        }
         int top = y - height;
         for (int probe : {x, x - 2 * unit, x + unit}) {
             auto info = flags(probe, top);
@@ -1442,11 +1464,20 @@ void Stage::strike(int x, int y, unsigned info) {
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
 // AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
 // shell keeps its position until kicked or its wake-up timer expires.
-void Stage::updateKoopas(int viewX) {
+bool Stage::updateKoopas(int viewX, bool winged) {
     using Phase = Koopa::Phase;
-    const auto box = gKoopaTroopaColliderParams;
+    auto box = gKoopaTroopaColliderParams;
+    if (winged) {
+        box.y = wingOffset;
+        box.halfWidth = wingWidth;
+    }
+    bool hasWings = false;
     auto &p = player;
     std::erase_if(koopas, [&](Koopa &k) {
+        if (k.winged() != winged) {
+            hasWings |= k.winged();
+            return false;
+        }
         auto &b = k.body;
         if (k.grace) {
             --k.grace;
@@ -1459,12 +1490,30 @@ void Stage::updateKoopas(int viewX) {
         auto walk = [&] { set(Phase::Walk, gGroundVelocityXByDirection[k.direction < 0]); };
         auto old = b;
         ++k.age;
-        b.vy = std::min(4 * unit, b.vy + 0x300);
+        if (k.phase != Phase::Reverse) {
+            b.vy = std::min(4 * unit, b.vy + (winged ? hopGravity : 0x300));
+        }
         move(b, false, true);
         if (b.row() > course->top + course->height + 24 || b.column() < viewX - 64 || b.column() > viewX + 256 + 80) {
             return true;
         }
-        if (k.phase == Phase::Walk) {
+        if (winged) {
+            // AdvanceReverseThenPrevFunc moves before accelerating.
+            bool wall = b.vx != old.vx;
+            if (k.phase == Phase::Reverse) {
+                b.vy = std::min(4 * unit, b.vy + hopGravity);
+                if (k.age == wingTurnTicks) {
+                    set(Phase::Hop, gJumpVelocityXByDirection[k.direction < 0]);
+                }
+            }
+            if (b.grounded) {
+                b.vy = -hopVelocity;
+            }
+            if (wall) {
+                k.direction = -k.direction;
+                set(Phase::Reverse, -old.vx);
+            }
+        } else if (k.phase == Phase::Walk) {
             bool ledge = k.red && old.grounded && !b.grounded;
             if (ledge || b.vx != old.vx) {
                 if (ledge) {
@@ -1491,7 +1540,7 @@ void Stage::updateKoopas(int viewX) {
 
         int top = b.y - box.y - box.halfHeight;
         if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + 6 * unit ||
-            p.y <= top || p.y - b.y >= height() - unit) {
+            p.y <= top || p.y - top >= height() - unit + 2 * box.halfHeight) {
             return false;
         }
         if (star) {
@@ -1511,9 +1560,15 @@ void Stage::updateKoopas(int viewX) {
             }
             set(Phase::Slide, speed);
             k.grace = 16;
-        } else if (dive || (!p.grounded && p.vy > 0 && p.y - p.vy <= top + unit)) {
+        } else if (dive || (!p.grounded && (winged ? p.y - top < gStompReachLimits[p.vy >= 0][1]
+                                                   : p.vy > 0 && p.y - p.vy <= top + unit))) {
             ++stomps;
-            set(Phase::Rest, 0);
+            if (winged) {
+                b.vy = 0;
+                walk();
+            } else {
+                set(Phase::Rest, 0);
+            }
             k.grace = 5;
             if (!dive) {
                 jumping = false;
@@ -1533,6 +1588,7 @@ void Stage::updateKoopas(int viewX) {
         }
         return false;
     });
+    return hasWings;
 }
 
 void Stage::changeForm(Form target) {
@@ -1833,6 +1889,21 @@ void Stage::landPound() {
     pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
 }
 
+// The tall blocker is offset from the scoring collider. Small and
+// Super players can reach it on different ticks of the same grab.
+void Stage::stopAtGoalBlocker() {
+    constexpr auto box = gGoalFlagBlockerColliderParams;
+    const auto &pole = *course->goal;
+    int x = player.x - pole.x * unit;
+    int y = (pole.y + 16) * unit - player.y;
+    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (std::abs(x - box.x) <= box.halfWidth + body.halfWidth && y + height() >= box.y - box.halfHeight &&
+        y <= box.y + box.halfHeight) {
+        player.x = (pole.x + 2) * unit;
+        player.vx = 0;
+    }
+}
+
 bool Stage::tryGoal() {
     auto &pole = *course->goal;
     int x = player.x - pole.x * unit;
@@ -1849,12 +1920,8 @@ bool Stage::tryGoal() {
     };
     bool previousTop = goal.topContact;
     goal.topContact = touches(gGoalFlagTopColliderParams);
+    stopAtGoalBlocker();
     if (!touches(gGoalFlagColliderParams)) {
-        // The tall blocker above the pole prevents jumping over it.
-        if (y > 144 * unit && x > 2 * unit) {
-            player.x = (pole.x + 2) * unit;
-            player.vx = 0;
-        }
         return false;
     }
     auto band = goalBand((128 - pole.y) * unit, -player.y);
@@ -1866,12 +1933,6 @@ bool Stage::tryGoal() {
     }
     pound = {};
     goal.phase = Finish::Grab;
-    // Only a grab from above reaches the top blocker. Approaching
-    // from the side retains horizontal speed until the dismount.
-    if (goal.topContact) {
-        player.x = (pole.x + 2) * unit;
-        player.vx = 0;
-    }
     player.grounded = false;
     facing = 1;
     star = protection = 0;
@@ -1903,11 +1964,12 @@ void Stage::advanceGoal() {
                 remaining = std::max(0, remaining - timerStep);
                 p.x += p.vx;
                 p.y = std::min(p.y + p.vy, (pole.y + 16) * unit);
+                stopAtGoalBlocker();
             } else if (goal.frame == 2) {
                 p.x = pole.x * unit; // StartTreeStartAtTargetPosX
                 p.vy = 0;
-            } else if (goal.frame == 3 && goal.topContact) {
-                p.x = (pole.x + 2) * unit;
+            } else if (goal.frame == 3) {
+                stopAtGoalBlocker();
             } else if (goal.frame == 21) {
                 p.vy = 0x1800;
                 start(Finish::Slide);
@@ -2385,8 +2447,9 @@ void Stage::step(Controls input) {
         --star;
     }
     auto old = camera();
+    bool wings = false;
     if (!koopas.empty()) {
-        updateKoopas(int(old.x));
+        wings = updateKoopas(int(old.x), false);
         if (deathTicks || transform) {
             return;
         }
@@ -2435,7 +2498,8 @@ void Stage::step(Controls input) {
         if (input.direction) {
             // AdvanceFacingReversal holds the target speed at zero
             // while a stationary player turns on the ground.
-            if (input.direction != facing && p.grounded && std::abs(p.vx) < 0x2800 && input.direction * p.vx <= 0) {
+            if (landing < 0 && input.direction != facing && p.grounded && std::abs(p.vx) < 0x2800 &&
+                input.direction * p.vx <= 0) {
                 // AdvanceSquat starts turning on the release step.
                 turnTicks = downHeld && !p.vx ? 2 : 3;
             }
@@ -2495,6 +2559,7 @@ void Stage::step(Controls input) {
     downHeld = !input.direction && input.vertical > 0;
     updateShots(!pounding && !guided && input.run && !runHeld);
     runHeld = input.run;
+    bool falling = !p.grounded && !groundTimer;
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     int pipeSide = 0;
@@ -2601,7 +2666,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (p.grounded && !lifted && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
+    if (falling && p.grounded && !lifted && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;
     }
     stride += std::abs(p.vx);
@@ -2649,6 +2714,14 @@ void Stage::step(Controls input) {
     if (spin.active) {
         cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);
         cameraY = std::clamp(int(old.y), p.row() - 105, p.row() - 75);
+    }
+    // A hopping Koopa tests the player's new position. Only pay for
+    // this pass if an active flier was found before movement.
+    if (wings) {
+        updateKoopas(int(old.x), true);
+        if (deathTicks || transform) {
+            return;
+        }
     }
     spawn();
     int bottom = (course->top + course->height + 24) * unit;

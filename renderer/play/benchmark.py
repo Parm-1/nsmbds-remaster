@@ -11,9 +11,10 @@ import tempfile
 
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
-                'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517}
-# Native tick and number of intervening DS world-map ticks at each castle.
-HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989), (COURSE_TICKS['summit'], 1033))
+                'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553}
+# Native tick and number of intervening DS world-map ticks at each exit.
+HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
+            (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526))
 
 
 def course_inputs(course, route):
@@ -35,11 +36,18 @@ def relay_movie(inputs):
         if len(inputs) <= tick:
             continue
         bridge = [4095] * length
-        for i in range(504, 604):
-            bridge[i] ^= 16  # Right
-        for start in range(660, length, 64):
-            for i in range(start, min(length, start + 6)):
-                bridge[i] ^= 1  # A
+        if tick == COURSE_TICKS['duel']:
+            # Decline the tower save prompt, then move to World 1-4.
+            bridge[910:918] = [4095 ^ 16] * 8
+            bridge[930:936] = [4095 ^ 1] * 6
+            bridge[1016:1140] = [4095 ^ 16] * 124
+            bridge[1198:1206] = [4095 ^ 1] * 8
+        else:
+            for i in range(504, 604):
+                bridge[i] ^= 16  # Right
+            for start in range(660, length, 64):
+                for i in range(start, min(length, start + 6)):
+                    bridge[i] ^= 1  # A
         movie[tick:tick] = bridge
     return movie
 
@@ -158,6 +166,7 @@ def compare_course(args, player, movie):
     ticks = str(COURSE_TICKS[route])
     levels = {'relay': 'World 1-1 and 1-2', 'canopy': 'World 1-1 through 1-3',
               'summit': 'World 1-1 through 1-3 (high route)', 'tower': 'World 1-1 to the first tower Star Coin',
+              'ridge': 'World 1-1 through the World 1-4 flagpole',
               'duel': 'World 1-1 through the first tower fight',
               'spire': 'World 1-1 to the first tower boss door',
               'vault': 'World 1-1 through both tower doors',
@@ -219,6 +228,7 @@ def compare_course(args, player, movie):
                     'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
                     'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
                     'canopy': ('4200,992', '64', '0', 'small', '1', '0', '0'),
+                    'ridge': ('3816,480', '27', '0', 'small', '2', '0', '0'),
                     'duel': ('353,496', '17', '0', 'small', '4', '7', '0'),
                     'spire': ('327,224', '17', '0', 'small', '1', '7', '0'),
                     'vault': ('472,1344', '7', '0', 'small', '1', '3', '0'),
@@ -231,13 +241,14 @@ def compare_course(args, player, movie):
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
-                if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'duel'):
+                if COURSE_TICKS[route] > HANDOFFS[0][0]:
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
                     castle = {
                         'relay': ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'),
                         'canopy': ('1', '1-3', '1', '4', '1', '18500', '400', '0', '0'),
                         'duel': ('1', '1-7', '2', '10', '2', '19600', '0', '0', '0'),
+                        'ridge': ('1', '1-4', '1', '10', '2', '18250', '8000', '0', '0'),
                         'spire': ('0', '1-7', '1', '10', '2', '0', '0', '0', '406'),
                         'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
                         'ascent': ('0', '1-7', '1', '9', '1', '0', '0', '0', '438'),
@@ -248,12 +259,12 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('ascent', 'vault', 'spire', 'duel') and fields.get('checkpoint') != '1':
-                    raise SystemExit('Missing tower checkpoint')
-                if route in ('vault', 'spire', 'duel'):
-                    doors = '3' if route == 'duel' else '2'
+                if route in ('ascent', 'vault', 'spire', 'duel', 'ridge') and fields.get('checkpoint') != '1':
+                    raise SystemExit('Missing course checkpoint')
+                if route in ('vault', 'spire', 'duel', 'ridge'):
+                    doors = {'duel': '3', 'ridge': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
-                        raise SystemExit('Incomplete tower door traversal')
+                        raise SystemExit('Unexpected final room or door count')
                 pixels = image.read_bytes()
                 header = f'P6\n{256 * args.scale} {192 * args.scale}\n255\n'.encode()
                 if not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * args.scale**2:
@@ -324,7 +335,7 @@ def main():
             movie = Path(temp) / 'world.g3input'
             # Keep the original 450-tick preset compatible with earlier binaries.
             inputs = course_inputs(args.native_course, args.native_route) if args.native_route else None
-            if args.native_route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'duel'):
+            if inputs is not None:
                 inputs = relay_movie(inputs)
             world_one(player, args.rom, movie, inputs)
             if args.native_course:

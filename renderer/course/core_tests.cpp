@@ -1249,6 +1249,49 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     CHECK(ledge(287, 320) == 0x6f375649u);
     s.restart();
     CHECK(ledge(288, 320) == 0x5f4ecc9au);
+
+    // A2DE World 1-4. Taking the fifth jump one tick early changes
+    // the same contact from a stomp to a fatal side hit.
+    s.restart();
+    hash = 2166136261u;
+    for (unsigned t = 0; t <= 493; ++t) {
+        auto keys = Controls::ridge(Controls::duelTicks + t);
+        keys.jump = t == 443 || (keys.jump && t != 475);
+        s.step(keys);
+        hash = towerSample(hash, s);
+        s.dirty.clear();
+        CHECK(s.dying() == (t == 493));
+    }
+    CHECK(!s.stomps && hash == 0xabc9a434u);
+
+    s.restart();
+    hash = 2166136261u;
+    std::uint32_t koopa = 2166136261u;
+    for (unsigned i = Controls::duelTicks; i < Controls::ridgeTicks; ++i) {
+        s.step(Controls::ridge(i));
+        hash = towerSample(hash, s);
+        s.dirty.clear();
+        unsigned t = i - Controls::duelTicks;
+        if (t >= 440 && t <= 494) {
+            CHECK(s.koopas.size() == 1 && s.koopas[0].winged() == (t < 493));
+            const auto &b = s.koopas[0].body;
+            for (int value : {b.x, b.y, b.vx, b.vy}) {
+                koopa = (koopa ^ std::uint32_t(value)) * 16777619u;
+            }
+        }
+        if (t == 493) {
+            CHECK(s.stomps == 1 && s.player.vy == -0x3f00 && s.koopas[0].phase == Koopa::Phase::Walk);
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        CHECK(!s.dying() && s.cleared() == (i + 1 == Controls::ridgeTicks));
+    }
+    CHECK(koopa == 0x9426d275u && hash == 0xa84a8017u);
+    CHECK(s.atCheckpoint() && s.coins == 27 && s.stomps == 2 && s.extraLives == 2 && s.completedStars == 10 &&
+          !s.starCoinMask && s.goal.timeBonus == 18250 && s.goal.points == 8000 && !s.goal.oneUp);
+    std::cout << "ridge_frames=" << Controls::ridgeTicks << " ridge_hash=" << std::hex << hash
+              << " koopa_hash=" << koopa << std::dec << '\n';
 }
 
 static void tower(const Cartridge &cart) {

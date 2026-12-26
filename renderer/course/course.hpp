@@ -69,6 +69,7 @@ struct Course {
     struct KoopaSpawn {
         int x, y;
         bool red;
+        bool winged = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {

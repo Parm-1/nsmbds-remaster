@@ -303,10 +303,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x35 && !word(entry, 6) && !dword(entry, 8)) {
             c.dryBones.push_back({x + 8, y + 16});
         }
-        // Plain green and red ground walkers. Other creation parameters
-        // select special states, such as a shell already at rest.
-        if (word(entry, 0) == 0x95 && !word(entry, 6) && dword(entry, 8) <= 1) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8])});
+        // The low bit selects the shell colour. Other settings can start
+        // a shell at rest or select a horizontal or vertical flight path.
+        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && dword(entry, 8) <= 1) {
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8]), kind == 0x96});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.

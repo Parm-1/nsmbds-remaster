@@ -49,6 +49,7 @@ class Models {
     std::array<g3::Actor, 6> boneWalk{};
     std::array<g3::Actor, 4> boneFall{};
     std::array<g3::Actor, 23> koopa{};
+    std::unique_ptr<std::array<g3::Actor, 12>> wings;
     std::vector<g3::Actor> visible;
 
 public:
