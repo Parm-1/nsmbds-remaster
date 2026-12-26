@@ -8,6 +8,8 @@ import struct
 import subprocess
 import tempfile
 
+COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293}
+
 
 def course_inputs(course, route):
     # Active-low DS button masks from the same route function as the timed run.
@@ -16,7 +18,7 @@ def course_inputs(course, route):
         masks = [int(key) for key in output.split()]
     except ValueError:
         raise SystemExit('Invalid standalone controller sequence') from None
-    if len(masks) != (1017 if route == 'hill' else 450) or any(key < 0 or key > 4095 for key in masks):
+    if len(masks) != COURSE_TICKS[route] or any(key < 0 or key > 4095 for key in masks):
         raise SystemExit('Invalid standalone controller sequence')
     return masks
 
@@ -79,7 +81,7 @@ def compare_present(player, common, runs):
 def compare_course(args, player, movie):
     """Report separate end-to-end costs over the same fixed input ticks."""
     route = args.native_route or 'run'
-    ticks = '1017' if route == 'hill' else '450'
+    ticks = str(COURSE_TICKS[route])
     print(f'World 1-1 {route}, headless, same {ticks} inputs. Workloads differ.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
@@ -97,6 +99,8 @@ def compare_course(args, player, movie):
                 # Read the final native image once, after draining the measured queue.
                 image = movie.parent / f'course-{index}.ppm'
                 cmd = [args.native_course.resolve(), '--course', '1-1', '--play', '--route', route, '--dump', image]
+                if args.native_gpu:
+                    cmd.extend(['--gpu', args.native_gpu])
                 if args.timestamps:
                     cmd.append('--timestamps')
             output = subprocess.check_output([*cmd, *common], text=True)
@@ -113,11 +117,14 @@ def compare_course(args, player, movie):
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
                 state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form', 'rendered_frames'))
-                if route == 'hill':
-                    state += fields['stomps'], fields['star_mask']
-                    target = ('2047,480', '16', '0', 'super', ticks, '1', '1')
-                else:
-                    target = ('958,467', '9', '1', 'small', ticks)
+                if route != 'run':
+                    state += fields['stomps'], fields['star_mask'], fields['pipes']
+                target = {
+                    'run': ('958,467', '9', '1', 'small', ticks),
+                    'hill': ('2047,480', '16', '0', 'super', ticks, '1', '1', '0'),
+                    'damage': ('2372,481', '17', '0', 'small', ticks, '2', '1', '0'),
+                    'triple': ('2372,481', '16', '0', 'super', ticks, '1', '1', '0'),
+                }[route]
                 if state != target:
                     raise SystemExit('Unexpected standalone World 1-1 result')
                 pixels = image.read_bytes()
@@ -139,8 +146,10 @@ def main():
     parser.add_argument('--player', type=Path, default=Path('build/play/g3_play'))
     parser.add_argument('--compare-present', action='store_true',
                         help='compare SDL readback and direct Vulkan in a native window')
-    parser.add_argument('--native-route', choices=['run', 'hill'],
-                        help='use the standalone controller sequence for 450 running or 1017 hill ticks')
+    parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
+                        help='prefer an integrated or discrete GPU for the standalone course')
+    parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
+                        help='use 450 running, 1017 hill or 1293 damage or triple-jump ticks')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
@@ -159,6 +168,8 @@ def main():
     parser.add_argument('--frames', type=int, help='measured frames, default to end of recording')
     parser.add_argument('--runs', type=int, default=1, help='paired repetitions, alternating order')
     args = parser.parse_args()
+    if args.native_gpu and not args.native_course:
+        parser.error('--native-gpu requires --native-course')
     if args.native_route and not args.native_course:
         parser.error('--native-route requires --native-course')
     if args.native_course and args.scale > 12:

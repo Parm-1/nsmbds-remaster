@@ -13,18 +13,21 @@ import benchmark
 
 
 class CourseBenchmark(unittest.TestCase):
-    def compare(self, fault=None, route=None):
-        hill = route == 'hill'
-        ticks = 1017 if hill else 450
+    def compare(self, fault=None, route=None, gpu=None):
+        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293}.get(route, 450)
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
-                               native_route=route, runs=2, timestamps=False)
+                               native_route=route, native_gpu=gpu, runs=2, timestamps=False)
 
         def run(command, text):
             course = '--dump' in command
             calls.append(course)
             self.assertEqual(command[command.index('--frames') + 1], str(ticks))
             self.assertIn('--headless', command)
+            if course and gpu:
+                self.assertEqual(command[command.index('--gpu') + 1], gpu)
+            else:
+                self.assertNotIn('--gpu', command)
             metrics = f'main_cpu_us=50 process_cpu_us=90 mean_us=100 frames={ticks}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
@@ -32,10 +35,14 @@ class CourseBenchmark(unittest.TestCase):
                 color = int(fault == 'pixels' and len(calls) > 2)
                 size = 256 * 192 * 3 - int(fault == 'truncated')
                 image.write_bytes(b'P6\n256 192\n255\n' + bytes([color]) * size)
-                if hill:
+                if route:
                     mask = int(fault != 'star')
-                    return (f'device=GPU\n{metrics} player=2047,480 coins=16 deaths=0 form=super '
-                            f'stomps=1 star_mask={mask} rendered_frames={ticks}\n')
+                    pos = '2047,480' if route == 'hill' else '2372,481'
+                    damage = int(route == 'damage')
+                    form = 'small' if damage else 'super'
+                    coins = 16 + damage + int(fault == 'state')
+                    return (f'device=GPU\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
+                            f'stomps={1 + damage} star_mask={mask} pipes=0 rendered_frames={ticks}\n')
                 coins = 8 if fault == 'state' else 9
                 return (f'device=GPU\n{metrics} player=958,467 coins={coins} deaths=1 '
                         'form=small rendered_frames=450\n')
@@ -53,10 +60,21 @@ class CourseBenchmark(unittest.TestCase):
     def test_alternating_order(self):
         self.compare()
 
+    def test_gpu_preference(self):
+        self.compare(route='damage', gpu='low-power')
+        self.compare(route='triple', gpu='performance')
+
     def test_hill(self):
         self.compare(route='hill')
         with self.assertRaises(SystemExit):
             self.compare('star', 'hill')
+
+    def test_contact(self):
+        for route in ('damage', 'triple'):
+            with self.subTest(route=route):
+                self.compare(route=route)
+                with self.assertRaises(SystemExit):
+                    self.compare('state', route)
 
     def test_controller_sequence(self):
         keys = [2031, 2030, 4095] * 339

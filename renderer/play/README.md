@@ -70,14 +70,18 @@ To run the same 450 input ticks through the standalone port and the melonDS soft
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --native-course build/linux/course/g3_course --runs 3
 ```
 
-For the longer verified route, use the same command with `--native-route hill`. It covers 1,017 ticks from input frame 4,200 through the mushroom, first slope, Goomba stomp and first Star Coin. The script reads the exact controller masks from `g3_course --print-inputs --route hill` and appends them to the DS menu sequence. The timed standalone run uses the same input function. The hill route stops before the first observed difference in damage at input frame 5,217.
+Two longer routes reach the entrance to the underground room. Use `--native-route damage` to take a hit, recover, stomp the next Goomba and collect a hidden coin. Use `--native-route triple` to jump over the Koopa and stay Super. Each route covers 1,293 gameplay ticks starting at input frame 4,200. The script reads active-low masks from `g3_course --print-inputs` and appends them to the DS menu sequence. The timed standalone run uses the same input function.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route hill --runs 3
+  --native-course build/linux/course/g3_course --native-route damage --runs 3
 ```
 
-This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. On the hill route they also check form, regular coin count and Star Coin bits.
+On a multi-GPU machine add `--native-gpu low-power` to prefer integrated graphics or `--native-gpu performance` to prefer discrete graphics for the port. Check the actual device in the output. The melonDS baseline continues to use its software renderer.
+
+The original 1,017-tick `hill` preset remains the opening of `damage`. Both longer comparisons stop immediately before the port switches rooms. Pipe transition timing in the DS game differs at input frame 5,493.
+
+This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The hill, damage and triple-jump sequences also check form, regular coin count and Star Coin bits.
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 

@@ -6,10 +6,15 @@ import statistics
 import subprocess
 import tempfile
 
+ROUTE_TICKS = {
+    'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
+    'damage': 1293, 'triple': 1293, 'pipe': 1620, 'finish': 2403, 'stars': 2772,
+}
+
 
 def measure(executable, args, route):
     scale = args.scale
-    ticks = {'hill': '1017', 'pipe': '1620', 'finish': '2403', 'stars': '2772'}.get(route, '450')
+    ticks = str(ROUTE_TICKS[route])
     options = []
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
@@ -21,6 +26,8 @@ def measure(executable, args, route):
         options.append('--realtime')
     if args.timestamps:
         options.append('--timestamps')
+    if args.gpu:
+        options.extend(['--gpu', args.gpu])
     # g3_course takes the capture after the measured queue drain.
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'end.ppm'
@@ -38,9 +45,14 @@ def measure(executable, args, route):
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
             or fields['frames'] != ticks):
         raise SystemExit('Incomplete native run')
-    if route == 'hill':
-        if state[:5] != ('2047,480', '16', '1', '0', 'super') or fields['star_mask'] != '1':
-            raise SystemExit('Unexpected World 1-1 hill result')
+    contacts = {
+        'hill': ('2047,480', '16', '1', '0', 'super'),
+        'damage': ('2372,481', '17', '2', '0', 'small'),
+        'triple': ('2372,481', '16', '1', '0', 'super'),
+    }
+    if route in contacts:
+        if state[:5] != contacts[route] or fields['star_mask'] != '1' or fields['pipes'] != '0':
+            raise SystemExit(f'Unexpected World 1-1 {route} result')
     if route in ('pipe', 'finish', 'stars'):
         state += tuple(fields[k] for k in ('pipes', 'final_area', 'final_view'))
         if fields['pipes'] != '2' or fields['final_area'] != '1' or fields['deaths'] != '0':
@@ -110,7 +122,9 @@ def main():
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
-    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'hill', 'pipe', 'finish', 'stars'],
+    parser.add_argument('--gpu', choices=('low-power', 'performance'),
+                        help='prefer an integrated or discrete GPU for all runs')
+    parser.add_argument('--route', choices=tuple(ROUTE_TICKS),
                         help='default runs run and mushroom')
     display = parser.add_mutually_exclusive_group()
     display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),

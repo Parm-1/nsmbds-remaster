@@ -24,7 +24,7 @@ build/play/g3_play --rom "/path/to/game.nds"
 | [g3_course](renderer/course/README.md) | A partial standalone port. Play World 1-1 through the underground room, collect all three Star Coins and reach the castle with the original coin and time counters. Many enemies, progression, audio and saves are still missing. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [World 1-1 comparison](renderer/play/README.md#benchmark-on-a-linux-gpu) replays 1,017 controller inputs in the port and the melonDS software core. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
+The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [World 1-1 comparison](renderer/play/README.md#benchmark-on-a-linux-gpu) replays up to 1,293 controller inputs in the port and the melonDS software core. Two routes test taking a Koopa hit and using a triple jump to clear it. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
 
 ## Progress
 
