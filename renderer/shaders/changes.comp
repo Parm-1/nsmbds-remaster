@@ -9,12 +9,13 @@ layout(std140,binding=3) uniform Camera {
     uvec4 damage[6];
 } camera;
 layout(std430,set=1,binding=0) buffer History {
-    uint vertices, count, first, instance, drawn;
+    uint vertices, count, first, instance, drawn, shaded;
     uint runs[768];
     uint overlaid[768];
     uint pixels[49152];
 } prev;
-layout(push_constant) uniform Mode { uint reset, layered, measure; } mode;
+// When measuring, pitch is the on-screen size of an 8x8 tile in pixels.
+layout(push_constant) uniform Mode { uint reset, layered, pitch; } mode;
 shared uint changes[64];
 shared uint dirty[8];
 
@@ -33,20 +34,23 @@ void main() {
             uint index=(y+i)*256u+x;
             uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
             if (mode.reset!=0u || rgba!=prev.pixels[index]) {
-                delta=1u;
+                delta|=1u<<i;
                 prev.pixels[index]=rgba;
             }
         }
     }
     uint lane=gl_LocalInvocationIndex;
-    changes[lane]=delta;
+    // Low byte marks changed rows, high byte marks changed columns.
+    // One OR reduction per tile gives both extents without atomics.
+    changes[lane]=delta==0u ? 0u : delta|(256u<<(lane&7u));
     barrier();
     if (lane<8u) {
         uint column=first+lane;
         dirty[lane]=0u;
         if ((bits & (1u<<column))!=0u) {
             uint id=row*32u+column;
-            uint changed=mode.reset!=0u ? 1u : prev.overlaid[id];
+            uint changed=0u;
+            if (mode.reset!=0u || prev.overlaid[id]!=0u) changed=65535u;
             for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
             // Restore the background on the first frame after the
             // actor leaves. While covered, the overlay supplies it.
@@ -56,12 +60,20 @@ void main() {
         }
     }
     barrier();
-    // Each contiguous run has exactly one writer. The low ten bits
-    // select the first tile, the next three encode 1..8 tiles.
+    // Keep one draw per run. Only the first and last tiles can trim
+    // columns. A row must be unchanged across the entire run to skip it.
     if (lane>=8u || dirty[lane]==0u || (lane>0u && dirty[lane-1u]!=0u)) return;
-    uint end=lane+1u;
-    while (end<8u && dirty[end]!=0u) ++end;
+    uint end=lane+1u, rows=dirty[lane];
+    while (end<8u && dirty[end]!=0u) rows|=dirty[end++];
+    rows&=255u;
+    uvec2 lo=uvec2((first+lane)*8u+uint(findLSB(dirty[lane]>>8)),y+uint(findLSB(rows)));
+    uvec2 hi=uvec2((first+end-1u)*8u+uint(findMSB(dirty[end-1u]>>8)),y+uint(findMSB(rows)));
+    // Inclusive native coordinates fit four bytes, even at (255,191).
     uint at=atomicAdd(prev.count,1u);
-    prev.runs[at]=(row*32u+first+lane)|((end-lane-1u)<<10);
-    if (mode.measure!=0u) atomicAdd(prev.drawn,end-lane);
+    prev.runs[at]=lo.x|(lo.y<<8)|(hi.x<<16)|(hi.y<<24);
+    if (mode.pitch!=0u) {
+        uvec2 size=(((hi+1u)*mode.pitch+3u)>>3)-((lo*mode.pitch+3u)>>3);
+        atomicAdd(prev.drawn,end-lane);
+        atomicAdd(prev.shaded,size.x*size.y);
+    }
 }

@@ -50,6 +50,7 @@ template <unsigned Slots> class Swapchain {
     };
     struct Layout {
         float height, first, bias;
+        unsigned pitch;
     };
     Surface &window;
     vk::PhysicalDevice gpu;
@@ -236,10 +237,10 @@ public:
             WindowHistory::Batch batch;
             std::memcpy(&batch, f.counter + f.counterOffset, sizeof(batch));
             if (batch.tiles > 768 || batch.draw.instanceCount > batch.tiles ||
-                batch.tiles > 8 * batch.draw.instanceCount) {
+                batch.tiles > 8 * batch.draw.instanceCount || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
-            skipped += uint64_t(768 - batch.tiles) * f.tilePixels;
+            skipped += uint64_t(768) * f.tilePixels - batch.shaded;
             tiles += batch.tiles;
             runs += batch.draw.instanceCount;
             f.tilePixels = 0;
@@ -387,7 +388,7 @@ public:
             }
             if (tiled) {
                 history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers,
-                               f.counter ? f.upload : vk::Buffer{}, f.counterOffset);
+                               f.counter ? f.upload : vk::Buffer{}, f.counterOffset, unsigned(r.w / 32));
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
             cmd.beginRenderPass({draws == 2 || tiled ? *split
@@ -406,7 +407,7 @@ public:
                 // boundary from opposite sides. Break exact ties the same
                 // way, with a shift smaller than the nearest non-tie.
                 float bias = terrain && !(r.w % 32) && r.w <= 8192 ? 1.f / 1048576 : 0.f;
-                Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f, bias};
+                Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f, bias, unsigned(r.w / 32)};
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
                 if (tiled) {
                     cmd.setScissor(0, area);

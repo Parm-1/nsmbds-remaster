@@ -1,24 +1,27 @@
 #version 450
 layout(location=0) out vec2 uv;
-layout(push_constant) uniform Layout { float height, first, bias; } lcd;
+layout(push_constant) uniform Layout { float height, first, bias; uint pitch; } lcd;
 #if defined(ACTORS) || defined(CHANGED)
 #ifdef ACTORS
 layout(location=1) flat out ivec3 tile;
 #endif
 layout(location=0) in uint id;
 void main() {
-    // The background draw joins adjacent tiles. The overlay needs
-    // individual tile bounds to keep samples inside initialized data.
-    uvec2 cell=uvec2(id&31u,(id>>5)&31u);
+    uvec2 corner=uvec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
 #ifdef ACTORS
+    uvec2 cell=uvec2(id&31u,(id>>5)&31u);
     // The indirect draw selects vertices 4..7 during a screen wipe.
     tile=ivec3(cell,gl_VertexIndex>>2);
+    uv=vec2(cell+corner)/vec2(32,24);
+#else
+    // Nearest sampling chooses the higher texel at a half-pixel tie.
+    // Snap both edges to the first matching output pixel, so the quad
+    // and the full viewport sample the same texels at fractional zoom.
+    uvec2 shift=corner*16u+uvec2(0,8);
+    uvec2 edge=((uvec2(id)>>shift)&255u)+corner;
+    uvec2 pixel=(edge*lcd.pitch+3u)>>3;
+    uv=vec2(pixel)/vec2(uvec2(32,24)*lcd.pitch);
 #endif
-    vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
-#ifdef CHANGED
-    corner.x*=float(1u+(id>>10));
-#endif
-    uv=(vec2(cell)+corner)/vec2(32,24);
     gl_Position=vec4(2*uv-1,0,1);
     uv+=lcd.bias;
 }

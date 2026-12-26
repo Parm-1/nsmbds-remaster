@@ -13,9 +13,9 @@ class WindowHistory {
 public:
     struct Batch {
         vk::DrawIndirectCommand draw{4, 0, 0, 0};
-        uint32_t tiles = 0;
+        uint32_t tiles = 0, shaded = 0;
     };
-    static_assert(sizeof(Batch) == 20);
+    static_assert(sizeof(Batch) == 24);
 
 private:
     static constexpr uint32_t bytes = sizeof(Batch) + (768 * 2 + 256 * 192) * sizeof(uint32_t);
@@ -73,7 +73,7 @@ public:
     }
 
     void select(vk::CommandBuffer cmd, vk::DescriptorSet frame, unsigned index, bool reset, bool layered,
-                vk::Buffer counter, vk::DeviceSize at) {
+                vk::Buffer counter, vk::DeviceSize at, unsigned pitch) {
         using Stage = vk::PipelineStageFlagBits;
         using Access = vk::AccessFlagBits;
         using Point = vk::PipelineBindPoint;
@@ -95,7 +95,7 @@ public:
         cmd.bindPipeline(Point::eCompute, *pipeline);
         vk::DescriptorSet sets[] = {frame, set};
         cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
-        uint32_t mode[] = {reset, layered, bool(counter)};
+        uint32_t mode[] = {reset, layered, counter ? pitch : 0u};
         cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
         cmd.dispatch(4, 24, 1);
         vk::MemoryBarrier indirect(Access::eShaderWrite | Access::eTransferWrite,

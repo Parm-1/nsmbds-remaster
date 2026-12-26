@@ -206,7 +206,7 @@ void checkSwapchain() {
                 auto saved = end.skippedWindowPixels - start.skippedWindowPixels;
                 auto tileArea = uint64_t(rect.w / 32) * (rect.h / 24);
                 CHECK(saved > 0 && saved <= compared * 768 * tileArea);
-                CHECK(saved % tileArea == 0);
+                CHECK(saved >= (compared * 768 - (end.backgroundTiles - start.backgroundTiles)) * tileArea);
 
                 // A software frame invalidates every snapshot. With no
                 // actors and a constant HUD, each acquired image must
@@ -243,8 +243,12 @@ void checkSwapchain() {
                 tiles = restored.backgroundTiles - flat.backgroundTiles;
                 compared = restored.comparedWindows - flat.comparedWindows;
                 saved = restored.skippedWindowPixels - flat.skippedWindowPixels;
-                CHECK(compared >= 24 && tiles + saved / tileArea == compared * 768);
+                CHECK(compared >= 24 && tiles <= compared * 768);
                 CHECK(tiles % 768 > 0 && tiles % 768 <= 25);
+                // Only texel (0,0) differs. Every partial draw covers
+                // exactly the window samples nearest that one texel.
+                auto side = (uint64_t(rect.w / 32) + 3) / 8;
+                CHECK(saved == (compared - tiles / 768) * 768 * tileArea - (tiles % 768) * side * side);
                 CHECK(restored.backgroundRuns - flat.backgroundRuns == (tiles / 768) * 96 + tiles % 768);
             }
         }
