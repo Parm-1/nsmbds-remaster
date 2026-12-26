@@ -42,7 +42,7 @@ ctest --test-dir build/renderer -V
 
 The presenter fits the largest exact 4:3 rectangle per screen, centers the result and clears unused pixels to black. No content is stretched or cropped. For example, on a 1920 × 1080 monitor, remaster mode draws a 1440 × 1080 image with 240-pixel side bars. Native full-screen mode stacks two 720 × 540 images.
 
-`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Pass `--scale 2` for a 512 × 384 render target. Windowed mode uses synchronous RGBA readback to an SDL streaming texture. Use headless mode for throughput measurements.
+`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Pass `--scale 2` for a 512 × 384 render target. The window normally reads both LCDs directly from the Vulkan compositor through a swapchain pass. The SDL dummy driver uses the streaming texture path for tests. Use headless mode for throughput measurements.
 
 For a host integrating the renderer, fill a [Display](include/g3/display.hpp) with logical background, object and palette memory, per-scanline registers and OAM. Allocate it on the heap. Supply an already decoded geometry frame and call
 
@@ -82,7 +82,7 @@ void render(g3::Geometry &geometry, g3::Vulkan &renderer,
 - Stream packed FIFO data in chunks, including splits inside a matrix. Direct writes use the full MMIO address. Complete each command before switching ports. End the input at `SWAP_BUFFERS` or an explicit frame boundary. `nextFrame()` retains registers and matrices. Recreate the decoder after a malformed stream.
 - For host-compiled C++ draw functions, link `g3_ports`, include the generated `g3_ports.hpp` before project headers and bind a `g3::Capture` for the duration of the call. CMake derives the addresses from [registers.h](../include/registers.h). Only the selected write ports are redirected. SDK reads, DMA and functions taking register addresses need host implementations. See [the integration fixture](tests/strip_source.cpp) and [its caller](tests/strip.cpp).
 - Frame spans borrow decoder storage. `submit` copies the geometry before returning. Use `submit(frame, true)` followed by `pixels()` for a synchronous capture of the latest frame. The image is tightly packed RGBA8, top row first, at 256 × 192 times the integer scale (1–16). The span expires at the next submission. Normal submissions stay on the device. There is no swapchain or public GPU image export yet.
-- The backend-independent [frame layout](include/g3/geometry.hpp) carries DS clip coordinates, texel coordinates, color, packed material state, 16-bit indices and ordered batches. A future Metal encoder can reuse this boundary. The Vulkan vertex shader handles the clip-space conversion. Metal has not been implemented.
+- The backend-independent [frame layout](include/g3/geometry.hpp) carries DS clip coordinates, texel coordinates, color, packed material state, 16-bit indices and ordered batches. A future Metal encoder can reuse this boundary. The Vulkan vertex shader handles the clip-space conversion. Captured and live DS frames use a packed polygon stream with 16-bit polygon and point indices. A separate vertex shader reconstructs the vertex attributes directly from those records. Metal has not been implemented.
 
 ## Performance and replay
 

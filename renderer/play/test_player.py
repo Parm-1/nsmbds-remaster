@@ -56,6 +56,7 @@ def run(*args, fail=False):
 
 
 exe = Path(sys.argv[1]).resolve()
+window_driver = os.getenv('G3_TEST_WSI')
 os.environ.update(SDL_AUDIODRIVER='dummy', SDL_VIDEODRIVER='dummy')
 with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
     os.chdir(work)
@@ -74,16 +75,29 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
         stats = run('--headless', '--renderer', mode, '--replay-input', recording,
                     '--skip', '4', '--dump', mode + '.ppm')
         assert f'{mode}_frames=4' in stats
+        assert 'main_cpu_us=' in stats and 'process_cpu_us=' in stats
         final = Path(mode + '.ppm').read_bytes().split(b'\n', 3)[-1]
         assert final == bytes(256 * 192 * 3) + idle[256 * 192 * 3:]
     run('--replay-input', recording, '--take-over', '--skip', '8', '--frames', '4', '--dump', 'live.ppm')
     assert Path('live.ppm').read_bytes() == Path('idle.ppm').read_bytes()
-    run('--mode', 'remaster', '--frames', '4', '--unlimited')
+    stats = run('--mode', 'remaster', '--frames', '4', '--unlimited')
+    assert 'present=sdl readback=1' in stats
+    run('--headless', '--present', 'vulkan', '--frames', '1', fail=True)
+    run('--renderer', 'software', '--present', 'vulkan', '--frames', '1', fail=True)
     run('--headless', '--replay-input', recording, '--frames', '9', fail=True)
     benchmark = Path(__file__).resolve().with_name('benchmark.py')
     for extra in ([], ['--previous-vulkan', exe]):
         output = subprocess.check_output([sys.executable, benchmark, '--player', exe, '--input', recording,
                                           '--rom', rom, '--scale', '2', *extra], text=True, timeout=30)
         assert 'scale=2' in output and 'Vulkan throughput /' in output
+    if window_driver:
+        os.environ['SDL_VIDEODRIVER'] = window_driver
+        stats = run('--present', 'vulkan', '--mode', 'remaster', '--window', '--frames', '8',
+                    '--dump', 'direct.ppm')
+        assert 'present=vulkan readback=1' in stats
+        assert Path('direct.ppm').read_bytes() == Path('idle.ppm').read_bytes()
+        output = subprocess.check_output([sys.executable, benchmark, '--player', exe, '--input', recording,
+                                          '--rom', rom, '--compare-present'], text=True, timeout=30)
+        assert 'present=vulkan readback=0' in output and 'Median process_cpu_us' in output
     recording.write_bytes(data[:-1])
     run('--headless', '--replay-input', recording, fail=True)

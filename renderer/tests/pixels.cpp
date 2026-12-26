@@ -1,5 +1,6 @@
 #include "g3/vulkan.hpp"
 #include "check.hpp"
+#include "../src/replay.hpp"
 #include <iostream>
 
 using namespace g3;
@@ -23,6 +24,33 @@ void quad(Geometry &g, Word color = 0x7fff, Word z = 0, Word attr = 0x1f0080, Wo
           Word palette = 0) {
     g.fifo(std::array{0x2b2a2920u, color, attr, texture, palette, 0x25232240u, 1u, uv, 0x1000f000u, z, 0xf000f000u,
                       0x00412525u, 0xf0001000u, 0x10001000u});
+}
+
+void packedPolygons(Vulkan &gpu) {
+    Replay decoder;
+    trace::Record record{};
+    record.header.clearDepth = 32767;
+    record.polygons.resize(2);
+    auto &hidden = record.polygons[0];
+    hidden.count = 3; // Alpha zero, so the first visible polygon has ID 1.
+    auto &p = record.polygons[1];
+    p.attr = 31u << 16;
+    p.texture = (7u << 26) | (3u << 16); // direct color, wrap S and T
+    p.count = 4;
+    for (unsigned i = 0; i < 4; ++i) {
+        p.point[i] = {(i == 1 || i == 2) ? 256 : 0, i < 2 ? 0 : 192, 8192, 4096, -16, -32, 0xffffff};
+    }
+    std::uint16_t texel = 0x83e0;
+    gpu.writeTexture(2 * (6 * 8 + 7), std::as_bytes(std::span(&texel, 1)));
+    auto frame = decoder.decode(record);
+    CHECK(frame.vertices.empty() && frame.indices.size() == 6 && frame.indices[0] == 16);
+    gpu.submit(frame, true);
+    checkPixel(gpu, green, 48, 140);
+    checkPixel(gpu, green, 192, 50);
+    p.count = 11;
+    expectError<std::invalid_argument>([&] { decoder.decode(record); });
+    record.polygons.resize(2049);
+    expectError<std::length_error>([&] { decoder.decode(record); });
 }
 
 void textures(Vulkan &gpu) {
@@ -99,6 +127,7 @@ int main() {
     checkPixel(gpu, red, 64, 144);
     gpu.submit(g.frame());
     expectError<std::logic_error>([&] { gpu.pixels(); });
+    packedPolygons(gpu);
     textures(gpu);
 
     Vulkan scaled(2);

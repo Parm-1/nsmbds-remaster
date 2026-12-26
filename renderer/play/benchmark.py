@@ -34,9 +34,39 @@ def world_one(player, rom, path):
     path.write_bytes(header + b''.join(struct.pack('<HBB', value, 0, 255) for value in keys))
 
 
+def compare_present(player, common, runs):
+    # A screenshot would force the very readback this test measures.
+    samples = {'sdl': [], 'vulkan': []}
+    expected = None
+    for n in range(runs):
+        for mode in (reversed(samples) if n % 2 else samples):
+            print(f'Run {n + 1}/{runs} Vulkan renderer with {mode} presentation', flush=True)
+            output = subprocess.check_output([player, *common, '--window', '--unlimited',
+                                              '--present', mode], text=True)
+            print(output, end='', flush=True)
+            if f'present={mode} readback={int(mode == "sdl")}' not in output.splitlines():
+                raise SystemExit('Unexpected presentation or capture mode.')
+            fields = dict(token.split('=', 1) for token in output.strip().splitlines()[-1].split())
+            device = next(line for line in output.splitlines() if line.startswith('device='))
+            signature = device, fields['frames'], fields['vulkan_frames'], fields['ram']
+            if expected and expected != signature:
+                raise SystemExit('Device, CPU mode, frames or final RAM diverged. Discarding the comparison.')
+            if not int(fields['vulkan_frames']):
+                raise SystemExit('All frames used software fallback.')
+            expected = signature
+            samples[mode].append(fields)
+    if 'llvmpipe' in device.lower() or 'lavapipe' in device.lower():
+        print('Software Vulkan. Process CPU includes software GPU work.')
+    for field in ('main_cpu_us', 'process_cpu_us', 'mean_us'):
+        sdl, direct = (statistics.median(float(s[field]) for s in group) for group in samples.values())
+        print(f'Median {field}  SDL {sdl:.2f}  Vulkan {direct:.2f}  change {(direct / sdl - 1):+.1%}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', type=Path, default=Path('build/play/g3_play'))
+    parser.add_argument('--compare-present', action='store_true',
+                        help='compare SDL readback and direct Vulkan in a native window')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 17), metavar='1..16',
                         help='internal resolution multiplier (software uses nearest-neighbor output scaling)')
@@ -53,6 +83,8 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error('--runs must be positive')
+    if args.compare_present and (args.previous_vulkan or args.play or args.sync):
+        parser.error('--compare-present is incompatible with --previous-vulkan, --play and --sync')
     with tempfile.TemporaryDirectory() as temp:
         movie = args.input
         player = args.player.resolve()
@@ -74,6 +106,8 @@ def main():
                 parser.error('--previous-vulkan is only valid for benchmarks')
             subprocess.run([player, *common, '--take-over'], check=True)
             return
+        if args.compare_present:
+            return compare_present(player, common, args.runs)
         common.append('--headless')
         if args.previous_vulkan:
             baseline = 'previous Vulkan'

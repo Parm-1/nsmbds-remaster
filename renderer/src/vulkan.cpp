@@ -9,7 +9,10 @@
 
 #include "compositor.h"
 #include "coverage.hpp"
+#include "swapchain.hpp"
 #include "vertex.h"
+#include "polygonVertex.h"
+#include "g3/trace.hpp"
 #include "fragment.h"
 
 namespace g3 {
@@ -51,7 +54,7 @@ struct Slot {
     Target color, depth;
     vk::UniqueFramebuffer framebuffer;
     Buffer upload, readback, output;
-    vk::DescriptorSet composite;
+    vk::DescriptorSet graphics, composite;
     bool dual = false;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
@@ -69,6 +72,7 @@ unsigned pipelineKey(const Batch &b) {
 
 struct Vulkan::Impl {
     vk::UniqueInstance instance;
+    vk::UniqueSurfaceKHR surface;
     vk::PhysicalDeviceProperties properties;
     vk::PhysicalDeviceMemoryProperties memory;
     vk::UniqueDevice device;
@@ -77,11 +81,10 @@ struct Vulkan::Impl {
     vk::UniqueRenderPass pass;
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptorPool;
-    vk::DescriptorSet set;
     vk::UniquePipelineLayout layout;
-    vk::UniqueShaderModule vs, fs;
+    vk::UniqueShaderModule vs, packedVs, fs;
     vk::UniquePipelineCache cache;
-    std::array<vk::UniquePipeline, 32 * 9> pipelines;
+    std::array<vk::UniquePipeline, 32 * 9 * 2> pipelines;
     Buffer vram;
     std::array<std::byte, vramSize> shadow{};
     std::bitset<vramSize / pageSize> dirty;
@@ -101,11 +104,12 @@ struct Vulkan::Impl {
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
     std::array<Slot, slots> ring;
+    std::unique_ptr<Swapchain<slots>> swapchain;
     unsigned current = slots - 1;
     unsigned scale;
     vk::Extent2D extent;
 
-    Impl(unsigned scale, bool timestamps);
+    Impl(unsigned scale, bool timestamps, Surface *window);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -114,7 +118,7 @@ struct Vulkan::Impl {
     vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags);
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect);
-    vk::Pipeline pipeline(const Batch &batch);
+    vk::Pipeline pipeline(const Batch &batch, bool packed);
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false);
@@ -136,12 +140,17 @@ struct Vulkan::Impl {
     }
 };
 
-Vulkan::Impl::Impl(unsigned factor, bool timestamps) : scale(factor), extent(256 * factor, 192 * factor) {
+Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window)
+    : scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
     }
     vk::ApplicationInfo app("G3", 1, nullptr, 0, VK_API_VERSION_1_1);
-    instance = vk::createInstanceUnique({{}, &app});
+    auto extensions = window ? window->extensions() : std::vector<const char *>{};
+    instance = vk::createInstanceUnique({{}, &app, {}, extensions});
+    if (window) {
+        surface = vk::UniqueSurfaceKHR(window->create(*instance), *instance);
+    }
     vk::PhysicalDevice selected;
     unsigned family = 0;
     int best = -1;
@@ -156,7 +165,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps) : scale(factor), extent(256
                     : props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu ? 1
                                                                                  : 0;
         for (unsigned i = 0; i < queues.size(); ++i) {
-            if (score > best && (queues[i].queueFlags & vk::QueueFlagBits::eGraphics) &&
+            if ((!surface || gpu.getSurfaceSupportKHR(i, *surface)) && score > best &&
+                (queues[i].queueFlags & vk::QueueFlagBits::eGraphics) &&
                 (queues[i].queueFlags & vk::QueueFlagBits::eCompute) &&
                 (gpu.getFormatProperties(colorFormat).optimalTilingFeatures &
                  vk::FormatFeatureFlagBits::eStorageImage)) {
@@ -170,27 +180,35 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps) : scale(factor), extent(256
     if (!selected) {
         throw std::runtime_error("no suitable Vulkan 1.1 graphics device with D32 depth");
     }
+    if (window && properties.deviceType == vk::PhysicalDeviceType::eCpu && !window->allowCpuPresentation()) {
+        throw std::runtime_error("CPU Vulkan driver, preferring SDL blit");
+    }
     memory = selected.getMemoryProperties();
     float priority = 1;
     vk::DeviceQueueCreateInfo q({}, family, 1, &priority);
-    device = selected.createDeviceUnique({{}, q});
+    const char *swapExt = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    vk::DeviceCreateInfo spec({}, q);
+    if (window) {
+        spec.setPEnabledExtensionNames(swapExt);
+    }
+    device = selected.createDeviceUnique(spec);
     queue = device->getQueue(family, 0);
     pool = device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, family});
+    if (window) {
+        swapchain = std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool);
+    }
     initPass();
 
     vram = buffer(vramSize, Usage::eStorageBuffer | Usage::eTransferDst, false);
     dirty.set();
     constexpr auto ssbo = vk::DescriptorType::eStorageBuffer;
-    vk::DescriptorSetLayoutBinding binding(0, ssbo, 1, Shader::eFragment);
-    setLayout = device->createDescriptorSetLayoutUnique({{}, binding});
-    vk::DescriptorPoolSize poolSize(ssbo, 1);
-    descriptorPool = device->createDescriptorPoolUnique({{}, 1, poolSize});
-    set = device->allocateDescriptorSets({*descriptorPool, *setLayout}).front();
-    vk::DescriptorBufferInfo info(*vram.buffer, 0, vramSize);
-    vk::WriteDescriptorSet write(set, 0, 0, 1, ssbo, nullptr, &info);
-    device->updateDescriptorSets(write, {});
+    vk::DescriptorSetLayoutBinding bindings[] = {{0, ssbo, 1, Shader::eFragment}, {1, ssbo, 1, Shader::eVertex}};
+    setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
+    vk::DescriptorPoolSize poolSize(ssbo, slots * 2);
+    descriptorPool = device->createDescriptorPoolUnique({{}, slots, poolSize});
     layout = device->createPipelineLayoutUnique({{}, *setLayout});
     vs = device->createShaderModuleUnique({{}, sizeof(vertex), vertex});
+    packedVs = device->createShaderModuleUnique({{}, sizeof(polygonVertex), polygonVertex});
     fs = device->createShaderModuleUnique({{}, sizeof(fragment), fragment});
     cache = device->createPipelineCacheUnique({});
     if (timestamps) {
@@ -292,19 +310,27 @@ void Vulkan::Impl::initSlot(Slot &slot) {
     slot.depth = target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
-    slot.upload = buffer(vramSize + vertexBytes + indexBytes,
-                         Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc, true);
+    slot.upload =
+        buffer(vramSize + vertexBytes + indexBytes,
+               Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer, true);
+    slot.graphics = device->allocateDescriptorSets({*descriptorPool, *setLayout}).front();
+    vk::DescriptorBufferInfo textures(*vram.buffer, 0, vramSize);
+    vk::DescriptorBufferInfo polygons(*slot.upload.buffer, vramSize, 2048 * sizeof(trace::Polygon));
+    constexpr auto ssbo = vk::DescriptorType::eStorageBuffer;
+    vk::WriteDescriptorSet writes[] = {{slot.graphics, 0, 0, 1, ssbo, nullptr, &textures},
+                                       {slot.graphics, 1, 0, 1, ssbo, nullptr, &polygons}};
+    device->updateDescriptorSets(writes, {});
     auto cmds = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
     slot.cmd = std::move(cmds.front());
     slot.fence = device->createFenceUnique({vk::FenceCreateFlagBits::eSignaled});
 }
 
-vk::Pipeline Vulkan::Impl::pipeline(const Batch &b) {
-    auto &p = pipelines[pipelineKey(b)];
+vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed) {
+    auto &p = pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
     if (p) {
         return *p;
     }
-    vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, *vs, "main"},
+    vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, packed ? *packedVs : *vs, "main"},
                                                   {{}, Shader::eFragment, *fs, "main"}};
     // Retain a generic shader for mixed batches. For homogeneous draws the
     // driver can eliminate all unrelated texture decoders at pipeline creation.
@@ -316,7 +342,10 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b) {
                                                    {1, 0, Format::eR32G32Sfloat, offsetof(Vertex, s)},
                                                    {2, 0, Format::eR8G8B8A8Unorm, offsetof(Vertex, rgba)},
                                                    {3, 0, Format::eR32G32Uint, offsetof(Vertex, texture)}};
-    vk::PipelineVertexInputStateCreateInfo input({}, binding, attrs);
+    vk::PipelineVertexInputStateCreateInfo input;
+    if (!packed) {
+        input = vk::PipelineVertexInputStateCreateInfo({}, binding, attrs);
+    }
     vk::PipelineInputAssemblyStateCreateInfo assembly({}, vk::PrimitiveTopology::eTriangleList);
     vk::Rect2D scissor({0, 0}, extent);
     vk::PipelineViewportStateCreateInfo viewport({}, 1, nullptr, 1, &scissor);
@@ -403,7 +432,7 @@ void Vulkan::Impl::initCompositor() {
     auto shader = device->createShaderModuleUnique({{}, sizeof(compositor), compositor});
     for (auto &slot : ring) {
         slot.output =
-            buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false, true);
+            buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false, !swapchain);
         slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
         vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, coverageOffset + sizeof(masks));
         vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
@@ -484,6 +513,10 @@ void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
 }
 
 void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
+    const bool packed = !f.polygons.empty();
+    if (packed && (!f.vertices.empty() || f.polygons.size() > 2048)) {
+        throw std::invalid_argument("invalid polygon stream");
+    }
     if (f.vertices.size_bytes() > vertexBytes || f.indices.size_bytes() > indexBytes) {
         throw std::length_error("G3 frame exceeds upload capacity");
     }
@@ -499,13 +532,18 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     }
     const unsigned next = (current + 1) % slots;
     auto &slot = ring[next];
+    if (swapchain) {
+        swapchain->wait(next);
+    }
     wait(slot);
     bool direct = dual && slot.output.mapped;
     if (capture && !direct && !slot.readback.buffer) {
         slot.readback = buffer(extent.width * extent.height * 8, Usage::eTransferDst, true);
     }
     auto *dst = slot.upload.mapped + vramSize;
-    if (!f.vertices.empty()) {
+    if (packed) {
+        std::memcpy(dst, f.polygons.data(), f.polygons.size_bytes());
+    } else if (!f.vertices.empty()) {
         std::memcpy(dst, f.vertices.data(), f.vertices.size_bytes());
     }
     if (!f.indices.empty()) {
@@ -523,9 +561,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array{channel(0), channel(5), channel(10), channel(16)}),
                               vk::ClearDepthStencilValue(f.clearDepth / 32767.f, 0)};
     cmd.beginRenderPass({*pass, *slot.framebuffer, {{0, 0}, extent}, clear}, vk::SubpassContents::eInline);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, set, {});
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     constexpr vk::DeviceSize vertexOffset = vramSize;
-    cmd.bindVertexBuffers(0, *slot.upload.buffer, vertexOffset);
+    if (!packed) {
+        cmd.bindVertexBuffers(0, *slot.upload.buffer, vertexOffset);
+    }
     cmd.bindIndexBuffer(*slot.upload.buffer, vramSize + vertexBytes, vk::IndexType::eUint16);
     unsigned lastKey = ~0u, lastViewport = ~0u;
     for (auto &b : f.batches) {
@@ -533,7 +573,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
             continue;
         }
         if (pipelineKey(b) != lastKey) {
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline(b));
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline(b, packed));
             lastKey = pipelineKey(b);
         }
         if (b.viewport != lastViewport) {
@@ -590,7 +630,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     current = next;
 }
 
-Vulkan::Vulkan(unsigned scale, bool timestamps) : impl(std::make_unique<Impl>(scale, timestamps)) {}
+Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window)
+    : impl(std::make_unique<Impl>(scale, timestamps, window)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
@@ -608,7 +649,38 @@ void Vulkan::submitScreens(const Frame &frame, const Display &screen, bool captu
     impl->display(screen, tiles);
     impl->submit(frame, capture, true);
 }
+void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *bottomPixels) {
+    auto &v = *impl;
+    if (!v.swapchain) {
+        throw std::logic_error("Vulkan window unavailable");
+    }
+    unsigned index = v.current;
+    if (topPixels && bottomPixels) {
+        // A capture-dependent frame used the DS software renderer. The
+        // fragment shader consumes its native BGRA planes without scaling or
+        // swizzling them on the CPU. The previous GPU output stays cached.
+        index = (index + 1) % slots;
+        auto &slot = v.ring[index];
+        v.swapchain->wait(index);
+        v.wait(slot);
+        constexpr auto bytes = 256 * 192 * sizeof(Word);
+        std::memcpy(slot.upload.mapped, topPixels, bytes);
+        std::memcpy(slot.upload.mapped + bytes, bottomPixels, bytes);
+        v.swapchain->draw(index, *slot.upload.buffer, 256, true, dual, bottom);
+    } else {
+        auto &slot = v.ring[index];
+        if (!slot.dual) {
+            throw std::logic_error("No composed frame to present");
+        }
+        v.swapchain->draw(index, *slot.output.buffer, v.extent.width, false, dual, bottom);
+    }
+}
 double Vulkan::wait() {
+    if (impl->swapchain) {
+        for (unsigned i = 0; i < slots; ++i) {
+            impl->swapchain->wait(i);
+        }
+    }
     for (auto &slot : impl->ring) {
         impl->wait(slot);
     }

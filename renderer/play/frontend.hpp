@@ -2,34 +2,27 @@
 #pragma once
 #include "session.hpp"
 #include "video.hpp"
-#include "presentation.hpp"
+#include "sdl_window.hpp"
 
 namespace player {
 class Frontend {
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer{nullptr, SDL_DestroyRenderer};
-    std::unique_ptr<g3::Presentation> display;
+    std::unique_ptr<g3::SDLWindow> window;
     SDL_AudioDeviceID audio = 0;
     bool native;
 
 public:
     bool paused = false, bottom = false;
-    Frontend(bool native, bool fullscreen, unsigned scale, bool sound) : native(native) {
+    g3::Surface *surface() const {
+        return window->direct() ? window.get() : nullptr;
+    }
+    Frontend(bool native, bool fullscreen, unsigned scale, bool sound, bool unlimited, g3::Presenter presenter)
+        : native(native) {
         SDL_SetMainReady();
         if (SDL_Init(SDL_INIT_VIDEO)) {
             throw std::runtime_error(SDL_GetError());
         }
-        window.reset(SDL_CreateWindow(
-            "G3 Play", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 512, native ? 768 : 384,
-            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)));
-        if (!window) {
-            throw std::runtime_error(SDL_GetError());
-        }
-        renderer.reset(SDL_CreateRenderer(window.get(), -1, 0));
-        if (!renderer) {
-            throw std::runtime_error(SDL_GetError());
-        }
-        display = std::make_unique<g3::Presentation>(renderer.get(), native, scale);
+        window = std::make_unique<g3::SDLWindow>("G3 Play", 512, native ? 768 : 384, native, fullscreen, scale,
+                                                 unlimited, presenter);
         if (sound) {
             SDL_AudioSpec spec{};
             spec.freq = 48000;
@@ -50,14 +43,17 @@ public:
         if (audio) {
             SDL_CloseAudioDevice(audio);
         }
-        display.reset();
-        renderer.reset();
         window.reset();
         SDL_Quit();
     }
-    bool poll() {
+    bool poll(Video &video) {
+        bool exposed = false;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_WINDOWEVENT &&
+                (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
+                exposed = true;
+            }
             if (e.type == SDL_QUIT) {
                 return false;
             }
@@ -69,19 +65,19 @@ public:
                         paused = !paused;
                         break;
                     case SDLK_F11:
-                        if (SDL_SetWindowFullscreen(window.get(),
-                                                    (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN)
-                                                        ? 0
-                                                        : SDL_WINDOW_FULLSCREEN_DESKTOP)) {
-                            throw std::runtime_error(SDL_GetError());
-                        }
+                        window->toggleFullscreen();
                         break;
                 }
             }
         }
+        bool wasBottom = bottom;
         bottom = !native && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB];
-        if (paused) {
-            display->redraw();
+        if (paused && (exposed || bottom != wasBottom)) {
+            if (surface()) {
+                video.present(native, bottom);
+            } else {
+                window->redraw();
+            }
         }
         return true;
     }
@@ -97,11 +93,13 @@ public:
                 input.keys &= ~(1u << i);
             }
         }
-        int x, y, w, h, dw, dh;
+        int x, y, w, h;
         if ((native || bottom) && SDL_GetMouseState(&x, &y) & SDL_BUTTON_LMASK) {
-            SDL_GetWindowSize(window.get(), &w, &h);
-            if (w > 0 && h > 0 && !SDL_GetRendererOutputSize(renderer.get(), &dw, &dh)) {
-                auto rect = display->firstLCD(dw, dh);
+            SDL_GetWindowSize(window->handle(), &w, &h);
+            if (w > 0 && h > 0) {
+                auto size = window->drawable();
+                int dw = size.width, dh = size.height;
+                auto rect = g3::firstLCD(dw, dh, native ? 2 : 1);
                 x = x * dw / w - rect.x;
                 y = y * dh / h - rect.y - (native ? rect.h : 0);
                 if (x >= 0 && x < rect.w && y >= 0 && y < rect.h) {
@@ -117,7 +115,11 @@ public:
             SDL_QueueAudio(audio, samples.data(), samples.size_bytes())) {
             throw std::runtime_error(SDL_GetError());
         }
-        display->present(video.pixels(bottom ? 1 : 0), video.pixels(1));
+        if (surface()) {
+            video.present(native, bottom);
+        } else {
+            window->present(video.pixels(bottom ? 1 : 0), video.pixels(1));
+        }
     }
 };
 } // namespace player

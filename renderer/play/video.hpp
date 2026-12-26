@@ -17,14 +17,25 @@ class Video {
     g3::TilePages tiles;
     g3::trace::Record record{};
     g3::Replay geometry;
+    g3::Frame draws{};
+    bool geometryChanged = false;
     std::exception_ptr renderError;
     void submit(melonDS::GPU &g, bool textureChanged, bool paletteChanged) noexcept;
-    bool ready = false;
+    bool ready = false, direct, capture, hasFrame = false;
+    const g3::Word *softwareLCD[2]{};
     std::vector<std::byte> rgba;
     unsigned scale;
 
 public:
-    Video(bool vulkan, unsigned scale, bool timestamps);
+    Video(bool vulkan, unsigned scale, bool timestamps, g3::Surface *surface, bool readback);
+    bool captured() const {
+        return capture;
+    }
+    void present(bool dual, bool bottom) {
+        if (hasFrame) {
+            gpu->present(dual, bottom, softwareLCD[0], softwareLCD[1]);
+        }
+    }
     void attach(melonDS::NDS &nds);
     void begin() {
         ready = false;

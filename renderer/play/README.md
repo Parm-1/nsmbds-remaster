@@ -16,6 +16,8 @@ ctest --test-dir build/play --output-on-failure
 
 CTest creates a tiny original ARM program in a temporary directory. It checks both LCDs, button presses, input replay, malformed files and the SDL dummy driver. No commercial ROM is required for the tests. The player links the GPL-3.0-or-later melonDS core. Keep its [license](https://github.com/melonDS-emu/melonDS/blob/1.1/LICENSE), notices and corresponding source with redistributed builds.
 
+With a Vulkan-capable X11 display, run `G3_TEST_WSI=x11 ctest --test-dir build/play --output-on-failure` to exercise the swapchain and compare both presenters. Use `wayland` for a Wayland session.
+
 ## Play
 
 ```sh
@@ -24,6 +26,8 @@ build/play/g3_play --rom "$rom"
 build/play/g3_play --rom "$rom" --mode remaster --scale 2
 build/play/g3_play --rom "$rom" --renderer software
 ```
+
+The player defaults to `--present auto`. It uses the Vulkan swapchain on hardware and SDL presentation when the Vulkan device is a CPU or the surface cannot be initialized. This keeps Vulkan rendering enabled on software drivers while avoiding an extra software fullscreen shader pass. With direct presentation, the log shows `present=vulkan readback=0`. The window shader reads the composited LCDs from device memory. It applies nearest-neighbor scaling and converts the channel order of any software fallback frames. No readback, per-frame host texture upload or CPU wait for the current LCDs is required on the normal Vulkan path. SDL still manages the window, events and audio. Force `--present vulkan` to require a Vulkan swapchain or `--present sdl` to use the SDL streaming textures. The software renderer always uses SDL. Adding `--dump` or `--sync` enables readback and final LCD checksums.
 
 Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. `--scale` changes internal resolution. Start at 1 for comparisons.
 
@@ -37,7 +41,7 @@ Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 
 | Left mouse button on bottom LCD | Stylus |
 | Space / F11 / Escape | Pause / toggle full-screen / exit |
 
-To jump into World 1-1 with the USA release, run the following from the repository root. This replays the startup sequence at uncapped speed and hands control to you at frame 4,200. Your regular save stays untouched.
+To jump into World 1-1 with the USA release, run the following from the repository root. This replays the startup sequence at uncapped speed and hands control to you at frame 4,200. During fast-forward the player renders every frame and refreshes the window once per 30 frames. Your regular save stays untouched.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --play
@@ -56,6 +60,18 @@ Run the following with the USA A2DE release listed in the project README. The pr
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --runs 3
 ```
+
+To measure CPU costs in a window, keep the window size and display configuration fixed and run
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --compare-present --runs 3
+```
+
+This runs the Vulkan renderer twice per pair, alternating SDL texture upload and direct Vulkan presentation. Every measured frame is presented. The test checks the rendering device, frame counts, CPU mode and final RAM. Use the headless tests for image comparisons. The script requests uncapped presentation, although the compositor or driver may still impose a refresh limit.
+
+- `main_cpu_us` measures the player thread's CPU time per measured frame.
+- `process_cpu_us` sums CPU time across player and driver threads, including any software GPU workers. Both clocks exclude time asleep or blocked. They include input handling and the final queue drain.
+- `mean_us` measures elapsed frame processing time, including waits. The median changes compare direct Vulkan with SDL. Negative values indicate less time per frame.
 
 To compare two Vulkan builds on the same device, keep the older `g3_play` binary and specify it as the baseline. This is especially useful for measuring the cost of scaling. For example, to render each LCD at 512 × 384 run
 
@@ -76,7 +92,7 @@ build/play/g3_play --rom "$rom" --replay-input run.g3input --skip 4500 --frames 
 ```
 
 - Check the printed device name. Mesa llvmpipe uses the CPU. Record your CPU, GPU, driver, build, scale and power mode alongside the output.
-- Both paths use the same JIT, audio processing, inputs, initial save and clock. Headless times include game execution, rendering and CPU-visible output for both LCDs. They exclude window presentation, recording I/O, frame pacing and startup. Offscreen Vulkan can queue three frames, with a drain before measurement and a timed drain at the end. Use `--sync` to force each readback to finish before proceeding. The reported p95 measures host frame processing time, including stalls on slot reuse. It is not input-to-display latency. Use `--timestamps` for the mean Vulkan command interval from upload through compositing on devices with timestamp support. Interactive timings include SDL presentation. Reported FPS measures processing throughput.
+- Both paths use the same JIT, audio processing, inputs, initial save and clock. Headless times include game execution, rendering and CPU-visible output for both LCDs. They exclude window presentation, recording I/O, frame pacing and startup. Offscreen Vulkan can queue three frames, with a drain before measurement and a timed drain at the end. Use `--sync` to force each readback to finish before proceeding. The reported p95 measures host frame processing time, including stalls on slot reuse. It is not input-to-display latency. Use `--timestamps` for the mean Vulkan command interval from upload through compositing on devices with timestamp support. Interactive timings include the selected presenter. Vulkan timestamp queries exclude the window pass. Reported FPS measures processing throughput.
 - The baseline uses melonDS 1.1's synchronous software rasterizer inside this frontend. The results apply to this backend comparison only. The desktop frontend, threaded software and OpenGL have different costs.
 - The script alternates run order and compares median mean frame times. A ratio above 1 favors Vulkan. It checks final main RAM and frame count, reports per-run 95th percentile times and flags final LCD RGB differences. Matching checksums alone cannot establish correctness for an entire run.
-- Vulkan submits after the last visible scanline to overlap GPU work with vertical blanking. The live player tracks 4 KiB background and sprite pages, reuses unchanged textures and maps the compositor output directly on devices with coherent, cached, host-visible device memory. Other devices use a transfer buffer. Display capture, special display modes and bitmap sprites can trigger software fallback. Check `vulkan_frames` and `software_frames` in the measured interval. VRAM, palettes and sprite state are sampled at the first visible line. Register state is sampled per line. Mid-frame memory changes, mosaic effects, 3D edges, shadows and blending can differ. Use `--renderer software` for comparison if a scene looks wrong.
+- Vulkan submits after the last visible scanline to overlap GPU work with vertical blanking. The player tracks 4 KiB background and sprite pages and reuses unchanged textures. The core supplies clipped, ordered DS polygons. The host batches compatible polygons and retains the previous batches when the geometry is unchanged. The vertex shader reconstructs clip coordinates, texture coordinates, colors and material flags. Headless readback maps the compositor output directly on devices with coherent, cached, host-visible device memory. Other devices use a transfer buffer for readback. Display capture, special display modes and bitmap sprites can trigger software fallback. Check `vulkan_frames` and `software_frames` in the measured interval. VRAM, palettes and sprite state are sampled at the first visible line. Register state is sampled per line. Mid-frame memory changes, mosaic effects, 3D edges, shadows and blending can differ. Use `--renderer software` for comparison if a scene looks wrong.

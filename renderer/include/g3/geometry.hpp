@@ -1,5 +1,6 @@
 #pragma once
 
+#include "trace.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -31,6 +32,8 @@ struct Frame {
     std::span<const Index> indices;
     std::span<const Batch> batches;
     Word clearColor, clearDepth;
+    // Replay uses polygon:point indices in place of the native vertex stream.
+    std::span<const trace::Polygon> polygons{};
 };
 
 class Geometry {

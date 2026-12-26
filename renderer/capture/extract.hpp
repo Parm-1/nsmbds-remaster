@@ -41,11 +41,14 @@ struct Extract {
         copy(memory->palette, gpu.VRAMFlat_TexPal);
         scene(gpu, d, header, polys);
     }
-    static void scene(melonDS::GPU &gpu, Display &d, trace::Header &header, std::vector<trace::Polygon> &polys) {
+    static void paletteAndOam(melonDS::GPU &gpu, Display &d) {
         for (unsigned i = 0; i < 2; ++i) {
             std::memcpy(d.engine[i].palette, gpu.Palette + i * 1024, 1024);
             std::memcpy(d.engine[i].oam, gpu.OAM + i * 1024, 1024);
         }
+    }
+    static void scene(melonDS::GPU &gpu, Display &d, trace::Header &header, std::vector<trace::Polygon> &polys) {
+        paletteAndOam(gpu, d);
         auto &g = gpu.GPU3D;
         header.clearColor = g.RenderClearAttr1;
         header.clearDepth = g.RenderClearAttr2 & 32767;

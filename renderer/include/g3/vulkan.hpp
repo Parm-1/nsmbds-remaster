@@ -7,6 +7,7 @@
 #include <string_view>
 
 namespace g3 {
+struct Surface;
 
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
 // Display::bgA, covering both BG and both OBJ banks in layout order.
@@ -16,7 +17,7 @@ using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, 
 // One graphics queue, three asynchronous offscreen targets. Single producer.
 class Vulkan {
 public:
-    explicit Vulkan(unsigned scale = 1, bool timestamps = false);
+    explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr);
     ~Vulkan();
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes);
@@ -26,6 +27,9 @@ public:
     // Present one surface. Preserve the second DS output independently for the host.
     void submitScreens(const Frame &frame, const Display &screen, bool capture = false,
                        const TilePages *tiles = nullptr);
+    // Present the last dual output without CPU readback. Optional software
+    // LCDs contain two native BGRA planes for DS display-capture frames.
+    void present(bool dual, bool bottom, const Word *topPixels = nullptr, const Word *bottomPixels = nullptr);
     // Wait for the most recent submission. RGBA8 span expires on the next submit.
     std::span<const std::byte> pixels();
     // Optional second surface for a host-supplied overlay. Same size and lifetime.

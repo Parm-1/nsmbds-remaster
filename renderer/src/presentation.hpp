@@ -1,6 +1,6 @@
 #pragma once
 
-#include <algorithm>
+#include "g3/layout.hpp"
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -37,8 +37,8 @@ public:
     }
 
     SDL_Rect firstLCD(int width, int height) const {
-        int unit = std::min(width / 4, height / (3 * count));
-        return {(width - unit * 4) / 2, (height - unit * 3 * count) / 2, unit * 4, unit * 3};
+        auto rect = g3::firstLCD(width, height, count);
+        return {rect.x, rect.y, rect.w, rect.h};
     }
 
     void redraw() const {

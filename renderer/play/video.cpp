@@ -120,9 +120,16 @@ struct Video::Planes final : melonDS::GPU2D::SoftRenderer {
                 SoftRenderer::DrawSprites(0, &g.GPU2D_B);
             } else {
                 sync2D(g, *video.display, video.tiles, full);
-                full = false;
                 video.display->mainOnTop = (g.NDS.PowerControl9 >> 15) & 1;
-                g3::capture::Extract::scene(g, *video.display, video.record.header, video.record.polygons);
+                // When no geometry buffer swap occurred, retain the packed
+                // polygons, indices and batch boundaries. VRAM can still change.
+                if (!full && g.GPU3D.RenderFrameIdentical) {
+                    g3::capture::Extract::paletteAndOam(g, *video.display);
+                } else {
+                    g3::capture::Extract::scene(g, *video.display, video.record.header, video.record.polygons);
+                    video.geometryChanged = true;
+                }
+                full = false;
             }
         }
         if (software) {
@@ -152,13 +159,13 @@ struct Video::Planes final : melonDS::GPU2D::SoftRenderer {
     }
 };
 
-Video::Video(bool vulkan, unsigned scale, bool timestamps) : scale(scale) {
+Video::Video(bool vulkan, unsigned scale, bool timestamps, g3::Surface *surface, bool readback)
+    : direct(surface != nullptr), capture(!direct || readback), scale(scale) {
     if (vulkan) {
-        gpu = std::make_unique<g3::Vulkan>(scale, timestamps);
+        gpu = std::make_unique<g3::Vulkan>(scale, timestamps, surface);
         display = std::make_unique<g3::Display>();
         record.polygons.reserve(2048);
     }
-    rgba.resize(2 * 256 * 192 * scale * scale * 4);
 }
 void Video::attach(melonDS::NDS &nds) {
     if (!gpu) {
@@ -174,13 +181,17 @@ void Video::attach(melonDS::NDS &nds) {
 // The core's event dispatch is noexcept. Report driver errors after RunFrame.
 void Video::submit(melonDS::GPU &g, bool textureChanged, bool paletteChanged) noexcept {
     try {
+        if (geometryChanged) {
+            draws = geometry.decode(record);
+            geometryChanged = false;
+        }
         if (textureChanged) {
             gpu->writeTexture(0, std::as_bytes(std::span(g.VRAMFlat_Texture)));
         }
         if (paletteChanged) {
             gpu->writePalette(0, std::as_bytes(std::span(g.VRAMFlat_TexPal)).first(96 * 1024));
         }
-        gpu->submitScreens(geometry.decode(record), *display, true, &tiles);
+        gpu->submitScreens(draws, *display, capture, &tiles);
         ready = true;
     } catch (...) {
         renderError = std::current_exception();
@@ -190,14 +201,25 @@ void Video::finish(melonDS::NDS &nds) {
     if (renderError) {
         std::rethrow_exception(renderError);
     }
+    hasFrame = true;
     if (ready) {
-        // The presentation path waits on pixels(). Offscreen runs can fill
-        // the ring and wait only at slot reuse and measurement boundaries.
+        softwareLCD[0] = softwareLCD[1] = nullptr;
         ++vulkanFrames;
         return;
     }
     ++softwareFrames;
     auto &buffers = nds.GPU.Framebuffer[nds.GPU.FrontBuffer];
+    if (direct) {
+        for (unsigned i = 0; i < 2; ++i) {
+            softwareLCD[i] = buffers[i].get();
+        }
+        if (!capture) {
+            return;
+        }
+    }
+    if (rgba.empty()) {
+        rgba.resize(2 * 256 * 192 * scale * scale * 4);
+    }
     for (unsigned i = 0; i < 2; ++i) {
         if (scale == 1) {
             auto *out = rgba.data() + i * 256 * 192 * 4;

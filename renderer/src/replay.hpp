@@ -4,18 +4,23 @@
 
 namespace g3 {
 // melonDS has already transformed, clipped, culled and ordered these polygons.
-// Reconstruct clip W so interpolation of UV and color remains perspective correct.
+// Keep those records packed. Each index selects a polygon and a point within it.
 class Replay {
-    std::vector<Vertex> vertices;
     std::vector<Index> indices;
     std::vector<Batch> batches;
 
 public:
     Frame decode(const trace::Record &r) {
-        vertices.clear();
+        if (r.polygons.size() > 2048) {
+            throw std::length_error("too many DS polygons");
+        }
         indices.clear();
         batches.clear();
-        for (auto &p : r.polygons) {
+        for (unsigned id = 0; id < r.polygons.size(); ++id) {
+            const auto &p = r.polygons[id];
+            if (p.count < 3 || p.count > 10) {
+                throw std::invalid_argument("invalid polygon point count");
+            }
             auto alpha = (p.attr >> 16) & 31;
             if (!alpha) {
                 continue;
@@ -30,24 +35,15 @@ public:
             } else if (batches.back().format != format) {
                 batches.back().format = 8;
             }
-            auto base = Index(vertices.size());
-            for (unsigned i = 0; i < p.count; ++i) {
-                auto &v = p.point[i];
-                float w = std::max(1, v.w) / 4096.f;
-                float z = std::clamp(v.z, 0, 0xffffff) / 16777215.f;
-                Vec clip{(v.x / 128.f - 1) * w, (1 - v.y / 96.f) * w, (z * 2 - 1) * w, w};
-                Word color = (v.rgb & 0xffffff) | (((alpha * 255 + 15) / 31) << 24);
-                vertices.push_back(
-                    {clip, v.s / 16.f, v.t / 16.f, color, p.texture, (p.palette & 8191) | ((p.attr & 48) << 12)});
-                if (i >= 2) {
-                    indices.push_back(base);
-                    indices.push_back(base + i - 1);
-                    indices.push_back(base + i);
-                    batches.back().count += 3;
-                }
+            auto base = Index(id << 4);
+            for (unsigned i = 2; i < p.count; ++i) {
+                indices.push_back(base);
+                indices.push_back(base + i - 1);
+                indices.push_back(base + i);
             }
+            batches.back().count += (p.count - 2) * 3;
         }
-        return {vertices, indices, batches, r.header.clearColor, r.header.clearDepth};
+        return {{}, indices, batches, r.header.clearColor, r.header.clearDepth, r.polygons};
     }
 };
 } // namespace g3

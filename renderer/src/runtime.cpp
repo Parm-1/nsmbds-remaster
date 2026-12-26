@@ -6,7 +6,7 @@
 #include <iostream>
 #include <string>
 #ifdef G3_SDL
-    #include "presentation.hpp"
+    #include "sdl_window.hpp"
 #endif
 
 void initScene(g3::Display &);
@@ -76,10 +76,8 @@ struct Options {
 
 class Window {
 #ifdef G3_SDL
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer{nullptr, SDL_DestroyRenderer};
-    std::unique_ptr<Presentation> presentation;
-    bool native;
+    std::unique_ptr<SDLWindow> window;
+    bool native, ready = false;
 #endif
 public:
     int x = 0, y = 0;
@@ -98,24 +96,22 @@ public:
             width = unit * 4;
             height = unit * (native ? 6 : 3);
         }
-        window.reset(SDL_CreateWindow(native ? "DS graphics runtime - Native" : "DS graphics runtime - Remaster",
-                                      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
-                                      SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-                                          (opts.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)));
-        if (!window) {
-            throw std::runtime_error(SDL_GetError());
-        }
-        renderer.reset(SDL_CreateRenderer(window.get(), -1, 0));
-        if (!renderer) {
-            throw std::runtime_error(SDL_GetError());
-        }
-        presentation = std::make_unique<Presentation>(renderer.get(), native, opts.scale);
+        window = std::make_unique<SDLWindow>(native ? "DS graphics runtime - Native" : "DS graphics runtime - Remaster",
+                                             width, height, native, opts.fullscreen, opts.scale, false,
+                                             Presenter::PreferVulkan);
 #else
         (void) opts;
         throw std::runtime_error("rebuild with SDL2 development headers for display modes");
 #endif
     }
-    bool poll() {
+    Surface *surface() const {
+#ifdef G3_SDL
+        return window->direct() ? window.get() : nullptr;
+#else
+        return nullptr;
+#endif
+    }
+    bool poll([[maybe_unused]] Vulkan &gpu) {
 #ifdef G3_SDL
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -124,18 +120,19 @@ public:
             }
             if (e.type == SDL_WINDOWEVENT &&
                 (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) &&
-                paused) {
-                presentation->redraw();
+                paused && ready) {
+                if (surface()) {
+                    gpu.present(native, false);
+                } else {
+                    window->redraw();
+                }
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.keysym.sym == SDLK_ESCAPE) {
                     return false;
                 }
                 if (e.key.keysym.sym == SDLK_F11) {
-                    bool full = SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN;
-                    if (SDL_SetWindowFullscreen(window.get(), full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
-                        throw std::runtime_error(SDL_GetError());
-                    }
+                    window->toggleFullscreen();
                 }
                 if (e.key.keysym.sym == SDLK_SPACE) {
                     paused = !paused;
@@ -153,10 +150,11 @@ public:
     }
     void present(Vulkan &gpu) {
 #ifdef G3_SDL
-        if (native) {
-            presentation->present(gpu.pixels(), gpu.secondaryPixels());
+        ready = true;
+        if (surface()) {
+            gpu.present(native, false);
         } else {
-            presentation->present(gpu.pixels());
+            window->present(gpu.pixels(), gpu.secondaryPixels());
         }
 #else
         (void) gpu;
@@ -170,7 +168,7 @@ struct Session {
     Geometry geometry;
     Replay replay;
     Vulkan gpu;
-    explicit Session(const Options &opts) : gpu(opts.scale, opts.timestamps) {
+    Session(const Options &opts, Surface *surface) : gpu(opts.scale, opts.timestamps, surface) {
         if (opts.trace) {
             std::unique_ptr<FILE, int (*)(FILE *)> file(std::fopen(opts.trace, "rb"), std::fclose);
             if (!file) {
@@ -229,11 +227,12 @@ struct Session {
 
 int main(int argc, char **argv) try {
     Options opts(argc, argv);
-    Session session(opts);
     std::unique_ptr<Window> window;
     if (opts.window) {
         window = std::make_unique<Window>(opts);
     }
+    auto surface = window ? window->surface() : nullptr;
+    Session session(opts, surface);
     auto count = session.data.size();
     std::cout << "device=" << session.gpu.deviceName() << " source=" << (count ? "trace" : "synthetic")
               << " layout=" << (window ? (opts.native ? "native" : "remaster") : "headless")
@@ -257,14 +256,14 @@ int main(int argc, char **argv) try {
         times.reserve(limit);
     }
     while (!limit || frames < limit) {
-        if (window && !window->poll()) {
+        if (window && !window->poll(session.gpu)) {
             break;
         }
         if (window && window->paused) {
             continue;
         }
         auto before = Clock::now();
-        session.submit(frames, !!window, window.get());
+        session.submit(frames, window && !surface, window.get());
         if (window) {
             window->present(session.gpu);
         }

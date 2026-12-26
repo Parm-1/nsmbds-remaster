@@ -4,10 +4,12 @@
 #include <chrono>
 #include <thread>
 #include <iostream>
+#include <ctime>
 
 namespace player {
 struct Options {
     fs::path rom, record, replay, dump;
+    g3::Presenter presenter = g3::Presenter::Auto;
     bool timestamps = false, sync = false, takeover = false, fresh = false, vulkan = true, headless = false,
          native = true, unlimited = false, mute = false, interpreter = false;
     std::optional<bool> fullscreen;
@@ -65,13 +67,20 @@ struct Options {
                 auto mode = value();
                 check(mode == "native" || mode == "remaster", "Expected native or remaster");
                 native = mode == "native";
+            } else if (arg == "--present") {
+                auto name = value();
+                check(name == "vulkan" || name == "sdl" || name == "auto", "Expected auto, vulkan or sdl");
+                presenter = name == "vulkan" ? g3::Presenter::Vulkan
+                            : name == "sdl"  ? g3::Presenter::SDL
+                                             : g3::Presenter::Auto;
             } else if (arg == "--renderer") {
                 auto name = value();
                 check(name == "vulkan" || name == "software", "Expected vulkan or software");
                 vulkan = name == "vulkan";
             } else if (arg == "--help") {
                 std::cout << "g3_play --rom GAME.nds [--renderer vulkan|software] [--mode native|remaster]\n"
-                             "  [--window|--fullscreen] [--scale 1..16] [--fresh-save] [--mute] [--unlimited] "
+                             "  [--present auto|vulkan|sdl] [--window|--fullscreen] [--scale 1..16] [--fresh-save] "
+                             "[--mute] [--unlimited] "
                              "[--interpreter]\n"
                              "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over]]\n"
                              "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n";
@@ -80,6 +89,8 @@ struct Options {
                 throw std::runtime_error("Unknown option " + arg);
             }
         }
+        check(presenter == g3::Presenter::Auto || !headless, "--present requires a window");
+        check(vulkan || presenter != g3::Presenter::Vulkan, "Vulkan presentation requires the Vulkan renderer");
         check(!rom.empty(), "Supply --rom GAME.nds or use --help");
         check(record.empty() || replay.empty(), "Select either recording or replay");
         check(!takeover || (!replay.empty() && !headless && skip),
@@ -98,6 +109,10 @@ void report(Video &video, const Options &opt, std::vector<double> &times) {
     std::cout << "frames=" << times.size() << " skip=" << opt.skip << " mean_us=" << total / times.size()
               << " p95_us=" << times[(times.size() * 95 - 1) / 100] << " fps=" << times.size() * 1e6 / total
               << " vulkan_frames=" << video.vulkanFrames << " software_frames=" << video.softwareFrames;
+    if (!video.captured()) {
+        std::cout << "\n";
+        return;
+    }
     File dump;
     if (!opt.dump.empty()) {
         dump.create(opt.dump);
@@ -121,9 +136,37 @@ void report(Video &video, const Options &opt, std::vector<double> &times) {
     dump.close();
     std::cout << "\n";
 }
+double cpuMicros(clockid_t id) {
+    timespec value{};
+    if (clock_gettime(id, &value)) {
+        throw std::runtime_error("CPU clock unavailable");
+    }
+    return value.tv_sec * 1e6 + value.tv_nsec / 1000.;
+}
 int play(const Options &opt) {
     Session session;
-    Video video(opt.vulkan, opt.scale, opt.timestamps);
+    // Keep the window alive until its Vulkan surface has been released.
+    std::unique_ptr<Frontend> ui;
+    auto open = [&](g3::Presenter presenter) {
+        if (!opt.headless) {
+            ui = std::make_unique<Frontend>(opt.native, opt.fullscreen.value_or(!opt.native), opt.scale,
+                                            !opt.mute && !opt.unlimited, opt.unlimited, presenter);
+        }
+        return std::make_unique<Video>(opt.vulkan, opt.scale, opt.timestamps, ui ? ui->surface() : nullptr,
+                                       opt.sync || !opt.dump.empty());
+    };
+    std::unique_ptr<Video> backend;
+    try {
+        backend = open(opt.vulkan ? opt.presenter : g3::Presenter::SDL);
+    } catch (const std::runtime_error &e) {
+        if (!ui || !ui->surface() || opt.presenter != g3::Presenter::Auto) {
+            throw;
+        }
+        std::cerr << "Selecting SDL presentation (" << e.what() << ").\n";
+        ui.reset();
+        backend = open(g3::Presenter::SDL);
+    }
+    auto &video = *backend;
     melonDS::NDSArgs args;
     if (opt.interpreter) {
         args.JIT.reset();
@@ -135,10 +178,8 @@ int play(const Options &opt) {
         check(session.remaining >= uint64_t(opt.skip) + (opt.takeover ? 0 : (opt.frames ? opt.frames : 1)),
               "Recording too short for requested frame range");
     }
-    std::unique_ptr<Frontend> ui;
-    if (!opt.headless) {
-        ui = std::make_unique<Frontend>(opt.native, opt.fullscreen.value_or(!opt.native), opt.scale,
-                                        !opt.mute && !opt.unlimited);
+    if (ui) {
+        std::cout << "present=" << (ui->surface() ? "vulkan" : "sdl") << " readback=" << video.captured() << std::endl;
     }
     std::cout << "device=" << video.device() << " scale=" << opt.scale
               << " cpu=" << (nds->IsJITEnabled() ? "jit" : "interpreter") << std::endl;
@@ -148,9 +189,10 @@ int play(const Options &opt) {
     std::vector<double> times;
     std::array<melonDS::s16, 4096> samples{};
     uint64_t frame = 0;
+    double mainStart = 0, processStart = 0;
     while (nds->IsRunning() && (!opt.frames || times.size() < opt.frames) &&
            (opt.replay.empty() || session.remaining || opt.takeover)) {
-        if (ui && !ui->poll()) {
+        if (ui && !ui->poll(video)) {
             break;
         }
         if (ui && ui->paused) {
@@ -162,6 +204,8 @@ int play(const Options &opt) {
             // No pre-roll work may leak into the measured frames.
             video.drain();
             video.vulkanFrames = video.softwareFrames = 0;
+            mainStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
+            processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
         }
         bool seeking = opt.takeover && frame < opt.skip;
         auto input = ui ? ui->controls() : Input{};
@@ -181,7 +225,10 @@ int play(const Options &opt) {
             video.pixels(0);
         }
         int count = nds->SPU.ReadOutput(samples.data(), samples.size() / 2);
-        if (ui) {
+        // During fast-forward, emulate and render every frame but only refresh
+        // the window periodically. FIFO presentation would otherwise pace boot.
+        bool fastForward = frame < opt.skip && (opt.takeover || opt.unlimited);
+        if (ui && (!fastForward || frame % 30 == 0)) {
             ui->present(video, std::span(samples).first(seeking ? 0 : count * 2));
         }
         auto end = Clock::now();
@@ -199,13 +246,14 @@ int play(const Options &opt) {
             std::this_thread::sleep_until(deadline);
         }
     }
-    // Charge the tail of the queue to this interval. Every submitted frame
-    // includes readback, even when no window consumes its pixels.
+    // Include outstanding GPU work in the measurement.
     auto drainStart = Clock::now();
     double gpuUs = video.drain();
     if (!times.empty()) {
         times.back() += std::chrono::duration<double, std::micro>(Clock::now() - drainStart).count();
     }
+    auto mainCpu = cpuMicros(CLOCK_THREAD_CPUTIME_ID) - mainStart;
+    auto processCpu = cpuMicros(CLOCK_PROCESS_CPUTIME_ID) - processStart;
     session.finish(*nds);
     if (opt.headless) {
         check(!opt.frames || times.size() == opt.frames, "Console stopped before benchmark completed");
@@ -213,6 +261,8 @@ int play(const Options &opt) {
     if (ui && times.empty()) {
         return 0;
     }
+    check(!times.empty(), "No measured frames");
+    std::cout << "main_cpu_us=" << mainCpu / times.size() << " process_cpu_us=" << processCpu / times.size() << " ";
     if (opt.timestamps && video.vulkanFrames) {
         std::cout << "gpu_mean_us=" << gpuUs << " ";
     }
