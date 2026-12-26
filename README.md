@@ -21,7 +21,7 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A partial standalone port. Play World 1-1 from the entrance through the underground room to the flagpole and castle. Many enemies, progression, audio and saves are still missing. |
+| [g3_course](renderer/course/README.md) | A partial standalone port. Play World 1-1 through the underground room, collect all three Star Coins and reach the flagpole and castle. Many enemies, progression, audio and saves are still missing. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
 The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.

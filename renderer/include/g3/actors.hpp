@@ -18,6 +18,9 @@ struct Actor {
         std::int16_t left = 0, top = 0, right = 256, bottom = 192;
         bool operator==(const Clip &) const = default;
     } clip{};
+    // Fixed12 cosine and sine for rigid environment-mapped meshes.
+    // The zero pair selects an ordinary pre-lit pose.
+    std::array<std::int16_t, 2> turn{};
     bool operator==(const Actor &) const = default;
 };
 
@@ -38,7 +41,10 @@ class ActorCoverage {
     struct Bounds {
         float left = std::numeric_limits<float>::max(), top = left;
         float right = -left, bottom = right;
-        void include(float x, float y) {
+        float depth = 0;
+        void include(const Vec &v) {
+            float x = v[0], y = v[1];
+            depth = std::max(depth, std::abs(v[2]));
             left = std::min(left, x);
             right = std::max(right, x);
             top = std::min(top, y);
@@ -67,10 +73,10 @@ public:
             throw std::invalid_argument("invalid actor meshes");
         }
         for (const auto &v : vertices) {
-            if (!std::isfinite(v.position[0]) || !std::isfinite(v.position[1])) {
+            if (!std::isfinite(v.position[0]) || !std::isfinite(v.position[1]) || !std::isfinite(v.position[2])) {
                 throw std::invalid_argument("invalid actor position");
             }
-            all.include(v.position[0], v.position[1]);
+            all.include(v.position);
         }
         poses.reserve(poseEnds.size());
         unsigned first = 0;
@@ -83,7 +89,7 @@ public:
                 if (i >= vertices.size()) {
                     throw std::invalid_argument("invalid actor index");
                 }
-                b.include(vertices[i].position[0], vertices[i].position[1]);
+                b.include(vertices[i].position);
             }
             poses.push_back({end, b});
             first = end;
@@ -111,8 +117,16 @@ public:
         int left = 256, top = 192, right = 0, bottom = 0;
         for (const auto &a : actors) {
             const auto &box = lookup(a);
-            float x0 = a.anchor[0] + box.left * a.anchor[2];
-            float x1 = a.anchor[0] + box.right * a.anchor[2];
+            float x0 = box.left, x1 = box.right;
+            if (a.turn[0] || a.turn[1]) {
+                // Project both X endpoints and include the full Z extent.
+                float c = a.turn[0] / 4096.f;
+                float extent = std::abs(a.turn[1] / 4096.f) * box.depth;
+                x0 = std::min(box.left * c, box.right * c) - extent;
+                x1 = std::max(box.left * c, box.right * c) + extent;
+            }
+            x0 = a.anchor[0] + x0 * a.anchor[2];
+            x1 = a.anchor[0] + x1 * a.anchor[2];
             float y0 = a.anchor[1] - box.top * a.scaleY;
             float y1 = a.anchor[1] - box.bottom * a.scaleY;
             // Round outwards, allowing a native pixel for subpixel snapping.

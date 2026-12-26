@@ -39,7 +39,10 @@ struct Frame {
 class Geometry {
 public:
     static constexpr unsigned maxVertices = 65535;
-    Geometry();
+    // Rigid environment-mapped models keep local-space normals for the
+    // vertex shader in (s, t, position.w). Other paths keep projected UVs.
+    enum class Output { Projected, ModelNormals };
+    explicit Geometry(Output output = Output::Projected);
     // Write a DS MMIO address (including the FIFO ports), or stream packed FIFO words.
     void write(Word address, Word value);
     void fifo(std::span<const Word> words);
@@ -55,6 +58,8 @@ private:
     void emit();
     void begin(unsigned type);
 
+    Output output;
+    Vec localNormal{};
     std::vector<Vertex> vertices;
     std::vector<Index> indices;
     std::vector<Batch> batches;

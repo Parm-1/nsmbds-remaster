@@ -43,6 +43,12 @@ struct Course {
         bool secret;
     };
     std::optional<Goal> goal;
+    struct StarCoin {
+        int x, y;
+        unsigned index;
+        bool raised;
+    };
+    std::vector<StarCoin> starCoins;
     g3::Camera camera(int x, int y, unsigned frame = 0, bool collision = false) const;
 };
 using Bytes = std::span<const std::uint8_t>;

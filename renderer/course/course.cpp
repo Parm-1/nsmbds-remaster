@@ -227,15 +227,29 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.objects = actors.size() / 12;
     c.walkers.clear();
     c.goal.reset();
+    c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
         if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
             c.walkers.push_back({x + 8, y + 16});
         }
+        if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
+            continue;
+        }
+        // StarCoin::TryInitOnCreate adds one tile and optional half-tile
+        // offsets. The three low bits of the course state span all rooms.
+        if (word(entry, 0) == 0xeb) {
+            unsigned param = dword(entry, 8);
+            unsigned index = (param >> 8) & 15;
+            if (index < 3) {
+                c.starCoins.push_back(
+                    {x + 16 + ((param & 0xf0) ? 8 : 0), y + 16 + ((param & 15) ? 8 : 0), index, bool(param & 0xf0000)});
+            }
+        }
         // Object kind 0x20 has zero spawn offsets. An area can contain
         // two goals, one in the regular view and one in the secret view.
-        if (word(entry, 0) == 0x20 && x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
+        if (word(entry, 0) == 0x20) {
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }

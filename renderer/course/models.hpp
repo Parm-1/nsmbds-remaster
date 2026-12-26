@@ -9,6 +9,9 @@ class Models {
     struct Character {
         g3::Actor idle{}, jump{}, fall{};
         std::array<g3::Actor, 12> run{};
+        std::array<g3::Actor, 10> flip{};
+        std::array<g3::Actor, 4> dive{};
+        std::array<g3::Actor, 6> impact{};
         std::array<g3::Actor, 3> grab{}, leap{};
         std::array<g3::Actor, 2> land{};
         std::array<g3::Actor, 5> celebrate{};
@@ -17,7 +20,7 @@ class Models {
     using Rising = std::array<g3::Actor, 16>;
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
-    g3::Actor brick{};
+    g3::Actor brick{}, starCoin{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 8> walk{};
     std::vector<g3::Actor> visible;

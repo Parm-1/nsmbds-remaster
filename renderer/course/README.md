@@ -8,7 +8,7 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 **Playtest scope** — Start with World 1-1. Walk, run, jump, stomp Goombas and hit blocks. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
-The World 1-1 route includes a working descent into the underground room and a side pipe back to the surface. Coins, spent blocks and power state survive the trip. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
+The World 1-1 route includes a working descent into the underground room and a side pipe back to the surface. Regular coins, the three Star Coins, spent blocks and power state survive room transfers. Star Coins reset on a new attempt. The first is above ground, the second is in the cave and the third is under bricks to the left of the return pipe. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
 
 The route continues up the final staircase to the flagpole. The port reads the goal in the active view, scores the grab height, lowers the flag and runs the player toward the castle. Reaching the top before grabbing the pole earns a 1-Up. The port stops at the castle and waits for input during manual play. Press Home to replay or Escape to quit.
 
@@ -32,6 +32,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | --- | --- |
 | Left and Right | Move. Hold toward a side pipe to enter |
 | Down or Up | Press Down on a pipe or hold Up when jumping against a ceiling pipe |
+| Down in midair | Release Left and Right and hold Down for four ticks to ground pound. Up cancels the dive. Super and Fire can break plain bricks from above |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
 | Home | Restart at the entrance |
@@ -61,19 +62,24 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks the full 2,403-tick input sequence. On Linux x86-64 and Linux ARM64 under QEMU, the checksum of position, form, coins, area and camera was `a57d2c85`. Both marked 71,630 actor tiles without warmup. These checks establish simulation and coverage consistency across those builds. They do not measure a device's performance.
+The optional ROM run checks two World 1-1 input sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart and the goal. Tile counts exclude warmup.
+
+| Route | Ticks | State checksum | Actor tiles | Star Coins |
+| --- | ---: | --- | ---: | ---: |
+| `finish` | 2,403 | `a57d2c85` | 74,323 | 1 |
+| `stars` | 2,772 | `94eadd9c` | 85,689 | 3 |
 
 ## Measure work at gameplay speed
 
 Input and simulation target 60 Hz. If the camera, scroll positions, tiles, animation and visible actors produce the same image as the last tick, the window retains that image. Clouds and other moving backgrounds still advance. For a changed image the player issues one Vulkan queue submission with two batches and one completion fence. Only the window pass waits for the acquired image. A repaint can reuse a finished image. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `pipe` or `finish`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `pipe`, `finish` or `stars`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
 ```
 
-To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The three short routes run for 450 ticks. The pipe route runs for 1,620 ticks and the finish route runs for 2,403 ticks. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
+To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The three short routes run for 450 ticks. The pipe route runs for 1,620 ticks. The two routes to the castle take 2,403 ticks for `finish` and 2,772 for `stars`. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route run --window-height 720 --scale 4 --runs 3
@@ -94,7 +100,16 @@ build/linux/course/g3_course --rom "$rom" --play --route finish --window-height 
 python3 renderer/course/benchmark.py --rom "$rom" --route finish --scale 4 --timestamps --runs 3
 ```
 
-The finish route uses ordinary controller inputs. The benchmark checks for 27 coins, two stomps, Super form, zero deaths and a top-of-pole 1-Up at the end. `cleared`, `goal_points` and `goal_one_up` describe the outcome of the standalone sequence. Neither long route has been verified against a DS gameplay trace.
+The finish route uses ordinary controller inputs. The benchmark checks for 27 regular coins, one Star Coin, two stomps, Super form, zero deaths and a top-of-pole 1-Up at the end.
+
+To collect all three Star Coins on the way to the castle, run
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route stars --window-height 720 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --timestamps --runs 3
+```
+
+The 46.2-second route at 60 Hz uses a high jump in the cave and a ground pound on the surface. It finishes with 29 regular coins, four stomps, Super form, zero deaths and a 1-Up. `star_coins` counts collected Star Coins and `star_mask` gives their bits in course order. A mask of 7 means all three. `cleared`, `goal_points` and `goal_one_up` describe the goal result. The long routes test the standalone simulation. They still need comparison with DS gameplay traces.
 
 `frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. For windowed runs, `batched_presents` counts combined submissions, `overlay_frames` counts images prepared for the separate high-resolution actor pass, and `overlay_tiles` gives their total tile count. The previous pass submitted 768 tile instances per image. At 1× both layers use the same compute pass. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps cover the earlier rendering commands and exclude the window pass. They cannot measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
 
@@ -122,20 +137,20 @@ Both builds must support the World 1-1 routes. This runs each route five times p
 
 The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. The checksums do not cover visual parity.
 
-The optional Vulkan test also checks the 1,620-tick round trip, each phase of the flagpole sequence, the state of both rooms after a restart, and isolated ceiling and side contacts. It resolves 182 direct links between ordinary pipe records and excludes three links to other exit types. Some records occupy different sections of one pipe. These counts describe the ROM data, and gameplay through every link is unverified. Normal CTest runs use synthetic resources without a ROM.
+The optional Vulkan test also checks the 1,620-tick round trip, the Star Coin detour, rotating meshes, each phase of the flagpole sequence, the state of both rooms after a restart, and isolated ceiling and side contacts. It resolves 182 direct links between ordinary pipe records and excludes three links to other exit types. Some records occupy different sections of one pipe. These counts describe the ROM data, and gameplay through every link is unverified. Normal CTest runs use synthetic resources without a ROM.
 
 ## CPU and GPU work
 
-At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. It also adapts the original entrance offsets, standing contact bounds, pipe sensors, target-position functions and [flagpole score bands and colliders](../../src/ov012/goal_flag.cpp). Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
+At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. It also adapts the original entrance offsets, standing contact bounds, pipe sensors, target-position functions [flagpole score bands and colliders](../../src/ov012/goal_flag.cpp) and [Star Coin contacts, masks and hold duration](../../src/ov054/star_coin.cpp). Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
 
 [The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results. At startup the loader decodes one room per reachable area and view, then releases the ROM buffer. A transfer switches the active room and uploads only changed pages.
 
-[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Sharing vertices only when every attribute matches reduces the current mesh bank from 59,908 vertices to 33,643, preserving texture seams, color and triangle order. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
-Across the 1,620-tick pipe route and 32 warmup frames, the compositor marked 43,868 tiles, down from 87,950 at `55ed1e8`. All pipe-route images matched that build at 1× and 3×. The counts measure the area that can sample the actor layer. Actual frame time and energy depend on the GPU.
+The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 64 angles separately would take 18,558 vertices and 55,296 indices. The host selects one pair of fixed-point values from the original sine table. The vertex shader uses the pair to rotate positions and normals, generate texture coordinates and evaluate the lighting. Coverage accounts for depth as the model turns.
 
 On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
-Each frame slot holds a 112-byte camera and coverage uniform followed by a 44-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+Each frame slot holds a 112-byte camera and coverage uniform followed by a 48-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
 After the slot fence signals, the host can reuse its command buffer when the actor count, scissors, actor pass and capture mode match and the previous render area still covers the actors. For actors within a 64-pixel horizontal span, a new recording includes 16 pixels of travel room before alignment. Sampling still uses the current coverage mask. If keeping the previous area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.

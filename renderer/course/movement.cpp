@@ -52,7 +52,7 @@ struct TileContact {
         return 0;
     }
 };
-struct GoalCollider {
+struct ContactBox {
     int x, y, halfWidth, halfHeight;
 };
 #include "movement.inc"
@@ -123,7 +123,7 @@ void Stage::restart() {
     course = &home;
     changes.clear();
     coinBlocks.clear();
-    coins = stomps = ticks = transfers = 0;
+    coins = stomps = ticks = transfers = starCoinMask = 0;
     transform = protection = star = extraLives = 0;
     requested = form = previous = Form::Small;
     place(home.find(home.spawnId));
@@ -142,9 +142,16 @@ void Stage::place(const Course::Entrance *entry) {
     bumps.clear();
     items.clear();
     shots.clear();
+    starCoins.clear();
+    for (auto coin : course->starCoins) {
+        if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
+            starCoins.push_back({coin, coin.y * unit});
+        }
+    }
     next = 0;
     transit = {};
     goal = {};
+    pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
     if (entry && entry->pipe() != Pipe::None) {
@@ -300,7 +307,9 @@ void Stage::move(Body &b, bool controlled) {
     int dx = b.vx < 0 ? -1 : 1;
     int x = b.x + b.vx, edge = x + dx * side - (dx < 0);
     bool wall = ((flags(edge, b.y + b.vy - 4 * unit) | flags(edge, b.y + b.vy - upper)) & solid) != 0;
-    if (wall) {
+    // A vertical dive can cross the four-pixel side probe before the foot
+    // probe lands. Only horizontal movement needs a sideways correction.
+    if (wall && b.vx) {
         x = (edge & -tileSize) + (dx < 0 ? tileSize + side : -side - 1);
         b.vx = controlled ? 0 : -b.vx;
     }
@@ -582,6 +591,121 @@ void Stage::updateShots(bool fire) {
     }
 }
 
+// StarCoin::AdvanceSpinUntilCollected and the normal-gravity path
+// through AdvanceRiseHoldAndFall. The pickup bit outlives this room.
+void Stage::updateStarCoins() {
+    using Phase = StarCoin::Phase;
+    std::erase_if(starCoins, [&](StarCoin &coin) {
+        auto &s = coin.spawn;
+        if (coin.phase == Phase::Spin) {
+            coin.turn = ticks & 63;
+            auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
+            int dy = player.y - (coin.y - box.y);
+            if (std::abs(player.x - s.x * unit - box.x) > box.halfWidth + 6 * unit || dy < -box.halfHeight ||
+                dy > box.halfHeight + height()) {
+                return false;
+            }
+            starCoinMask |= gStarCoinBitByIndex[s.index];
+            coin.phase = Phase::Rise;
+            coin.vy = -0x3800;
+            return false;
+        }
+        coin.turn = (coin.turn + 6) & 63;
+        if (coin.phase == Phase::Rise) {
+            coin.vy = std::min(0x6000, coin.vy + 0x300);
+            coin.y += coin.vy;
+            if (coin.vy > 0 && coin.y >= s.y * unit) {
+                coin.y = s.y * unit;
+                coin.phase = Phase::Hold;
+                coin.hold = STAR_COIN_HOLD_FRAMES;
+            }
+        } else if (coin.phase == Phase::Hold) {
+            if (--coin.hold == 0) {
+                coin.phase = Phase::Fall;
+                coin.vy = 0;
+            }
+        } else {
+            coin.vy = std::min(0x8000, coin.vy + 0x700);
+            coin.y += coin.vy;
+            return (coin.y >> 12) > int(camera().y) + 192 + 128;
+        }
+        return false;
+    });
+}
+
+// TryStartMonkeyOrGroundPound and AdvanceGroundPound for the ordinary
+// single-player forms. The flip lasts ten animation frames before a
+// five-frame pause. The dive uses the original dry-land speed cap.
+bool Stage::advancePound(Controls input) {
+    using Phase = GroundPound::Phase;
+    auto &p = player;
+    switch (pound.phase) {
+        case Phase::None:
+            if (p.grounded || input.direction || input.vertical <= 0) {
+                pound.down = 0;
+                return false;
+            }
+            if (++pound.down < SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT) {
+                return false;
+            }
+            pound = {Phase::Flip};
+            startFall = false;
+            groundTimer = 0;
+            landing = -1;
+            p.vx = 0;
+            p.vy = -unit;
+            break;
+        case Phase::Flip:
+            if (++pound.frame == 10) {
+                pound = {Phase::Halt};
+                p.vy = 0;
+            }
+            break;
+        case Phase::Halt:
+            if (++pound.frame == 5) {
+                pound = {Phase::Dive};
+                p.vy = -gVerticalTargetTables[0][3];
+            }
+            break;
+        case Phase::Dive:
+            if (input.vertical < 0) {
+                pound = {};
+                return false;
+            }
+            ++pound.frame;
+            break;
+        case Phase::Land:
+            if (++pound.frame >= 6 || (input.jump && !held) || !p.grounded) {
+                pound = {};
+                return false;
+            }
+            break;
+    }
+    return true;
+}
+
+void Stage::landPound() {
+    // Hit the supporting tiles once, including a seam between two bricks.
+    // Only plain, empty bricks may be removed by a powered dive.
+    auto &p = player;
+    if (form != Form::Small) {
+        bool broken = false;
+        for (int x : {p.x - 5 * unit, p.x + 4 * unit}) {
+            if (flags(x, p.y) == brick) {
+                replace(x, p.y, 0);
+                broken = true;
+            }
+        }
+        if (broken && !((flags(p.x - 5 * unit, p.y) | flags(p.x + 4 * unit, p.y)) & (solid | 0x200000))) {
+            p.grounded = false;
+            groundTimer = 0;
+            p.vy = -gVerticalTargetTables[0][3];
+            return;
+        }
+    }
+    pound = {GroundPound::Phase::Land};
+}
+
 bool Stage::tryGoal() {
     auto &pole = *course->goal;
     int x = player.x - pole.x * unit;
@@ -591,7 +715,7 @@ bool Stage::tryGoal() {
     }
     // Convert the two DS colliders from positive Y up to course space.
     int y = (pole.y + 16) * unit - player.y;
-    auto touches = [&](GoalCollider c) {
+    auto touches = [&](ContactBox c) {
         return std::abs(x - c.x) <= c.halfWidth + 6 * unit && y + height() >= c.y - c.halfHeight &&
                y <= c.y + c.halfHeight;
     };
@@ -612,6 +736,7 @@ bool Stage::tryGoal() {
     } else {
         goal.points = gGoalFlagScores[band];
     }
+    pound = {};
     goal.phase = Finish::Grab;
     player.x = pole.x * unit;
     player.vx = player.vy = 0;
@@ -745,7 +870,7 @@ void Stage::step(Controls input) {
         advancePipe();
         return;
     }
-    if (enterPipe(input)) {
+    if (pound.phase == GroundPound::Phase::None && enterPipe(input)) {
         return;
     }
     if (protection) {
@@ -758,35 +883,45 @@ void Stage::step(Controls input) {
         --star;
     }
     updateRewards();
-    if (input.direction) {
-        facing = input.direction;
-    }
-    // TryLandFromFall holds the horizontal speed after an upward correction
-    // onto a ledge. AdvanceFallLandedStep releases at animation frame ten
-    // with input, or at the end of the 34-frame clip at double speed.
-    if (landing >= 0) {
-        p.vx = 0;
-        if (landing >= (input.direction ? 10 : 34)) {
-            landing = -1;
-        } else {
-            landing += 2;
+    bool pounding = advancePound(input);
+    if (!pounding) {
+        if (input.direction) {
+            facing = input.direction;
         }
-    }
-    if ((p.grounded || groundTimer) && input.jump && !held) {
-        landing = -1;
-        p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(std::abs(p.vx) >> 11) & 15]);
+        // TryLandFromFall holds the horizontal speed after an upward correction
+        // onto a ledge. AdvanceFallLandedStep releases at animation frame ten
+        // with input, or at the end of the 34-frame clip at double speed.
+        if (landing >= 0) {
+            p.vx = 0;
+            if (landing >= (input.direction ? 10 : 34)) {
+                landing = -1;
+            } else {
+                landing += 2;
+            }
+        }
+        if ((p.grounded || groundTimer) && input.jump && !held) {
+            landing = -1;
+            p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(std::abs(p.vx) >> 11) & 15]);
+        }
+        p.vx = accelerate(p.vx, input, p.grounded);
+        if (startFall) {
+            p.vy = 0;
+            startFall = false;
+        }
+        p.vy = gravity(p.vy, input.jump);
     }
     held = input.jump;
-    p.vx = accelerate(p.vx, input, p.grounded);
-    if (startFall) {
-        p.vy = 0;
-        startFall = false;
-    }
-    p.vy = gravity(p.vy, held);
-    updateShots(input.run && !runHeld);
+    updateShots(!pounding && input.run && !runHeld);
     runHeld = input.run;
     int oldY = p.y;
+    bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
+    if (diving && p.grounded) {
+        landPound();
+    }
+    if (!starCoins.empty()) {
+        updateStarCoins();
+    }
     if (course->goal && tryGoal()) {
         return;
     }
@@ -828,6 +963,10 @@ void Stage::step(Controls input) {
         if (protection || exitProtection || transform) {
             return false;
         }
+        if (diving) {
+            ++stomps;
+            return true;
+        }
         if (p.vy > 0 && !p.grounded && oldY <= e.y - 15 * unit) {
             ++stomps;
             startFall = false;
@@ -836,6 +975,7 @@ void Stage::step(Controls input) {
             p.grounded = false;
             return true;
         }
+        pound = {};
         if (form != Form::Small) {
             changeForm(Form::Small);
             protection = 60;

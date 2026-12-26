@@ -415,6 +415,22 @@ static void pixels() {
     gpu.loadTerrain(t);
     gpu.submitTerrain({16, 16, 0, 0}, true);
     CHECK(rgb(0) == 251);
+    // The same rigid triangle spans 4 pixels front-on and 12 after a
+    // quarter turn. Local +Z normals rotate away from the light. Check
+    // the far tile as well as the original tile across all three slots.
+    for (auto &v : vertices) {
+        v.texture = 0;
+    }
+    vertices[1].position[2] = 12;
+    gpu.loadActors(vertices, indices);
+    draws[0].anchor[0] = 0;
+    for (int i = 0; i < 8; ++i) {
+        bool side = i % 2;
+        draws[0].turn = side ? std::array<std::int16_t, 2>{0, 4096} : std::array<std::int16_t, 2>{4096, 0};
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(0) == (side ? 0x848484u : 0xffffffu));
+        CHECK((rgb(17) == 0x848484u) == side);
+    }
 }
 
 // Isolate the opposite two directions from the World 1-1 route.
@@ -493,7 +509,7 @@ static void pipeRoute(const Cartridge &rom) {
         gpu.submitTerrain(view, true, actors);
         CHECK(!gpu.pixels().empty());
     }
-    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && &s.room() == &surface);
+    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && &s.room() == &surface && s.starCoinMask == 1);
     CHECK(s.coins == 24 && s.deaths == 0 && s.stomps == 2 && s.form == Form::Super);
     CHECK(s.player.column() == 3336 && s.player.row() == 451);
     CHECK(surface.terrain.cells[26][22] == 0x18 && surface.terrain.cells[27][29] == 0);
@@ -520,6 +536,7 @@ static void pipeRoute(const Cartridge &rom) {
     auto restart = [&] {
         s.restart();
         CHECK(!s.cleared() && s.goal.phase == Finish::Playing && !s.extraLives && !s.goal.oneUp);
+        CHECK(!s.starCoinMask && s.starCoins.size() == 2 && s.pound.phase == GroundPound::Phase::None);
         CHECK(&s.room() == &surface && s.transfers == 0 && !s.coins && s.form == Form::Small);
         CHECK(s.player.column() == 88 && s.player.row() == 480);
         CHECK(std::memcmp(originalSurface.get(), &surface.terrain, sizeof(g3::Terrain)) == 0);
@@ -531,6 +548,48 @@ static void pipeRoute(const Cartridge &rom) {
         s.step(Controls::pipeRoute(tick));
     }
     CHECK(&s.room() == cave && s.coins == 20);
+    restart();
+    // Replay the detour. Verify that rotating a coin alone invalidates
+    // retained actor images and that the transform is reversible.
+    gpu.loadTerrain(surface.terrain);
+    bool checkedTurn = false;
+    for (unsigned tick = 0; tick < Controls::starTicks; ++tick) {
+        auto phase = s.pound.phase;
+        auto collected = s.starCoinMask;
+        s.step(Controls::starRoute(tick));
+        if (room != &s.room()) {
+            room = &s.room();
+            gpu.loadTerrain(room->terrain);
+        }
+        for (auto p : s.dirty) {
+            gpu.updateCell(p.x, p.y, room->terrain.cells[p.y][p.x]);
+        }
+        s.dirty.clear();
+        if (phase == s.pound.phase && collected == s.starCoinMask) {
+            continue;
+        }
+        auto view = s.camera();
+        auto actors = models.draw(s, view);
+        gpu.submitTerrain(view, true, actors);
+        CHECK(!gpu.pixels().empty());
+        if (collected != s.starCoinMask && !checkedTurn) {
+            auto coin =
+                std::find_if(actors.begin(), actors.end(), [](const g3::Actor &a) { return a.turn[0] || a.turn[1]; });
+            CHECK(coin != actors.end());
+            auto draw = *coin;
+            auto render = [&](std::int16_t c, std::int16_t sn) {
+                draw.turn = {c, sn};
+                gpu.submitTerrain(view, true, {&draw, 1});
+                auto pixels = gpu.pixels();
+                return std::vector<std::byte>(pixels.begin(), pixels.end());
+            };
+            auto front = render(4096, 0);
+            CHECK(front != render(0, 4096));
+            CHECK(front == render(4096, 0));
+            checkedTurn = true;
+        }
+    }
+    CHECK(checkedTurn && s.cleared() && s.starCoinMask == 7 && s.deaths == 0);
     restart();
 }
 

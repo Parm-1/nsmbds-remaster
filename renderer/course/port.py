@@ -88,6 +88,7 @@ stats = (root / 'src/ov011/slot_player_facing_power_acceleration.cpp').read_text
 player = (root / 'src/ov010/slot_player.cpp').read_text()
 contact = (root / 'src/ov000/tile_contact.cpp').read_text()
 goal = (root / 'src/ov012/goal_flag.cpp').read_text()
+star = (root / 'src/ov054/star_coin.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
@@ -96,7 +97,7 @@ parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
 parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
 player_header = (root / 'include/ov010/slot_player.h').read_text()
 for name in ['SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
-             'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
+             'SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT', 'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
              'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER']:
     parts.append(select(player_header, rf'^#define {name} \w+$'))
 items = (root / 'include/ov010/content_object.h').read_text()
@@ -110,14 +111,18 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       (goal, ['gGoalFlagScores']),
+                      (star, ['gStarCoinBitByIndex']),
                       (contact, ['gTopSlopeProfiles'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
 # Keep the contact rectangles and the saturated scoring bands from
 # GoalFlag::TryStartGrabAndAward. Score and lives belong to the host stage.
-for name in ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']:
-    fields = select(goal, rf'^const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
-    parts.append('constexpr GoalCollider ' + name + ' = {' + ','.join(fields[:4]) + '};')
+parts.append(select(star, r'^#define STAR_COIN_HOLD_FRAMES \w+'))
+for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']),
+                      (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
+    for name in names:
+        fields = select(source, rf'^const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
+        parts.append('constexpr ContactBox ' + name + ' = {' + ','.join(fields[:4]) + '};')
 band = select(goal, r'(u16 heightFromTop = .*?)\s*mAwardHandle = gGoalFlagAwardHandles\[bandIndex\];')
 parts.append('unsigned goalBand(s32 mPoleTopPosY, s32 playerY) {')
 parts.append(band.replace('player->mPos.y', 'playerY'))
@@ -145,3 +150,13 @@ for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntra
 for name in ['ApproachTargetPosX', 'ApproachTargetPosXWithinRange', 'ApproachTargetPosYWithOffset']:
     parts.append(select(player, rf'^BOOL SlotPlayer::{name}\(.*?^\}}'))
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
+
+# FrameCycles advances by 1/64 of a turn. Retain only the samples used
+# by these actors, in cosine, sine order, without runtime trigonometry.
+angles = (root / 'src/autoload_2/sine_table.cpp').read_text()
+values = select(angles, r'FX_SinCosTable_\[8192\] = \{([^}]+)\};')
+pairs = [int(x, 0) for x in values.split(',') if x.strip()]
+if len(pairs) != 8192:
+    raise SystemExit('Unexpected sine table size')
+Path(sys.argv[1]).with_name('spin.inc').write_text(''.join(
+    f'{{{pairs[i + 1]}, {pairs[i]}}},\n' for i in range(0, len(pairs), 128)))

@@ -40,6 +40,25 @@ struct Controls {
                     (tick >= 1805 && tick < 1836) || (tick >= 1844 && tick < 1874) || (tick >= 1887 && tick < 1928);
         return {1, true, jump};
     }
+    // Take the high jump in the cave, turn back toward the buried coin
+    // after exiting the pipe and break the bricks from above. Resume the
+    // finish route on the far side of the pipe.
+    static constexpr unsigned detourTicks = 369, starTicks = finishTicks + detourTicks;
+    static Controls starRoute(unsigned tick) {
+        if (tick < 1450) {
+            return pipeRoute(tick);
+        }
+        if (tick >= pipeTicks + detourTicks) {
+            return finishRoute(tick - detourTicks);
+        }
+        if (tick >= 1792 && tick < 1833) {
+            return {0, true, false, 1};
+        }
+        bool left = (tick >= 1510 && tick < 1524) || (tick >= 1639 && tick < 1792);
+        bool jump = (tick >= 1458 && tick < 1480) || (tick >= 1504 && tick < 1540) || (tick >= 1703 && tick < 1736) ||
+                    (tick >= 1782 && tick < 1789) || (tick >= 1833 && tick < 1874) || (tick >= 1968 && tick < 1978);
+        return {left ? -1 : 1, true, jump};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -69,6 +88,14 @@ struct Item {
     unsigned age = 0;
 };
 
+struct StarCoin {
+    enum class Phase { Spin, Rise, Hold, Fall };
+    Course::StarCoin spawn;
+    int y, vy = 0; // fixed12, positive down
+    Phase phase = Phase::Spin;
+    unsigned turn = 0, hold = 0;
+};
+
 struct Bump {
     Body body;
     int homeY;
@@ -76,6 +103,12 @@ struct Bump {
     std::uint16_t result;
     bool brick;
     bool entering = true;
+};
+
+struct GroundPound {
+    enum class Phase { None, Flip, Halt, Dive, Land };
+    Phase phase = Phase::None;
+    unsigned frame = 0, down = 0;
 };
 
 enum class Finish { Playing, Grab, Slide, Wait, Turn, Leap, Land, Celebrate, Run, Clear };
@@ -101,6 +134,8 @@ class Stage {
     int horizontalFrames = 0;
     bool enterPipe(Controls);
     void advancePipe();
+    bool advancePound(Controls);
+    void landPound();
     bool tryGoal();
     void advanceGoal();
     void place(const Course::Entrance *entry);
@@ -125,6 +160,7 @@ class Stage {
     void strike(int x, int y, unsigned info);
     void updateRewards();
     void updateShots(bool fire);
+    void updateStarCoins();
     void changeForm(Form target);
     int height() const {
         return (form == Form::Small ? 16 : 27) * Body::unit;
@@ -139,12 +175,15 @@ class Stage {
 public:
     Body player;
     GoalState goal;
+    GroundPound pound;
     bool cleared() const {
         return goal.phase == Finish::Clear;
     }
     std::vector<Body> enemies, shots;
     std::vector<Item> items;
     std::vector<Bump> bumps;
+    std::vector<StarCoin> starCoins;
+    unsigned starCoinMask = 0;
     Form form = Form::Small;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;
     float verticalScale() const;

@@ -87,8 +87,14 @@ struct Pose {
     void send(unsigned op, Word w) {
         geometry.write(0x04000400 + 4 * op, w);
     }
-    enum class View { Player, Walker, Flag, Front };
-    explicit Pose(View view = View::Player) {
+    enum class View { Player, Walker, Flag, Front, Coin };
+    explicit Pose(View view = View::Player)
+        : geometry(view == View::Coin ? g3::Geometry::Output::ModelNormals : g3::Geometry::Output::Projected) {
+        if (view == View::Coin) {
+            // Both coin shapes use the untransformed root joint.
+            send(0x13, 0);
+            return;
+        }
         send(0x29, 0x1f00c1);
         send(0x30, 0x5ef75ad6);
         send(0x32, 260 | (Word(-310) & 1023) << 10 | (Word(-310) & 1023) << 20);
@@ -322,6 +328,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
         for (unsigned i = 0; i < character.run.size(); ++i) {
             character.run[i] = player(running, 0, 5 * i);
         }
+        // HIPSR, HIPAT and HIPED in gStartAnimationTable.
+        auto sequence = [&](auto &out, unsigned clip) {
+            for (unsigned i = 0; i < out.size(); ++i) {
+                out[i] = player(motion, clip, i);
+            }
+        };
+        sequence(character.flip, 8);
+        sequence(character.dive, 6);
+        sequence(character.impact, 7);
         // gStartAnimationTable rows for the non-giant goal sequence.
         for (unsigned i = 0; i < character.grab.size(); ++i) {
             character.grab[i] = player(finishing, 5, 6 * i);
@@ -357,6 +372,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
             banner.shape(p, 1, 0, 0, false);
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
         }
+    }
+    // The Star Coin has a four-byte LZ77 wrapper. Both shapes use
+    // the same environment map and rotate about the model origin.
+    {
+        auto data = unpack(cart.file(FILE_ENEMY_COIN_NSBMD).subspan(4));
+        Model model(gpu, data, 0, 0x1f000, 0x6c00);
+        Pose p(Pose::View::Coin);
+        model.shape(p, 0, 1, 0);
+        model.shape(p, 0, 0, 0);
+        starCoin = cache.append(p, 1.f);
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
@@ -397,6 +422,21 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
+    auto pound = stage.pound;
+    switch (pound.phase) {
+        case GroundPound::Phase::Flip:
+            pose = character.flip[pound.frame];
+            break;
+        case GroundPound::Phase::Halt:
+        case GroundPound::Phase::Dive:
+            pose = character.dive[std::min(3u, pound.frame)];
+            break;
+        case GroundPound::Phase::Land:
+            pose = character.impact[pound.frame];
+            break;
+        default:
+            break;
+    }
     auto frame = stage.goal.frame;
     switch (stage.goal.phase) {
         case Finish::Grab:
@@ -447,6 +487,15 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         const auto &wave = flag[goal->secret];
         Body banner{(goal->x - 2) * Body::unit, (goal->y - 106) * Body::unit + stage.goal.drop};
         add(wave[stage.ticks / 8 % wave.size()], banner, 1, 0.6f, 32);
+    }
+    for (auto &coin : stage.starCoins) {
+        static constexpr std::array<std::int16_t, 2> turns[] = {
+#include "spin.inc"
+        };
+        static_assert(std::size(turns) == 64);
+        auto draw = starCoin;
+        draw.turn = turns[coin.turn];
+        add(draw, {coin.spawn.x * Body::unit, coin.y}, 1, 0.55f);
     }
     for (auto &b : stage.bumps) {
         add(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);

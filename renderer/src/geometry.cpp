@@ -110,9 +110,9 @@ unsigned parameters(unsigned op) {
 
 } // namespace
 
-Geometry::Geometry()
-    : model{identity, identity}, projection(identity), textureMatrix(identity), savedProjection(identity),
-      savedTexture(identity) {
+Geometry::Geometry(Output output)
+    : output(output), model{identity, identity}, projection(identity), textureMatrix(identity),
+      savedProjection(identity), savedTexture(identity) {
     stack.fill(model);
     vertices.reserve(6144);
     indices.reserve(12288);
@@ -308,6 +308,10 @@ void Geometry::matrix(unsigned op) {
 
 void Geometry::normal(Word w) {
     Vec n = vector10(w, 1.f / 512);
+    if (output == Output::ModelNormals) {
+        localNormal = n;
+        return;
+    }
     if (texture >> 30 == 2) {
         Vec uv = transform(n, textureMatrix);
         s = baseS + uv[0] / 16;
@@ -486,7 +490,13 @@ void Geometry::emit() {
     }
     unsigned i = vertices.size(), n = i - start + 1;
     Word rgba = color | (expand(activeAttr >> 16) << 24);
-    vertices.push_back({transform(point, clip), s, t, rgba, texture, palette | ((activeAttr & 0x30) << 12)});
+    Vertex vertex{transform(point, clip), s, t, rgba, texture, palette | ((activeAttr & 0x30) << 12)};
+    if (output == Output::ModelNormals) {
+        vertex.s = localNormal[0];
+        vertex.t = localNormal[1];
+        vertex.position[3] = localNormal[2];
+    }
+    vertices.push_back(vertex);
     auto triangle = [&](unsigned a, unsigned b, unsigned c) {
         indices.push_back(Index(a));
         indices.push_back(Index(b));

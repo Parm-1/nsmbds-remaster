@@ -65,6 +65,7 @@ struct ActorCommand {
     Vec anchor;
     float scaleY;
     Word paletteShift;
+    std::array<std::int16_t, 2> turn;
 };
 constexpr unsigned actorOffset = vramSize + sizeof(TerrainView);
 constexpr unsigned maxActors = (vertexBytes + indexBytes - sizeof(TerrainView)) / sizeof(ActorCommand);
@@ -470,10 +471,11 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
                                                    {3, 0, Format::eR32G32Uint, offsetof(Vertex, texture)},
                                                    {4, 1, Format::eR32G32B32A32Sfloat, offsetof(ActorCommand, anchor)},
                                                    {5, 1, Format::eR32Sfloat, offsetof(ActorCommand, scaleY)},
-                                                   {6, 1, Format::eR32Uint, offsetof(ActorCommand, paletteShift)}};
+                                                   {6, 1, Format::eR32Uint, offsetof(ActorCommand, paletteShift)},
+                                                   {7, 1, Format::eR16G16Sint, offsetof(ActorCommand, turn)}};
     vk::PipelineVertexInputStateCreateInfo input;
     if (!packed) {
-        input = vk::PipelineVertexInputStateCreateInfo({}, actor ? 2u : 1u, bindings, actor ? 7u : 4u, attrs);
+        input = vk::PipelineVertexInputStateCreateInfo({}, actor ? 2u : 1u, bindings, actor ? 8u : 4u, attrs);
     }
     vk::PipelineInputAssemblyStateCreateInfo assembly({}, vk::PrimitiveTopology::eTriangleList);
     vk::Rect2D scissor({0, 0}, extent);
@@ -888,7 +890,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         } else {
             for (unsigned i = 0; i < actors.size(); ++i) {
                 const auto &a = actors[i];
-                ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, a.paletteShift};
+                ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, a.paletteShift, a.turn};
                 std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
             }
         }
