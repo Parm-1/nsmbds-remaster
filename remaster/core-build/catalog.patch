@@ -1,0 +1,239 @@
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -19,6 +19,7 @@
+ */
+ 
+ #include "GPU3D_OpenGL.h"
++#include "MaterialCatalog.h"
+ 
+ #include <algorithm>
+ #include <assert.h>
+@@ -34,6 +35,7 @@
+     int minX, int minY, int maxX, int maxY, int vertexCount, int firstU, int firstV);
+ 
+ PolyCallback observePoly = nullptr;
++singledeck::MaterialCatalog catalog;
+ bool filterPlatforms = false;
+ bool filterTower = false;
+ bool spikeReady = false;
+@@ -64,7 +66,9 @@
+ // the course's allocation. Retain no VRAM pointers beyond this render.
+ bool filterFlying = false;
+ bool flyingReady = false;
+-unsigned char flyingPixels[120*120*4];
++constexpr unsigned faceBytes=120*120*4;
++unsigned char flyingPixels[3*faceBytes];
++bool blockFacesReady=false, useBlockFaces=false;
+ unsigned flyingRevisionCPU = 0;
+ ActorMaterial flyingFace {}, feather {};
+ constexpr unsigned pipePageCount = 10;
+@@ -429,7 +433,7 @@
+         // Two independent I8 pages form the fitting between the horizontal
+         // exit and the vertical pipe. Validate both before allowing filter
+         // taps to cross the seam. The images use 12 and 13 palette entries.
+-        if (attr == 0x001f0080 &&
++        if (!catalog.ownsPipes() && attr == 0x001f0080 &&
+             ((texture == 0x30906446 && palette == 0xc36) ||
+              (texture == 0x30906466 && palette == 0xc38)))
+         {
+@@ -445,7 +449,7 @@
+         }
+         // Paired 16x16 I8 pages. Only indices 0..31 occur in these
+         // images, so compare the actual 32-color green palette.
+-        if (pipeReady && format==0x3090 && attr==0x001f0080)
++        if (!catalog.ownsPipes() && pipeReady && format==0x3090 && attr==0x001f0080)
+         {
+             static constexpr unsigned long long ids[pipePageCount] = {
+                 0xdb22a5f3ccba0580ULL, 0xf0a618619d32cc85ULL, // stem
+@@ -702,8 +706,8 @@
+             }
+             if (matches(texture,palette,16384,2,id,0x0a994907b6f56de3ULL)) accept(slot,FilterWater);
+         }
+-        // Match each moving cap by its complete page and palette.
+-        if (attr == 0x001f0080) {
++        // Legacy frontends have no cartridge catalog.
++        if (!catalog.active() && attr == 0x001f0080) {
+             if (format == 0x3135 && !coast[Cap].tex &&
+                 matches(texture,palette,2048,34,0x1e601b21190b6970ULL,0xd2ccda5370e259a7ULL))
+                 accept(Cap,0x2010000);
+@@ -728,11 +732,14 @@
+         const unsigned format = texture >> 16;
+         // The two end plates use the same colors but different offsets.
+         // The center strip uses an independent four-bit repeating texture.
+-        if (filterCoast)
+-        {
+-            inspectMap(texture,palette,attr);
+-            inspectCoast(texture,palette,attr);
++        if (filterCoast) inspectMap(texture,palette,attr);
++        if (unsigned flags=catalog.bind(*this,texture,palette,attr)) {
++            hasCoast=true;
++            havePipe |= catalog.needsPipeArt(flags);
++            useBlockFaces |= (flags & 0x40000)!=0;
++            return;
+         }
++        if (filterCoast) inspectCoast(texture,palette,attr);
+         if (filterRollers && attr == 0x001f0080)
+         {
+             if (format == 0x3091)
+@@ -746,7 +753,7 @@
+                      matches(texture,palette,128,24,0x0acbc93660da634dULL,0x17521b6ec03b385eULL))
+                 roller[1] = {texture,palette};
+         }
+-        if (!filterFlying || !flyingReady) return;
++        if (!filterFlying || !flyingReady || (catalog.ownsBlocks() && blockFacesReady)) return;
+         if (format == 0x2c93 && attr == 0x001f0081 && !flyingFace.tex &&
+             matches(texture,palette,128,26,0xde38915a26b3c3f7ULL,0x92ef84a296878eb8ULL))
+             flyingFace = {texture,palette};
+@@ -788,7 +795,7 @@
+         const auto& m=mapHits[i];
+         if (texture==m.tex && palette==m.pal && attr==m.attr) return palette | m.flags;
+     }
+-    if (havePipe && texture>>16==0x3090 && attr==0x001f0080)
++    if (havePipe && !catalog.ownsPipes() && texture>>16==0x3090 && attr==0x001f0080)
+         for (unsigned i=0; i<pipePageCount; ++i)
+             if (pipePages[i].tex == texture && pipePages[i].pal == palette)
+                 return palette | 0x020a0000u | (i << 26);
+@@ -807,6 +814,8 @@
+             if (glints[i].tex == texture && glints[i].pal == palette)
+                 return palette | 0x02020000u | (i << 26);
+     if (hasCoast && texture)
++        if (unsigned flags=catalog.lookup(texture,palette,attr)) return palette | flags;
++    if (hasCoast && texture)
+         for (const auto& m : coast)
+             if (m.tex == texture && m.pal == palette && m.attr == attr) return palette | m.flags;
+     if (playerMode && attr == 0x011f0081)
+@@ -852,7 +861,7 @@
+             return palette | 0x10000;
+         }
+     }
+-    if (filterPlatforms && attr == 0x001f0080 &&
++    if (!catalog.active() && filterPlatforms && attr == 0x001f0080 &&
+         ((texture == 0x313566e6 && palette == 0xb9c) ||
+          (texture == 0x71206666 && palette == 0xb98)))
+         return palette | 0x10000;
+@@ -861,6 +870,12 @@
+ }
+ 
+ extern "C" [[gnu::visibility("default")]]
++unsigned singledeck_set_materials_v1(const singledeck::MaterialUpload *entries,unsigned count)
++{
++    return catalog.replace(entries,count);
++}
++
++extern "C" [[gnu::visibility("default")]]
+ void singledeck_set_spike_art_v1(const unsigned char* pixels, unsigned bytes)
+ {
+     spikeReady = pixels && bytes == sizeof(spikePixels);
+@@ -895,7 +910,16 @@
+ extern "C" [[gnu::visibility("default")]]
+ void singledeck_set_flying_face_v1(const unsigned char* pixels, unsigned bytes)
+ {
+-    flyingReady = pixels && bytes == sizeof(flyingPixels);
++    blockFacesReady=false;
++    flyingReady=pixels && bytes==faceBytes;
++    if (flyingReady) memcpy(flyingPixels,pixels,faceBytes);
++    ++flyingRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_block_faces_v1(const unsigned char* pixels, unsigned bytes)
++{
++    blockFacesReady=flyingReady=pixels && bytes==sizeof(flyingPixels);
+     if (flyingReady) memcpy(flyingPixels,pixels,sizeof(flyingPixels));
+     ++flyingRevisionCPU;
+ }
+@@ -2125,6 +2149,8 @@
+     for (auto& m : coast) m = {};
+     for (auto& m : glints) m = {};
+     playerMode = 0;
++    useBlockFaces=false;
++    catalog.beginUpload(filterCoast,filterFlying && blockFacesReady,pipeReady);
+     MaterialBanks banks;
+     havePipe = false;
+     for (auto& page : pipePages) page = {};
+@@ -2280,19 +2306,19 @@
+             glActiveTexture(GL_TEXTURE1);
+         }
+         GLint priorFace = 0;
+-        if (flyingFace.tex)
++        if (useBlockFaces || flyingFace.tex)
+         {
+             glActiveTexture(GL_TEXTURE3);
+-            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorFace);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &priorFace);
+             if (!flyingTexture) glGenTextures(1, &flyingTexture);
+-            glBindTexture(GL_TEXTURE_2D, flyingTexture);
++            glBindTexture(GL_TEXTURE_2D_ARRAY, flyingTexture);
+             if (flyingRevision != flyingRevisionCPU)
+             {
+-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 120, 120, 0, GL_RGBA, GL_UNSIGNED_BYTE, flyingPixels);
++                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
++                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
++                glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 120, 120, blockFacesReady ? 3 : 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, flyingPixels);
+                 flyingRevision = flyingRevisionCPU;
+             }
+             glActiveTexture(GL_TEXTURE1);
+@@ -2375,10 +2401,10 @@
+             glBindTexture(GL_TEXTURE_2D, priorTower);
+             glActiveTexture(GL_TEXTURE1);
+         }
+-        if (flyingFace.tex)
++        if (useBlockFaces || flyingFace.tex)
+         {
+             glActiveTexture(GL_TEXTURE3);
+-            glBindTexture(GL_TEXTURE_2D, priorFace);
++            glBindTexture(GL_TEXTURE_2D_ARRAY, priorFace);
+             glActiveTexture(GL_TEXTURE1);
+         }
+         if (actorMatch || relocated[0].tex)
+--- a/src/GPU3D_OpenGL_shaders.h
++++ b/src/GPU3D_OpenGL_shaders.h
+@@ -245,7 +245,7 @@
+ uniform usampler2D TexMem;
+ uniform sampler2D TexPalMem;
+ uniform sampler2D ActorAtlas;
+-uniform sampler2D FlyingFace;
++uniform sampler2DArray FlyingFace;
+ uniform sampler2D PipeArt;
+ uniform sampler2D StarReflection;
+ uniform sampler2D TowerArt;
+@@ -1327,7 +1327,8 @@
+         // Preserve the DS cutout and the mesh's own lighting and depth.
+         if ((fPolygonAttr.z & 0x50000) == 0x40000 && tcol.a > 0.0)
+         {
+-            vec4 face = textureLod(FlyingFace, fTexcoord / 16.0, 0.0);
++            float layer = material == 12 ? 2.0 : (material == 6 ? 1.0 : 0.0);
++            vec4 face = textureLod(FlyingFace, vec3(fTexcoord / 16.0, layer), 0.0);
+             tcol.rgb = tcol.rgb * (1.0 - face.a) + face.rgb;
+         }
+         // Filter the cap and stem in texture space before perspective
+--- a/src/GPU_OpenGL_shaders.h
++++ b/src/GPU_OpenGL_shaders.h
+@@ -86,6 +86,8 @@
+             {
+                 eva = (_3dpix.a & 0x1F) + 1;
+                 evb = 32 - eva;
++                if (uShareBlend && val1.a == 0x10 && evb == 0 && xpos >= 0.0 && xpos < 256.0)
++                    blendByte = 96;
+                 // The CPU scene callback reports the no-3D fallback (val2).
+                 // Only a matching raw background can be subtracted later.
+                 if (uShareBlend && xpos >= 0.0 && xpos < 256.0 && evb > 0 && (mbright.g >> 6) == 0 &&
+@@ -130,6 +132,12 @@
+ 
+             if (_3dpix.a > 0)
+             {
++                // val1 is the original layer below 3D. Signal full coverage
++                // over OBJ only. Duplicated BG geometry can be intentionally
++                // replaced by scene art. 96 covers even cases where the
++                // foreground and the fallback have identical RGB666.
++                if (uShareBlend && val1.a == 0x10 && xpos >= 0.0 && xpos < 256.0)
++                    blendByte = 96;
+                 evy = val3.g;
+ 
+                 val1 = _3dpix;

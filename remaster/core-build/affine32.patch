@@ -1,0 +1,38 @@
+--- a/src/GPU2D_Soft.cpp
++++ b/src/GPU2D_Soft.cpp
+@@ -35,4 +35,5 @@
+     unsigned mask, unsigned disp, const uint16_t* palette, const int16_t* matrix, uint16_t* replacement);
+ AffineCallback observeAffine = nullptr;
++AffineCallback observeAffine32 = nullptr;
+ bool effectiveObjPalette = false;
+ using UnderlayCallback = void (*)(unsigned line, unsigned x, uint32_t rgb6);
+@@ -70,4 +71,7 @@
+ 
+ extern "C" [[gnu::visibility("default")]]
++void singledeck_set_affine32_v1(AffineCallback callback) { observeAffine32 = callback; }
++
++extern "C" [[gnu::visibility("default")]]
+ void singledeck_set_obj_v1(ObjCallback callback)
+ {
+@@ -1823,13 +1827,15 @@
+         if (attr[0] & 0x1F00)
+         {
+-            // Only double-size, 16x16 normal-color affine OBJs. The
+-            // callback receives the same signed 8.8 matrix as DrawSprite_Rotscale.
+-            if (!observeAffine || !effectiveObjPalette || CurUnit->Num || !coverage ||
+-                !GPU.GPU3D.IsRendererAccelerated() || (attr[0]&0xFF00)!=0x2300 ||
+-                width!=16 || height!=16 || (compare && x+32<=128)) return false;
++            // Both accepted shapes have a 32x32 screen box. Keep 32px
++            // textures out of the original 16px callback on older clients.
++            const auto mode = attr[0] & 0xFF00;
++            const auto affine = mode==0x2300 && width==16 && height==16 ? observeAffine :
++                                mode==0x2100 && width==32 && height==32 ? observeAffine32 : nullptr;
++            if (!affine || !effectiveObjPalette || CurUnit->Num || !coverage ||
++                !GPU.GPU3D.IsRendererAccelerated() || (compare && x+32<=128)) return false;
+             const u16* params = oam + ((attr[1]>>9)&31)*16 + 3;
+             const int16_t matrix[] = {s16(params[0]), s16(params[4]), s16(params[8]), s16(params[12])};
+             std::fill_n(replacement,65,0);
+-            observeAffine(line,x,attr,vram,mask,CurUnit->DispCnt,palette,matrix,replacement);
++            affine(line,x,attr,vram,mask,CurUnit->DispCnt,palette,matrix,replacement);
+             if (replacement[64]!=2) return false;
+             maskOnly=true;

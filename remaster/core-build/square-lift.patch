@@ -1,0 +1,79 @@
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -100,5 +100,5 @@
+                  SnowA, SnowB, SnowC, AmberCap, AmberCollar, AmberStem, BlueCap, BlueStem,
+                  CloudNear, CloudFar, Coil, Button, Bolt, Glow, PipeJointUpper, PipeJointLower,
+-                 StoneFirst, SpikeLeft=StoneFirst+9, SpikeRight, EntryMask, DefeatMask, BlackFlag, CastleFlag, GreenCap, CoastCount };
++                 StoneFirst, SpikeLeft=StoneFirst+9, SpikeRight, EntryMask, DefeatMask, BlackFlag, CastleFlag, GreenCap, SquareLift, CoastCount };
+ CoastalMatch coast[CoastCount] {};
+ bool hasCoast = false;
+@@ -422,4 +422,10 @@
+             hasCoast = true;
+         };
++        // A2DE enemy/square_lift.nsbmd, including the full 4x4 descriptor
++        // stream and all 104 palette entries. Bind only this upload.
++        if (format==0x152f && attr==0x001f0081 && !coast[SquareLift].tex &&
++            compressed(texture,palette,256,208,0x701ce6e139a5c7f7ULL,
++                       0xbb4e5ba9a924665cULL,0x4477ccab46f10da5ULL))
++            accept(SquareLift,0x06080000u);
+         // The skull page is fully opaque. Include its complete 4x4
+         // descriptor stream as well as the referenced palette entries.
+--- a/src/GPU3D_OpenGL_shaders.h
++++ b/src/GPU3D_OpenGL_shaders.h
+@@ -1029,4 +1029,47 @@
+ // outside edges, and use the corresponding palette on either side of
+ // the center seam. Preserve the original cutouts and DS vertex lighting.
++// The 32x32 square_lift texture is a mirrored quarter of the moving
++// frame. Work in its own UVs so the fasteners rotate with the DS mesh.
++vec4 SquareLiftColor(vec2 uv)
++{
++    vec2 p = 32.0 - abs(mod(uv,64.0)-32.0);
++    p.y = 32.0-p.y;
++    vec2 q = 32.0-p;
++    float hub = length(q);
++    float pin = length(p-vec2(6.8));
++    bool center = hub <= 14.0;
++    float r = center ? hub : pin;
++    float radius = center ? 14.0 : 6.8;
++    float rail = min(p.x,p.y);
++    // Clip the outer rail corners to the rivet instead of filling the
++    // entire square. Coverage agrees at all original texel centers.
++    if ((rail >= 11.83 || max(p.x,p.y) < 6.8) && r > radius) return vec4(0.0);
++
++    float x = abs(rail-5.94);
++    vec3 color = mix(vec3(255,120,91),vec3(255,92,60),smoothstep(.45,1.8,x));
++    color = mix(color,vec3(244,30,4),smoothstep(1.6,2.4,x));
++    color = mix(color,vec3(169,19,3),smoothstep(3.55,4.65,x));
++    if (r <= radius)
++    {
++        float d = radius-r;
++        float bevel = center ? 4.33 : 2.10;
++        vec3 gold = mix(vec3(185,139,16),vec3(255,247,43),smoothstep(0.0,bevel*.38,d));
++        gold = mix(gold,vec3(236,188,18),smoothstep(bevel*.81,bevel,d));
++        vec3 silver = mix(vec3(255,255,255),vec3(216,204,222),
++                          smoothstep(0.9,center ? 6.9 : 4.25,r));
++        silver = mix(silver,vec3(177,160,149),1.0-smoothstep(bevel,bevel+1.25,d));
++        color = mix(gold,silver,smoothstep(bevel-.24,bevel+.24,d));
++        if (center)
++        {
++            // Recessed cross, with a short bevel inside the circular hub.
++            float crossEdge = max(min(q.x,q.y)-1.04,max(q.x,q.y)-6.1);
++            crossEdge = min(crossEdge,(q.x+q.y-3.4)*.7071);
++            color = mix(vec3(78,81,84),mix(vec3(145,132,133),color,
++                        smoothstep(.22,1.18,crossEdge)),smoothstep(-.26,.3,crossEdge));
++        }
++    }
++    return vec4(color/255.0,1.0);
++}
++
+ vec4 PipeJointColor(vec2 uv, bool lower)
+ {
+@@ -1211,5 +1254,7 @@
+         vec4 tcol;
+         int material = fPolygonAttr.z >> 16;
+-        if (material == 513)
++        if (material == 1544)
++            tcol = SquareLiftColor(fTexcoord);
++        else if (material == 513)
+             tcol = MovingCap(fTexcoord);
+         else if ((material & 1023) == 522)

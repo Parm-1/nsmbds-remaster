@@ -1,0 +1,51 @@
+--- import-u/koopa/Program.cs
++++ import-u/koopa/Program.cs
+@@ -73,9 +73,13 @@
+ var walk = res.SkeletalAnims["walkA"];
+ if (walk.FrameCount != 40)
+     throw new InvalidDataException("Unexpected Koopa walk cycle length");
+-var poses = Enumerable.Range(0, 16).Select(phase => Pose(model, walk, phase * 2.5f)).ToArray();
++// Sample the neutral end of the walk cycle and turn it around vertical Y.
++var neutral = Pose(model, walk, 0f);
+ var samples = new[] { (color: "green", texture: "nokonoko.1"), (color: "red", texture: "nokonoko.2") }
+-    .SelectMany(v => Enumerable.Range(0, 16).Select(phase => (name: $"{v.color}-{phase}", v.texture, phase)))
++    .SelectMany(v => new[] {
++        (name: $"{v.color}-16", v.texture, yaw: 85.9f),
++        (name: $"{v.color}-17", v.texture, yaw: 111.8f)
++    })
+     .ToArray();
+ 
+ var meshes = model.Shapes.Values.Select(shape =>
+@@ -113,7 +117,8 @@
+         uv,
+         textures,
+         poses = samples.Select((sample, poseId) => {
+-            var matrices = poses[sample.phase];
++            var yaw = Matrix4x4.CreateRotationY(sample.yaw * MathF.PI / 180f);
++            var matrices = neutral.Select(matrix => matrix * yaw).ToArray();
+             var normalMatrices = matrices.Select(matrix => {
+                 if (!Matrix4x4.Invert(matrix, out var inverse))
+                     throw new InvalidDataException("Singular bone transform");
+@@ -127,9 +132,8 @@
+         })
+     };
+ });
+-// Turn the model toward a left-facing three-quarter view for the existing OBJ camera.
+-static Vector3 ToCamera(Vector3 value) => new(0.8660254f * value.X - 0.5f * value.Z,
+-    value.Y, 0.5f * value.X + 0.8660254f * value.Z);
++// Map native Koopa forward to the left side of the existing OBJ camera.
++static Vector3 ToCamera(Vector3 value) => new(-value.Z, value.Y, value.X);
+ 
+ using var output = File.Create(args[1]);
+ JsonSerializer.Serialize(output, meshes);
+--- import-u/koopa/render.cpp
++++ import-u/koopa/render.cpp
+@@ -7,7 +7,7 @@
+     const QDir input(QString::fromLocal8Bit(argv[1]));
+     const QDir output(QString::fromLocal8Bit(argv[2]));
+     for (const auto &color : {QStringLiteral("green"), QStringLiteral("red")}) {
+-        for (int frame=0; frame<16; ++frame) {
++        for (int frame=16; frame<18; ++frame) {
+             const QString name = color + '-' + QString::number(frame);
+             QImage image;
+             QString error;

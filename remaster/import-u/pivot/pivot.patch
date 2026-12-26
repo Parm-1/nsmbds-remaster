@@ -1,0 +1,79 @@
+--- import-u/koopa/Program.cs
++++ import-u/koopa/Program.cs
+@@ -23,7 +23,7 @@
+     return value * (curve.Scale > 0 ? curve.Scale : 1) + (float)curve.Offset;
+ }
+ 
+-static Matrix4x4[] Pose(Model model, SkeletalAnim anim, float frame)
++static Matrix4x4[] Pose(Model model, SkeletalAnim anim, float frame, Vector3 headRest)
+ {
+     if (anim.FlagsRotate != SkeletalAnimFlagsRotate.EulerXYZ ||
+         anim.FlagsScale != SkeletalAnimFlagsScale.Standard)
+@@ -52,6 +52,14 @@
+                 throw new InvalidDataException("Unexpected component in XYZ animation");
+             data[curve.AnimDataOffset / 4] = Sample(curve, frame);
+         }
++        if (bone.Name == "head")
++        {
++            // Retain the parent body's movement and damp only local head rotation.
++            var rotation = Vector3.Lerp(headRest, new Vector3(data[8], data[9], data[10]), 0.45f);
++            data[8] = rotation.X;
++            data[9] = rotation.Y;
++            data[10] = rotation.Z;
++        }
+         var scale = new Vector3(data[1], data[2], data[3]);
+         var local = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateRotationX(data[8]) *
+             Matrix4x4.CreateRotationY(data[9]) * Matrix4x4.CreateRotationZ(data[10]);
+@@ -73,9 +81,26 @@
+ var walk = res.SkeletalAnims["walkA"];
+ if (walk.FrameCount != 40)
+     throw new InvalidDataException("Unexpected Koopa walk cycle length");
+-var poses = Enumerable.Range(0, 16).Select(phase => Pose(model, walk, phase * 2.5f)).ToArray();
++const int phaseCount = 48;
++var frames = Enumerable.Range(0, phaseCount).Select(phase => phase * walk.FrameCount / (float)phaseCount).ToArray();
++var head = walk.BoneAnims.Single(bone => bone.Name == "head");
++var headRest = Vector3.Zero;
++foreach (float frame in frames)
++{
++    var baseAngles = head.BaseData.Rotate;
++    float[] angles = { baseAngles.X, baseAngles.Y, baseAngles.Z };
++    foreach (var curve in head.Curves)
++    {
++        int component = (int)curve.AnimDataOffset / 4 - 8;
++        if (component >= 0 && component < 3)
++            angles[component] = Sample(curve, frame);
++    }
++    headRest += new Vector3(angles[0], angles[1], angles[2]);
++}
++headRest /= phaseCount;
++var poses = frames.Select(frame => Pose(model, walk, frame, headRest)).ToArray();
+ var samples = new[] { (color: "green", texture: "nokonoko.1"), (color: "red", texture: "nokonoko.2") }
+-    .SelectMany(v => Enumerable.Range(0, 16).Select(phase => (name: $"{v.color}-{phase}", v.texture, phase)))
++    .SelectMany(v => Enumerable.Range(0, 5).Select(phase => (name: $"{v.color}-{phase}", v.texture, phase)))
+     .ToArray();
+ 
+ var meshes = model.Shapes.Values.Select(shape =>
+@@ -113,7 +138,11 @@
+         uv,
+         textures,
+         poses = samples.Select((sample, poseId) => {
+-            var matrices = poses[sample.phase];
++            // Half turn around the model's own vertical axis. The other
++            // half mirrors the poses on the DS direction change.
++            float[] rotations = {10,20,31,42,51.8f};
++            var yaw = Matrix4x4.CreateRotationY(rotations[sample.phase] * MathF.PI / 180f);
++            var matrices = poses[36+sample.phase].Select(m => m*yaw).ToArray();
+             var normalMatrices = matrices.Select(matrix => {
+                 if (!Matrix4x4.Invert(matrix, out var inverse))
+                     throw new InvalidDataException("Singular bone transform");
+--- import-u/koopa/render.cpp
++++ import-u/koopa/render.cpp
+@@ -7,7 +7,7 @@
+     const QDir input(QString::fromLocal8Bit(argv[1]));
+     const QDir output(QString::fromLocal8Bit(argv[2]));
+     for (const auto &color : {QStringLiteral("green"), QStringLiteral("red")}) {
+-        for (int frame=0; frame<16; ++frame) {
++        for (int frame=0; frame<5; ++frame) {
+             const QString name = color + '-' + QString::number(frame);
+             QImage image;
+             QString error;

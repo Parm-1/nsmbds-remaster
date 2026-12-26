@@ -1,4 +1,19 @@
-# New Super Mario Bros. decompilation
+# NSMB DS Remaster
+
+**[SingleDeck project guide](remaster/README.md)** · [Linux build](remaster/native/README.md#rebuild-locally) · [Local artwork](remaster/docs/artwork.md) · [Milestones](remaster/docs/milestones.md)
+
+SingleDeck brings both DS screens into one Linux window. During a course, the original 4∶3 camera fills the playfield. A reserve control and a temporary lower-screen overlay keep the touch information accessible. The game still determines visibility, collision and timing.
+
+| Where to start | What runs there |
+| --- | --- |
+| [Native 12](remaster/native/README.md) | The experimental x86 Linux game process and Qt player, with optional Vulkan presentation. Progress lasts for the session. |
+| [Emulated reference](remaster/README.md#emulated-reference) | The launcher, shared renderer and enhanced melonDS DS core derived from the v145 work. |
+| [Vulkan graphics runtime](https://github.com/Parm-1/nsmbds-remaster/tree/ff49c106dab5feae75001fda22c6abf57f670154/renderer) | Separate graphics work on [feature/linux-vulkan-runtime](https://github.com/Parm-1/nsmbds-remaster/tree/feature/linux-vulkan-runtime/renderer). The [g3_play player](https://github.com/Parm-1/nsmbds-remaster/tree/ff49c106dab5feae75001fda22c6abf57f670154/renderer/play) runs DS code through melonDS 1.1 with the Vulkan renderer. |
+| [Matching DS build](INSTALL.md) | The original ARM9 build and matching reports below. |
+
+This branch adds the launcher, converters, renderer and documentation under [remaster/](remaster/). Bring your own game files. All remaster build products and generated artwork stay local. The figures below measure the matching DS build only. See [coverage and limits](remaster/README.md#coverage) for the remaster.
+
+## New Super Mario Bros. decompilation
 
 A matching decompilation of *New Super Mario Bros.* for the Nintendo DS. Built with the original compiler, the
 source reproduces the game's code and data byte for byte. The source code was written with AI assistance.

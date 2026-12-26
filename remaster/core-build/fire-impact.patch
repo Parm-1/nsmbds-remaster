@@ -1,0 +1,21 @@
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -124,4 +124,6 @@
+ };
+ constexpr ParticlePage particlePages[] = {
++    // Fire impact shares the flash texture but uses its own warm palette.
++    {0x6520,1024,64,0xaac9baf8f8d82be1ULL,0xd4278fbd495a3db6ULL},
+     {0x4800,16,8,0x88201fb960ff6465ULL,0xc7143954e0170c7dULL},
+     {0x6520,1024,64,0xc964b16b50f944f1ULL,0x7ad3fcbe7f8ce750ULL},
+--- a/src/GPU3D_OpenGL_shaders.h
++++ b/src/GPU3D_OpenGL_shaders.h
+@@ -970,4 +970,9 @@
+     if (type==1 || type==2) a = smoothstep(0.11,0.89,a);
+     else if ((attr >> 16)==0x792a) a = mix(a,smoothstep(0.08,0.92,a),0.62);
++    // The verified 16-square A5I3 halo mirrors across a 32-square quad.
++    // Its centerline reaches the cut with 20/31 coverage. Roll off only
++    // the outer ring in texture space before depth and alpha tests.
++    else if ((attr >> 16)==0x789f)
++        a *= 1.0-smoothstep(11.5,16.0,length(uv-vec2(16.)));
+     return vec4(sum.rgb/max(sum.a,0.00001),a);
+ }

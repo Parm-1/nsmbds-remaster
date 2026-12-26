@@ -1,0 +1,2670 @@
+diff -urN orig/src/GPU2D_Soft.cpp merged/src/GPU2D_Soft.cpp
+--- orig/src/GPU2D_Soft.cpp	2026-12-22 01:35:08.380713777 -0500
++++ merged/src/GPU2D_Soft.cpp	2026-12-22 01:35:30.669899419 -0500
+@@ -1,3 +1,5 @@
++#include <algorithm>
++#include <cstdlib>
+ /*
+     Copyright 2016-2025 melonDS team
+ 
+@@ -16,10 +18,103 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <cstdint>
++
+ #include "GPU2D_Soft.h"
+ #include "GPU.h"
+ #include "GPU3D.h"
+ 
++namespace
++{
++using ObjCallback = void (*)(unsigned engine, unsigned line, unsigned slot, int x,
++    unsigned width, unsigned height, const uint16_t* attr, const uint8_t* vram,
++    unsigned mask, unsigned disp, const uint16_t* palette, uint16_t* replacement);
++
++ObjCallback observeObj = nullptr;
++using AffineCallback = void (*)(unsigned line, int x, const uint16_t* attr, const uint8_t* vram,
++    unsigned mask, unsigned disp, const uint16_t* palette, const int16_t* matrix, uint16_t* replacement);
++AffineCallback observeAffine = nullptr;
++bool effectiveObjPalette = false;
++using UnderlayCallback = void (*)(unsigned line, unsigned x, uint32_t rgb6);
++UnderlayCallback observeUnderlay = nullptr;
++using CoverageCallback = void (*)(unsigned line, unsigned x, uint32_t rgb6, unsigned brightness, unsigned foreground3D);
++CoverageCallback coverage = nullptr;
++using SceneCallback = void (*)(unsigned, unsigned, unsigned, const uint16_t*, const uint16_t*, const uint16_t*, const uint8_t*, const uint32_t*, const int32_t*, const int32_t*);
++SceneCallback scene = nullptr;
++using TileCallback = void (*)(unsigned, int, int, const uint8_t*, unsigned, unsigned, unsigned, const uint16_t*);
++TileCallback observeTiles = nullptr;
++using BackdropCallback = void (*)(unsigned, unsigned, const uint32_t*);
++BackdropCallback observeBackdrop = nullptr;
++using CounterCallback = void (*)(unsigned,const uint32_t*);
++CounterCallback observeCounters = nullptr;
++using HudLine = void (*)(unsigned,const uint32_t*,unsigned,unsigned);
++HudLine hudLine = nullptr;
++HudLine scoreLine = nullptr;
++CounterCallback observeScores = nullptr;
++using SceneStep = void (*)(unsigned,int,int,int,int,int,int);
++SceneStep sceneStep = nullptr;
++bool engineABottom = false;
++constexpr uint32_t maskPixel = 1u << 22; // OBJLine only
++constexpr uint32_t maskLayer = 1u << 23; // spare bit above blue in RGB666
++constexpr uint32_t modelPixel = 1u << 21; // unused OBJLine bit, never passed to drawPixel
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_underlay_v1(UnderlayCallback callback)
++{
++    observeUnderlay = callback;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_affine_v1(AffineCallback callback) { observeAffine = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_obj_v1(ObjCallback callback)
++{
++    observeObj = callback;
++    effectiveObjPalette = false;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_obj_v2(ObjCallback callback)
++{
++    observeObj = callback;
++    effectiveObjPalette = true;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_coverage_v1(CoverageCallback callback)
++{
++    coverage = callback;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_scene_step_v1(SceneStep callback) { sceneStep = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_scene_v1(SceneCallback callback) { scene = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++bool singledeck_engine_a_bottom_v1() { return engineABottom; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_tiles_v1(TileCallback callback) { observeTiles = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_backdrop_v1(BackdropCallback callback) { observeBackdrop = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_hud_line_v1(HudLine cb) { hudLine = cb; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_counters_v1(CounterCallback callback) { observeCounters = callback; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_score_line_v1(HudLine cb) { scoreLine = cb; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_scores_v1(CounterCallback callback) { observeScores = callback; }
++
+ namespace melonDS
+ {
+ namespace GPU2D
+@@ -108,6 +203,8 @@
+ 
+     int stride = GPU.GPU3D.IsRendererAccelerated() ? (256*3 + 1) : 256;
+     u32* dst = &Framebuffer[CurUnit->Num][stride * line];
++    if (!line && !CurUnit->Num)
++        engineABottom = dst == GPU.Framebuffer[0][1].get() || dst == GPU.Framebuffer[1][1].get();
+ 
+     int n3dline = line;
+     line = GPU.VCount;
+@@ -584,6 +681,8 @@
+         {
+             if (dispCnt & 0x0800)
+             {
++                if (bgmode == 5 && !CurUnit->Num && observeBackdrop && GPU.GPU3D.IsRendererAccelerated())
++                    observeBackdrop(line, 3, BGOBJLine);
+                 if (bgmode >= 3)
+                     DoDrawBG(Extended, line, 3);
+                 else if (bgmode >= 1)
+@@ -596,6 +695,8 @@
+         {
+             if (dispCnt & 0x0400)
+             {
++                if (bgmode == 5 && !CurUnit->Num && observeBackdrop && GPU.GPU3D.IsRendererAccelerated())
++                    observeBackdrop(line, 2, BGOBJLine);
+                 if (bgmode == 5)
+                     DoDrawBG(Extended, line, 2);
+                 else if (bgmode == 4 || bgmode == 2)
+@@ -753,6 +854,14 @@
+     {
+         if (CurUnit->Num == 0)
+         {
++            u8 layers[256];
++            // Report the unmodified stack while the two layers behind a HUD
++            // sprite are still available. The callback borrows this line only.
++            if (observeScores) observeScores(line, BGOBJLine);
++            if (scoreLine) scoreLine(line, BGOBJLine, GPU.GPU3D.GetRenderXPos(), CurUnit->BlendCnt);
++            if (hudLine && line < 16)
++                hudLine(line, BGOBJLine, GPU.GPU3D.GetRenderXPos(), CurUnit->BlendCnt);
++            if (observeCounters && line < 16) observeCounters(line, BGOBJLine);
+             for (int i = 0; i < 256; i++)
+             {
+                 u32 val1 = BGOBJLine[i];
+@@ -762,6 +871,25 @@
+                 u32 flag1 = val1 >> 24;
+                 u32 flag2 = val2 >> 24;
+ 
++                if (scene) layers[i] = (flag1 == 0x40 ? (0x40 | flag2) : flag1);
++                const bool onTop = (val1 & maskLayer) != 0;
++                const bool behind3D = (flag1 == 0x40) && (val2 & maskLayer);
++                val1 &= ~maskLayer;
++                val2 &= ~maskLayer;
++                val3 &= ~maskLayer;
++
++                // Exactly one OBJ can survive per LCD pixel. Confirm both its
++                // identity and its place in the final layer stack after windows.
++                // A 3D placeholder on top is resolved later by the GL compositor.
++                if (observeUnderlay && (OBJLine[0][i] & modelPixel) &&
++                    NumSprites[0] && (CurUnit->DispCnt & 0x1000) && (WindowMask[i] & 0x10))
++                {
++                    if (flag1 == 0x10)
++                        observeUnderlay(line, i, flag2 == 0x40 ? val3 : val2);
++                    else if (flag1 == 0x40 && flag2 == 0x10)
++                        observeUnderlay(line, i, val3);
++                }
++
+                 u32 bldcnteffect = (CurUnit->BlendCnt >> 6) & 0x3;
+ 
+                 u32 target1;
+@@ -825,7 +953,15 @@
+                     BGOBJLine[256+i] = 0;
+                     BGOBJLine[512+i] = 0x07000000;
+                 }
++
++                // For a potential 3D occluder report the no-polygon result.
++                // The frontend checks it against each composed GL subpixel.
++                if (coverage && (onTop || behind3D) && (CurUnit->DispCnt & 0x30000) == 0x10000)
++                    coverage(line, i, BGOBJLine[(behind3D ? 256 : 0)+i],
++                             CurUnit->MasterBrightness, behind3D);
+             }
++            if (scene) scene(line, CurUnit->DispCnt, CurUnit->MasterBrightness, CurUnit->BGCnt,
++                             CurUnit->BGXPos, CurUnit->BGYPos, layers, BGOBJLine, CurUnit->BGXRef, CurUnit->BGYRef);
+         }
+         else
+         {
+@@ -1209,6 +1345,11 @@
+         rotY -= (CurUnit->BGMosaicY * rotD);
+     }
+ 
++    // Borrow the actual coordinates before the first tile is fetched.
++    if (bgnum == 2 && !CurUnit->Num && scene && sceneStep &&
++        !(bgcnt & 0x00C0) && GPU.GPU3D.IsRendererAccelerated())
++        sceneStep(line, rotA, rotB, rotC, rotD, rotX, rotY);
++
+     if (bgcnt & 0x0080)
+     {
+         // bitmap modes
+@@ -1353,6 +1494,14 @@
+ 
+         yshift -= 3;
+ 
++        // Report the source row before OBJ compositing, including the
++        // clipped tiles at each edge. Data belongs to this scanline only.
++        if (observeTiles && CurUnit->Num == 0 && bgnum == 2 && extpal &&
++            bgcnt == 45057 && rotA == 256 && rotB == 0 && rotC == 0 && rotD == 256 &&
++            (line == 0 || ((rotY >> 8) & 15) == 0))
++            observeTiles(line, rotX >> 8, rotY >> 8, bgvram, bgvrammask,
++                         tilesetaddr, tilemapaddr, CurUnit->GetBGExtPal(bgnum, 0));
++
+         for (int i = 0; i < 256; i++)
+         {
+             if (WindowMask[i] & (1<<bgnum))
+@@ -1550,7 +1699,12 @@
+             else
+                 color = extpal[pixel & 0xFFF];
+ 
+-            drawPixel(&BGOBJLine[i], color, pixel & 0xFF000000);
++            // Record the insertion depth without writing any actor color.
++            // Subsequent BG draws push this marker down with the original layer.
++            if (pixel & maskPixel)
++                BGOBJLine[i] |= maskLayer;
++            else
++                drawPixel(&BGOBJLine[i], color, pixel & 0xFF000000);
+         }
+     }
+     else
+@@ -1570,7 +1724,12 @@
+             else
+                 color = pal[pixel & 0xFF];
+ 
+-            drawPixel(&BGOBJLine[i], color, pixel & 0xFF000000);
++            // Record the insertion depth without writing any actor color.
++            // Subsequent BG draws push this marker down with the original layer.
++            if (pixel & maskPixel)
++                BGOBJLine[i] |= maskLayer;
++            else
++                drawPixel(&BGOBJLine[i], color, pixel & 0xFF000000);
+         }
+     }
+ }
+@@ -1634,6 +1793,62 @@
+         64, 32, 64, 8
+     };
+ 
++    const ObjCallback callback = observeObj;
++    static const bool compare = getenv("SINGLEDECK_COMPARE") != nullptr;
++    const auto presentObj = [&](unsigned slot, const u16* attr, s32 x,
++                                unsigned width, unsigned height)
++    {
++        if (!callback) return false;
++
++        u8* vram;
++        u32 mask;
++        CurUnit->GetOBJVRAM(vram, mask);
++        const u16* palette = reinterpret_cast<const u16*>(
++            &GPU.Palette[CurUnit->Num ? 0x600 : 0x200]);
++        if (effectiveObjPalette && (attr[0] & 0x2000) && (CurUnit->DispCnt & 0x80000000))
++            palette = CurUnit->GetOBJExtPal() + ((attr[2] >> 12) << 8);
++        u16 replacement[65] {};
++        callback(CurUnit->Num, line, slot, x, width, height, attr, vram, mask,
++                 CurUnit->DispCnt, palette, replacement);
++
++        bool maskOnly = replacement[64] == 2 && coverage && CurUnit->Num == 0 &&
++                        GPU.GPU3D.IsRendererAccelerated();
++        // Engine A's regularly composited pixels can be written back to guest
++        // VRAM by display capture. The capture latch is first sampled when
++        // scanline zero is composed, one scanline after its OBJ rendering.
++        if (CurUnit->Num == 0 &&
++            (line == 0 || CurUnit->CaptureLatch || (CurUnit->CaptureCnt & (1u << 31))))
++            return false;
++
++        if (attr[0] & 0x1F00)
++        {
++            // Only double-size, 16x16 normal-color affine OBJs. The
++            // callback receives the same signed 8.8 matrix as DrawSprite_Rotscale.
++            if (!observeAffine || !effectiveObjPalette || CurUnit->Num || !coverage ||
++                !GPU.GPU3D.IsRendererAccelerated() || (attr[0]&0xFF00)!=0x2300 ||
++                width!=16 || height!=16 || (compare && x+32<=128)) return false;
++            const u16* params = oam + ((attr[1]>>9)&31)*16 + 3;
++            const int16_t matrix[] = {s16(params[0]), s16(params[4]), s16(params[8]), s16(params[12])};
++            std::fill_n(replacement,65,0);
++            observeAffine(line,x,attr,vram,mask,CurUnit->DispCnt,palette,matrix,replacement);
++            if (replacement[64]!=2) return false;
++            maskOnly=true;
++            width=32;
++        }
++        else if (!maskOnly && replacement[64]!=1) return false;
++
++        u32* objLine = OBJLine[CurUnit->Num];
++        const u32 flags = ((attr[2] & 0x0C00) << 6) | 0x100C0000;
++        for (unsigned i = 0; i < width; ++i)
++        {
++            const s32 screenX = x + static_cast<s32>(i);
++            if (screenX >= (compare ? 128 : 0) && screenX < 256 && (replacement[i] & 0x8000))
++                objLine[screenX] = flags | replacement[i] | (maskOnly ? maskPixel : 0) |
++                    (observeUnderlay && CurUnit->Num == 0 ? modelPixel : 0);
++        }
++        return true;
++    };
++
+     for (int bgnum = 0x0C00; bgnum >= 0x0000; bgnum -= 0x0400)
+     {
+         for (int sprnum = 127; sprnum >= 0; sprnum--)
+@@ -1679,7 +1894,17 @@
+ 
+                 u32 rotparamgroup = (attrib[1] >> 9) & 0x1F;
+ 
+-                DoDrawSprite(Rotscale, sprnum, boundwidth, boundheight, width, height, xpos, ypos);
++                const bool replaced=presentObj(sprnum, attrib, xpos, width, height);
++                if (replaced && compare && xpos<128) {
++                    auto* right=OBJLine[CurUnit->Num]+128;
++                    u32 saved[32];
++                    const int count=xpos+boundwidth-128;
++                    std::copy_n(right,count,saved);
++                    DoDrawSprite(Rotscale, sprnum, boundwidth, boundheight, width, height, xpos, ypos);
++                    std::copy_n(saved,count,right);
++                } else if (!replaced) {
++                    DoDrawSprite(Rotscale, sprnum, boundwidth, boundheight, width, height, xpos, ypos);
++                }
+ 
+                 NumSprites[CurUnit->Num]++;
+             }
+@@ -1701,7 +1926,21 @@
+                 if (xpos <= -width)
+                     continue;
+ 
+-                DoDrawSprite(Normal, sprnum, width, height, xpos, ypos);
++                const bool replaced = presentObj(sprnum, attrib, xpos, width, height);
++                if (replaced && compare && xpos < 128 && xpos + width > 128)
++                {
++                    // Keep replacement coverage on the right when an OBJ straddles the seam.
++                    u32 saved[64];
++                    auto* right = OBJLine[CurUnit->Num] + 128;
++                    const int count = xpos + width - 128;
++                    std::copy_n(right, count, saved);
++                    DoDrawSprite(Normal, sprnum, width, height, xpos, ypos);
++                    std::copy_n(saved, count, right);
++                }
++                else if (!replaced || (compare && xpos < 128))
++                {
++                    DoDrawSprite(Normal, sprnum, width, height, xpos, ypos);
++                }
+ 
+                 NumSprites[CurUnit->Num]++;
+             }
+diff -urN orig/src/GPU3D_OpenGL.cpp merged/src/GPU3D_OpenGL.cpp
+--- orig/src/GPU3D_OpenGL.cpp	2026-12-22 01:35:08.380713777 -0500
++++ merged/src/GPU3D_OpenGL.cpp	2026-12-22 06:06:27.474483393 -0500
+@@ -1,3 +1,5 @@
++#include <algorithm>
++#include <cstdlib>
+ /*
+     Copyright 2016-2025 melonDS team
+ 
+@@ -18,6 +20,7 @@
+ 
+ #include "GPU3D_OpenGL.h"
+ 
++#include <algorithm>
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -25,6 +28,910 @@
+ #include "GPU.h"
+ #include "GPU3D_OpenGL_shaders.h"
+ 
++namespace
++{
++using PolyCallback = void (*)(unsigned texParam, unsigned palette, unsigned attr,
++    int minX, int minY, int maxX, int maxY, int vertexCount, int firstU, int firstV);
++
++PolyCallback observePoly = nullptr;
++bool filterPlatforms = false;
++bool filterTower = false;
++bool spikeReady = false;
++unsigned char spikePixels[24*12*4];
++unsigned spikeRevisionCPU = 0;
++bool towerReady = false;
++unsigned char towerPixels[144*48*4];
++unsigned towerRevisionCPU = 0;
++
++// Owned copy of premultiplied RGBA8. The frontend can release its QImage immediately. Upload only
++// after the core has made its own renderer context current.
++unsigned char actorPixels[256*256*4];
++unsigned actorRevisionCPU = 0;
++bool actorReady = false;
++// The detached head is a second mesh with its own copy of the
++// same TEX0 image. Each copy must pass its own three content checks.
++struct ActorMaterial { unsigned tex, pal; };
++constexpr ActorMaterial actorSlots[] = {{0x15bf0204,0xc86}, {0x15bf0284,0xc47}};
++unsigned actorMatch = 0;
++unsigned long long fingerprint(const unsigned char* data, unsigned length)
++{
++    unsigned long long hash = 14695981039346656037ULL;
++    for (unsigned i=0; i<length; ++i) hash = (hash ^ data[i]) * 1099511628211ULL;
++    return hash;
++}
++
++// Flying block and feathers use different texture formats and move with
++// the course's allocation. Retain no VRAM pointers beyond this render.
++bool filterFlying = false;
++bool flyingReady = false;
++unsigned char flyingPixels[120*120*4];
++unsigned flyingRevisionCPU = 0;
++ActorMaterial flyingFace {}, feather {};
++constexpr unsigned pipePageCount = 10;
++ActorMaterial pipePages[pipePageCount] {};
++bool pipeReady = false, havePipe = false;
++unsigned char pipePixels[96*96*4];
++unsigned pipeRevisionCPU = 0;
++ActorMaterial starCoin {};
++bool starReady = false;
++unsigned char starPixels[32*32*4];
++unsigned starRevisionCPU = 0;
++
++// Separate the precision and sampling paths for side-by-side validation.
++// Only the private draw receives these flags. Native capture is already
++// downscaled before the vertex stream is rebuilt.
++unsigned requestedPlayer = 0;
++unsigned playerMode = 0;
++constexpr unsigned PreciseXY = 1u << 22;
++constexpr unsigned FilterI8 = 1u << 23;
++
++bool filterRollers = false;
++ActorMaterial roller[3] {};
++
++// One coastal image per material and frame. Never retain a bank pointer.
++bool filterCoast = false;
++constexpr unsigned FilterWater = 1u << 24;
++struct CoastalMatch { unsigned tex, pal, attr, flags; };
++enum CoastSlot { Waves, Poison, Lava, LightA, LightB, Cap, Stem, LargeFish, SmallFish, SmallFishBack,
++                 SnowA, SnowB, SnowC, AmberCap, AmberCollar, AmberStem, BlueCap, BlueStem,
++                 CloudNear, CloudFar, Coil, Button, Bolt, Glow, PipeJointUpper, PipeJointLower,
++                 StoneFirst, SpikeLeft=StoneFirst+9, SpikeRight, EntryMask, DefeatMask, BlackFlag, CastleFlag, GreenCap, CoastCount };
++CoastalMatch coast[CoastCount] {};
++bool hasCoast = false;
++// Eight 16x16 A5I3 pickup pages. The DS recycles the polygon ID
++// independently for every active particle, even with the same page.
++ActorMaterial glints[8] {};
++bool glintAttributes(unsigned attr)
++{
++    // Keep nonzero polygon alpha for the fading burst. Zero is wireframe.
++    return (attr & 0xc0e0ffff) == 0x000000c0 && (attr & 0x001f0000) != 0;
++}
++// The same translucent page may be used by several particles, each with
++// its own polygon ID, fade and transform. Match the content once per frame.
++struct ParticlePage {
++    unsigned format, bytes, colors;
++    unsigned long long imageID, paletteID;
++};
++constexpr ParticlePage particlePages[] = {
++    {0x4800,16,8,0x88201fb960ff6465ULL,0xc7143954e0170c7dULL},
++    {0x6520,1024,64,0xc964b16b50f944f1ULL,0x7ad3fcbe7f8ce750ULL},
++    {0x6520,1024,64,0xf989b9084f01da61ULL,0x9fd778d6186529afULL},
++    {0x6520,1024,64,0xeae7a99aa10bd7dbULL,0x5321e88cdea1bb5cULL},
++    {0x6520,1024,64,0x6540fc9bebeffcddULL,0xcbddb0f8a9db6dbaULL},
++    {0x6520,1024,64,0x34c3c99b8aee77dcULL,0x677e0109f05d82c9ULL},
++    {0x6520,1024,64,0xaac9baf8f8d82be1ULL,0x6d7d0266d38dfcb8ULL},
++    {0x69bf,1024,8,0xa93d7e07941058dbULL,0x9c84d26481a8e877ULL},
++    {0x789f,256,16,0xdbab0d0ebd8c7cfdULL,0x8593c4578a880480ULL},
++    {0x7915,512,16,0x38c6ee4cee651a7dULL,0xd5183f426c7dbd8bULL},
++    {0x7923,1024,16,0xc48d8fbf5dbb6635ULL,0x17e24cb7ddc837d6ULL},
++    {0x792a,1024,16,0x59dd19df22ba0569ULL,0x5e6a30868d52e3aaULL},
++};
++ActorMaterial particles[sizeof(particlePages)/sizeof(particlePages[0])] {};
++bool hasParticles = false;
++bool particleAttributes(unsigned attr)
++{
++    // Leave wireframes and depth-writing opaque polygons alone.
++    return glintAttributes(attr) && (attr & 0x1f0000) != 0x1f0000;
++}
++bool smallStone = false;
++// Body and detached skull may each use both polygon culling modes.
++ActorMaterial relocated[2] {};
++
++// Overworld maps. Validate each live texture page independently. Texture
++// addresses and palette slots move as the camera crosses the map.
++struct MapPage {
++    unsigned format, attr, bytes, colors;
++    unsigned long long image, descriptors, rgb;
++};
++// Keep the (format, attributes) pairs sorted for the per-draw search.
++constexpr MapPage mapPages[] = {
++    {0x049f,0x031f0080,256,2,0x873a79b578920ee5ULL,0,0x0a994907b6f56de3ULL}, // World3_08
++    {0x05ab,0x04080080,2048,64,0x3b9ccd479a5b56f9ULL,0,0xf5228c31772e041cULL}, // w7_road03
++    {0x05af,0x04080080,2048,62,0x7ab7479b6ce016f7ULL,0,0xc7f6a69e5e0b2bfeULL}, // w8_road03
++    {0x05af,0x04080080,2048,64,0x24e7d1d00739ae44ULL,0,0xcc43679e8a1d3360ULL}, // side path
++    {0x05af,0x04080080,2048,64,0x3b19cbfb12b18d86ULL,0,0x8774adf75504ff8cULL}, // w7_road02
++    {0x05bf,0x031e0080,4096,56,0x718e7946358052f5ULL,0,0x6c08d57383a1d8beULL}, // w5_road_051b
++    {0x05bf,0x031e0080,4096,62,0x8ed522deb48b8a10ULL,0,0x1c8974f9b10957d8ULL}, // w8_road
++    {0x05bf,0x031e0080,4096,64,0x34b97acf6f4d2109ULL,0,0x623fe8b17053c6a0ULL}, // w2_road_51
++    {0x05bf,0x031e0080,4096,64,0x366f2256ad537adeULL,0,0x1fbd19a09b7dfcc6ULL}, // w2_road_52
++    {0x05bf,0x031e0080,4096,64,0x3a6c2361a8ee26c4ULL,0,0x737deea4fe224ad5ULL}, // w4_road_n42
++    {0x05bf,0x031e0080,4096,64,0x4391fdef3f9d5726ULL,0,0x63415dbaf1d8ad93ULL}, // road
++    {0x05bf,0x031e0080,4096,64,0x8809d21186539dccULL,0,0xa4635e21cd933496ULL}, // w5_road_052b
++    {0x05bf,0x031e0080,4096,64,0xa46fc3c5821f4893ULL,0,0x8f547561c3ec91a1ULL}, // walking route
++    {0x05bf,0x031e0080,4096,64,0xaa6770e9e520faa6ULL,0,0x0205c728a56e6d60ULL}, // w6_road_n31b
++    {0x05bf,0x031e0080,4096,64,0xd829292ef5e5236eULL,0,0x3b8265f9e7e1be12ULL}, // w4_road_n50
++    {0x05bf,0x031e0080,4096,64,0xd8d55e423dff88b7ULL,0,0x59ea01230959aef7ULL}, // w6_road_n30
++    {0x05bf,0x031e0080,4096,64,0xf3a330c1b908da19ULL,0,0x885c0c592a50eeddULL}, // w7_road
++    {0x05bf,0x04080080,4096,62,0x0b286b2e64ad8265ULL,0,0xc54c0a8c67940d95ULL}, // w5_road_20b
++    {0x05bf,0x04080080,4096,62,0x8ed522deb48b8a10ULL,0,0x1c8974f9b10957d8ULL}, // w8_road
++    {0x05bf,0x04080080,4096,64,0x16290b761eb604f6ULL,0,0xb3932df62ea7c2e9ULL}, // w4_road_n13
++    {0x05bf,0x04080080,4096,64,0x366f2256ad537adeULL,0,0x1fbd19a09b7dfcc6ULL}, // w2_road_52
++    {0x05bf,0x04080080,4096,64,0x4391fdef3f9d5726ULL,0,0x63415dbaf1d8ad93ULL}, // road
++    {0x05bf,0x04080080,4096,64,0x7c1daa38a0b73bdfULL,0,0xd8b42bfc8822573eULL}, // w4_road_n22b
++    {0x05bf,0x04080080,4096,64,0x8809d21186539dccULL,0,0xa4635e21cd933496ULL}, // w5_road_052b
++    {0x05bf,0x04080080,4096,64,0xa46fc3c5821f4893ULL,0,0x8f547561c3ec91a1ULL}, //     {0x05bf,0x04080080,4096,64,0xa46fc3c5821f4893ULL,0,0x8f547561c3ec91a1ULL},
++    {0x05bf,0x04080080,4096,64,0xaa6770e9e520faa6ULL,0,0x0205c728a56e6d60ULL}, // w6_road_n31b
++    {0x05bf,0x04080080,4096,64,0xd829292ef5e5236eULL,0,0x3b8265f9e7e1be12ULL}, // w4_road_n50
++    {0x05bf,0x04080080,4096,64,0xd8d55e423dff88b7ULL,0,0x59ea01230959aef7ULL}, // w6_road_n30
++    {0x05bf,0x04080080,4096,64,0xf3a330c1b908da19ULL,0,0x885c0c592a50eeddULL}, // w7_road
++    {0x0c93,0x031f0080,128,16,0x0dac0f06f16bf55fULL,0,0x12883d5efcf6201cULL}, // w8_20
++    {0x0c93,0x031f0080,128,18,0x52be7252823602e5ULL,0,0xe25083722ce1fa84ULL}, // w7_20
++    {0x0db3,0x031f0080,2048,32,0x3a549433ae671108ULL,0,0x933ec51cb5b460c9ULL}, // w8_05
++    {0x1123,0x031f0080,1024,198,0xc0fa15fa4380b632ULL,0,0xbbcc203a2e166af3ULL}, // World3_06
++    {0x1401,0x031f0080,16,16,0x3fb1398a18013f55ULL,0x0fa1a8f0a18f1985ULL,0x25faf55040c69cbaULL}, // horizon
++    {0x1417,0x031e0080,32,32,0x6c791291b2dd0321ULL,0xcd4ceda7ea6f3025ULL,0xfa1aef7d70a1c5bfULL}, // bridge
++    {0x1417,0x04080080,32,32,0x6c791291b2dd0321ULL,0xcd4ceda7ea6f3025ULL,0xfa1aef7d70a1c5bfULL}, //     {0x1417,0x04080080,32,32,0x6c791291b2dd0321ULL,0xcd4ceda7ea6f3025ULL,0xfa1aef7d70a1c5bfULL},
++    {0x1493,0x031f0080,64,44,0xf517f5c5118b0148ULL,0x5e5f9751b80cb2b5ULL,0xfe4c4c8ea435e292ULL}, // brickwork
++    {0x1493,0x031f0080,64,48,0x6803269f258bc8dcULL,0xc7eec19e21433ae7ULL,0xa652d2806f501731ULL}, // brickwork
++    {0x1497,0x031f0080,64,60,0x7d96fb6789c8dd61ULL,0x9fc0dd29ff01d8a6ULL,0x4c7f6cded482d07fULL}, // w7_obake02
++    {0x14a1,0x031f0080,128,64,0x54b6988d6ae2f03fULL,0x01a6f6057fcca56bULL,0x6298fefdeedeeaf4ULL}, // w7_16
++    {0x14bf,0x001f0080,256,124,0xd0ba3de86c580f28ULL,0x291c53d1d1338da1ULL,0x131bb7c035620ffcULL}, // house
++    {0x14bf,0x001f0080,256,128,0xfa5573b414179ce1ULL,0xa5685b6781551c34ULL,0x3f25b1a28fbc1c04ULL}, // orange house
++    {0x14bf,0x001f0080,256,132,0x32f4b6c2b07bf41eULL,0xddf9636b34a03254ULL,0x082fbb70c53245f7ULL}, // green house
++    {0x1501,0x031f0080,64,30,0x739c48a39b1020b1ULL,0x1f044e97ab774545ULL,0xfba6b5b232f551baULL}, // w7_06
++    {0x1501,0x031f0080,64,32,0xe8c23eb29914b045ULL,0x1f044e97ab774545ULL,0x7a10eb6c51337b55ULL}, // World3_03
++    {0x1503,0x031f0080,64,32,0xaf222aa641c468c1ULL,0x1f044e97ab774545ULL,0xcbc4a5b2a37de970ULL}, // w8_06
++    {0x1505,0x001f00c0,64,64,0xe37efd08e3aba8c8ULL,0xb2230dc1eaa73fefULL,0x8b281d8a14aa4c53ULL}, // tower pennant
++    {0x1510,0x031f0080,128,68,0x617516e64172871dULL,0xc0d8ce1f3fa7b912ULL,0x48d09c7635b506baULL}, // flowers
++    {0x1513,0x031f0080,128,48,0xee8a9d5ad1309fedULL,0x6d0722a89529d49dULL,0x034fd1ab2918d032ULL}, // w2_saku_b03
++    {0x1523,0x031f0080,256,132,0xd2f9e63caf41621aULL,0x5624afbf26b40042ULL,0xdbbb3627cab1a959ULL}, // point_k02
++    {0x1523,0x031f0080,256,216,0x32cfc9c803aebc67ULL,0xec030ffaa31b96f3ULL,0x29c53d8c4910943cULL}, // rock wall
++    {0x1523,0x031f0080,256,216,0x572c68094cf398a2ULL,0xee7d553a8e5b03a0ULL,0xdc95a41691ee415dULL}, // treetop
++    {0x1523,0x031f0080,256,224,0x6143ea864ae81f09ULL,0x0bc2353221df72dbULL,0xc45a468cb90eb78dULL}, // w8_02
++    {0x1523,0x031f0080,256,240,0x995ea5540e9062d1ULL,0xcee25f921d59ab4dULL,0xd050dfe2e34262b9ULL}, // grass or sand
++    {0x1523,0x031f0080,256,244,0xd24ca53bf9e90e29ULL,0xb2c691992994d92eULL,0x0df0f2472340277fULL}, // grass or sand
++    {0x152f,0x001f0080,256,180,0xbb2e9559c686ed83ULL,0xc6506ad85e899f59ULL,0x1ebb191ea754451bULL}, // house trim
++    {0x1533,0x001f0080,512,360,0xb538fb53f2ae51c9ULL,0x1a8d2b716c51e0c7ULL,0x39b84537798d8ccfULL}, // Star Coin sign
++    {0x1533,0x031f0080,512,384,0x33b565af542ee969ULL,0x566125151701af55ULL,0x251782a0caa4aa25ULL}, // World3_02
++    {0x1533,0x031f0080,512,384,0x49f05067bc0209a8ULL,0x0e8863a36395bf0dULL,0x103b0e34ce08958aULL}, // shrub
++    {0x1541,0x031f0080,1024,564,0x0e8fa0ce65f3025cULL,0x54b394f1b83b04f3ULL,0xaf0d6ae5577d64bcULL}, // sky
++    {0x1543,0x031f0080,1024,224,0xcfb0719ddb80d388ULL,0xb755f930f716eb82ULL,0xb313fb540d5780bfULL}, // fence, flowers and bushes
++    {0x1581,0x031f0080,128,64,0xe7b41a8bf50cfdb5ULL,0x978487bbb6826765ULL,0x894ec0f738df5fa8ULL}, // w8_03
++    {0x159f,0x001f00c0,256,248,0x96c015d17d38c6d4ULL,0xeeceb7f6509bd8adULL,0x4179e49eb7c26105ULL}, // tower masonry
++    {0x159f,0x031f0080,256,240,0x51f741240e41818aULL,0xb32e0bf17a1cc5ddULL,0xa7c3154c42dab2f9ULL}, // w7_obake01
++    {0x15a0,0x031f0080,512,300,0x0f7ec271b950a9d3ULL,0x0d7905fba96ce86bULL,0x30b7183abfec15aaULL}, // w8_01
++    {0x15a1,0x031f0080,512,128,0x1eb6164eea5210cbULL,0xb951683f301e4f42ULL,0x6849616e64e3e0a8ULL}, // turf and dirt
++    {0x15a3,0x031f0080,512,72,0xf968cd2910054e65ULL,0xd738a5b937b67905ULL,0xc78d2015d2f3c308ULL}, // w5_brock_k15
++    {0x15a3,0x031f0080,512,256,0x3139cdc35abeb5eeULL,0x0d27216854419981ULL,0x88159c2c2d98b362ULL}, // w2_iwa_w6
++    {0x15a3,0x031f0080,512,280,0xdb718f462bd61ca6ULL,0xc97da336a9481f3eULL,0xa522b290f630c6c0ULL}, // w7_09
++    {0x15b0,0x031f0080,1024,280,0xe7abef87d326b7f0ULL,0xb1b34ab4b28a0b55ULL,0x902694202d16d55bULL}, // w7_10
++    {0x15b1,0x031f0080,1024,396,0xdf6f66d1a8535f86ULL,0x8c8b38aac151cc55ULL,0x3b7c1c9728e1021fULL}, // w7_01
++    {0x15b3,0x001f0080,1024,436,0x1f68fd56bcd70db1ULL,0x25de1b669ce6601eULL,0x5d17122cc02afcfcULL}, // course marker
++    {0x15b3,0x001f0080,1024,568,0xa0dd64f28de7595bULL,0x86413dcb2f5f2686ULL,0xf21be94cc9d24caeULL}, // course marker
++    {0x15b3,0x001f0080,1024,584,0x6bab80f9b2327593ULL,0xb1f387cd009fa752ULL,0x0516294c2e3ee5fbULL}, // course marker
++    {0x15b3,0x001f0080,1024,624,0xff553b611258f17bULL,0xb6b1028d4253d4faULL,0x706424369a5f37c3ULL}, // course marker
++    {0x15b3,0x001f0080,1024,632,0x19ae74c9796e274cULL,0x1c6d64b7950133beULL,0xd9d4164572c98e5bULL}, // course marker
++    {0x15b3,0x001f0080,1024,644,0x6bab37b8a453a912ULL,0xee9869246ece9a15ULL,0x4cc426b72fc52145ULL}, // course marker
++    {0x15b3,0x001f0080,1024,676,0xdbfa7117639dd31bULL,0x7d827b84f222a44dULL,0x55abb5b7851830b2ULL}, // course marker
++    {0x15b3,0x031f0080,1024,68,0x7b28fce1b109c515ULL,0xf66582e44281ccceULL,0xb8db87205c1d47daULL}, // w4_yukan_31
++    {0x15b3,0x031f0080,1024,84,0xc01112af18fe5179ULL,0xdefc94d9b6a6c374ULL,0x4ef434bd12ad31d8ULL}, // w6_yuka_34
++    {0x15b3,0x031f0080,1024,128,0x13778f7248262be3ULL,0x2319e21e00326daeULL,0x6ed4c945c8ebff02ULL}, // w6_yuka_32
++    {0x15b3,0x031f0080,1024,128,0x49ce28f8b9b66e74ULL,0x97479b1931e981eeULL,0x42a09f3ca9d71995ULL}, // w6_yuka_30
++    {0x15b3,0x031f0080,1024,176,0xf3999d8492d3ab90ULL,0x09957dbe3367c5cdULL,0x532d6d33b5026c67ULL}, // w5_yuka_20
++    {0x15b3,0x031f0080,1024,236,0xb27c54db5f0543d4ULL,0x7bcbb5c8278d9bbbULL,0xa3535e9f384f3d91ULL}, // w2_yuka_n62
++    {0x15b3,0x031f0080,1024,244,0xac4419b1667feea8ULL,0x8ea903f30bdcdf29ULL,0x117a19a7c0e79fb3ULL}, // w2_yuka_n50
++    {0x15b3,0x031f0080,1024,352,0x997fc0c54e5ee90bULL,0x3acd144c4148db43ULL,0xec47691ea2946567ULL}, // w5_under_05
++    {0x15b3,0x031f0080,1024,408,0x11ba50a40bc14dd3ULL,0x181142b1ec3d99d9ULL,0x33ccb3ce1c8e208bULL}, // w5_under_026
++    {0x15b3,0x031f0080,1024,576,0xeee6754a6e33621aULL,0xcbeeae73cd7e56a9ULL,0x6c79eea3860775d8ULL}, // w2_kusa_n045
++    {0x15b3,0x031f0080,1024,616,0xc11f337ea8c4c054ULL,0x6c63ba2a5e0e8ec3ULL,0xb1babbaffae65a60ULL}, // w6_koori_n3
++    {0x15b3,0x031f0080,1024,652,0x3f0b32490afc8d1dULL,0x7fbd4dae74784f8eULL,0xb141879b2f23cb52ULL}, // w4_ana_02
++    {0x15b5,0x031f0080,1024,316,0x53755992fb5059e4ULL,0xb2882aaede36aa99ULL,0x02fde8bc03e8e492ULL}, // castle
++    {0x15bf,0x031f0080,1024,560,0xd9a81420699ff831ULL,0xe706bab3a339cc83ULL,0xd6214c81d23c9e71ULL}, // c_test3
++    {0x15bf,0x031f00c0,1024,368,0xcff3591542162e59ULL,0x10a841a6ed068efaULL,0xa727b4c39f62ac38ULL}, // c_test5d
++    {0x15c1,0x031f0080,2048,472,0x7c666f761aa1f288ULL,0xd95fbf314537820eULL,0x57898257d1df17e7ULL}, // w3Sky01
++    {0x1605,0x001f0080,256,196,0x633485ff35fec4a9ULL,0x5867d66f45db5094ULL,0x2ff00c0e464e7cadULL}, // mushroom
++    {0x1623,0x031f0080,1024,700,0x7b8abc9730d45a07ULL,0xc6e1353992857221ULL,0xa805f6ddeb8b0653ULL}, // w4_hana_03
++    {0x1633,0x031f0080,2048,348,0x0df5761e2df826e6ULL,0x91ccdb638b4aef29ULL,0x47b08daf5d9d04dfULL}, // w2_iwa_12
++    {0x1633,0x031f0080,2048,516,0xc3a290510bb4f0edULL,0x627cba8da541c745ULL,0x78b02fdd43dd34d0ULL}, // w4_under_n60
++    {0x1633,0x031f0080,2048,824,0x30c867049179ceafULL,0xb33cfcd7a2ac1116ULL,0xa3c05aa7fd04b4a6ULL}, // w5_dokan_01
++    {0x1650,0x031f0080,8192,304,0x528119cee6b96b49ULL,0xeb0a5eacb8c9b7a3ULL,0x5e0db49bf9aada78ULL}, // w2_yama_05
++    {0x1890,0x031f0080,256,2,0xfd3051cb8fe3f335ULL,0,0x0a994907b6f56de3ULL}, // World1_20
++    {0x19a0,0x031f0080,2048,2,0x530999adb9c4cb1dULL,0,0x0a520c07b6b90399ULL}, // w5_kage_05
++    {0x19a0,0x031f0080,2048,2,0xcfd5d86bcaf67cd5ULL,0,0x08328807b4eb6fedULL}, // w4_kage_03
++    {0x19a0,0x031f0080,2048,2,0xd411958706b91b2dULL,0,0x08328807b4eb6fedULL}, // w2_kage_03
++    {0x2815,0x031f0080,32,4,0x912b66ee46376a66ULL,0,0x4a3d877f9b564cebULL}, // World3_07
++    {0x2910,0x031f0080,128,4,0x0f12179b586acab2ULL,0,0x4a3d877f9b564cebULL}, // w8_12
++    {0x2933,0x031f0080,512,4,0x8795d632dd8577d6ULL,0,0x4a3d877f9b564cebULL}, // distant hill mask
++    {0x29a3,0x031f0080,512,4,0x857f581b3326701bULL,0,0x4a3d877f9b564cebULL}, // w8_14
++    {0x5233,0x031f0080,8192,188,0x442819d693a4ff88ULL,0,0xbef342deaf887a98ULL}, // w6_sora_064
++    {0x54b3,0x031f0080,256,136,0xeebb1e2af5d94d21ULL,0x4e1c24f32837d110ULL,0x22a36e037d4fb363ULL}, // w4_ushiro_06
++    {0x5513,0x04080080,128,92,0x7f22baa09afee738ULL,0x6d1d7d4d6163ae74ULL,0x8b49fbf01b76f83bULL}, // maruta_03
++    {0x5523,0x031f0080,256,28,0x95e36f2ff922ff68ULL,0x2f73f1a89c557697ULL,0xf46123d16d66a7c2ULL}, // w6_kabe_04
++    {0x5530,0x031f0080,512,224,0x342821f2dfebff22ULL,0x59fe5dfdc7778a96ULL,0x3b07742c8d60b04cULL}, // w7_18
++    {0x5541,0x031f0080,1024,200,0x41fe0f521fb084fdULL,0xce93786e68ffa285ULL,0x5e6fdc52c5af1de3ULL}, // w7_02
++    {0x5543,0x031f0080,1024,348,0x49b22ee837a72729ULL,0x0e12f41c94a16f35ULL,0xa5816543d95a744bULL}, // w2_saku_05
++    {0x55a3,0x031f0080,512,88,0xa235e9a61ce3036dULL,0xd3b9714d8eda9c32ULL,0x65279adaa0c284ffULL}, // w2_under_034
++    {0x55b3,0x03100080,1024,516,0xf130e829baa4bc27ULL,0x5efa42e92ef8ee49ULL,0x2aaab2fc07647c31ULL}, // water
++    {0x55b3,0x03130080,1024,204,0xd6853d800a8a45cbULL,0x28dde9de2590552fULL,0xe6b0502b5e09b4e2ULL}, // water_m3
++    {0x55b3,0x03130080,1024,424,0x3367413094b8b0c7ULL,0xb08b74a96fbe7ff5ULL,0x24df969f08c39addULL}, // water_d4
++    {0x55b3,0x03140080,1024,516,0xf130e829baa4bc27ULL,0x5efa42e92ef8ee49ULL,0x2aaab2fc07647c31ULL}, // waterC
++    {0x55b3,0x03190080,1024,288,0x9c3151ccd0f2333fULL,0x6b83e3de2b27593aULL,0xd40632eac00dececULL}, // w5_koori_nu2
++    {0x55b3,0x031e0080,1024,224,0xa5f4910beed2198cULL,0xdb234149460539deULL,0x3b33ae7d599a6913ULL}, // w8_waterC
++    {0x55b3,0x031f0080,1024,40,0x84b15bbb26fa6cd2ULL,0xe1fb902e7780f5dfULL,0xb337e60a32252a2fULL}, // water_w4_01
++    {0x55b3,0x031f0080,1024,40,0xbc04ec107093ab07ULL,0x57aeeca8645dec13ULL,0xc47c17217d65c794ULL}, // water_w2_01
++    {0x55b3,0x031f0080,1024,200,0xd79d1f03118e6707ULL,0xd96e78ff0e144d52ULL,0x53ea1394ab5c08e8ULL}, // water_w2_10
++    {0x55b3,0x031f0080,1024,204,0xd6853d800a8a45cbULL,0x28dde9de2590552fULL,0xe6b0502b5e09b4e2ULL}, // water_m3
++    {0x55b3,0x031f0080,1024,260,0x5db291e932c27108ULL,0xf982d35889666ed8ULL,0x42c41610b5c300abULL}, // water_mizu1
++    {0x55b3,0x031f0080,1024,260,0x7df7c64faa1604fbULL,0x7c604711cf8547f1ULL,0x156b7f6102d38f8bULL}, // w6_saku_02
++    {0x55b3,0x031f0080,1024,280,0xb3e7b7a7d150ecd1ULL,0x70c2ec64bafe2114ULL,0x543978fb8375ac7dULL}, // w5_saku_05
++    {0x55b3,0x031f0080,1024,280,0xe7abef87d326b7f0ULL,0xb1b34ab4b28a0b55ULL,0x902694202d16d55bULL}, // w7_10
++    {0x55b3,0x031f0080,1024,284,0x174425619332edbcULL,0xc9c80454522593e7ULL,0x38f89b9c1249c94aULL}, // w6_ue_05
++    {0x55b3,0x031f0080,1024,552,0x809229f70c3a3aabULL,0x4dcbec37f802d1f8ULL,0xab6d2fbe5cfca0c0ULL}, // water_w4_10
++    {0x55c3,0x031f0080,2048,732,0xd3a74aa84a35e050ULL,0xb185d7b5999f1477ULL,0xfc46130344d9bd96ULL}, // w6_sora_01c
++    {0x55d3,0x031f0080,4096,544,0xa305c5c1001dbbe1ULL,0xd6d11aa51f39f866ULL,0x4a2c61d0212191e9ULL}, // w2_yama_14
++    {0x5643,0x031f0080,4096,336,0x01637082118a4b73ULL,0xf661fb9c4903052cULL,0x90e3cdf30a0fd11fULL}, // w5_kumo_15
++    {0x5643,0x031f0080,4096,1148,0x551852f50299f7ddULL,0xf8dcc755c6e37d16ULL,0xf0dd4dc67c271aa8ULL}, // w4_haikei_11
++    {0x5653,0x031f0080,8192,292,0x688fd9e86b4aa656ULL,0xa7b6b128f61d7135ULL,0x84b2bfd3c043867dULL}, // w2_kumo_03b
++    {0x5663,0x031f0080,16384,1504,0xf9cd4b303cc51549ULL,0x1babe7c009f4320dULL,0xd41a2fa41385de7dULL}, // w5_kumo_02
++    {0x56b3,0x031f0080,4096,1404,0xe9fbda721f08d4c9ULL,0xe447d8017103260dULL,0x801a50c757d1cbe2ULL}, // w6_under_n2
++    {0x56b3,0x031f0080,4096,1596,0x5a26e9f34faf55d9ULL,0x50d25b9a3078f54cULL,0x5c7eb5fdc7c34ddcULL}, // w6_under_n12
++    {0x5890,0x03190080,256,2,0xfd1e8756efec5c5dULL,0,0x0a994907b6f56de3ULL}, // w7_19
++    {0x69b3,0x03190080,1024,4,0xff9084bf1cc58c41ULL,0,0x4a3d877f9b564cebULL}, // waterB
++};
++constexpr unsigned mapCapacity = sizeof(mapPages)/sizeof(*mapPages);
++CoastalMatch mapHits[mapCapacity] {};
++unsigned mapCount = 0;
++
++struct MaterialBanks
++{
++    const unsigned char* images[4] {};
++    const unsigned char* palettes[6] {};
++
++    bool matches(unsigned texture, unsigned palette, unsigned bytes, unsigned colors,
++                 unsigned long long imageID, unsigned long long paletteID) const
++    {
++        if (palette >= 0x2000) return false;
++        unsigned img = (texture & 0xffff) * 8;
++        // I2 palettes use eight-byte units. All other matched types use 16.
++        unsigned pal = palette * (((texture >> 26) & 7) == 2 ? 8 : 16);
++        if (pal >= sizeof(palettes)/sizeof(*palettes)*16384) return false;
++        auto pixels = images[img / 131072];
++        auto rgb = palettes[pal / 16384];
++        img %= 131072;
++        pal %= 16384;
++        return pixels && rgb && img + bytes <= 131072 && pal + colors <= 16384 &&
++               fingerprint(pixels+img,bytes) == imageID && fingerprint(rgb+pal,colors) == paletteID;
++    }
++
++    // DS 4x4 compression keeps a second stream of palette descriptors
++    // in slot 1. Its lower/upper half describes texture slot 0/2.
++    bool compressed(unsigned texture, unsigned palette, unsigned bytes, unsigned colors,
++                    unsigned long long image, unsigned long long blocks, unsigned long long rgb) const
++    {
++        unsigned address = (texture & 65535) * 8;
++        if ((address & 0x20000) || !images[1]) return false;
++        unsigned start = (address & 0x1ffff) / 2 + ((address & 0x40000) ? 65536 : 0);
++        return matches(texture,palette,bytes,colors,image,rgb) &&
++               fingerprint(images[1]+start,bytes/2) == blocks;
++    }
++
++    bool playerTextures() const
++    {
++        // A2DE 32x64 and 64x64 opaque I8 pages with separate 256-color
++        // palettes. Check both complete pages before moving shared edges.
++        return matches(0x11a37d00,0xf40,2048,512,0xd1b0d37346b2c5dcULL,0x794c7fc24a2f2f83ULL) &&
++               matches(0x11b37e00,0xf80,4096,512,0x749cd4195eec39a4ULL,0x73b5027495b6168bULL);
++    }
++
++    bool mapMatch(unsigned texture, unsigned palette, const MapPage& page, unsigned long long image) const
++    {
++        // All references are relative to this draw's bank mappings. The
++        // referenced palette can span two slots, including the large cliff
++        // textures. Continue the fingerprint without joining host pointers.
++        const unsigned type=(texture>>26)&7;
++        const unsigned addr=(texture&65535)*8;
++        if (palette>=8192 || image!=page.image) return false;
++        if (type==5)
++        {
++            if ((addr&0x20000) || !images[1]) return false;
++            const unsigned start=(addr&131071)/2+((addr&0x40000)?65536:0);
++            if (fingerprint(images[1]+start,page.bytes/2)!=page.descriptors) return false;
++        }
++        unsigned offset=palette*(type==2?8:16);
++        unsigned long long hash=14695981039346656037ULL;
++        for (unsigned remaining=page.colors;remaining;)
++        {
++            const unsigned slot=offset/16384, pos=offset%16384;
++            if (slot>=6 || !palettes[slot]) return false;
++            const unsigned count=std::min(remaining,16384u-pos);
++            for (unsigned j=0;j<count;++j)
++                hash=(hash ^ palettes[slot][pos+j])*1099511628211ULL;
++            offset+=count;
++            remaining-=count;
++        }
++        return hash==page.rgb;
++    }
++
++    const MapPage* findMap(unsigned texture, unsigned palette, unsigned attr) const
++    {
++        const auto end=mapPages+mapCapacity;
++        auto first=std::lower_bound(mapPages,end,texture>>16,[](const MapPage& page,unsigned format){
++            return page.format < format;
++        });
++        // Size and storage format are common to each candidate group.
++        // Read the live image only once, even for common 64x64 pages.
++        const unsigned addr=(texture&65535)*8;
++        const auto bank=images[addr>>17];
++        if (!bank) return nullptr;
++        unsigned bytes=0;
++        unsigned long long image=0;
++        for (auto page=first;page!=end && page->format==texture>>16;++page)
++        {
++            if (page->attr!=attr) continue;
++            if (bytes!=page->bytes)
++            {
++                bytes=page->bytes;
++                if ((addr&131071)+bytes>131072) return nullptr;
++                image=fingerprint(bank+(addr&131071),bytes);
++            }
++            if (mapMatch(texture,palette,*page,image)) return page;
++        }
++        return nullptr;
++    }
++
++    void inspectMap(unsigned texture, unsigned palette, unsigned attr) const
++    {
++        if (!texture || mapCount==mapCapacity) return;
++        for (unsigned i=0; i<mapCount; ++i)
++            if (mapHits[i].tex==texture && mapHits[i].pal==palette && mapHits[i].attr==attr) return;
++        if (const auto* page=findMap(texture,palette,attr))
++        {
++            const unsigned type=(texture>>26)&7;
++            // These packed pages share formats with unrelated scenery.
++            // Give the ice, pipe and haunted house their own sampling bounds.
++            const bool packed=page->image==0xf968cd2910054e65ULL ||
++                              page->image==0x30c867049179ceafULL ||
++                              page->image==0x51f741240e41818aULL;
++            const unsigned flags=packed ? 0x010a0000u :
++                                 (type==1 || type==6) ? 0x01080000u : 0x01020000u;
++            mapHits[mapCount++] = {texture,palette,attr,flags};
++            hasCoast = true;
++            return;
++        }
++    }
++
++    void inspectCoast(unsigned texture, unsigned palette, unsigned attr) const
++    {
++        const unsigned format = texture >> 16;
++        auto accept = [&](CoastSlot slot, unsigned flags) {
++            coast[slot] = {texture,palette,attr,flags};
++            hasCoast = true;
++        };
++        // The skull page is fully opaque. Include its complete 4x4
++        // descriptor stream as well as the referenced palette entries.
++        if (format==0x1520 && attr==0x001f00c1 && !coast[BlackFlag].tex &&
++            compressed(texture,palette,256,304,0xd31c601dc5712a04ULL,
++                       0x2a0893f7ef7575afULL,0x51cdca8daca6e4c8ULL))
++            accept(BlackFlag,0x06000000u);
++        if (format==0x311f && attr==0x001f0081 && !coast[CastleFlag].tex &&
++            matches(texture,palette,512,238,0xc2405e55fa916ca2ULL,0xd7300fd3fb170284ULL))
++            accept(CastleFlag,0x06000000u);
++        // Two independent I8 pages form the fitting between the horizontal
++        // exit and the vertical pipe. Validate both before allowing filter
++        // taps to cross the seam. The images use 12 and 13 palette entries.
++        if (attr == 0x001f0080 &&
++            ((texture == 0x30906446 && palette == 0xc36) ||
++             (texture == 0x30906466 && palette == 0xc38)))
++        {
++            if (!coast[PipeJointUpper].tex &&
++                matches(0x30906446,0xc36,256,24,0x2a43671b7f4dd220ULL,0xedc5e546ec96d4c0ULL) &&
++                matches(0x30906466,0xc38,256,26,0xf88780e85c743aa5ULL,0xf876698353f6c189ULL))
++            {
++                coast[PipeJointUpper] = {0x30906446,0xc36,attr,0x0a000000u};
++                coast[PipeJointLower] = {0x30906466,0xc38,attr,0x0e000000u};
++                hasCoast = true;
++            }
++            if (coast[PipeJointUpper].tex) return;
++        }
++        // Paired 16x16 I8 pages. Only indices 0..31 occur in these
++        // images, so compare the actual 32-color green palette.
++        if (pipeReady && format==0x3090 && attr==0x001f0080)
++        {
++            static constexpr unsigned long long ids[pipePageCount] = {
++                0xdb22a5f3ccba0580ULL, 0xf0a618619d32cc85ULL, // stem
++                0xb3aee10819157c2aULL, 0x6acfb92b23e5eba3ULL, // upright lip
++                0xd748657959b4384aULL, 0xc0b51f135dba87a3ULL, // ceiling lip
++                0x57e33651fc458414ULL, 0xe6f5f35fba14b575ULL, // horizontal stem
++                0x1b14023ce0303fd6ULL, 0x363e833c6ebdfd59ULL  // left-facing lip
++            };
++            for (const auto& page : pipePages)
++                if (page.tex == texture && page.pal == palette) return;
++            const unsigned addr = (texture & 65535) * 8;
++            const auto* image = images[addr / 131072];
++            if (!image || addr % 131072 > 131072-256) return;
++            const auto id = fingerprint(image + addr % 131072,256);
++            for (unsigned i=0; i<pipePageCount; ++i)
++                if (!pipePages[i].tex && id==ids[i] &&
++                    matches(texture,palette,256,64,id,0x1b713deeda3131d8ULL))
++                {
++                    pipePages[i] = {texture,palette};
++                    havePipe = hasCoast = true;
++                    return;
++                }
++        }
++        // One 16-square DS reflection page. Its 16 compression descriptors
++        // all use mode 3 and reference the first 18 palette colors.
++        if (format==0x9493 && attr==0x001f0081 && starReady && !starCoin.tex &&
++            compressed(texture,palette,64,36,0xc401c9758b8cec99ULL,
++                       0xd4ed75f42ad373dbULL,0x252c3d27915cec0aULL))
++        {
++            starCoin = {texture,palette};
++            hasCoast = true;
++            return;
++        }
++        if (particleAttributes(attr))
++        {
++            for (unsigned i=0; i<sizeof(particles)/sizeof(particles[0]); ++i)
++            {
++                const auto& page = particlePages[i];
++                if (page.format == format && !particles[i].tex &&
++                    matches(texture,palette,page.bytes,page.colors,page.imageID,page.paletteID))
++                {
++                    particles[i] = {texture,palette};
++                    hasParticles = hasCoast = true;
++                    return;
++                }
++            }
++        }
++        if (format == 0x789f && glintAttributes(attr))
++        {
++            static constexpr unsigned long long pages[8][2] = {
++                {0xb2c2f6c98de991b4ULL,0xe826c35208bbf0b8ULL},
++                {0x27b2835c013c5767ULL,0x8671e600a96a7034ULL},
++                {0x7647a9aac539534cULL,0xe826c35208bbf0b8ULL},
++                {0xd69906ebc5c476f0ULL,0x8671e600a96a7034ULL},
++                {0xf2b5e292a3ac2fb4ULL,0xe826c35208bbf0b8ULL},
++                {0x6a7678dd11343aabULL,0x8671e600a96a7034ULL},
++                {0x38fc47bcabe90518ULL,0xe826c35208bbf0b8ULL},
++                {0x58f689db7f9c4d2fULL,0x413d04f404fc5cf4ULL}
++            };
++            for (unsigned i=0; i<8; ++i)
++                if (!glints[i].tex && matches(texture,palette,256,16,pages[i][0],pages[i][1]))
++                {
++                    glints[i] = {texture,palette};
++                    hasCoast = true;
++                    break;
++                }
++            return;
++        }
++        // The polygon alpha changes during a wipe. Match the remaining
++        // attributes plus the whole A3I5 page and its 32-level grey ramp.
++        if ((attr & 0xffe0ffff) == 0x0e000881 && (attr & 0x1f0000)) {
++            constexpr unsigned long long ramp = 0x47945b2fbf15cf95ULL;
++            if (format == 0x064f && !coast[EntryMask].tex &&
++                matches(texture,palette,16384,64,0x5d11ad972dde931bULL,ramp))
++                accept(EntryMask,0x2000000);
++            if (format == 0x463f && !coast[DefeatMask].tex &&
++                matches(texture,palette,8192,64,0xc6a182763123ec7eULL,ramp))
++                accept(DefeatMask,0x2000000);
++        }
++        // Two independently scrolling layers share a single compressed
++        // image. Match all referenced palette and block data before use.
++        if (format == 0x16d3 && (attr == 0x0a0f8080 || attr == 0x0b0f8080)) {
++            auto slot = attr == 0x0a0f8080 ? CloudNear : CloudFar;
++            if (!coast[slot].tex && compressed(texture,palette,16384,216,
++                0xdd53962169fa8490ULL,0x417d3d69cd0bac1aULL,0xac70181c4d82c522ULL))
++                accept(slot,0x40000000);
++        }
++        // The moving spring uses four compressed materials. Reuse
++        // the binary cutout filter from the winter platforms.
++        if (attr == 0x001f0081) {
++            if (format == 0x152f && !coast[Coil].tex && compressed(texture,palette,256,96,
++                0x3ed2d623aff12ea6ULL,0x54e72ef1b7c016a0ULL,0x3e6d8b5749a9c08cULL))
++                accept(Coil,0x30010000);
++            if (format == 0x9523 && !coast[Button].tex && compressed(texture,palette,256,176,
++                0x2b3bfa80f5a021ebULL,0x8abb0f86695e944dULL,0xb9f14405363ed156ULL))
++                accept(Button,0x30010000);
++            if (format == 0x9523 && !coast[Glow].tex && compressed(texture,palette,256,392,
++                0x1d0f068136ffa7caULL,0x8f8184203a9a1edaULL,0xa2ddceb52684b59bULL))
++                accept(Glow,0x30010000);
++        }
++        // Each direction uses its own 16x16 I4 image with two teeth.
++        // The winged question block shares this format but not the
++        // polygon attributes, palette or index data.
++        if (spikeReady && format == 0x2c93 && attr == 0x001f0080)
++        {
++            if (!coast[SpikeLeft].tex && matches(texture,palette,128,16,
++                0x3d57f13ee6fab5adULL,0x36ccb3b64ea72a7cULL))
++                accept(SpikeLeft,0x20000);
++            else if (!coast[SpikeRight].tex && matches(texture,palette,128,16,
++                0xbac31b3eb564f7a5ULL,0x36ccb3b64ea72a7cULL))
++                accept(SpikeRight,0xa0000);
++        }
++        // Beyond A07 the same nine 16x16 pages move with the level's
++        // allocation. Check each page, its descriptor stream and the
++        // palette span addressed by those descriptors. Only the middle
++        // row gets relief, leaving the cap, bottom and collisions intact.
++        if (!filterTower && format == 0x1493 && attr == 0x001f0080)
++        {
++            struct Face { unsigned bytes; unsigned long long image, blocks, palette; };
++            static constexpr Face faces[] = {
++                {52,0x0855f5a67d8eb255ULL,0x6a61a07265f742b1ULL,0x0050e56c728ac105ULL},
++                {56,0x747308b0b4832eb7ULL,0x5553e48933513d4aULL,0x01079bd792b5554dULL},
++                {60,0x078eed239a9aa2c6ULL,0xf031428079c8bb82ULL,0x1592e569ecf73203ULL},
++                {76,0xeae34822447f1a55ULL,0x95f97005a3206f22ULL,0x2e3442ff22c01498ULL},
++                {12,0x9342d1a6636b4900ULL,0x0fcc45d1620e425eULL,0x9120b0deef30bc41ULL},
++                {68,0xb3f76a36cdf471beULL,0x2c7c349be157efc6ULL,0xb6edca7c2cde5b39ULL},
++                {52,0xd427c2d8c4f45178ULL,0xbbb0ccd0565caa60ULL,0xa9317a1f1705b570ULL},
++                {60,0x280ae319691474ffULL,0x5bd348c703631151ULL,0x81fc4e88befd1e82ULL},
++                {58,0xe3ff04ebc68d2941ULL,0x2ccce6e0c620eb0aULL,0x427035ec6614c679ULL}
++            };
++            const unsigned base = (texture & 65535)*8;
++            const unsigned offset = base % 131072;
++            if (!images[base/131072] || offset+64>131072) return;
++            const auto id = fingerprint(images[base/131072]+offset,64);
++            for (unsigned i=0; i<9; ++i)
++            {
++                const auto slot = static_cast<CoastSlot>(StoneFirst+i);
++                if (coast[slot].tex) continue;
++                const auto& f=faces[i];
++                if (f.image==id && compressed(texture,palette,64,f.bytes,f.image,f.blocks,f.palette))
++                {
++                    const bool carve = i>=3 && i<=5 && towerReady;
++                    // The side columns repeat vertically, the field horizontally.
++                    const unsigned material = i==4 ? 0x90000 : 0x70000;
++                    accept(slot,carve ? material : 0x10000);
++                    smallStone |= carve;
++                    return;
++                }
++            }
++        }
++        if (!filterTower && actorReady && format == 0x15bf &&
++            (attr == 0x001f00c0 || attr == 0x001f00c1))
++        {
++            for (auto& slot : relocated)
++            {
++                if (slot.tex == texture && slot.pal == palette) return;
++                if (slot.tex) continue;
++                if (compressed(texture,palette,1024,1008,0x5acdc642569ca83fULL,
++                               0xc755f9bb2b20683fULL,0x5041451670847ef0ULL))
++                {
++                    slot = {texture,palette};
++                }
++                return;
++            }
++        }
++        if (format == 0x1493 && attr == 0x001f0080 && !coast[Bolt].tex &&
++            compressed(texture,palette,64,90,0x7b38755e2fa65d1dULL,0xc7ef8f2920f7d29bULL,0xe34d2e2142ee6e99ULL))
++            accept(Bolt,0x30010000);
++        // Three independently scrolling World 5 snow layers. Each I2 page
++        // has a different pattern of flakes. Keep every palette byte in
++        // the match, including the unused transparent index.
++        if (format == 0x29c3 && attr == 0x0a198080 && !coast[SnowA].tex &&
++            matches(texture,palette,2048,8,0xb785e61595d48346ULL,0x7e55d5183d079d35ULL))
++            accept(SnowA,1u<<26);
++        if (format == 0x2a43 && attr == 0x0b198080 && !coast[SnowB].tex &&
++            matches(texture,palette,4096,8,0x2ef09296d199c792ULL,0x7e55d5183d079d35ULL))
++            accept(SnowB,2u<<26);
++        if (format == 0x2a43 && attr == 0x0c198080 && !coast[SnowC].tex &&
++            matches(texture,palette,4096,8,0x49a3e910c801607fULL,0xad6d94c540ae1fcbULL))
++            accept(SnowC,3u<<26);
++        if (attr == 0x001f0080) {
++            // Reconstruct binary platform cutouts. Only the two caps
++            // carry extra shading flags. The stems use filtered RGB.
++            if (format == 0x2d25 && !coast[AmberCap].tex &&
++                matches(texture,palette,512,32,0x9adcadaad90dc756ULL,0x08bd18be7528d1dfULL))
++                accept(AmberCap,0x10010000);
++            if (format == 0x3110 && !coast[AmberCollar].tex &&
++                matches(texture,palette,512,42,0xcecce13f5c0b9fb9ULL,0x8e3b82cbbc66c699ULL))
++                accept(AmberCollar,0x30010000);
++            if (format == 0x3092 && !coast[AmberStem].tex &&
++                matches(texture,palette,256,42,0xb8325d6c41da3cb9ULL,0x8e3b82cbbc66c699ULL))
++                accept(AmberStem,0x30010000);
++            if (format == 0x2ca5 && !coast[BlueCap].tex &&
++                matches(texture,palette,256,32,0xedf512691ad458b7ULL,0xdd8ccf33af5832a1ULL))
++                accept(BlueCap,0x20010000);
++            if (format == 0x6ca0 && !coast[BlueStem].tex &&
++                matches(texture,palette,256,26,0x9a6c58184c97925dULL,0xe6081e2fc5e05538ULL))
++                accept(BlueStem,0x30010000);
++        }
++        // Eight 16x16 A5I3 foam frames. The page moves between courses.
++        if (format == 0x1891 && (attr == 0x04150080 || attr == 0x04140080) && !coast[Waves].tex)
++        {
++            constexpr unsigned long long frames[] = {
++                0xd1a95c2d0a16ede0ULL, 0x4eca6ac85a855b7dULL, 0xb3b934f1f83fc52aULL, 0xa48e1fe53e3f7ce9ULL,
++                0x2d7a48d1ef366a9bULL, 0x34d3ce4bc010fa20ULL, 0x1dcf2aff4679cb29ULL, 0x5bbe352d66a53619ULL
++            };
++            for (auto id : frames)
++                if (matches(texture,palette,256,16,id,0xfa093b3890d3dc6fULL)) {
++                    accept(Waves,FilterWater);
++                    break;
++                }
++        }
++        // A2DE lava. The animated 16x16 A3I5 page moves with the room's
++        // texture allocation. All eight frames use the same 32 colors.
++        if (format == 0x0491 && attr == 0x041f0080 && !coast[Lava].tex)
++        {
++            constexpr unsigned long long frames[] = {
++                0xd29f5162017800d3ULL, 0xa1a6b517f5886abdULL, 0xc8b83f042e0d4a25ULL, 0xd207900dfc930758ULL,
++                0x43a850382b188793ULL, 0x2a83bf34762cd70eULL, 0x3eb180b47255053bULL, 0xa5185b24e5fe3cd9ULL
++            };
++            for (auto id : frames)
++                if (matches(texture,palette,256,64,id,0x5896aa2f1f79c38aULL)) {
++                    accept(Lava,FilterWater | PreciseXY);
++                    break;
++                }
++        }
++        // World 4 poison. Each A3I5 frame occupies a separate page.
++        // Keep the DS wave mesh, material opacity and frame selection.
++        if (format == 0x0491 && attr == 0x04180080 && !coast[Poison].tex)
++        {
++            constexpr unsigned long long frames[] = {
++                0x0e948e0643549b05ULL, 0xb726c768d5931d47ULL, 0xb8b6db0f4792bde3ULL, 0x250e5e6be53f93dbULL,
++                0xb7759c4fa0c56215ULL, 0x1afbc3b34911335fULL, 0xc4abc3d5047dbea7ULL, 0x4a39d2d3c74c1521ULL
++            };
++            for (auto id : frames)
++                if (matches(texture,palette,256,64,id,0xcac92598d688a69bULL)) {
++                    accept(Poison,FilterWater);
++                    break;
++                }
++        }
++        // Both 128x128 overlays use only white palette entry zero.
++        if (format == 0x1a43)
++        {
++            const bool second = (attr >> 24) == 11;
++            const CoastSlot slot = second ? LightB : LightA;
++            if (coast[slot].tex) return;
++            unsigned long long id = 0;
++            switch (attr) {
++                case 0x0a1e8080: id = 0x3ba6262d7ca1ef2dULL; break;
++                case 0x0b1e8080: id = 0xd9f24cc417ce273dULL; break;
++                case 0x0a168080: id = 0xce961604fb207f4dULL; break;
++                case 0x0b168080: id = 0x3b7c2d882f1a438dULL; break;
++                default: return;
++            }
++            if (matches(texture,palette,16384,2,id,0x0a994907b6f56de3ULL)) accept(slot,FilterWater);
++        }
++        // Match each moving cap by its complete page and palette.
++        if (attr == 0x001f0080) {
++            if (format == 0x3135 && !coast[Cap].tex &&
++                matches(texture,palette,2048,34,0x1e601b21190b6970ULL,0xd2ccda5370e259a7ULL))
++                accept(Cap,0x2010000);
++            if (format == 0x3135 && !coast[GreenCap].tex &&
++                matches(texture,palette,2048,34,0x5323b7c095adba48ULL,0x62581d2748003e3cULL))
++                accept(GreenCap,0x2010000);
++            if (format == 0x7120 && !coast[Stem].tex &&
++                matches(texture,palette,1024,62,0x1681d36f569a4a05ULL,0x4b8a9b818485472aULL))
++                accept(Stem,0x10000);
++        }
++        if (attr == 0x001f00c1 && format == 0x31cf && !coast[LargeFish].tex &&
++            matches(texture,palette,8192,512,0x906235377af9f7d5ULL,0x7c8a315094d6e284ULL))
++            accept(LargeFish,0x10000);
++        const CoastSlot fish = attr == 0x001f00c1 ? SmallFish : SmallFishBack;
++        if ((attr == 0x001f00c1 || attr == 0x001f00c0) && format == 0x2d3f && !coast[fish].tex &&
++            matches(texture,palette,1024,32,0xa84e245e0eeb4abcULL,0x2e66c06ea1ca6057ULL))
++            accept(fish,0x10000);
++    }
++
++    void inspect(unsigned texture, unsigned palette, unsigned attr) const
++    {
++        const unsigned format = texture >> 16;
++        // The two end plates use the same colors but different offsets.
++        // The center strip uses an independent four-bit repeating texture.
++        if (filterCoast)
++        {
++            inspectMap(texture,palette,attr);
++            inspectCoast(texture,palette,attr);
++        }
++        if (filterRollers && attr == 0x001f0080)
++        {
++            if (format == 0x3091)
++            {
++                if (!roller[0].tex && matches(texture,palette,256,50,0x6af59cf6fa9bc9c4ULL,0x2c893762344563d4ULL))
++                    roller[0] = {texture,palette};
++                else if (!roller[2].tex && matches(texture,palette,256,50,0x8c313cc52855ebd2ULL,0x2c893762344563d4ULL))
++                    roller[2] = {texture,palette};
++            }
++            else if (format == 0x2c91 && !roller[1].tex &&
++                     matches(texture,palette,128,24,0x0acbc93660da634dULL,0x17521b6ec03b385eULL))
++                roller[1] = {texture,palette};
++        }
++        if (!filterFlying || !flyingReady) return;
++        if (format == 0x2c93 && attr == 0x001f0081 && !flyingFace.tex &&
++            matches(texture,palette,128,26,0xde38915a26b3c3f7ULL,0x92ef84a296878eb8ULL))
++            flyingFace = {texture,palette};
++        if (format == 0x3123 && attr == 0x001f00c1 && !feather.tex &&
++            matches(texture,palette,1024,142,0x36d1200fa13dc2feULL,0x4fdc697bae8bb2faULL))
++            feather = {texture,palette};
++    }
++};
++
++// The texture is a plain white square shared with other effects. Only
++// shade the peach fragments with the measured 1.5-pixel quad and UVs.
++bool peachChip(const melonDS::Polygon& poly)
++{
++    if (poly.NumVertices != 4 || (poly.Attr & 0xc0ffffff) != 0x001e00c0)
++        return false;
++    const auto& a = *poly.Vertices[0];
++    int w = int(poly.Vertices[1]->HiresPosition[0]) - a.HiresPosition[0];
++    int h = int(poly.Vertices[3]->HiresPosition[1]) - a.HiresPosition[1];
++    if (w < 23 || w > 24 || h < 23 || h > 24) return false;
++    for (unsigned i=0; i<4; ++i)
++    {
++        const auto& v = *poly.Vertices[i];
++        const bool right = i==1 || i==2, bottom = i>=2;
++        if (v.FinalColor[0]!=495 || v.FinalColor[1]!=399 || v.FinalColor[2]!=319 ||
++            v.TexCoords[0] != (right ? 128 : 0) || v.TexCoords[1] != (bottom ? 128 : 0) ||
++            v.HiresPosition[0] != a.HiresPosition[0] + (right ? w : 0) ||
++            v.HiresPosition[1] != a.HiresPosition[1] + (bottom ? h : 0)) return false;
++    }
++    return true;
++}
++
++// Tag only the private GL vertex stream. DS palette addresses occupy the
++// low 13 bits. No flag is written to the original polygon or emulated RAM.
++unsigned surfacePalette(const melonDS::Polygon& poly)
++{
++    const unsigned texture=poly.TexParam, palette=poly.TexPalette, attr=poly.Attr;
++    for (unsigned i=0; i<mapCount; ++i)
++    {
++        const auto& m=mapHits[i];
++        if (texture==m.tex && palette==m.pal && attr==m.attr) return palette | m.flags;
++    }
++    if (havePipe && texture>>16==0x3090 && attr==0x001f0080)
++        for (unsigned i=0; i<pipePageCount; ++i)
++            if (pipePages[i].tex == texture && pipePages[i].pal == palette)
++                return palette | 0x020a0000u | (i << 26);
++    if (starCoin.tex && texture==starCoin.tex && palette==starCoin.pal && attr==0x001f0081)
++        return palette | PreciseXY | 0x02000000u;
++    if (hasParticles && texture && particleAttributes(attr))
++        for (const auto& p : particles)
++            if (p.tex == texture && p.pal == palette)
++            {
++                if ((texture >> 16)==0x4800)
++                    return peachChip(poly) ? (palette | 0x020a0000u | PreciseXY) : palette;
++                return palette | 0x02080000u;
++            }
++    if (hasCoast && (texture >> 16) == 0x789f && glintAttributes(attr))
++        for (unsigned i=0; i<8; ++i)
++            if (glints[i].tex == texture && glints[i].pal == palette)
++                return palette | 0x02020000u | (i << 26);
++    if (hasCoast && texture)
++        for (const auto& m : coast)
++            if (m.tex == texture && m.pal == palette && m.attr == attr) return palette | m.flags;
++    if (playerMode && attr == 0x011f0081)
++    {
++        const unsigned xy = (playerMode & 1) ? PreciseXY : 0;
++        if ((texture == 0x11a37d00 && palette == 0xf40) ||
++            (texture == 0x11b37e00 && palette == 0xf80))
++            return palette | xy | ((playerMode & 2) ? FilterI8 : 0);
++        // Keep the blinking eye geometry attached to the face. Its
++        // compressed image and alpha test use the original sampling.
++        if ((texture == 0x551f0000 && palette == 0xf1a) ||
++            (texture == 0x551f0010 && palette == 0xf26) ||
++            (texture == 0x551f0020 && palette == 0xf33))
++            return palette | xy;
++    }
++    if (attr == 0x001f0080 && texture)
++        for (unsigned i=0;i<3;++i)
++            if (texture == roller[i].tex && palette == roller[i].pal)
++                return palette | ((i+1) << 20);
++    if (flyingFace.tex && texture == flyingFace.tex && palette == flyingFace.pal && attr == 0x001f0081)
++        return palette | 0x40000;
++    if (feather.tex && texture == feather.tex && palette == feather.pal && attr == 0x001f00c1)
++        return palette | 0x80000;
++    if (relocated[0].tex && (attr == 0x001f00c0 || attr == 0x001f00c1))
++        for (const auto& slot : relocated)
++            if (slot.tex && texture == slot.tex && palette == slot.pal)
++                return palette | 0x30000;
++    if (actorMatch && (attr == 0x001f00c0 || attr == 0x001f00c1))
++        for (unsigned j=0; j<2; ++j)
++            if ((actorMatch & (1u<<j)) && texture == actorSlots[j].tex && palette == actorSlots[j].pal)
++                return palette | 0x30000;
++    // A07_1 sliding stone panels use nine DS textures (corners,
++    // tiled edges and center). Palette slots are not equally spaced.
++    if (filterTower && attr == 0x001f0080 && texture >= 0x1493030c && texture <= 0x1493034c)
++    {
++        static constexpr unsigned slots[] = {0xb22,0xb26,0xb2a,0xb2e,0xb33,0xb34,0xb39,0xb3d,0xb41};
++        unsigned offset = texture - 0x1493030c;
++        if ((offset & 7) == 0 && palette == slots[offset / 8])
++        {
++            // The center quad carries continuous UVs even when clipped.
++            // The combined tag is distinct from the flying face and bones.
++            if (offset == 32 && towerReady) return palette | 0x50000;
++            return palette | 0x10000;
++        }
++    }
++    if (filterPlatforms && attr == 0x001f0080 &&
++        ((texture == 0x313566e6 && palette == 0xb9c) ||
++         (texture == 0x71206666 && palette == 0xb98)))
++        return palette | 0x10000;
++    return palette;
++}
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_spike_art_v1(const unsigned char* pixels, unsigned bytes)
++{
++    spikeReady = pixels && bytes == sizeof(spikePixels);
++    if (spikeReady) memcpy(spikePixels,pixels,sizeof(spikePixels));
++    ++spikeRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_tower_art_v1(const unsigned char* pixels, unsigned bytes)
++{
++    towerReady = pixels && bytes == sizeof(towerPixels);
++    if (towerReady) memcpy(towerPixels,pixels,sizeof(towerPixels));
++    ++towerRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_pipe_v1(const unsigned char* pixels, unsigned bytes)
++{
++    pipeReady = pixels && bytes == sizeof(pipePixels);
++    if (pipeReady) memcpy(pipePixels,pixels,sizeof(pipePixels));
++    ++pipeRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_star_gold_v1(const unsigned char* pixels, unsigned bytes)
++{
++    starReady = pixels && bytes == sizeof(starPixels);
++    if (starReady) memcpy(starPixels,pixels,sizeof(starPixels));
++    ++starRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_flying_face_v1(const unsigned char* pixels, unsigned bytes)
++{
++    flyingReady = pixels && bytes == sizeof(flyingPixels);
++    if (flyingReady) memcpy(flyingPixels,pixels,sizeof(flyingPixels));
++    ++flyingRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_coast_filter_v1(bool enabled) { filterCoast = enabled; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_player_filter_v1(unsigned mode) { requestedPlayer = mode & 3; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_roller_filter_v1(bool enabled) { filterRollers = enabled; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_flying_filter_v1(bool enabled) { filterFlying = enabled; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_actor_atlas_v1(const unsigned char* pixels, unsigned bytes)
++{
++    actorReady = pixels && bytes == sizeof(actorPixels);
++    if (actorReady) memcpy(actorPixels, pixels, sizeof(actorPixels));
++    ++actorRevisionCPU;
++}
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_tower_filter_v1(bool enabled) { filterTower = enabled; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_platform_filter_v1(bool enabled) { filterPlatforms = enabled; }
++
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_poly_v1(PolyCallback callback)
++{
++    observePoly = callback;
++}
++
+ namespace melonDS
+ {
+ 
+@@ -64,6 +971,19 @@
+     uni_id = glGetUniformLocation(prog, "TexPalMem");
+     glUniform1i(uni_id, 1);
+ 
++    uni_id = glGetUniformLocation(prog, "ActorAtlas");
++    glUniform1i(uni_id, 2);
++
++    uni_id = glGetUniformLocation(prog, "PipeArt");
++    glUniform1i(uni_id, 7);
++    uni_id = glGetUniformLocation(prog, "StarReflection");
++    glUniform1i(uni_id, 6);
++    uni_id = glGetUniformLocation(prog, "FlyingFace");
++    glUniform1i(uni_id, 3);
++    uni_id = glGetUniformLocation(prog, "TowerArt");
++    glUniform1i(uni_id, 4);
++    uni_id = glGetUniformLocation(prog, "SpikeArt");
++    glUniform1i(uni_id, 5);
+     RenderShader[flags] = prog;
+ 
+     return true;
+@@ -289,6 +1209,12 @@
+ 
+     glDeleteTextures(1, &TexMemID);
+     glDeleteTextures(1, &TexPalMemID);
++    if (spikeTexture) glDeleteTextures(1, &spikeTexture);
++    if (towerTexture) glDeleteTextures(1, &towerTexture);
++    if (pipeTexture) glDeleteTextures(1, &pipeTexture);
++    if (starTexture) glDeleteTextures(1, &starTexture);
++    if (flyingTexture) glDeleteTextures(1, &flyingTexture);
++    if (actorTexture) glDeleteTextures(1, &actorTexture);
+ 
+     glDeleteFramebuffers(1, &MainFramebuffer);
+     glDeleteFramebuffers(1, &DownscaleFramebuffer);
+@@ -334,6 +1260,7 @@
+         return;
+ 
+     CurGLCompositor.SetScaleFactor(scale);
++    capturePreserved = false;
+     ScaleFactor = scale;
+     BetterPolygons = betterpolygons;
+ 
+@@ -426,8 +1353,16 @@
+     u32 zshift = 0;
+     while (z > 0xFFFF) { z >>= 1; zshift++; }
+ 
++    const u32 displayPalette = capturePreserved ? surfacePalette(*poly) : poly->TexPalette;
+     u32 x, y;
+-    if (ScaleFactor > 1)
++    if (displayPalette & PreciseXY)
++    {
++        // GPU3D already supplied 13- and 12-bit 12.4 screen coordinates.
++        // Carry them unchanged in the unsigned-short vertex fields.
++        x = vtx->HiresPosition[0];
++        y = vtx->HiresPosition[1];
++    }
++    else if (ScaleFactor > 1)
+     {
+         x = (vtx->HiresPosition[0] * ScaleFactor) >> 4;
+         y = (vtx->HiresPosition[1] * ScaleFactor) >> 4;
+@@ -471,7 +1406,7 @@
+ 
+     *vptr++ = vtxattr | (zshift << 16);
+     *vptr++ = poly->TexParam;
+-    *vptr++ = poly->TexPalette;
++    *vptr++ = displayPalette;
+ 
+     return vptr;
+ }
+@@ -625,8 +1560,12 @@
+                 cS *= cW;
+                 cT *= cW;
+ 
+-                cX = (cX * ScaleFactor) >> 4;
+-                cY = (cY * ScaleFactor) >> 4;
++                const u32 displayPalette = capturePreserved ? surfacePalette(*poly) : poly->TexPalette;
++                if (!(displayPalette & PreciseXY))
++                {
++                    cX = (cX * ScaleFactor) >> 4;
++                    cY = (cY * ScaleFactor) >> 4;
++                }
+ 
+                 u32 w = (u32)cW;
+ 
+@@ -647,7 +1586,7 @@
+ 
+                 *vptr++ = vtxattr | (zshift << 16);
+                 *vptr++ = poly->TexParam;
+-                *vptr++ = poly->TexPalette;
++                *vptr++ = displayPalette;
+ 
+                 vidx++;
+ 
+@@ -1175,6 +2114,23 @@
+     if (unibuf) memcpy(unibuf, &ShaderConfig, sizeof(ShaderConfig));
+     glUnmapBuffer(GL_UNIFORM_BUFFER);
+ 
++    unsigned imageOK = 0, blocksOK = 0;
++    actorMatch = 0;
++    hasCoast = false;
++    mapCount = 0;
++    hasParticles = false;
++    for (auto& p : particles) p = {};
++    smallStone = false;
++    for (auto& slot : relocated) slot = {};
++    for (auto& m : coast) m = {};
++    for (auto& m : glints) m = {};
++    playerMode = 0;
++    MaterialBanks banks;
++    havePipe = false;
++    for (auto& page : pipePages) page = {};
++    starCoin = {};
++    flyingFace = feather = {};
++    for (auto& part : roller) part = {};
+     // SUCKY!!!!!!!!!!!!!!!!!!
+     // TODO: detect when VRAM blocks are modified!
+     glActiveTexture(GL_TEXTURE0);
+@@ -1189,6 +2145,20 @@
+         else if (mask & (1<<2)) vram = gpu.VRAM_C;
+         else if (mask & (1<<3)) vram = gpu.VRAM_D;
+ 
++        if (!(mask & (mask-1))) banks.images[i] = vram;
++        if (filterTower && actorReady)
++        {
++            // Slot 0 compressed 64x64 image and the matching block
++            // descriptors in slot 1. Both offsets are in this 128K bank.
++            for (unsigned j=0; j<2; ++j)
++            {
++                unsigned offset = (actorSlots[j].tex & 0xffff) << 3;
++                if (i == 0 && fingerprint(vram+offset,1024) == 0x5acdc642569ca83fULL)
++                    imageOK |= 1u<<j;
++                if (i == 1 && fingerprint(vram+offset/2,512) == 0xc755f9bb2b20683fULL)
++                    blocksOK |= 1u<<j;
++            }
++        }
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, i*128, 1024, 128, GL_RED_INTEGER, GL_UNSIGNED_BYTE, vram);
+     }
+ 
+@@ -1204,9 +2174,225 @@
+         else if (mask & (1<<5)) vram = gpu.VRAM_F;
+         else if (mask & (1<<6)) vram = gpu.VRAM_G;
+ 
++        if (!(mask & (mask-1))) banks.palettes[i] = vram;
++        if (i == 3)
++            for (unsigned j=0; j<2; ++j)
++                if ((imageOK & blocksOK & (1u<<j)) &&
++                    fingerprint(vram+(actorSlots[j].pal*16-0xc000),1008) == 0x5041451670847ef0ULL)
++                    actorMatch |= 1u<<j;
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, i*8, 1024, 8, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, vram);
+     }
+ 
++    // The capture enable can be latched after VCount215. Always render
++    // the original first. Save its native-resolution result before any
++    // filtered pass, even when no capture has been requested yet.
++    capturePreserved = false;
++    DrawScene(gpu);
++    if (requestedPlayer && ScaleFactor > 1 && banks.playerTextures())
++    {
++        unsigned parts = 0;
++        for (u32 i=0; i<gpu.GPU3D.RenderNumPolygons; ++i)
++        {
++            const Polygon* p = gpu.GPU3D.RenderPolygonRAM[i];
++            if (p->Degenerate || p->Attr != 0x011f0081) continue;
++            if (p->TexParam == 0x11a37d00 && p->TexPalette == 0xf40) parts |= 1;
++            if (p->TexParam == 0x11b37e00 && p->TexPalette == 0xf80) parts |= 2;
++            if (parts == 3) { playerMode = requestedPlayer; break; }
++        }
++    }
++    if (filterCoast || filterRollers || (filterFlying && flyingReady))
++    {
++        for (u32 i=0; i<gpu.GPU3D.RenderNumPolygons; ++i)
++        {
++            const Polygon* p = gpu.GPU3D.RenderPolygonRAM[i];
++            if (!p->Degenerate) banks.inspect(p->TexParam,p->TexPalette,p->Attr);
++        }
++    }
++    if (!hasCoast && !relocated[0].tex && !playerMode && !filterPlatforms && !filterTower && !flyingFace.tex && !feather.tex &&
++        !roller[0].tex && !roller[1].tex && !roller[2].tex) return;
++    for (u32 i = 0; i < gpu.GPU3D.RenderNumPolygons; ++i)
++    {
++        const Polygon* p = gpu.GPU3D.RenderPolygonRAM[i];
++        if (p->Degenerate || surfacePalette(*p) == p->TexPalette)
++            continue;
++        DownscaleNative();
++        capturePreserved = true;
++        CurShaderID = -1;
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
++        // The edge and fog passes may have rebound both samplers.
++        glActiveTexture(GL_TEXTURE0);
++        glBindTexture(GL_TEXTURE_2D, TexMemID);
++        glActiveTexture(GL_TEXTURE1);
++        glBindTexture(GL_TEXTURE_2D, TexPalMemID);
++        GLint previous = 0;
++        if (actorMatch || relocated[0].tex)
++        {
++            glActiveTexture(GL_TEXTURE2);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
++            if (!actorTexture) glGenTextures(1, &actorTexture);
++            glBindTexture(GL_TEXTURE_2D, actorTexture);
++            if (actorRevision != actorRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_MIRRORED_REPEAT);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, actorPixels);
++                actorRevision = actorRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        GLint priorPipe = 0;
++        if (havePipe)
++        {
++            glActiveTexture(GL_TEXTURE7);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorPipe);
++            if (!pipeTexture) glGenTextures(1, &pipeTexture);
++            glBindTexture(GL_TEXTURE_2D, pipeTexture);
++            if (pipeRevision != pipeRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 96, 96, 0, GL_RGBA, GL_UNSIGNED_BYTE, pipePixels);
++                pipeRevision = pipeRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        GLint priorStar = 0;
++        if (starCoin.tex)
++        {
++            glActiveTexture(GL_TEXTURE6);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorStar);
++            if (!starTexture) glGenTextures(1, &starTexture);
++            glBindTexture(GL_TEXTURE_2D, starTexture);
++            if (starRevision != starRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, starPixels);
++                starRevision = starRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        GLint priorFace = 0;
++        if (flyingFace.tex)
++        {
++            glActiveTexture(GL_TEXTURE3);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorFace);
++            if (!flyingTexture) glGenTextures(1, &flyingTexture);
++            glBindTexture(GL_TEXTURE_2D, flyingTexture);
++            if (flyingRevision != flyingRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 120, 120, 0, GL_RGBA, GL_UNSIGNED_BYTE, flyingPixels);
++                flyingRevision = flyingRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        GLint priorTower = 0;
++        if ((filterTower && towerReady) || smallStone)
++        {
++            glActiveTexture(GL_TEXTURE4);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorTower);
++            if (!towerTexture) glGenTextures(1, &towerTexture);
++            glBindTexture(GL_TEXTURE_2D, towerTexture);
++            if (towerRevision != towerRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 144, 48, 0, GL_RGBA, GL_UNSIGNED_BYTE, towerPixels);
++                towerRevision = towerRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        GLint priorSpike = 0;
++        if (coast[SpikeLeft].tex || coast[SpikeRight].tex)
++        {
++            glActiveTexture(GL_TEXTURE5);
++            glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorSpike);
++            if (!spikeTexture) glGenTextures(1, &spikeTexture);
++            glBindTexture(GL_TEXTURE_2D, spikeTexture);
++            if (spikeRevision != spikeRevisionCPU)
++            {
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 24, 12, 0, GL_RGBA, GL_UNSIGNED_BYTE, spikePixels);
++                spikeRevision = spikeRevisionCPU;
++            }
++            glActiveTexture(GL_TEXTURE1);
++        }
++        DrawScene(gpu);
++        static const bool compare = getenv("SINGLEDECK_COMPARE") != nullptr;
++        if (compare && capturePreserved)
++        {
++            // Reuse the original pre-material capture, leaving guest capture untouched.
++            GLint priorRead, priorDraw;
++            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &priorRead);
++            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &priorDraw);
++            glBindFramebuffer(GL_READ_FRAMEBUFFER, DownscaleFramebuffer);
++            glReadBuffer(GL_COLOR_ATTACHMENT0);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
++            glDrawBuffer(GL_COLOR_ATTACHMENT0);
++            glBlitFramebuffer(0,0,128,192,0,0,ScreenW/2,ScreenH,GL_COLOR_BUFFER_BIT,GL_NEAREST);
++            const GLenum targets[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
++            glDrawBuffers(2, targets);
++            glBindFramebuffer(GL_READ_FRAMEBUFFER, priorRead);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, priorDraw);
++        }
++        if (havePipe)
++        {
++            glActiveTexture(GL_TEXTURE7);
++            glBindTexture(GL_TEXTURE_2D, priorPipe);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        if (starCoin.tex)
++        {
++            glActiveTexture(GL_TEXTURE6);
++            glBindTexture(GL_TEXTURE_2D, priorStar);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        if (coast[SpikeLeft].tex || coast[SpikeRight].tex)
++        {
++            glActiveTexture(GL_TEXTURE5);
++            glBindTexture(GL_TEXTURE_2D, priorSpike);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        if ((filterTower && towerReady) || smallStone)
++        {
++            glActiveTexture(GL_TEXTURE4);
++            glBindTexture(GL_TEXTURE_2D, priorTower);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        if (flyingFace.tex)
++        {
++            glActiveTexture(GL_TEXTURE3);
++            glBindTexture(GL_TEXTURE_2D, priorFace);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        if (actorMatch || relocated[0].tex)
++        {
++            glActiveTexture(GL_TEXTURE2);
++            glBindTexture(GL_TEXTURE_2D, previous);
++            glActiveTexture(GL_TEXTURE1);
++        }
++        break;
++    }
++}
++
++void GLRenderer::DrawScene(GPU& gpu)
++{
+     glDisable(GL_SCISSOR_TEST);
+     glEnable(GL_DEPTH_TEST);
+     glEnable(GL_STENCIL_TEST);
+@@ -1262,10 +2448,28 @@
+         int firsttrans = -1;
+         for (u32 i = 0; i < gpu.GPU3D.RenderNumPolygons; i++)
+         {
+-            if (gpu.GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
++            const Polygon* polygon = gpu.GPU3D.RenderPolygonRAM[i];
++            if (polygon->Degenerate) continue;
+ 
++            if (!capturePreserved && observePoly && polygon->NumVertices)
++            {
++                const Vertex& first = *polygon->Vertices[0];
++                int minX = first.FinalPosition[0], maxX = minX;
++                int minY = first.FinalPosition[1], maxY = minY;
++                for (u32 vertex = 1; vertex < polygon->NumVertices; ++vertex)
++                {
++                    const Vertex& v = *polygon->Vertices[vertex];
++                    minX = std::min(minX, v.FinalPosition[0]);
++                    maxX = std::max(maxX, v.FinalPosition[0]);
++                    minY = std::min(minY, v.FinalPosition[1]);
++                    maxY = std::max(maxY, v.FinalPosition[1]);
++                }
++                observePoly(polygon->TexParam, polygon->TexPalette, polygon->Attr,
++                            minX, minY, maxX, maxY, polygon->NumVertices,
++                            first.TexCoords[0], first.TexCoords[1]);
++            }
+             SetupPolygon(&PolygonList[npolys], gpu.GPU3D.RenderPolygonRAM[i]);
+-            if (firsttrans < 0 && gpu.GPU3D.RenderPolygonRAM[i]->Translucent)
++            if (firsttrans < 0 && polygon->Translucent)
+                 firsttrans = npolys;
+ 
+             npolys++;
+@@ -1291,21 +2495,34 @@
+     CurGLCompositor.Stop(gpu);
+ }
+ 
+-void GLRenderer::PrepareCaptureFrame()
++void GLRenderer::DownscaleNative()
+ {
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);
+     glReadBuffer(GL_COLOR_ATTACHMENT0);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, DownscaleFramebuffer);
+     glDrawBuffer(GL_COLOR_ATTACHMENT0);
+     glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, 256, 192, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++}
+ 
++void GLRenderer::PrepareCaptureFrame()
++{
++    if (!capturePreserved)
++        DownscaleNative();
+     glBindBuffer(GL_PIXEL_PACK_BUFFER, PixelbufferID);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, DownscaleFramebuffer);
+     glReadPixels(0, 0, 256, 192, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
+ }
+ 
++// MainFramebuffer is the current LCD's 3D source only until the next
++// polygon batch. Lend its name synchronously in the owning GL context.
++using HudSource = void (*)(unsigned,unsigned);
++static HudSource hudSource = nullptr;
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_hud_source_v1(HudSource callback) { hudSource = callback; }
++
+ void GLRenderer::Blit(const GPU& gpu)
+ {
++    if (hudSource) hudSource(MainFramebuffer,ScaleFactor);
+     CurGLCompositor.RenderFrame(gpu, *this);
+ }
+ 
+diff -urN orig/src/GPU3D_OpenGL.h merged/src/GPU3D_OpenGL.h
+--- orig/src/GPU3D_OpenGL.h	2026-12-22 01:35:08.380892452 -0500
++++ merged/src/GPU3D_OpenGL.h	2026-12-22 01:35:08.381142928 -0500
+@@ -84,6 +84,9 @@
+     int RenderSinglePolygon(int i) const;
+     int RenderPolygonBatch(int i) const;
+     int RenderPolygonEdgeBatch(int i) const;
++    void DrawScene(GPU& gpu);
++    void DownscaleNative();
++    bool capturePreserved = false;
+     void RenderSceneChunk(const GPU3D& gpu3d, int y, int h);
+ 
+     enum
+@@ -149,6 +152,14 @@
+ 
+     GLuint TexMemID {};
+     GLuint TexPalMemID {};
++    GLuint spikeTexture {};
++    unsigned spikeRevision {};
++    GLuint towerTexture {};
++    unsigned towerRevision {};
++    GLuint flyingTexture {};
++    unsigned flyingRevision {};
++    GLuint actorTexture {};
++    unsigned actorRevision {};
+ 
+     int ScaleFactor {};
+     bool BetterPolygons {};
+@@ -160,6 +171,10 @@
+ 
+     GLuint MainFramebuffer {}, DownscaleFramebuffer {};
+     u32 Framebuffer[256*192] {};
++    GLuint pipeTexture {};
++    unsigned pipeRevision {};
++    GLuint starTexture {};
++    unsigned starRevision {};
+ };
+ }
+ #endif
+\ No newline at end of file
+diff -urN orig/src/GPU3D_OpenGL_shaders.h merged/src/GPU3D_OpenGL_shaders.h
+--- orig/src/GPU3D_OpenGL_shaders.h	2026-12-22 01:35:08.380713777 -0500
++++ merged/src/GPU3D_OpenGL_shaders.h	2026-12-22 06:06:27.475496690 -0500
+@@ -244,6 +244,12 @@
+ 
+ uniform usampler2D TexMem;
+ uniform sampler2D TexPalMem;
++uniform sampler2D ActorAtlas;
++uniform sampler2D FlyingFace;
++uniform sampler2D PipeArt;
++uniform sampler2D StarReflection;
++uniform sampler2D TowerArt;
++uniform sampler2D SpikeArt;
+ 
+ layout(std140) uniform uConfig
+ {
+@@ -458,7 +464,7 @@
+ vec4 TextureLookup_Nearest(vec2 st)
+ {
+     int attr = int(fPolygonAttr.y);
+-    int paladdr = int(fPolygonAttr.z);
++    int paladdr = fPolygonAttr.z & 0xffff;
+ 
+     float alpha0;
+     if ((attr & (1<<29)) != 0) alpha0 = 0.0;
+@@ -483,11 +489,11 @@
+ 
+ vec4 TextureLookup_Linear(vec2 texcoord)
+ {
+-    ivec2 intpart = ivec2(texcoord);
++    ivec2 intpart = ivec2(floor(texcoord));
+     vec2 fracpart = fract(texcoord);
+ 
+     int attr = int(fPolygonAttr.y);
+-    int paladdr = int(fPolygonAttr.z);
++    int paladdr = fPolygonAttr.z & 0xffff;
+ 
+     float alpha0;
+     if ((attr & (1<<29)) != 0) alpha0 = 0.0;
+@@ -529,6 +535,12 @@
+         B = TextureFetch_I8(vramaddr, st_full + ivec4(1,0,0,0), wrapmode, alpha0);
+         C = TextureFetch_I8(vramaddr, st_full + ivec4(0,1,0,0), wrapmode, alpha0);
+         D = TextureFetch_I8(vramaddr, st_full + ivec4(1,1,0,0), wrapmode, alpha0);
++        if ((fPolygonAttr.z >> 16) == 8)
++        {
++            A.rgb *= A.a; B.rgb *= B.a; C.rgb *= C.a; D.rgb *= D.a;
++            vec4 wing = mix(mix(A,B,fracpart.x),mix(C,D,fracpart.x),fracpart.y);
++            return wing.a >= 0.5 ? vec4(wing.rgb / wing.a,1.0) : vec4(0.0);
++        }
+     }
+     else if (type == 1)
+     {
+@@ -552,6 +564,15 @@
+         D = TextureFetch_Direct(vramaddr, st_full + ivec4(1,1,0,0), wrapmode);
+     }
+ 
++    if ((fPolygonAttr.z & 0x31000000) != 0)
++    {
++        // Interpolate light and opacity together, then restore straight
++        // RGB for the DS modulate and translucent blending stages.
++        A.rgb *= A.a; B.rgb *= B.a; C.rgb *= C.a; D.rgb *= D.a;
++        vec4 wave = mix(mix(A,B,fracpart.x),mix(C,D,fracpart.x),fracpart.y);
++        return vec4(wave.rgb / max(wave.a,0.00001),wave.a);
++    }
++
+     float fx = fracpart.x;
+     vec4 AB;
+     if (A.a < (0.5/31.0) && B.a < (0.5/31.0))
+@@ -591,6 +612,573 @@
+     return ret;
+ }
+ 
++// Both end plates are 16x16 I8 textures. Interpolate along a single
++// material column so the transparent border and adjacent metal stay out.
++vec3 PlateSample(ivec2 addr, int x, int y)
++{
++    return TextureFetch_I8(addr,ivec4(x,y,16,16),1,0.0).rgb;
++}
++
++vec3 PlateColumn(ivec2 addr, int x, float y)
++{
++    int row = int(y);
++    return mix(PlateSample(addr,x,row), PlateSample(addr,x,row+1), fract(y));
++}
++
++// Work in the platform's own repeating UVs. Preserve nearest coverage and
++// separate the blue plate, its dark lip and the cylinder before filtering.
++vec3 RollerColor(int part, vec2 st)
++{
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3, fPolygonAttr.z & 65535);
++    float u = mod(st.x,16.0);
++    float v = st.y;
++    float start = part == 1 ? 2.0 : 3.0;
++    float local = u - start;
++    if (part != 2 && local >= 0.0 && local < 11.0)
++    {
++        float x = mod(local,6.0);
++        int left = int(start) + (local >= 6.0 ? 6 : 0);
++        if (x >= 5.0)
++            return PlateColumn(addr,left+5,clamp(v-0.5,1.0,8.0));
++        float y = clamp(v-0.5,0.0,9.0);
++        vec3 metal = PlateColumn(addr,left,y);
++        vec3 lip = PlateColumn(addr,left+4,y);
++        vec3 color = mix(metal,lip,smoothstep(3.55,4.6,x));
++        float row = v < 5.0 ? 3.0 : 7.0;
++        vec2 pin = vec2(x-2.0,v-row);
++        float radius = length(pin);
++        if (radius < 1.32)
++        {
++            vec3 high = PlateSample(addr,left+1,int(row)-1);
++            vec3 low = PlateSample(addr,left+1,int(row));
++            float shine = 1.0-smoothstep(0.12,0.95,length(pin+vec2(0.34,0.40)));
++            vec3 rivet = mix(low,high,shine);
++            color = mix(color,rivet,1.0-smoothstep(0.84,1.17,radius));
++        }
++        return color;
++    }
++    float y = clamp(v-0.5,1.0,8.0);
++    float s = u-0.5;
++    if (part == 2)
++    {
++        ivec2 pos = ivec2(floor(s),int(y));
++        ivec4 at = ivec4(pos,16,16);
++        vec3 a = TextureFetch_I4(addr,at,1,0.0).rgb;
++        vec3 b = TextureFetch_I4(addr,at+ivec4(1,0,0,0),1,0.0).rgb;
++        vec3 c = TextureFetch_I4(addr,at+ivec4(0,1,0,0),1,0.0).rgb;
++        vec3 d = TextureFetch_I4(addr,at+ivec4(1,1,0,0),1,0.0).rgb;
++        return mix(mix(a,b,fract(s)),mix(c,d,fract(s)),fract(y));
++    }
++    // Continue the repeating cylinder across each joint. Its last
++    // and first colors also occur on columns 15/13 and 2/0 of the ends.
++    if (part == 1) s = max(s,13.0);
++    else s = min(s,2.0);
++    int a = int(floor(s)), b = a+1;
++    if (part == 1 && b == 16) b = 13;
++    if (part == 3 && a == -1) a = 2;
++    return mix(PlateColumn(addr,a,y),PlateColumn(addr,b,y),fract(s));
++}
++
++// Filter the two opaque player pages in texture space. A mildly eased
++// transition retains the contrast of the emblem, buttons and face.
++vec3 PlayerI8(vec2 uv)
++{
++    int attr = fPolygonAttr.y;
++    ivec2 addr = ivec2((attr & 65535) << 3, fPolygonAttr.z & 65535);
++    ivec4 at = ivec4(ivec2(floor(uv-0.5)), 8 << ((attr >> 20) & 7), 64);
++    vec2 f = fract(uv-0.5);
++    f = mix(f, f*f*(3.0-2.0*f), 0.35);
++    vec3 a = TextureFetch_I8(addr,at,3,1.0).rgb;
++    vec3 b = TextureFetch_I8(addr,at+ivec4(1,0,0,0),3,1.0).rgb;
++    vec3 c = TextureFetch_I8(addr,at+ivec4(0,1,0,0),3,1.0).rgb;
++    vec3 d = TextureFetch_I8(addr,at+ivec4(1,1,0,0),3,1.0).rgb;
++    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
++}
++
++// In the DS cap atlas, columns 32..63 form one repeated tile and
++// columns 0..31 contain the rounded end, mirrored on the right.
++// Recover the two rows of elliptical spots using the original vertical
++// bands of color. Sample the vertical ramp at opaque texel centers.
++vec3 CapBand(ivec2 addr, int x, float y)
++{
++    float row = clamp(y-0.5,0.0,23.0);
++    ivec4 at = ivec4(x,int(row),64,32);
++    vec3 a = TextureFetch_I8(addr,at,5,0.0).rgb;
++    vec3 b = TextureFetch_I8(addr,at+ivec4(0,1,0,0),5,0.0).rgb;
++    return mix(a,b,fract(row));
++}
++
++// Fold the live mirrored 64x32 page at its repeat. The rim and spots
++// travel with the mesh, including during the tilt and at the screen edge.
++vec4 MovingCap(vec2 st)
++{
++    float x = 64.0-abs(mod(st.x,128.0)-64.0);
++    float y = clamp(st.y,0.0,24.0);
++    float side = y<16.0 ? 17.0 : 6.5;
++    float h = (y-16.0)/(y<16.0 ? 16.0 : 8.0);
++    float edge = side*(1.0-sqrt(max(0.0,1.0-h*h)));
++    if (x<edge) return vec4(0.0);
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3, fPolygonAttr.z & 65535);
++    float rim = min(abs(x-32.0),64.0-x);
++    vec3 base = CapBand(addr,y<12.5 ? 34 : 48,y);
++    vec3 gold = CapBand(addr,y<12.5 ? 48 : 32,y);
++    float depth = length(max(vec2(17.0-x,15.5-y),vec2(0.0))/vec2(17.0,15.5));
++    float shade = max(depth,(24.0-x)/24.0);
++    vec3 dark = CapBand(addr,1,clamp(y,13.0,19.0));
++    vec3 red = CapBand(addr,9,14.0);
++    vec3 wall = mix(base,red,smoothstep(0.0,0.64,shade));
++    wall = mix(wall,dark,smoothstep(0.65,1.04,shade));
++    wall = mix(wall,dark,0.55*smoothstep(17.0,24.0,y));
++    base = mix(base,wall,(1.0-smoothstep(14.0,31.0,x))*smoothstep(0.0,5.0,y));
++    float upper = length((vec2(x,y)-vec2(48.0,6.5))/vec2(9.35,5.6));
++    float lower = length(vec2(rim/8.25,(y-19.25)/4.8));
++    vec2 p = vec2(x-20.1,y-6.6);
++    float endSpot = length(vec2(0.86*p.x-0.51*p.y,0.51*p.x+0.86*p.y)/vec2(7.78,5.05));
++    float mask = 1.0-smoothstep(-0.46,0.46,min((min(upper,lower)-1.0)*5.0,(endSpot-1.0)*5.0));
++    // Compress the two markings that turn around the outer end.
++    vec2 q = vec2(x-6.1,y-6.7);
++    float tip = length(vec2(q.x-q.y,q.x+q.y)/vec2(7.6,2.05));
++    q = vec2(x-10.85,y-19.9);
++    float foot = length(vec2(0.87*q.x+0.49*q.y,0.87*q.y-0.49*q.x)/vec2(6.4,2.15));
++    float wrap = 1.0-smoothstep(0.80,1.20,min(tip,foot));
++    vec3 amber = CapBand(addr,9,19.5);
++    base = mix(base,amber,wrap);
++    float glint = (1.0-smoothstep(3.4,6.5,rim))*smoothstep(14.7,15.9,y)*(1.0-smoothstep(17.1,18.4,y));
++    gold = mix(gold,CapBand(addr,58,18.5),smoothstep(14.0,15.0,y)*(1.0-smoothstep(17.2,18.3,y))*(1.0-glint));
++    gold = mix(gold,amber,0.38*(1.0-smoothstep(12.0,26.0,x)));
++    vec3 color = mix(base,gold,mask);
++    // Roll the light off toward the mushroom's sides.
++    color *= 1.0-0.085*(1.0-smoothstep(0.0,9.0,x));
++    return vec4(color,1.0);
++}
++
++// The seven original snow sprites occupy 4, 9, 12 or 21 texels.
++// Match their area with a circle and retain the live palette shading.
++// Use the game's scrolling UVs even where a strip crosses zero.
++vec4 WinterSnow(vec2 st, int layer)
++{
++    vec2 p = mod(st,vec2(128.0,layer == 1 ? 64.0 : 128.0));
++    float d;
++    if (layer == 1) {
++        d = min(distance(p,vec2(55,6)),distance(p,vec2(14,49))) - 1.9544;
++        d = min(d,distance(p,vec2(78,35)) - 1.1284);
++    } else if (layer == 2) {
++        d = min(distance(p,vec2(12.5,39.5)) - 1.6926,
++                distance(p,vec2(101,107)) - 1.9544);
++    } else {
++        d = min(distance(p,vec2(91.5,11.5)) - 2.5854,
++                distance(p,vec2(35,96)) - 1.9544);
++    }
++    if (d >= 0.36) return vec4(0.0);
++    // Fetch only the four I2 texels at this flake, excluding the
++    // transparent palette entry from the color average.
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3, fPolygonAttr.z & 65535);
++    ivec4 at = ivec4(ivec2(floor(p-0.5)),128,layer == 1 ? 64 : 128);
++    vec2 f = fract(p-0.5);
++    vec4 a = TextureFetch_I2(addr,at,3,0.0);
++    vec4 b = TextureFetch_I2(addr,at+ivec4(1,0,0,0),3,0.0);
++    vec4 c = TextureFetch_I2(addr,at+ivec4(0,1,0,0),3,0.0);
++    vec4 e = TextureFetch_I2(addr,at+ivec4(1,1,0,0),3,0.0);
++    vec4 color = mix(mix(a*a.a,b*b.a,f.x),mix(c*c.a,e*e.a,f.x),f.y);
++    color.rgb /= max(color.a,0.00001);
++    color.a = (1.0-smoothstep(-0.36,0.36,d))*min(1.0,4.0*color.a);
++    return color;
++}
++
++// Only the two verified, mirrored I4 caps use these taps. A dedicated
++// fetch avoids inlining the full DS decoder for each highlight sample.
++vec4 WinterBand(vec2 st, int height)
++{
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3, fPolygonAttr.z & 65535);
++    ivec4 at = ivec4(ivec2(floor(st)),32,height);
++    vec2 f = fract(st);
++    vec4 a = TextureFetch_I4(addr,at,5,0.0);
++    vec4 b = TextureFetch_I4(addr,at+ivec4(1,0,0,0),5,0.0);
++    vec4 c = TextureFetch_I4(addr,at+ivec4(0,1,0,0),5,0.0);
++    vec4 d = TextureFetch_I4(addr,at+ivec4(1,1,0,0),5,0.0);
++    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
++}
++
++// The blue cap's central highlight stretches with the original mesh.
++// Avoid mixing in the gold lip below or unused transparent corners.
++vec3 WinterCap(vec2 st, vec3 base, bool blue)
++{
++    if (blue) {
++        vec4 a = WinterBand(st-vec2(0.5,1.55),16);
++        vec4 b = WinterBand(vec2(st.x-0.5,min(11.0,st.y+0.55)),16);
++        if (a.a > 0.999 && b.a > 0.999)
++            base = mix(base,(a.rgb+b.rgb)*0.5,0.58*(1.0-smoothstep(10.0,12.0,st.y)));
++        return base;
++    }
++    // Amber spots occupy the repeated right half of a mirrored I4 page.
++    float x = 32.0-abs(mod(st.x,64.0)-32.0);
++    if (x < 15.5 || st.y < 3.5 || st.y > 14.0) return base;
++    float y = min(st.y,12.5)-0.5;
++    vec3 gold = WinterBand(vec2(16.0,y),32).rgb;
++    vec3 amber = WinterBand(vec2(24.0,y),32).rgb;
++    float r = length(vec2((x-24.0)/6.0,(st.y-4.0)/8.8));
++    float spot = 1.0-smoothstep(0.94,1.06,r);
++    float weight = smoothstep(3.5,5.0,st.y)*(1.0-smoothstep(12.8,14.0,st.y));
++    return mix(base,mix(gold,amber,spot),weight);
++}
++
++// Feather both sides of the verified white cloud silhouette. Its
++// source occupies [74,218) x [77,187) in a repeating 256-square page.
++// The cubic weights add to one. Transparent corners contribute no RGB.
++vec4 CloudWeights(float t)
++{
++    float u = 1.0-t;
++    return vec4(u*u*u,4.0-6.0*t*t+3.0*t*t*t,
++                4.0-6.0*u*u+3.0*u*u*u,t*t*t)/6.0;
++}
++
++vec4 SkyCloud(vec2 uv)
++{
++    vec2 p = mod(uv,256.0);
++    if (p.x < 72.0 || p.x > 220.0 || p.y < 75.0 || p.y > 189.0)
++        return vec4(0.0);
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3,fPolygonAttr.z & 65535);
++    vec2 f = fract(p-0.5);
++    vec4 wx = CloudWeights(f.x);
++    vec4 wy = CloudWeights(f.y);
++    ivec4 at = ivec4(ivec2(floor(p-0.5))-1,256,256);
++    vec4 sum = vec4(0.0);
++    for (int j=0;j<4;++j)
++        for (int i=0;i<4;++i)
++            sum += TextureFetch_Compressed(addr,at+ivec4(i,j,0,0),3) * (wx[i]*wy[j]);
++    return vec4(sum.rgb/max(sum.a,0.00001),min(1.0,sum.a));
++}
++
++// Reconstruct the DS cutout in unwrapped wall UVs. The native bright
++// ridge runs along rows 4 and 12 and the tips reach the edge of the quad.
++// Keep binary coverage in the opaque pass. The high-resolution resolve
++// handles edge samples, just like the adjacent solid geometry.
++vec4 SpikeColor(vec2 uv, bool right)
++{
++    float depth = clamp(right ? 16.0-uv.x : uv.x,0.0,16.0);
++    float lateral = mod(uv.y-0.5,8.0)-4.0;
++    // Native rows span 5,8,11,14,16,14,11,8 samples.
++    float radius = min(4.0,(depth+1.0)/3.0);
++    float inset = radius-abs(lateral);
++    if (inset < 0.0) return vec4(0.0);
++    // Each Wii point is 12x12. Sample along the widening cone, staying
++    // inside its half of the sheet. The DS palette supplies both endpoints.
++    float u = 1.5 + depth*(10.0/16.0);
++    float v = 6.0 + lateral/radius*(u-1.0)*0.47;
++    vec2 at = vec2(right ? 24.0-u : u,v)/vec2(24.0,12.0);
++    vec4 metal = textureLod(SpikeArt,at,0.0);
++    float light = clamp((metal.g/max(metal.a,0.01)-0.25)*1.35,0.0,1.0);
++    light *= smoothstep(0.10,0.86,inset)*smoothstep(0.0,1.0,16.0-depth);
++    int base = (fPolygonAttr.z & 65535) * 8;
++    vec3 dark = texelFetch(TexPalMem,ivec2((base+4)&1023,(base+4)>>10),0).rgb;
++    vec3 shine = texelFetch(TexPalMem,ivec2((base+7)&1023,(base+7)>>10),0).rgb;
++    return vec4(mix(dark,shine,light),1.0);
++}
++
++// Reconstruct the DS transition in texture space. The two matched pages
++// use a linear grey palette, so the low five bits are also the grey level.
++vec4 WipeWeights(float t)
++{
++    float r = 1.0-t;
++    return vec4(r*r*r,4.0-6.0*t*t+3.0*t*t*t,
++                4.0-6.0*r*r+3.0*r*r*r,t*t*t)/6.0;
++}
++
++vec4 WipeColor(vec2 uv)
++{
++    int attr = fPolygonAttr.y;
++    int width = 8 << ((attr >> 20) & 7);
++    int base = (attr & 65535) << 3;
++    // The nearest sampler truncates towards zero, including negative
++    // coordinates on the rotating, mirrored half of the defeat page.
++    vec2 q = uv-clamp(uv,vec2(-0.5),vec2(0.5));
++    ivec2 start = ivec2(floor(q))-1;
++    vec4 wx = WipeWeights(fract(q.x)), wy = WipeWeights(fract(q.y));
++    vec2 sum = vec2(0.0);
++    for (int y=0;y<4;y++) {
++        int row = base+width*TexcoordWrap(start.y+y,128,attr>>17);
++        for (int x=0;x<4;x++) {
++            int addr = row+TexcoordWrap(start.x+x,width,attr>>16);
++            int pixel = int(texelFetch(TexMem,ivec2(addr&1023,addr>>10),0).r);
++            int a = pixel>>5;
++            float coverage = float((a<<2)+(a>>1))/31.0;
++            sum += wx[x]*wy[y]*coverage*vec2(float(pixel&31)/31.0,1.0);
++        }
++    }
++    // Tighten the spline only at the edge. Flat areas retain their source
++    // value and the polygon still supplies the animated opacity.
++    return vec4(vec3(sum.x/max(sum.y,0.00001)),smoothstep(0.30,0.70,sum.y));
++}
++
++// Keep the native A5I3 centers and secondary fleck in texture coordinates.
++// Use the DS white core and lemon tips. A narrow translucent skirt
++// follows the four points without extending the effect to the quad.
++vec4 PickupGlint(vec2 uv, int frame)
++{
++    const vec2 centers[4] = vec2[4](vec2(11.5,12.5),vec2(4.5,7.5),
++                                    vec2(11.5,4.5),vec2(4.5,12.5));
++    int index = frame >> 1;
++    bool big = (frame & 1) != 0;
++    vec2 d = abs(uv-centers[index]);
++    float r = big ? 3.55 : 2.53;
++    float dist = d.x + d.y + (big ? 0.56 : 1.0)*d.x*d.y;
++    float a = 1.0-smoothstep(r-0.75,r+0.75,dist);
++    float white = 1.0-smoothstep(big ? 1.0 : 0.25,r-0.4,dist);
++    if (big && index < 3)
++    {
++        float fleck = 0.94*(1.0-smoothstep(0.24,0.86,length(uv-centers[index+1])));
++        if (fleck>a) { a=fleck; white=0.64; }
++    }
++    // Only the original central texel belongs to the depth-writing pass.
++    if (max(d.x,d.y)>=0.5) a=min(a,30.0/31.0);
++    return vec4(mix(vec3(30.0/31.0,1.0,0.0),vec3(1.0),white),a);
++}
++
++// Reconstruct the DS opacity and light together. The 32x32 dust pages
++// have only three bits of alpha. A positive cubic spline blends their
++// steps without ringing or adding black fringes from transparent texels.
++vec4 ParticleWeights(float t)
++{
++    float u = 1.0-t;
++    return vec4(u*u*u,4.0-6.0*t*t+3.0*t*t*t,4.0-6.0*u*u+3.0*u*u*u,t*t*t)/6.0;
++}
++
++vec4 ParticleColor(vec2 uv)
++{
++    int attr = fPolygonAttr.y;
++    int type = (attr >> 26) & 7;
++    ivec2 addr = ivec2((attr & 65535) << 3, fPolygonAttr.z & 65535);
++    ivec2 size = ivec2(8 << ((attr >> 20) & 7),8 << ((attr >> 23) & 7));
++    int wrap = attr >> 16;
++    vec2 pos = uv-0.5;
++    ivec2 base = ivec2(floor(pos))-1;
++    vec4 wx = ParticleWeights(fract(pos.x)), wy = ParticleWeights(fract(pos.y));
++    vec4 sum = vec4(0.0);
++    for (int j=0; j<4; ++j)
++        for (int i=0; i<4; ++i)
++        {
++            ivec4 st = ivec4(base+ivec2(i,j),size);
++            vec4 c;
++            if (type == 1) c = TextureFetch_A3I5(addr,st,wrap);
++            else if (type == 6) c = TextureFetch_A5I3(addr,st,wrap);
++            else c = TextureFetch_I2(addr,st,wrap,0.0);
++            sum += vec4(c.rgb*c.a,c.a)*(wx[i]*wy[j]);
++        }
++    // Tighten solid dust rims and small white motes. Preserve the
++    // gradual opacity falloff on the star halo and the curved streak.
++    float a = sum.a;
++    if (type==1 || type==2) a = smoothstep(0.11,0.89,a);
++    else if ((attr >> 16)==0x792a) a = mix(a,smoothstep(0.08,0.92,a),0.62);
++    return vec4(sum.rgb/max(sum.a,0.00001),a);
++}
++
++// Preserve the peach vertex color on the lit facet, then roll it into
++// a small warm shadow inside the lower bevel. The quad sets the bounds.
++vec4 ChipColor(vec2 uv)
++{
++    vec2 p = uv * 0.25 - 1.0;
++    float edge = max(max(abs(p.x),abs(p.y)),0.72*abs(p.x)+0.74*abs(p.y)+0.09*p.x);
++    float bevel = smoothstep(0.32,0.95,p.y + 0.34*p.x);
++    return vec4(mix(vec3(1.0),vec3(0.78,0.59,0.47),bevel),1.0-smoothstep(0.78,1.09,edge));
++}
++
++// Work in the upright collar's coordinates for all ten DS pages.
++// Only the presentation pass sees these radii. The original scene still
++// supplies hardware capture, and the stem keeps its exact alpha mask.
++vec4 PipeColor(vec2 uv, int page)
++{
++    vec2 original = uv;
++    if (page >= 6) uv = uv.yx;
++    if (page == 4 || page == 5) uv.y = 16.0-uv.y;
++    float x = uv.x + ((page & 1) == 0 ? 0.0 : 16.0);
++    bool top = (page >= 2 && page <= 5) || page >= 8;
++    // Carry the broader DS reflection through the narrower Wii highlight.
++    float highlight = 1.0-smoothstep(0.0,4.2,abs(x-10.5));
++    if (top && uv.y < 11.0)
++    {
++        // Round the outer crown and the much smaller underside separately.
++        // The lower roundover must fit inside the one-texel overhang.
++        float side = min(x,32.0-x);
++        float lip = min(uv.y,11.0-uv.y);
++        float radius = uv.y < 5.5 ? 1.8 : 0.95;
++        vec2 corner = vec2(side,lip)-radius;
++        float inset = radius-length(min(corner,vec2(0.0))) + max(0.0,min(corner.x,corner.y));
++        if (inset < 0.0) return vec4(0.0);
++
++        float y = clamp(uv.y * 48.0 / 11.0,0.5,47.5);
++        vec3 rim = textureLod(PipeArt,vec2(x/32.0,y/96.0),0.0).rgb;
++        float band = smoothstep(0.6,1.5,uv.y)*(1.0-smoothstep(9.1,10.4,uv.y));
++        rim = mix(rim,vec3(1.0,1.0,0.92),0.44*band*highlight);
++        float roll = smoothstep(0.0,1.35,inset);
++        float light = (1.0-smoothstep(0.0,1.65,uv.y))*0.22
++                    + (1.0-smoothstep(0.0,1.4,x))*0.10;
++        rim = mix(rim,vec3(0.76,1.0,0.54),light*roll);
++        rim *= mix(0.69,1.0,roll);
++        return vec4(rim,1.0);
++    }
++    vec3 body = textureLod(PipeArt,vec2((x-1.0)/30.0,0.75),0.0).rgb;
++    body = mix(body,vec3(0.96,1.0,0.86),0.32*highlight);
++    float curve = smoothstep(1.0,2.65,min(x,32.0-x));
++    body *= mix(0.81,1.0,curve);
++    if (top)
++        body *= mix(0.38,1.0,smoothstep(11.0,15.5,uv.y));
++    return vec4(body,TextureLookup_Nearest(original).a);
++}
++
++// The two pages occupy one 16x32 surface in screen order. Clamp at its
++// outside edges, and use the corresponding palette on either side of
++// the center seam. Preserve the original cutouts and DS vertex lighting.
++vec4 PipeJointColor(vec2 uv, bool lower)
++{
++    float coverage = TextureLookup_Nearest(uv).a;
++    if (coverage == 0.0) return vec4(0.0);
++
++    vec2 pos = uv + vec2(0.0,lower ? 16.0 : 0.0) - 0.5;
++    ivec2 base = ivec2(floor(pos))-1;
++    vec2 f = fract(pos);
++    // Narrow the transition on the metal bevel. Across the center the
++    // original two pages continue as one brushed surface.
++    vec2 edge = smoothstep(vec2(.21),vec2(.79),f);
++    vec4 wx = mix(vec4(0.0,1.0-edge.x,edge.x,0.0),CloudWeights(f.x),0.26);
++    vec4 wy = mix(vec4(0.0,1.0-edge.y,edge.y,0.0),CloudWeights(f.y),0.26);
++    ivec2 upperAddr = ivec2((fPolygonAttr.y & 65535) << 3,fPolygonAttr.z & 65535);
++    if (lower) upperAddr -= ivec2(256,2);
++    vec4 sum = vec4(0.0);
++    for (int j=0;j<4;++j)
++    {
++        int y = clamp(base.y+j,0,31);
++        ivec2 addr = upperAddr + (y >= 16 ? ivec2(256,2) : ivec2(0));
++        for (int i=0;i<4;++i)
++        {
++            vec4 tap = TextureFetch_I8(addr,ivec4(base.x+i,y & 15,16,16),0,0.0);
++            sum += wx[i]*wy[j]*vec4(tap.rgb*tap.a,tap.a);
++        }
++    }
++    vec3 metal = sum.rgb/max(sum.a,0.00001);
++    // The two bolts have the same center on the two DS pages. Sample
++    // the palette from the head, highlight and recessed lower edge.
++    vec2 p = uv - vec2(8.0,8.0);
++    float radius = length(p);
++    if (radius < 2.42)
++    {
++        vec3 dark = TextureFetch_I8(upperAddr,ivec4(7,9,16,16),0,0.0).rgb;
++        vec3 mid = TextureFetch_I8(upperAddr,ivec4(7,8,16,16),0,0.0).rgb;
++        vec3 high = TextureFetch_I8(upperAddr,ivec4(7,6,16,16),0,0.0).rgb;
++        float light = smoothstep(-1.6,1.6,-p.y-0.32*p.x);
++        vec3 rim = mix(dark,high,light);
++        vec3 head = mix(mid,high,smoothstep(-0.55,1.15,-p.y-0.28*p.x));
++        head = mix(head,dark,smoothstep(0.85,1.7,p.y));
++        head = mix(head,high,1.0-smoothstep(0.18,0.68,length(p+vec2(.52,.80))));
++        vec3 bolt = mix(head,mix(dark,mid,.12),smoothstep(1.28,1.59,radius));
++        bolt = mix(bolt,rim,smoothstep(1.64,1.98,radius));
++        metal = mix(bolt,metal,smoothstep(2.01,2.42,radius));
++    }
++    return vec4(metal,coverage);
++}
++
++vec4 StarGold(vec2 uv)
++{
++    ivec2 addr = ivec2((fPolygonAttr.y & 65535) << 3, fPolygonAttr.z & 65535);
++    vec2 pos = uv - 0.5;
++    vec4 wx = CloudWeights(fract(pos.x)), wy = CloudWeights(fract(pos.y));
++    ivec4 at = ivec4(ivec2(floor(pos))-1,16,16);
++    vec3 base = vec3(0.0);
++    for (int j=0;j<4;++j)
++        for (int i=0;i<4;++i)
++            base += TextureFetch_Compressed(addr,at+ivec4(i,j,0,0),3).rgb * (wx[i]*wy[j]);
++    vec3 reflection = textureLod(StarReflection,uv/16.0,0.0).rgb;
++    float shine = smoothstep(0.68,1.0,reflection.g);
++    vec3 body = mix(base,reflection,0.32);
++    return vec4(mix(body,vec3(1.0,0.986,0.79),0.45*shine),1.0);
++}
++
++// Both emblems live in the original animated pennant UVs. Distances
++// below use source texels. The footprint follows perspective and zoom.
++float FlagOval(vec2 p,vec2 r)
++{
++    return (length(p/r)-1.0)*min(r.x,r.y);
++}
++float FlagBox(vec2 p,vec2 r,float corner)
++{
++    vec2 q=abs(p)-r+corner;
++    return length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-corner;
++}
++float FlagInk(float d,float aa)
++{
++    return 1.0-smoothstep(-aa,aa,d);
++}
++vec3 GoalSkull(vec2 uv,float aa)
++{
++    // The sockets lean inward. Keep the DS emblem's three short teeth,
++    // off-white crown, blue shadows and inverted heart nose.
++    vec2 p=vec2(abs(uv.x-16.2),uv.y);
++    float crown=FlagOval(vec2(p.x,p.y-14.2),vec2(12.1,11.15));
++    float cheek=FlagOval(vec2(p.x,p.y-16.4),vec2(12.45,7.3));
++    float jaw=FlagBox(vec2(p.x,p.y-22.8),vec2(8.25,2.75),1.4);
++    float tooth=FlagBox(vec2(min(p.x,abs(p.x-5.8)),p.y-24.5),vec2(2.48,2.48),1.45);
++    float edge=min(min(crown,cheek),min(jaw,tooth));
++    vec2 q=p-vec2(6.65,13.3);
++    float eye=FlagOval(vec2(.946*q.x-.324*q.y,.324*q.x+.946*q.y),vec2(2.94,5.55));
++    vec2 n=p-vec2(1.18,18.58);
++    float nose=FlagOval(vec2(.84*n.x-.543*n.y,.543*n.x+.84*n.y),vec2(1.40,2.7));
++    float shape=max(edge,-min(eye,nose));
++    vec3 bone=mix(vec3(.84,.91,.94),vec3(1.0,.995,.98),
++                  1.0-smoothstep(.12,1.0,length((uv-vec2(14.4,10.))/vec2(13.,17.))));
++    bone+=vec3(.038,.025,.022)*smoothstep(21.,26.,p.y);
++    float fold=.5+.5*cos((uv.x+.12*uv.y)*.178);
++    vec3 cloth=vec3(.008,.014,.025)+vec3(.029,.032,.042)*fold;
++    return mix(cloth,bone,FlagInk(shape,aa));
++}
++vec4 CastlePennant(vec2 uv,float aa)
++{
++    // Mirrored I8 half-page. The lower four rows hold the mast and
++    // finial. Preserve the nearest alpha on all three surfaces.
++    vec2 p=abs(mod(uv+vec2(16.,32.),vec2(32.,64.))-vec2(16.,32.));
++    vec4 original=TextureLookup_Nearest(uv);
++    if(original.a==0.0) return original;
++    if(p.y>=27.0)
++    {
++        // The DS truncates negative UVs toward zero before mirroring.
++        // The gold strips are centered on the -32.5 texel boundary.
++        if(uv.y>-28.0 || uv.y<-36.0) return original;
++        float x=-(uv.y+32.5);
++        vec3 amber=vec3(.78,.41,.035), gold=vec3(1.,.846,.025);
++        if(uv.x>=12.5 && uv.x<=19.5)
++        {
++            vec2 q=vec2(uv.x-16.,-x);
++            float radius=length(q+vec2(.36,.48));
++            vec3 metal=mix(gold,amber,smoothstep(1.,3.6,radius));
++            float glint=1.-smoothstep(.28,1.4,length(q+vec2(.65,.68)));
++            return vec4(mix(metal,vec3(1.,1.,.94),glint),original.a);
++        }
++        if(uv.x<0.0 || uv.x>12.0) return original;
++        vec3 shaft=mix(gold,amber,smoothstep(.7,3.45,abs(x)));
++        float sheen=1.-smoothstep(.06,1.15,abs(x+.53));
++        return vec4(mix(shaft,vec3(1.,.98,.61),sheen),original.a);
++    }
++    float cap=FlagOval(vec2(p.x,p.y-13.3),vec2(12.45,10.1));
++    cap=max(cap,FlagOval(vec2(p.x,p.y-11.3),vec2(13.55,9.45)));
++    float spot=min(FlagOval(vec2(p.x,p.y-9.1),vec2(5.6,4.9)),
++                   FlagOval(p-vec2(12.8,13.25),vec2(2.65,4.85)));
++    float highlight=1.-smoothstep(.15,1.,length(vec2(.062*p.x,.081*(p.y-7.))));
++    vec3 red=mix(vec3(.62,.015,.026),vec3(1.,.084,.067),highlight);
++    vec3 cream=mix(vec3(.80,.65,.54),vec3(1.,1.,.985),highlight);
++    vec3 ink=mix(red,cream,FlagInk(spot,aa));
++    vec3 color=mix(vec3(.986,.99,1.),ink,FlagInk(cap,aa));
++    float face=FlagOval(vec2(p.x,p.y-20.15),vec2(6.5,3.85));
++    float shade=smoothstep(-3.65,.1,face);
++    vec3 faceColor=mix(vec3(1.,.914,.64),vec3(.69,.44,.22),shade);
++    float eye=FlagOval(p-vec2(2.32,20.06),vec2(.83,1.48));
++    faceColor=mix(faceColor,vec3(.21,.096,.055),FlagInk(eye,aa));
++    return vec4(mix(color,faceColor,FlagInk(face,aa)),original.a);
++}
++vec4 FinishFlag(vec2 uv)
++{
++    float aa=clamp(.55*max(length(dFdx(uv)),length(dFdy(uv))),.18,1.0);
++    if(((fPolygonAttr.y>>26)&7)==5) return vec4(GoalSkull(uv,aa),1.);
++    return CastlePennant(uv,aa);
++}
++
+ vec4 FinalColor()
+ {
+     vec4 col;
+@@ -619,8 +1207,186 @@
+     }
+     else
+     {
+-        vec4 tcol = TextureLookup_Nearest(fTexcoord);
+-        //vec4 tcol = TextureLookup_Linear(fTexcoord);
++        int snow = (fPolygonAttr.z >> 26) & 3;
++        vec4 tcol;
++        int material = fPolygonAttr.z >> 16;
++        if (material == 513)
++            tcol = MovingCap(fTexcoord);
++        else if ((material & 1023) == 522)
++            tcol = PipeColor(fTexcoord,material >> 10);
++        else if (material == 2560 || material == 3584)
++            tcol = PipeJointColor(fTexcoord,material == 3584);
++        else if (material == 1536)
++            tcol = FinishFlag(fTexcoord);
++        else if (material == 576)
++            tcol = StarGold(fTexcoord);
++        else if (material == 586)
++            tcol = ChipColor(fTexcoord);
++        else if (material == 520)
++            tcol = ParticleColor(fTexcoord);
++        else if ((material & 1023) == 514)
++            tcol = PickupGlint(fTexcoord,material >> 10);
++        else if (material == 512)
++            tcol = WipeColor(fTexcoord);
++        else if (material == 2 || material == 10)
++            tcol = SpikeColor(fTexcoord,material == 10);
++        else if ((fPolygonAttr.z & 0x40000000) != 0)
++            tcol = SkyCloud(fTexcoord);
++        else
++            tcol = snow != 0 ? WinterSnow(fTexcoord,snow) : TextureLookup_Nearest(fTexcoord);
++        // Share the four-tap decoder. Duplicating every hardware texture
++        // format in another branch increases driver compilation time.
++        bool world = material == 258 || material == 264 || material == 266;
++        if ((fPolygonAttr.z & 0x1000000) != 0 && (world || tcol.a > 0.0))
++        {
++            vec2 uv = fTexcoord - vec2(0.5);
++            if (world)
++            {
++                // Keep a little extra contrast through leaf centers. The
++                // lookup premultiplies color and opacity before filtering.
++                vec2 t = fract(uv);
++                uv += 0.26*(smoothstep(vec2(0.),vec2(1.),t)-t);
++                // World1_09 packs the fence, flowers and two bushes side
++                // by side. Do not borrow color or opacity across cells.
++                int page = fPolygonAttr.y >> 16;
++                if (page == 0x1543)
++                {
++                    float left = 32.0*clamp(floor(fTexcoord.x/32.0),0.0,3.0);
++                    uv.x = clamp(uv.x,left,left+31.0);
++                }
++                else if (page == 0x1623 || page == 0x5513)
++                {
++                    // Four flower frames or two stacked bridge materials.
++                    float height = page == 0x1623 ? 32.0 : 16.0;
++                    float top = height*floor(fTexcoord.y/height);
++                    uv.y = clamp(uv.y,top,top+height-1.);
++                }
++                else if (page == 0x1513)
++                {
++                    // The bridge's iron caps end just above its red planks.
++                    if (fTexcoord.y < 21.5)
++                        uv = clamp(uv,vec2(2.,11.),vec2(15.,20.));
++                    else uv.y = clamp(uv.y,22.,31.);
++                }
++                else if (material == 266 && page == 0x1633)
++                {
++                    // A hexagonal rim above two strips of pipe shading.
++                    if (fTexcoord.y<64.) uv.y=clamp(uv.y,0.,63.);
++                    else if (fTexcoord.y<80.) uv.y=clamp(uv.y,64.,79.);
++                    else uv.y=clamp(uv.y,80.,127.);
++                }
++                else if (material == 266 && page == 0x159f)
++                {
++                    float row = floor(fTexcoord.y/16.)*16.;
++                    uv.y = clamp(uv.y,row,row+15.);
++                }
++                else if (material == 266)
++                {
++                    vec2 origin = floor(fTexcoord/16.)*16.;
++                    uv = clamp(uv,origin,origin+15.);
++                }
++                else if (page == 0x15bf)
++                {
++                    // Cannon atlas. Fold both mirrored axes before
++                    // isolating the ball, base, barrel and screw regions.
++                    vec2 p = 64.-abs(mod(fTexcoord,128.)-64.);
++                    // Gold occupies column 48 above the silver barrel.
++                    // Below it that column starts the screw's own cell.
++                    float right = p.y<32. ? 49. : 48.;
++                    float left = p.x<32. ? 0. : p.x<right ? 32. : right;
++                    float top = p.y<32. ? 0. : p.y<48. || p.x<32. ? 32. : 48.;
++                    vec2 hi = vec2(p.x<32. ? 32. : p.x<right ? right : 64.,
++                                   p.y<32. ? 32. : p.y<48. && p.x>=32. ? 48. : 64.);
++                    uv = clamp(64.-abs(mod(uv+.5,128.)-64.)-.5,vec2(left,top),hi-1.);
++                }
++            }
++            vec4 filtered = TextureLookup_Linear(uv);
++            if (world)
++            {
++                // A3I5 and A5I3 keep their graded coverage. Other map
++                // pages only use opaque texels or single-bit cutouts.
++                tcol = material == 264 ? filtered : vec4(filtered.rgb,step(0.5,filtered.a));
++            }
++            else
++            {
++                // Preserve the original coverage of foam and light layers.
++                // Keep lava bodies opaque and their crests translucent.
++                if ((fPolygonAttr.z & 0x400000) != 0)
++                    filtered.a = tcol.a > 30.5/31.0 ? 1.0 : min(filtered.a,30.0/31.0);
++                tcol = vec4(filtered.rgb,max(filtered.a,1.0/31.0));
++            }
++        }
++        if ((fPolygonAttr.z & 0x800000) != 0)
++            tcol.rgb = PlayerI8(fTexcoord);
++        int part = (fPolygonAttr.z >> 20) & 3;
++        if (part != 0 && tcol.a > 0.0)
++            tcol.rgb = RollerColor(part, fTexcoord);
++        if ((fPolygonAttr.z >> 16) == 8)
++            tcol = TextureLookup_Linear(fTexcoord - vec2(0.5));
++        // The original 16x16 face repeats in both axes on the cube.
++        // Preserve the DS cutout and the mesh's own lighting and depth.
++        if ((fPolygonAttr.z & 0x50000) == 0x40000 && tcol.a > 0.0)
++        {
++            vec4 face = textureLod(FlyingFace, fTexcoord / 16.0, 0.0);
++            tcol.rgb = tcol.rgb * (1.0 - face.a) + face.rgb;
++        }
++        // Filter the cap and stem in texture space before perspective
++        // projection. Preserve DS alpha tests and avoid transparent fringes.
++        int winter = (fPolygonAttr.z >> 28) & 3;
++        if (material != 513 && (fPolygonAttr.z & 0x10000) != 0 && (winter != 0 || tcol.a > 0.0))
++        {
++            vec4 filtered = TextureLookup_Linear(fTexcoord - vec2(0.5));
++            if (winter != 0)
++            {
++                // A half-coverage contour in enhanced resolution keeps
++                // both stems and caps in the opaque cutout draw.
++                tcol = vec4(filtered.rgb,step(0.5,filtered.a));
++                if (winter != 3 && tcol.a > 0.0)
++                    tcol.rgb = WinterCap(fTexcoord,tcol.rgb,winter == 2);
++            }
++            else if (filtered.a > 0.999)
++                tcol.rgb = filtered.rgb;
++            // Small stone sections can be only one tile high or wide.
++            // Retain the DS outer lip and repeat the relief in local UVs.
++            if ((fPolygonAttr.z >> 16) == 7 || (fPolygonAttr.z >> 16) == 9)
++            {
++                bool column = (fPolygonAttr.z >> 16) == 7;
++                // DS sections end on 16-unit boundaries. Keep every
++                // carving complete even when a side cap comes into view.
++                vec2 local = fract(fTexcoord / 16.0);
++                bool joint = column || mod(floor(fTexcoord.x / 16.0),2.0) > 0.5;
++                vec2 edge = min(local, 1.0-local);
++                float fade = smoothstep(0.02,0.19,min(edge.x,edge.y));
++                vec2 uv = joint ? vec2(0.5,47.5) + local.yx*vec2(71.0,-47.0)
++                                 : vec2(72.5,0.5) + local*vec2(71.0,47.0);
++                vec3 face = textureLod(TowerArt,uv / vec2(144.0,48.0),0.0).rgb;
++                float relief = dot(face,vec3(0.299,0.587,0.114)) - 0.45;
++                tcol.rgb = clamp(tcol.rgb + fade * clamp(relief * 0.50,-0.19,0.16),0.0,1.0);
++            }
++            else if ((fPolygonAttr.z >> 16) == 5)
++            {
++                // A07_1. Both sliders and the lift expose a 96x32 band.
++                // The lift has a further 48 units below. Use the unwrapped
++                // DS UVs so the carving moves with the stone through clipping.
++                bool top = fTexcoord.y < 32.0;
++                vec2 local = vec2(top ? fract(fTexcoord.x / 48.0) : fTexcoord.x / 96.0,
++                                  top ? fTexcoord.y / 32.0 : (fTexcoord.y - 32.0) / 48.0);
++                vec2 edge = min(local,1.0-local) * vec2(top ? 48.0 : 96.0,top ? 32.0 : 48.0);
++                float fade = smoothstep(0.0,3.0,min(edge.x,edge.y));
++                vec2 uv = clamp(local * vec2(72.0,48.0),vec2(0.5),vec2(71.5,47.5));
++                if (top) uv.x += 72.0;
++                vec3 face = textureLod(TowerArt,uv / vec2(144.0,48.0),0.0).rgb;
++                float relief = dot(face,vec3(0.299,0.587,0.114)) - 0.45;
++                tcol.rgb = clamp(tcol.rgb + fade * clamp(relief * 0.58,-0.22,0.19),0.0,1.0);
++            }
++            else if ((fPolygonAttr.z & 0x20000) != 0)
++            {
++                // Only the material changes. Keep the DS alpha test, UVs,
++                // lighting, polygon order, animation and depth.
++                vec4 detail = textureLod(ActorAtlas, fTexcoord / 64.0, 0.0);
++                tcol.rgb = tcol.rgb * (1.0 - detail.a) + detail.rgb;
++            }
++        }
+ 
+         if ((blendmode & 1) != 0)
+         {
+@@ -657,7 +1423,8 @@
+     int zshift = (attr >> 16) & 0x1F;
+ 
+     vec4 fpos;
+-    fpos.xy = (((vec2(vPosition.xy) ) * 2.0) / uScreenSize) - 1.0;
++    vec2 screen = (vPolygonAttr.z & 0x400000) != 0 ? vec2(4096.0,3072.0) : uScreenSize;
++    fpos.xy = vec2(vPosition.xy) * 2.0 / screen - 1.0;
+     fpos.z = (float(vPosition.z << zshift) / 8388608.0) - 1.0;
+     fpos.w = float(vPosition.w) / 65536.0f;
+     fpos.xyz *= fpos.w;
+@@ -680,7 +1447,8 @@
+     int zshift = (attr >> 16) & 0x1F;
+ 
+     vec4 fpos;
+-    fpos.xy = (((vec2(vPosition.xy) ) * 2.0) / uScreenSize) - 1.0;
++    vec2 screen = (vPolygonAttr.z & 0x400000) != 0 ? vec2(4096.0,3072.0) : uScreenSize;
++    fpos.xy = vec2(vPosition.xy) * 2.0 / screen - 1.0;
+     fpos.z = 0.0;
+     fZ = float(vPosition.z << zshift) / 16777216.0;
+     fpos.w = float(vPosition.w) / 65536.0f;
+diff -urN orig/src/GPU_OpenGL.cpp merged/src/GPU_OpenGL.cpp
+--- orig/src/GPU_OpenGL.cpp	2026-12-22 01:35:08.380892452 -0500
++++ merged/src/GPU_OpenGL.cpp	2026-12-22 01:35:08.381142928 -0500
+@@ -33,6 +33,11 @@
+ 
+ using namespace OpenGL;
+ 
++// Only a frontend that understands the blend byte may request it.
++static bool shareBlend = false;
++extern "C" [[gnu::visibility("default")]]
++void singledeck_set_blend_v1(bool enable) { shareBlend = enable; }
++
+ std::optional<GLCompositor> GLCompositor::New() noexcept
+ {
+     assert(glBindAttribLocation != nullptr);
+@@ -254,6 +259,7 @@
+     // TODO: select more shaders (filtering, etc)
+     glUseProgram(CompShader);
+     glUniform1ui(CompScaleLoc, Scale);
++    glUniform1i(glGetUniformLocation(CompShader,"uShareBlend"), shareBlend ? 1 : 0);
+ 
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, CompScreenInputTex);
+diff -urN orig/src/GPU_OpenGL_shaders.h merged/src/GPU_OpenGL_shaders.h
+--- orig/src/GPU_OpenGL_shaders.h	2026-12-22 01:35:08.380892452 -0500
++++ merged/src/GPU_OpenGL_shaders.h	2026-12-22 01:35:08.381142928 -0500
+@@ -43,6 +43,7 @@
+ const char* kCompositorFS_Nearest = R"(#version 140
+ 
+ uniform uint u3DScale;
++uniform bool uShareBlend;
+ 
+ uniform usampler2D ScreenTex;
+ uniform sampler2D _3DTex;
+@@ -57,6 +58,7 @@
+ 
+     ivec4 mbright = ivec4(texelFetch(ScreenTex, ivec2(256*3, int(fTexcoord.y)), 0));
+     int dispmode = mbright.b & 0x3;
++    int blendByte = 255;
+ 
+     // mbright.a == HOFS bit0..7
+     // mbright.b bit7 == HOFS bit8 (sign)
+@@ -84,6 +86,12 @@
+             {
+                 eva = (_3dpix.a & 0x1F) + 1;
+                 evb = 32 - eva;
++                // The CPU scene callback reports the no-3D fallback (val2).
++                // Only a matching raw background can be subtracted later.
++                if (uShareBlend && xpos >= 0.0 && xpos < 256.0 && evb > 0 && (mbright.g >> 6) == 0 &&
++                    (val1.a == 2 || val1.a == 4 || val1.a == 8) &&
++                    all(equal(val1.rgb,val2.rgb)))
++                    blendByte = 96 + evb;
+ 
+                 val1 = ((_3dpix * eva) + (val1 * evb) + 0x10) >> 5;
+                 val1 = min(val1, 0x3F);
+@@ -161,7 +169,7 @@
+ 
+     // TODO: filters
+ 
+-    oColor = vec4(vec3(pixel.bgr) / 255.0, 1.0);
++    oColor = vec4(vec3(pixel.bgr), float(blendByte)) / 255.0;
+ }
+ )";
+ 

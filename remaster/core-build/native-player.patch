@@ -1,0 +1,55 @@
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -87,6 +87,7 @@
+ // downscaled before the vertex stream is rebuilt.
+ unsigned requestedPlayer = 0;
+ unsigned playerMode = 0;
++bool firePlayer = false;
+ PlayerRig rigs[3], grips[3];
+ PlayerRig::Action playerAction=nullptr;
+ PlayerRig* activeRig = nullptr;
+@@ -832,14 +833,13 @@
+     if (playerMode && attr == 0x011f0081)
+     {
+         const unsigned xy = (playerMode & 1) ? PreciseXY : 0;
+-        if ((texture == 0x11a37d00 && palette == 0xf40) ||
+-            (texture == 0x11b37e00 && palette == 0xf80))
++        if ((texture == 0x11a37d00 && palette == (firePlayer ? 0xf60u : 0xf40u)) ||
++            (texture == 0x11b37e00 && palette == (firePlayer ? 0xfa0u : 0xf80u)))
+             return palette | xy | ((playerMode & 2) ? FilterI8 : 0);
+         // Keep the blinking eye geometry attached to the face. Its
+         // compressed image and alpha test use the original sampling.
+-        if ((texture == 0x551f0000 && palette == 0xf1a) ||
+-            (texture == 0x551f0010 && palette == 0xf26) ||
+-            (texture == 0x551f0020 && palette == 0xf33))
++        const auto eye = PlayerRig::eye(texture, palette);
++        if (eye == PlayerRig::TallEye || (!firePlayer && eye == PlayerRig::ShortEye))
+             return palette | xy;
+     }
+     if (attr == 0x001f0080 && texture)
+@@ -2255,7 +2255,13 @@
+             smallEye |= eye==PlayerRig::ShortEye;
+             unknownEye |= eye==PlayerRig::Unrecognized;
+         }
+-        if (normal==3) playerMode=requestedPlayer;
++        // Filter only a complete, unambiguous DS material set. The
++        // native throw hides a hip seam, but both texture pages remain.
++        firePlayer = fire==3 && !normal && !smallEye && !unknownEye &&
++                     banks.matches(0x11a37d00,0xf60,2048,512,0xd1b0d37346b2c5dcULL,0x47cfa5dfc2e6f776ULL) &&
++                     banks.matches(0x11b37e00,0xfa0,4096,512,0x749cd4195eec39a4ULL,0x682517e2199f2834ULL);
++        if (firePlayer || (normal==3 && !fire && !unknownEye && !(fullEye && smallEye)))
++            playerMode=requestedPlayer;
+         // The two heights share their I8 pages. Their body landmarks and
+         // eye texture modes differ. Fire uses a second verified palette pair.
+         PlayerRig* candidate = nullptr;
+@@ -2266,9 +2272,7 @@
+             if (rigs[form].prepare(this,gpu.GPU3D,form,goal)) candidate=&rigs[form];
+             else if (!fullEye && !smallEye && rigs[PlayerRig::Super].prepare(this,gpu.GPU3D,PlayerRig::Super))
+                 candidate=&rigs[PlayerRig::Super];
+-        } else if (fire==3 && !normal && !smallEye && !unknownEye &&
+-                   banks.matches(0x11a37d00,0xf60,2048,512,0xd1b0d37346b2c5dcULL,0x47cfa5dfc2e6f776ULL) &&
+-                   banks.matches(0x11b37e00,0xfa0,4096,512,0x749cd4195eec39a4ULL,0x682517e2199f2834ULL) &&
++        } else if (firePlayer &&
+                    rigs[PlayerRig::Fire].prepare(this,gpu.GPU3D,PlayerRig::Fire)) {
+             candidate=&rigs[PlayerRig::Fire];
+         }
