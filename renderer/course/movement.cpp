@@ -52,6 +52,9 @@ struct TileContact {
         return 0;
     }
 };
+struct GoalCollider {
+    int x, y, halfWidth, halfHeight;
+};
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -141,6 +144,7 @@ void Stage::place(const Course::Entrance *entry) {
     shots.clear();
     next = 0;
     transit = {};
+    goal = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
     if (entry && entry->pipe() != Pipe::None) {
@@ -271,6 +275,13 @@ unsigned Stage::flags(int x, int y) const {
         return 0;
     }
     auto id = course->terrain.cells[y >> 16][x >> 16];
+    // The original GoalFlag supplies a separate 32 x 16 solid base.
+    if ((id == 0x37 || id == 0x38) && course->goal) {
+        auto &pole = *course->goal;
+        if (std::abs((x >> 16) * 16 + 8 - pole.x) < 16 && (y >> 16) * 16 == pole.y + 16) {
+            return solid;
+        }
+    }
     return id < 0x600 ? course->terrain.flags[id] : 0;
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
@@ -571,7 +582,139 @@ void Stage::updateShots(bool fire) {
     }
 }
 
+bool Stage::tryGoal() {
+    auto &pole = *course->goal;
+    int x = player.x - pole.x * unit;
+    if (std::abs(x) > 12 * unit) {
+        goal.topContact = false;
+        return false;
+    }
+    // Convert the two DS colliders from positive Y up to course space.
+    int y = (pole.y + 16) * unit - player.y;
+    auto touches = [&](GoalCollider c) {
+        return std::abs(x - c.x) <= c.halfWidth + 6 * unit && y + height() >= c.y - c.halfHeight &&
+               y <= c.y + c.halfHeight;
+    };
+    bool previousTop = goal.topContact;
+    goal.topContact = touches(gGoalFlagTopColliderParams);
+    if (!touches(gGoalFlagColliderParams)) {
+        // The tall blocker above the pole prevents jumping over it.
+        if (y > 144 * unit && x > 2 * unit) {
+            player.x = (pole.x + 2) * unit;
+            player.vx = 0;
+        }
+        return false;
+    }
+    auto band = goalBand((128 - pole.y) * unit, -player.y);
+    goal.oneUp = band == 0 && previousTop;
+    if (goal.oneUp) {
+        ++extraLives;
+    } else {
+        goal.points = gGoalFlagScores[band];
+    }
+    goal.phase = Finish::Grab;
+    player.x = pole.x * unit;
+    player.vx = player.vy = 0;
+    player.grounded = false;
+    facing = 1;
+    star = protection = 0;
+    return true;
+}
+
+// Single-player, non-giant path of AdvanceGoalPole and AdvanceLowerFlag.
+// The player and flag descend independently. The dismount waits for both.
+void Stage::advanceGoal() {
+    auto &pole = *course->goal;
+    auto &p = player;
+    auto start = [&](Finish phase) {
+        goal.phase = phase;
+        goal.frame = 0;
+    };
+    ++goal.frame;
+    if (goal.phase == Finish::Slide || goal.phase == Finish::Wait) {
+        goal.drop = std::min(106 * unit, goal.drop + 0x1800);
+    }
+    switch (goal.phase) {
+        case Finish::Grab:
+            if (goal.frame == 18) {
+                start(Finish::Slide);
+            }
+            break;
+        case Finish::Slide:
+            p.y += 0x1800;
+            if (p.y >= (pole.y + 16) * unit) {
+                p.y = (pole.y + 16) * unit;
+                p.grounded = true;
+                start(Finish::Wait);
+            }
+            break;
+        case Finish::Wait:
+            if (goal.frame >= 10 && goal.drop == 106 * unit) {
+                facing = -1;
+                start(Finish::Turn);
+            }
+            break;
+        case Finish::Turn:
+            if (goal.frame == 20) {
+                facing = 1;
+                p.vy = -0x4800;
+                p.grounded = false;
+                start(Finish::Leap);
+            }
+            break;
+        case Finish::Leap:
+            p.vx = 0x1800;
+            p.vy = std::min(0x4000, p.vy + 0x400);
+            move(p, true);
+            if (p.grounded) {
+                p.vx = p.vy = 0;
+                start(Finish::Land);
+            }
+            break;
+        case Finish::Land:
+            if (goal.frame == 30 + 22) {
+                start(Finish::Celebrate);
+            }
+            break;
+        case Finish::Celebrate:
+            if (goal.frame == 130) {
+                stride = 0;
+                start(Finish::Run);
+            }
+            break;
+        case Finish::Run:
+            p.vx = 0x1800;
+            p.vy = std::min(0x4000, p.vy + 0x580);
+            move(p, true);
+            stride += p.vx;
+            if (!p.vx) {
+                p.vy = 0;
+                start(Finish::Clear);
+            }
+            break;
+        default:
+            break;
+    }
+    // Some courses still lack moving platforms and other terrain.
+    // Apply the usual fall boundary during an unsupported dismount too.
+    if (p.row() > course->top + course->height + 24) {
+        ++deaths;
+        restart();
+        return;
+    }
+    auto view = camera();
+    cameraX = std::clamp(int(view.x), p.column() - 112, p.column() - 64);
+    cameraY = std::clamp(int(view.y), p.row() - 176, p.row() - 48);
+}
+
 void Stage::step(Controls input) {
+    if (goal.phase != Finish::Playing) {
+        if (!cleared()) {
+            ++ticks;
+            advanceGoal();
+        }
+        return;
+    }
     if (requested != form) {
         changeForm(requested);
         return;
@@ -644,6 +787,9 @@ void Stage::step(Controls input) {
     runHeld = input.run;
     int oldY = p.y;
     move(p, true);
+    if (course->goal && tryGoal()) {
+        return;
+    }
     if (p.grounded && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;
     }

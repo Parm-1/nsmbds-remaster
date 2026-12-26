@@ -1,6 +1,7 @@
 #include "models.hpp"
 #include "main/file_ids.h"
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 
@@ -86,14 +87,21 @@ struct Pose {
     void send(unsigned op, Word w) {
         geometry.write(0x04000400 + 4 * op, w);
     }
-    explicit Pose(bool enemy = false) {
+    enum class View { Player, Walker, Flag, Front };
+    explicit Pose(View view = View::Player) {
         send(0x29, 0x1f00c1);
         send(0x30, 0x5ef75ad6);
         send(0x32, 260 | (Word(-310) & 1023) << 10 | (Word(-310) & 1023) << 20);
         send(0x33, 0x7fff);
         // Slightly turned towards the viewer. Authored forward is +Z.
         // gFacingAngleY for the walker, gDefaultFacingAngles for the player.
-        int c = enemy ? 2896 : 1567, s = enemy ? 2896 : 3784;
+        int c = view == View::Walker ? 2896 : view == View::Flag ? 0 : 1567;
+        int s = view == View::Walker ? 2896 : view == View::Flag ? -4096 : 3784;
+        if (view == View::Front) {
+            // AdvanceFacingAngleToZero turns the player toward the camera.
+            c = 4096;
+            s = 0;
+        }
         for (int v : {c, 0, -s, 0, 4096, 0, s, 0, c}) {
             send(0x1a, v);
         }
@@ -158,12 +166,11 @@ struct Pose {
 struct Model {
     Resource mdl, tex;
     unsigned base, packedBase, palette;
-    Model(g3::Vulkan &gpu, Bytes bytes, unsigned index, unsigned bank) {
+    Model(g3::ActorUpload &gpu, Bytes bytes, unsigned index, unsigned textureOffset, unsigned paletteOffset)
+        : base(textureOffset), palette(paletteOffset) {
         Resource file{bytes};
         mdl = file.at(file.word(16)).item(index);
         tex = file.at(file.word(20));
-        base = bank * 0x8000;
-        palette = bank * 0x2000;
         auto upload = [&](unsigned dst, unsigned src, unsigned size) {
             if (size) {
                 gpu.writeTexture(dst, std::as_bytes(tex.range(src, size)));
@@ -178,7 +185,7 @@ struct Model {
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
     }
 
-    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture) const {
+    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, bool repeat = true) const {
         p.send(0x14, joint);
         for (int i = 0; i < 3; i++) {
             p.send(0x1b, mdl.word(28));
@@ -186,7 +193,7 @@ struct Model {
         unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
         unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
         unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
-        p.send(0x2a, (attr + start / 8) | 0x30000);
+        p.send(0x2a, (attr + start / 8) | (repeat ? 0x30000 : 0));
         p.send(0x2b, (palette + offset) / 16);
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
         auto commands = mesh.range(mesh.word(8), mesh.word(12));
@@ -199,12 +206,16 @@ struct Model {
 struct Cache {
     std::vector<g3::Vertex> vertices;
     std::vector<g3::Index> indices;
+    std::vector<unsigned> poseEnds;
+    std::vector<unsigned> slots;
+    std::vector<g3::Index> remap;
+    static constexpr unsigned flagBase = 0x1e000;
 
     // OBJ characters use 8x8 tiles. Convert each source region to a
     // row-major indexed texture once. Palette index zero is transparent.
     unsigned spriteBase = 0x18000;
     static constexpr unsigned paletteBase = 0x6000;
-    Word sprite(g3::Vulkan &gpu, Bytes source, unsigned offset, bool padded = false) {
+    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, bool padded = false) {
         std::array<std::uint8_t, 256> texels{};
         auto tiles = Resource{source}.range(offset, padded ? 1024 : 256);
         for (unsigned y = 0; y < 16; ++y) {
@@ -213,7 +224,7 @@ struct Cache {
                 texels[y * 16 + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
             }
         }
-        if (spriteBase + texels.size() > 0x20000) {
+        if (spriteBase + texels.size() > flagBase) {
             throw std::length_error("Item texture bank full");
         }
         gpu.writeTexture(spriteBase, std::as_bytes(std::span(texels)));
@@ -236,45 +247,67 @@ struct Cache {
                     {{u - 8, 16 - v, 0, 1}, u, v, 0xffffffffu, texture, paletteBase / 16 + palette * 32});
             }
         }
+        poseEnds.push_back(unsigned(indices.size()));
         return a;
     }
 
     g3::Actor append(Pose &pose, float scale) {
         auto f = pose.geometry.frame();
-        if (vertices.size() + f.vertices.size() > g3::Geometry::maxVertices) {
-            throw std::length_error("Actor pose cache full");
+        // DS strips often repeat vertices at seams. Reuse only identical
+        // attributes within this pose so UV, lighting and material splits
+        // survive. Build the compact indices once, never during gameplay.
+        static_assert(sizeof(g3::Vertex) == 9 * sizeof(Word));
+        slots.assign(std::bit_ceil(2 * f.vertices.size()), 0);
+        remap.clear();
+        for (auto v : f.vertices) {
+            for (unsigned j = 0; j < 3; ++j) {
+                v.position[j] *= scale;
+            }
+            Word hash = 2166136261u;
+            for (auto w : std::bit_cast<std::array<Word, 9>>(v)) {
+                hash = (hash ^ w) * 16777619u;
+            }
+            size_t mask = slots.size() - 1;
+            size_t slot = (hash ^ (hash >> 16)) & mask;
+            while (slots[slot] && std::memcmp(&v, &vertices[slots[slot] - 1], sizeof(v))) {
+                slot = (slot + 1) & mask;
+            }
+            if (!slots[slot]) {
+                if (vertices.size() == g3::Geometry::maxVertices) {
+                    throw std::length_error("Actor pose cache full");
+                }
+                vertices.push_back(v);
+                slots[slot] = unsigned(vertices.size());
+            }
+            remap.push_back(g3::Index(slots[slot] - 1));
         }
         g3::Actor a{unsigned(indices.size()), unsigned(f.indices.size()), {}};
         for (auto index : f.indices) {
-            indices.push_back(vertices.size() + index);
+            indices.push_back(remap[index]);
         }
-        for (auto v : f.vertices) {
-            for (int j = 0; j < 3; j++) {
-                v.position[j] *= scale;
-            }
-            vertices.push_back(v);
-        }
+        poseEnds.push_back(unsigned(indices.size()));
         return a;
     }
 };
 } // namespace
 
-Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
+Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course) {
     visible.reserve(course.walkers.size() + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
     auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
     auto running = unpack(cart.file(FILE_PLAYER_PL_MARIO_LZ_BIN));
-    Model body(gpu, bodyData, 1, 0), head(gpu, headData, 1, 1);
-    Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 2);
+    auto finishing = unpack(cart.file(FILE_PLAYER_PLNOVS_LZ_BIN));
+    Model body(gpu, bodyData, 1, 0, 0), head(gpu, headData, 1, 0x8000, 0x2000);
+    Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
     // The two models share their TEX0 banks. Only the larger body
     // uses joint 8 as the initial matrix for its display list.
     auto poses = [&](Character &character, bool big) {
         body.mdl = Resource{bodyData}.at(Resource{bodyData}.word(16)).item(!big);
         head.mdl = Resource{headData}.at(Resource{headData}.word(16)).item(!big);
-        auto player = [&](Bytes data, unsigned clip, unsigned tick) {
-            Pose p;
+        auto player = [&](Bytes data, unsigned clip, unsigned tick, Pose::View view = Pose::View::Player) {
+            Pose p(view);
             constexpr unsigned parent[] = {0, 0, 1, 2, 3, 1, 5, 6, 1, 8, 9, 10, 8, 12, 13, 8};
             p.animate(Resource{data}.at(20).item(clip), tick, parent);
             body.shape(p, big ? 8 : 4, 0, 0);
@@ -289,17 +322,41 @@ Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
         for (unsigned i = 0; i < character.run.size(); ++i) {
             character.run[i] = player(running, 0, 5 * i);
         }
+        // gStartAnimationTable rows for the non-giant goal sequence.
+        for (unsigned i = 0; i < character.grab.size(); ++i) {
+            character.grab[i] = player(finishing, 5, 6 * i);
+            character.leap[i] = player(finishing, 27, 8 * i);
+        }
+        character.slide = player(finishing, 8, 0);
+        character.wait = player(finishing, 6, 0);
+        character.land = {player(finishing, 69, 0), player(finishing, 69, 16)};
+        constexpr unsigned salute[] = {0, 30, 60, 90, 125};
+        for (unsigned i = 0; i < character.celebrate.size(); ++i) {
+            character.celebrate[i] = player(finishing, 28, salute[i], Pose::View::Front);
+        }
     };
     poses(small, false);
     poses(large, true);
     auto walking = Resource{cart.file(FILE_ENEMY_KURIBO_NSBCA)}.at(20).item(0);
     for (unsigned i = 0; i < walk.size(); ++i) {
-        Pose p(true);
+        Pose p(Pose::View::Walker);
         constexpr unsigned parent[] = {0, 0, 1, 1, 1, 4, 5};
         p.animate(walking, 2 * (i * 15 / walk.size()), parent);
         enemy.shape(p, 1, 0, 0);
         enemy.shape(p, 5, 1, 1);
         walk[i] = cache.append(p, 1.f);
+    }
+    auto wave = Resource{cart.file(FILE_ENEMY_OBJ_GOAL_FLAG_NSBCA)}.at(20).item(0);
+    for (unsigned kind = 0; kind < 2; ++kind) {
+        auto file = kind ? FILE_ENEMY_OBJ_GOAL_FLAGR_NSBMD : FILE_ENEMY_OBJ_GOAL_FLAG_NSBMD;
+        Model banner(gpu, cart.file(file), 0, Cache::flagBase + kind * 0x800, 0x6800 + kind * 0x200);
+        for (unsigned i = 0; i < flag[kind].size(); ++i) {
+            Pose p(Pose::View::Flag);
+            constexpr unsigned parent[] = {0, 0, 1, 2, 3, 4};
+            p.animate(wave, 4 * i, parent);
+            banner.shape(p, 1, 0, 0, false);
+            flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
+        }
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
@@ -323,13 +380,13 @@ Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
     }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
-    gpu.loadActors(cache.vertices, cache.indices);
+    gpu.loadActors(cache.vertices, cache.indices, cache.poseEnds);
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
-    auto add = [&](g3::Actor pose, const Body &b, int sign, float depth) {
+    auto add = [&](g3::Actor pose, const Body &b, int sign, float depth, int reach = 20) {
         float x = float(b.x) / Body::unit - view.x, y = float(b.y) / Body::unit - view.y;
-        if (x >= -20 && x <= 276 && y >= -8 && y <= 240) {
+        if (x >= -reach && x <= 256 + reach && y >= -16 && y <= 240) {
             pose.anchor = {x, y, float(sign), depth};
             visible.push_back(pose);
         }
@@ -340,6 +397,30 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
+    auto frame = stage.goal.frame;
+    switch (stage.goal.phase) {
+        case Finish::Grab:
+            pose = character.grab[frame / 6];
+            break;
+        case Finish::Slide:
+            pose = character.slide;
+            break;
+        case Finish::Wait:
+        case Finish::Turn:
+            pose = character.wait;
+            break;
+        case Finish::Leap:
+            pose = character.leap[std::min(2u, frame / 16)];
+            break;
+        case Finish::Land:
+            pose = character.land[frame >= 16];
+            break;
+        case Finish::Celebrate:
+            pose = character.celebrate[frame / 30];
+            break;
+        default:
+            break;
+    }
     pose.scaleY = stage.verticalScale();
     pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
     int edge = stage.pipeEdge();
@@ -361,6 +442,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0) {
         add(pose, p, stage.facing, 0.25f);
+    }
+    if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
+        const auto &wave = flag[goal->secret];
+        Body banner{(goal->x - 2) * Body::unit, (goal->y - 106) * Body::unit + stage.goal.drop};
+        add(wave[stage.ticks / 8 % wave.size()], banner, 1, 0.6f, 32);
     }
     for (auto &b : stage.bumps) {
         add(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);

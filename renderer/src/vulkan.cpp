@@ -69,52 +69,6 @@ struct ActorCommand {
 constexpr unsigned actorOffset = vramSize + sizeof(TerrainView);
 constexpr unsigned maxActors = (vertexBytes + indexBytes - sizeof(TerrainView)) / sizeof(ActorCommand);
 
-struct ActorBounds {
-    float radius = 0, low = 0, high = 0;
-    void include(const Vertex &v) {
-        radius = std::max(radius, std::abs(v.position[0]));
-        low = std::min(low, v.position[1]);
-        high = std::max(high, v.position[1]);
-    }
-
-    vk::Rect2D mask(TerrainView &view, std::span<const Actor> actors, int scale) const {
-        int left = 256, top = 192, right = 0, bottom = 0;
-        for (auto &a : actors) {
-            float width = std::abs(a.anchor[2]) * radius;
-            float y0 = a.anchor[1] - high * a.scaleY;
-            float y1 = a.anchor[1] - low * a.scaleY;
-            // Round outwards, allowing a native pixel for subpixel snapping.
-            auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
-            auto c = a.clip;
-            int l = clip(a.anchor[0] - width - 1, c.left, c.right);
-            int r = clip(a.anchor[0] + width + 2, c.left, c.right);
-            int t = clip(std::min(y0, y1) - 1, c.top, c.bottom);
-            int b = clip(std::max(y0, y1) + 2, c.top, c.bottom);
-            if (l >= r || t >= b) {
-                continue;
-            }
-            uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
-            for (int row = t / 8; row <= (b - 1) / 8; ++row) {
-                view.rows[row] |= bits;
-            }
-            left = std::min(l, left);
-            top = std::min(t, top);
-            right = std::max(r, right);
-            bottom = std::max(b, bottom);
-        }
-        if (left >= right) {
-            return {};
-        }
-        // Include full workgroups. Snap the render area to 32px for reuse
-        // as the actors move between adjacent 8px workgroups.
-        left &= ~31;
-        top &= ~31;
-        right = (right + 31) & ~31;
-        bottom = (bottom + 31) & ~31;
-        return {{left * scale, top * scale}, {unsigned((right - left) * scale), unsigned((bottom - top) * scale)}};
-    }
-};
-
 struct Buffer {
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer buffer;
@@ -128,12 +82,20 @@ struct Target {
 // Render areas are snapped to 32 native pixels. Keep the previous one
 // while it covers the new bounds, unless it would more than double
 // the number of pixels cleared after widely separated actors converge.
-bool covers(vk::Rect2D old, vk::Rect2D next) {
+vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
+    int x = std::max(0, region.left - margin) & ~31;
+    int y = std::max(0, region.top - margin) & ~31;
+    int right = std::min(256, region.right + margin + 31) & ~31;
+    int bottom = std::min(192, region.bottom + margin + 31) & ~31;
+    return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
+}
+
+bool covers(vk::Rect2D old, vk::Rect2D next, vk::Rect2D target) {
     auto ends = [](int offset, unsigned length) { return unsigned(offset) + length; };
     return old.offset.x <= next.offset.x && old.offset.y <= next.offset.y &&
            ends(old.offset.x, old.extent.width) >= ends(next.offset.x, next.extent.width) &&
            ends(old.offset.y, old.extent.height) >= ends(next.offset.y, next.extent.height) &&
-           old.extent.width * old.extent.height <= 2 * next.extent.width * next.extent.height;
+           old.extent.width * old.extent.height <= 2 * target.extent.width * target.extent.height;
 }
 
 struct Slot {
@@ -183,7 +145,7 @@ struct Vulkan::Impl {
     vk::DeviceSize meshIndexOffset = 0;
     size_t meshIndices = 0;
     vk::UniquePipeline actorsPipeline, actorsComposite;
-    ActorBounds bounds;
+    ActorCoverage bounds;
     unsigned indirectLimit = 1;
     TerrainStats stats;
     void invalidateActors() {
@@ -894,8 +856,13 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     bool reuse = false;
     if (camera) {
         TerrainView view{*camera};
-        auto area = bounds.mask(view, actors, scale);
-        if (!area.extent.width) {
+        auto region = bounds.mask(view.rows, actors);
+        auto required = renderArea(region, scale);
+        // Give nearby actors a tile of travel in each direction when
+        // recording. Reuse needs only the actual bounds. Avoid growing
+        // wide clears when actors are already spread across the screen.
+        auto area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, 16) : required;
+        if (!required.extent.width) {
             actors = {};
         }
         std::memcpy(dst, &view, sizeof(view));
@@ -913,7 +880,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
         reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture && slot.keepActors == keep &&
-                slot.lastActors.size() == actors.size() && covers(slot.area, area) &&
+                slot.lastActors.size() == actors.size() && covers(slot.area, required, area) &&
                 (keep || std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
                                     [](const Actor &a, const Actor &b) { return a.clip == b.clip; }));
         if (!keep) {
@@ -1007,18 +974,12 @@ void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
     impl->update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion);
 }
 
-void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index> indices) {
-    if (vertices.empty() || vertices.size_bytes() > vertexBytes || indices.empty() ||
-        indices.size_bytes() > indexBytes || *std::max_element(indices.begin(), indices.end()) >= vertices.size()) {
+void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
+                        std::span<const unsigned> poseEnds) {
+    if (vertices.size_bytes() > vertexBytes || indices.size_bytes() > indexBytes) {
         throw std::invalid_argument("invalid actor meshes");
     }
-    ActorBounds bounds;
-    for (auto &vertex : vertices) {
-        if (!std::isfinite(vertex.position[0]) || !std::isfinite(vertex.position[1])) {
-            throw std::invalid_argument("invalid actor position");
-        }
-        bounds.include(vertex);
-    }
+    ActorCoverage bounds(vertices, indices, poseEnds);
     auto &v = *impl;
     if (!v.actorsComposite) {
         v.initCompositor(true, true);
@@ -1046,7 +1007,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     std::swap(v.meshes, meshes);
     v.meshIndexOffset = vertices.size_bytes();
     v.meshIndices = indices.size();
-    v.bounds = bounds;
+    v.bounds = std::move(bounds);
 }
 
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {

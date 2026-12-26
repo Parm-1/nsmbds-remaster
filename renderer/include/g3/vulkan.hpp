@@ -1,6 +1,6 @@
 #pragma once
 
-#include "geometry.hpp"
+#include "actors.hpp"
 #include "display.hpp"
 #include <bitset>
 #include <memory>
@@ -10,19 +10,6 @@ namespace g3 {
 struct Surface;
 struct Terrain;
 struct Camera;
-struct Actor {
-    unsigned first, count;
-    Vec anchor; // screen x, feet y, signed horizontal scale, depth
-    float scaleY = 1;
-    Word paletteShift = 0; // 16-byte units for indexed character textures
-    // Half-open scissor in native screen coordinates, before internal scaling.
-    struct Clip {
-        std::int16_t left = 0, top = 0, right = 256, bottom = 192;
-        bool operator==(const Clip &) const = default;
-    } clip{};
-    bool operator==(const Actor &) const = default;
-};
-
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
 // Display::bgA, covering both BG and both OBJ banks in layout order.
 constexpr unsigned tilePageSize = 4096;
@@ -36,14 +23,14 @@ struct TerrainStats {
 };
 
 // One graphics queue, three asynchronous offscreen targets. Single producer.
-class Vulkan {
+class Vulkan final : public ActorUpload {
 public:
     explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
                     DevicePreference preference = DevicePreference::Performance);
-    ~Vulkan();
+    ~Vulkan() override;
     std::string_view deviceName() const;
-    void writeTexture(unsigned offset, std::span<const std::byte> bytes);
-    void writePalette(unsigned offset, std::span<const std::byte> bytes);
+    void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;
+    void writePalette(unsigned offset, std::span<const std::byte> bytes) override;
     // Copies CPU geometry before returning. Readback is opt-in.
     void submit(const Frame &frame, bool capture = false);
     // Present one surface. Preserve the second DS output independently for the host.
@@ -53,7 +40,10 @@ public:
     // A submitScreens call replaces the resident terrain with DS display state.
     void loadTerrain(const Terrain &terrain);
     void updateCell(unsigned column, unsigned row, std::uint16_t value);
-    void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices);
+    // Optional exclusive index offsets split the buffer into contiguous poses.
+    // A draw may still cover several poses.
+    void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
+                    std::span<const unsigned> poseEnds = {}) override;
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
     // Lifetime counters. Command reuse still executes the recorded work.
     TerrainStats terrainStats() const;

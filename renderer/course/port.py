@@ -87,6 +87,7 @@ Path(sys.argv[1]).write_text('\n'.join(parts) + '\n')
 stats = (root / 'src/ov011/slot_player_facing_power_acceleration.cpp').read_text()
 player = (root / 'src/ov010/slot_player.cpp').read_text()
 contact = (root / 'src/ov000/tile_contact.cpp').read_text()
+goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
@@ -108,9 +109,19 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
+                      (goal, ['gGoalFlagScores']),
                       (contact, ['gTopSlopeProfiles'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
+# Keep the contact rectangles and the saturated scoring bands from
+# GoalFlag::TryStartGrabAndAward. Score and lives belong to the host stage.
+for name in ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']:
+    fields = select(goal, rf'^const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
+    parts.append('constexpr GoalCollider ' + name + ' = {' + ','.join(fields[:4]) + '};')
+band = select(goal, r'(u16 heightFromTop = .*?)\s*mAwardHandle = gGoalFlagAwardHandles\[bandIndex\];')
+parts.append('unsigned goalBand(s32 mPoleTopPosY, s32 playerY) {')
+parts.append(band.replace('player->mPos.y', 'playerY'))
+parts.append('return bandIndex; }')
 parts.append(select(contact, r'^static inline s32 ComputeTopSlopeDepth\(.*?^\}'))
 # Compile the original entry sensors with native tile and entrance lookups.
 # The first three records are the standing foot, head and side probes.

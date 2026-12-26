@@ -29,6 +29,17 @@ struct Controls {
         }
         return {1, true, jump, tick >= 1235 && tick < 1250 ? 1 : 0};
     }
+    // Continue the underground route across the last gap, up the
+    // staircase and onto the top of the pole using only controller inputs.
+    static constexpr unsigned finishTicks = 2403;
+    static Controls finishRoute(unsigned tick) {
+        if (tick < pipeTicks) {
+            return pipeRoute(tick);
+        }
+        bool jump = (tick >= 1646 && tick < 1674) || (tick >= 1676 && tick < 1722) || (tick >= 1742 && tick < 1762) ||
+                    (tick >= 1805 && tick < 1836) || (tick >= 1844 && tick < 1874) || (tick >= 1887 && tick < 1928);
+        return {1, true, jump};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -67,6 +78,15 @@ struct Bump {
     bool entering = true;
 };
 
+enum class Finish { Playing, Grab, Slide, Wait, Turn, Leap, Land, Celebrate, Run, Clear };
+
+struct GoalState {
+    Finish phase = Finish::Playing;
+    unsigned frame = 0, points = 0;
+    bool topContact = false, oneUp = false;
+    int drop = 0; // fixed12 distance traveled by the flag
+};
+
 class Stage {
     Course &home;
     Course *course;
@@ -81,6 +101,8 @@ class Stage {
     int horizontalFrames = 0;
     bool enterPipe(Controls);
     void advancePipe();
+    bool tryGoal();
+    void advanceGoal();
     void place(const Course::Entrance *entry);
     struct Change {
         Course *room;
@@ -116,6 +138,10 @@ class Stage {
 
 public:
     Body player;
+    GoalState goal;
+    bool cleared() const {
+        return goal.phase == Finish::Clear;
+    }
     std::vector<Body> enemies, shots;
     std::vector<Item> items;
     std::vector<Bump> bumps;

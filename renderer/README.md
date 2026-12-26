@@ -4,7 +4,7 @@ The Linux x86-64 executable supports a dual-screen native layout and a full-scre
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. The complete campaign has yet to be tested.
 
-The standalone [g3_course](course/README.md) x86-64 port combines selected decompiled routines with a native simulation. Use `--play` for movement, collision, block rewards, power changes and walking Goombas. Add `--route pipe` to replay a World 1-1 trip through the underground room. Vulkan draws animated character meshes and composites them with the scrolling terrain. Its benchmarks cover a subset of gameplay.
+The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Use `--play` for movement, collision, block rewards, power changes and walking Goombas. Add `--route finish` to replay World 1-1 from the entrance through the underground room to the flagpole and castle. Vulkan draws animated character meshes and composites them with the scrolling terrain. Its benchmarks cover a subset of gameplay. The [portable core](course/README.md#portable-core) also builds without Vulkan or SDL.
 
 The separate `g3_linux` sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The sample also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 

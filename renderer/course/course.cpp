@@ -1,7 +1,11 @@
 #include "course.hpp"
 #include "types.h"
 #include "main/file_ids.h"
-#include <openssl/evp.h>
+#ifdef __APPLE__
+    #include <CommonCrypto/CommonDigest.h>
+#else
+    #include <openssl/evp.h>
+#endif
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -89,10 +93,16 @@ Cartridge::Cartridge(const char *path) : rom(32 * 1024 * 1024) {
             "Expected an uncompressed 32 MiB USA A2DE cartridge");
     // The original row and slope decoders trust the exact retail object streams.
     // Validate the bytes that will actually be read before passing them to those routines.
+#ifdef __APPLE__
+    unsigned char hash[CC_SHA1_DIGEST_LENGTH];
+    constexpr unsigned len = sizeof(hash);
+    require(CC_SHA1(rom.data(), static_cast<CC_LONG>(rom.size()), hash) != nullptr, "Cannot identify cartridge");
+#else
     unsigned char hash[EVP_MAX_MD_SIZE];
     unsigned len = 0;
     require(EVP_Digest(rom.data(), rom.size(), hash, &len, EVP_sha1(), nullptr) == 1 && len == 20,
             "Cannot identify cartridge");
+#endif
     constexpr char digits[] = "0123456789abcdef";
     std::string id;
     for (unsigned i = 0; i < len; ++i) {
@@ -216,10 +226,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
+    c.goal.reset();
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
+        int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
         if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
-            c.walkers.push_back({16 * word(entry, 2) + 8, 16 * word(entry, 4) + 16});
+            c.walkers.push_back({x + 8, y + 16});
+        }
+        // Object kind 0x20 has zero spawn offsets. An area can contain
+        // two goals, one in the regular view and one in the secret view.
+        if (word(entry, 0) == 0x20 && x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
+            c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });

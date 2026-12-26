@@ -498,8 +498,27 @@ static void pipeRoute(const Cartridge &rom) {
     CHECK(surface.terrain.cells[26][22] == 0x18 && surface.terrain.cells[27][29] == 0);
     CHECK(cave->terrain.cells[10][7] == 0 && cave->terrain.cells[9][12] == 0);
     CHECK(gpu.terrainStats().atlasBuilds == 3);
+    CHECK(surface.goal && surface.goal->x == 4032 && surface.goal->y == 448 && !surface.goal->secret);
+    CHECK(!cave->goal);
+    for (unsigned tick = Controls::pipeTicks; tick < Controls::finishTicks; ++tick) {
+        auto phase = s.goal.phase;
+        s.step(Controls::finishRoute(tick));
+        for (auto p : s.dirty) {
+            gpu.updateCell(p.x, p.y, room->terrain.cells[p.y][p.x]);
+        }
+        s.dirty.clear();
+        if (phase != s.goal.phase) {
+            auto view = s.camera();
+            auto actors = models.draw(s, view);
+            CHECK(actors.size() >= 2 && actors[0].clip == g3::Actor::Clip{});
+            gpu.submitTerrain(view, true, actors);
+            CHECK(!gpu.pixels().empty());
+        }
+    }
+    CHECK(s.cleared() && s.goal.oneUp && s.coins == 27 && s.deaths == 0);
     auto restart = [&] {
         s.restart();
+        CHECK(!s.cleared() && s.goal.phase == Finish::Playing && !s.extraLives && !s.goal.oneUp);
         CHECK(&s.room() == &surface && s.transfers == 0 && !s.coins && s.form == Form::Small);
         CHECK(s.player.column() == 88 && s.player.row() == 480);
         CHECK(std::memcmp(originalSurface.get(), &surface.terrain, sizeof(g3::Terrain)) == 0);
@@ -633,6 +652,6 @@ int main(int argc, char **argv) {
             }
         }
         CHECK(entrances == 698 && links == 182 && special == 3);
-        std::cout << "Loaded 176 main-world areas, resolved 182 pipe links and played the World 1-1 round trip\n";
+        std::cout << "Loaded 176 main-world areas, resolved 182 pipe links and cleared the World 1-1 route\n";
     }
 }

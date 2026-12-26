@@ -1,4 +1,6 @@
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+if(NOT APPLE)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
@@ -9,21 +11,33 @@ add_custom_command(OUTPUT matching.inc movement.inc
         "${root}/src/ov011/slot_player_facing_power_acceleration.cpp" "${root}/src/ov010/slot_player.cpp" "${root}/include/ov010/slot_player.h"
         "${root}/src/ov000/tile_contact.cpp" "${root}/include/ov000/tile_contact.h" "${root}/include/main/text_reader_and_canvas.h"
         "${root}/include/ov011/slot_player_facing_power_acceleration.h"
+        "${root}/src/ov012/goal_flag.cpp"
         "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov010/projectile.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
 add_library(g3_course_data STATIC course.cpp movement.cpp models.cpp matching.inc movement.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
-target_link_libraries(g3_course_data PUBLIC g3_vulkan PRIVATE OpenSSL::Crypto)
-add_executable(g3_course main.cpp)
-target_include_directories(g3_course PRIVATE ../src)
-target_compile_options(g3_course PRIVATE -Wall -Wextra)
-target_compile_definitions(g3_course PRIVATE SDL_MAIN_HANDLED)
-target_link_libraries(g3_course PRIVATE g3_course_data SDL2::SDL2)
+target_link_libraries(g3_course_data PUBLIC g3_geometry)
+if(NOT APPLE)
+    target_link_libraries(g3_course_data PRIVATE OpenSSL::Crypto)
+endif()
 
 if(BUILD_TESTING)
-    add_executable(g3_course_tests tests.cpp)
-    target_link_libraries(g3_course_tests PRIVATE g3_course_data)
-    add_test(NAME course_native COMMAND g3_course_tests)
+    add_executable(g3_course_core_tests core_tests.cpp)
+    target_link_libraries(g3_course_core_tests PRIVATE g3_course_data)
+    add_test(NAME course_portable COMMAND g3_course_core_tests)
+endif()
+
+if(G3_VULKAN)
+    add_executable(g3_course main.cpp)
+    target_include_directories(g3_course PRIVATE ../src)
+    target_compile_options(g3_course PRIVATE -Wall -Wextra)
+    target_compile_definitions(g3_course PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(g3_course PRIVATE g3_course_data g3_vulkan SDL2::SDL2)
+    if(BUILD_TESTING)
+        add_executable(g3_course_tests tests.cpp)
+        target_link_libraries(g3_course_tests PRIVATE g3_course_data g3_vulkan)
+        add_test(NAME course_native COMMAND g3_course_tests)
+    endif()
 endif()

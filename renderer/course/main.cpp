@@ -47,8 +47,8 @@ struct Options {
                 entrance = id;
             } else if (key == "--route") {
                 route = value();
-                if (route != "run" && route != "mushroom" && route != "idle" && route != "pipe") {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle or pipe");
+                if (route != "run" && route != "mushroom" && route != "idle" && route != "pipe" && route != "finish") {
+                    throw std::invalid_argument("Expected --route run, mushroom, idle, pipe or finish");
                 }
             } else if (key == "--gpu") {
                 std::string_view name = value();
@@ -92,7 +92,7 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
-                       "run|mushroom|idle|pipe]\n"
+                       "run|mushroom|idle|pipe|finish]\n"
                        "          [--frames N] [--timestamps] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
@@ -105,12 +105,15 @@ struct Options {
         if (!route.empty() && !play) {
             throw std::invalid_argument("--route requires --play");
         }
-        if (route == "pipe" && (address.index() != 0 || entrance)) {
-            throw std::invalid_argument("--route pipe starts at the default entrance in World 1-1");
+        if ((route == "pipe" || route == "finish") && (address.index() != 0 || entrance)) {
+            throw std::invalid_argument("The pipe and finish routes start at the default entrance in World 1-1");
         }
         realtime |= !headless;
         if ((headless || !route.empty()) && !frames) {
-            frames = route == "pipe" ? native::Controls::pipeTicks : play ? 450 : 600;
+            frames = route == "finish" ? native::Controls::finishTicks
+                     : route == "pipe" ? native::Controls::pipeTicks
+                     : play            ? 450
+                                       : 600;
         }
     }
 };
@@ -194,11 +197,12 @@ int main(int argc, char **argv) try {
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
     bool mushroom = opt.route == "mushroom", pipe = opt.route == "pipe";
-    bool idle = opt.route == "idle", paused = false;
+    bool idle = opt.route == "idle", finish = opt.route == "finish", paused = false;
     unsigned frames = 0, rendered = 0;
     constexpr auto period = std::chrono::nanoseconds(16666667);
     while (!opt.frames || frames < opt.frames) {
         auto input = idle       ? native::Controls{}
+                     : finish   ? native::Controls::finishRoute(frames)
                      : pipe     ? native::Controls::pipeRoute(frames)
                      : mushroom ? native::Controls::mushroom(frames)
                                 : native::Controls::benchmark(frames);
@@ -208,7 +212,7 @@ int main(int argc, char **argv) try {
                 return SDL_GetWindowFlags(window->handle()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED);
             };
             SDL_Event e;
-            bool quit = false, waiting = paused || hidden();
+            bool quit = false, waiting = paused || hidden() || (stage && stage->cleared() && !opt.frames);
             // Suspend ticks and rendering until the window has work. Reset
             // the deadline so no catch-up burst follows a restore.
             if (waiting) {
@@ -247,6 +251,7 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_HOME) {
                         if (stage) {
                             stage->restart();
+                            SDL_SetWindowTitle(window->handle(), "Native course");
                         }
                         x = course->spawnX - 32;
                         y = course->spawnY - 160;
@@ -279,7 +284,11 @@ int main(int argc, char **argv) try {
         }
         bool dirty = false;
         if (stage) {
+            bool wasClear = stage->cleared();
             stage->step(input);
+            if (window && !wasClear && stage->cleared() && !opt.frames) {
+                SDL_SetWindowTitle(window->handle(), "Course clear! Press Home to restart");
+            }
             if (course != &stage->room()) {
                 course = &stage->room();
                 renderer.loadTerrain(course->terrain);
@@ -335,7 +344,9 @@ int main(int argc, char **argv) try {
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins
                       << " stomps=" << stage->stomps << " deaths=" << stage->deaths << " form=" << form
                       << " bonus_lives=" << stage->extraLives << " pipes=" << stage->transfers
-                      << " final_area=" << course->address.area << " final_view=" << course->viewId;
+                      << " final_area=" << course->address.area << " final_view=" << course->viewId
+                      << " cleared=" << stage->cleared() << " goal_points=" << stage->goal.points
+                      << " goal_one_up=" << stage->goal.oneUp;
         }
         if (opt.timestamps) {
             std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);

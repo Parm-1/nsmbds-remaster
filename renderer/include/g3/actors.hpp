@@ -1,0 +1,130 @@
+#pragma once
+
+#include "geometry.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace g3 {
+struct Actor {
+    unsigned first, count;
+    Vec anchor; // screen x, feet y, signed horizontal scale, depth
+    float scaleY = 1;
+    Word paletteShift = 0; // 16-byte units for indexed character textures
+    // Half-open scissor in native screen coordinates, before internal scaling.
+    struct Clip {
+        std::int16_t left = 0, top = 0, right = 256, bottom = 192;
+        bool operator==(const Clip &) const = default;
+    } clip{};
+    bool operator==(const Actor &) const = default;
+};
+
+// Startup only. An implementation must consume every span before returning.
+// The simulation and per-frame draw list have no graphics API dependency.
+class ActorUpload {
+public:
+    virtual ~ActorUpload() = default;
+    virtual void writeTexture(unsigned offset, std::span<const std::byte> bytes) = 0;
+    virtual void writePalette(unsigned offset, std::span<const std::byte> bytes) = 0;
+    virtual void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
+                            std::span<const unsigned> poseEnds) = 0;
+};
+
+// Native screen coverage, independent of the graphics API and internal
+// resolution. One 32-bit row covers the 32 workgroups across the LCD.
+class ActorCoverage {
+    struct Bounds {
+        float left = std::numeric_limits<float>::max(), top = left;
+        float right = -left, bottom = right;
+        void include(float x, float y) {
+            left = std::min(left, x);
+            right = std::max(right, x);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    };
+    struct Pose {
+        unsigned end;
+        Bounds bounds;
+    };
+    Bounds all;
+    std::vector<Pose> poses;
+
+    const Bounds &lookup(const Actor &a) const {
+        auto it =
+            std::upper_bound(poses.begin(), poses.end(), a.first, [](unsigned i, const Pose &p) { return i < p.end; });
+        // Preserve unrestricted draw ranges and the unpartitioned API.
+        return it != poses.end() && a.count <= it->end - a.first ? it->bounds : all;
+    }
+
+public:
+    ActorCoverage() = default;
+    ActorCoverage(std::span<const Vertex> vertices, std::span<const Index> indices,
+                  std::span<const unsigned> poseEnds) {
+        if (vertices.empty() || indices.empty() || (!poseEnds.empty() && poseEnds.back() != indices.size())) {
+            throw std::invalid_argument("invalid actor meshes");
+        }
+        for (const auto &v : vertices) {
+            if (!std::isfinite(v.position[0]) || !std::isfinite(v.position[1])) {
+                throw std::invalid_argument("invalid actor position");
+            }
+            all.include(v.position[0], v.position[1]);
+        }
+        poses.reserve(poseEnds.size());
+        unsigned first = 0;
+        for (auto end : poseEnds) {
+            if (end <= first || end > indices.size()) {
+                throw std::invalid_argument("invalid pose boundary");
+            }
+            Bounds b;
+            for (auto i : indices.subspan(first, end - first)) {
+                if (i >= vertices.size()) {
+                    throw std::invalid_argument("invalid actor index");
+                }
+                b.include(vertices[i].position[0], vertices[i].position[1]);
+            }
+            poses.push_back({end, b});
+            first = end;
+        }
+        if (poses.empty() && *std::max_element(indices.begin(), indices.end()) >= vertices.size()) {
+            throw std::invalid_argument("invalid actor index");
+        }
+    }
+
+    // The caller supplies a zeroed output mask and validated draw ranges
+    // and scissors. The transforms can mirror either axis.
+    Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors) const {
+        int left = 256, top = 192, right = 0, bottom = 0;
+        for (const auto &a : actors) {
+            const auto &box = lookup(a);
+            float x0 = a.anchor[0] + box.left * a.anchor[2];
+            float x1 = a.anchor[0] + box.right * a.anchor[2];
+            float y0 = a.anchor[1] - box.top * a.scaleY;
+            float y1 = a.anchor[1] - box.bottom * a.scaleY;
+            // Round outwards, allowing a native pixel for subpixel snapping.
+            auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
+            auto c = a.clip;
+            int l = clip(std::min(x0, x1) - 1, c.left, c.right);
+            int r = clip(std::max(x0, x1) + 2, c.left, c.right);
+            int t = clip(std::min(y0, y1) - 1, c.top, c.bottom);
+            int b = clip(std::max(y0, y1) + 2, c.top, c.bottom);
+            if (l >= r || t >= b) {
+                continue;
+            }
+            std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
+            for (int row = t / 8; row <= (b - 1) / 8; ++row) {
+                rows[row] |= bits;
+            }
+            left = std::min(l, left);
+            top = std::min(t, top);
+            right = std::max(r, right);
+            bottom = std::max(b, bottom);
+        }
+        if (left >= right) {
+            return {0, 0, 0, 0};
+        }
+        return {std::int16_t(left), std::int16_t(top), std::int16_t(right), std::int16_t(bottom)};
+    }
+};
+} // namespace g3

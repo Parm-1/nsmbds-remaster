@@ -9,7 +9,7 @@ import tempfile
 
 def measure(executable, args, route):
     scale = args.scale
-    ticks = '1620' if route == 'pipe' else '450'
+    ticks = {'pipe': '1620', 'finish': '2403'}.get(route, '450')
     options = []
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
@@ -38,10 +38,15 @@ def measure(executable, args, route):
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
             or fields['frames'] != ticks):
         raise SystemExit('Incomplete native run')
-    if route == 'pipe':
+    if route in ('pipe', 'finish'):
         state += tuple(fields[k] for k in ('pipes', 'final_area', 'final_view'))
         if fields['pipes'] != '2' or fields['final_area'] != '1' or fields['deaths'] != '0':
             raise SystemExit('The underground round trip did not complete')
+    if route == 'finish':
+        state += tuple(fields[k] for k in ('cleared', 'goal_points', 'goal_one_up'))
+        if (state[-3:] != ('1', '0', '1') or fields['coins'] != '27' or fields['stomps'] != '2'
+                or fields['form'] != 'super' or fields['player'] != '4248,480'):
+            raise SystemExit('Unexpected World 1-1 goal result')
     return (info, state, pixels), fields
 
 
@@ -86,7 +91,7 @@ def main():
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
-    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'pipe'], help='default runs run and mushroom')
+    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'pipe', 'finish'], help='default runs run and mushroom')
     display = parser.add_mutually_exclusive_group()
     display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
                          help='include Vulkan presentation in a paced 16:9 window')
