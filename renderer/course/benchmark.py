@@ -9,6 +9,7 @@ import tempfile
 
 def measure(executable, args, route):
     scale = args.scale
+    ticks = '1620' if route == 'pipe' else '450'
     options = []
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
@@ -25,7 +26,7 @@ def measure(executable, args, route):
         path = Path(directory) / 'end.ppm'
         output = subprocess.check_output([
             executable, '--rom', args.rom, '--course', '1-1', '--play',
-            '--route', route, '--frames', '450', '--scale', str(scale), '--dump', path, *options,
+            '--route', route, '--frames', ticks, '--scale', str(scale), '--dump', path, *options,
         ], text=True)
         pixels = path.read_bytes()
     info = next(line for line in output.splitlines() if line.startswith('device='))
@@ -35,8 +36,12 @@ def measure(executable, args, route):
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
-            or fields['frames'] != '450'):
+            or fields['frames'] != ticks):
         raise SystemExit('Incomplete native run')
+    if route == 'pipe':
+        state += tuple(fields[k] for k in ('pipes', 'final_area', 'final_view'))
+        if fields['pipes'] != '2' or fields['final_area'] != '1' or fields['deaths'] != '0':
+            raise SystemExit('The underground round trip did not complete')
     return (info, state, pixels), fields
 
 
@@ -58,11 +63,11 @@ def compare(args, route):
                 raise SystemExit('Device, settings, final player state or final pixels differ. Discarding timing.')
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
-    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits'):
+    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds'):
         group = samples['current']
         if key in group[0]:
             n = statistics.median(int(row[key]) for row in group)
-            print(f'{route} current median {key}  {n:g} in 450 ticks')
+            print(f'{route} current median {key}  {n:g} in {group[0]["frames"]} ticks')
     metrics = ['main_cpu_us', 'process_cpu_us', 'mean_us', 'fps']
     if args.realtime:
         metrics += ['main_core_pct', 'process_core_pct']
@@ -81,7 +86,7 @@ def main():
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
-    parser.add_argument('--route', choices=['run', 'mushroom', 'idle'], help='default runs run and mushroom')
+    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'pipe'], help='default runs run and mushroom')
     display = parser.add_mutually_exclusive_group()
     display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
                          help='include Vulkan presentation in a paced 16:9 window')

@@ -23,6 +23,8 @@ def tables(source, names):
         parts.append('constexpr ' + select(source, rf'^u\d+ {name}\[\d+\] = \{{[^}}]+\}};'))
 
 
+entries = (root / 'src/main/course_entries.cpp').read_text()
+parts.append('constexpr ' + select(entries, r'^extern "C" (s32 gEntranceTypeOffsets\[22\]\[4\] = .*?;)$'))
 tables(course, ['gSubgroupCounts', 'gItemCounts', 'gCourseTableFileIds', 'gIndexedFileIds'])
 tables(layers, ['gBg1CharFileIds', 'gBg2CharFileIds', 'gBg3CharFileIds', 'gBg1ScreenFileIds',
                 'gBg2ScreenFileIds', 'gBg3ScreenFileIds', 'gFirstPaletteFileIds',
@@ -91,21 +93,44 @@ parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'
                 r'^typedef struct AccelerationTable \{.*?^\} AccelerationTable;')]
 parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
 parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
-parts.append(select((root / 'include/ov010/slot_player.h').read_text(),
-                    r'^#define SLOT_PLAYER_GROUND_CONTACT_FRAMES \d+$'))
+player_header = (root / 'include/ov010/slot_player.h').read_text()
+for name in ['SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
+             'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
+             'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER']:
+    parts.append(select(player_header, rf'^#define {name} \w+$'))
 items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE']:
     parts.append(select(items, rf'^#define {name} \w+$'))
-parts.append(select((root / 'include/ov010/slot_player.h').read_text(),
-                    r'^#define SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES \d+$'))
 for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide']),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
-                      (stats, ['gPowerRecordRow0', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
+                      (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       (contact, ['gTopSlopeProfiles'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
+parts.append(select(contact, r'^static inline s32 ComputeTopSlopeDepth\(.*?^\}'))
+# Compile the original entry sensors with native tile and entrance lookups.
+# The first three records are the standing foot, head and side probes.
+for name in ['gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
+    records = select(player, rf'^const PowerBoundsSet {name} = \{{\{{(.*?)^\}}\}};')
+    rows = re.findall(r'\{([^{}]+)\}', records)[:3]
+    if len(rows) != 3:
+        raise SystemExit(f'Missing pipe sensors for {name}')
+    parts.append(f'constexpr TileBoundsRecord {name}[] = {{')
+    for row in rows:
+        fields, third = row.rsplit(',', 1)
+        parts.append('{' + fields + ', {' + third + '}},')
+    parts.append('};')
+for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntranceSide']:
+    method = select(contact, rf'^u32 TileContact::{name}\(.*?^\}}')
+    method = method.replace('((u32(*)(u16, u16)) GetTileValueAt)', 'GetTileValueAt')
+    method = method.replace('GetObjectBySlot(mOwnerSlot)->mPower == SLOT_PLAYER_STATE_POWER_TINY', 'tiny')
+    # Resolving records the native destination. The DS slot globals are unused.
+    method = method.replace('SetSlotEntryById(gEntryId, mOwnerSlot);', '')
+    parts.append(method)
+for name in ['ApproachTargetPosX', 'ApproachTargetPosXWithinRange', 'ApproachTargetPosYWithOffset']:
+    parts.append(select(player, rf'^BOOL SlotPlayer::{name}\(.*?^\}}'))
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')

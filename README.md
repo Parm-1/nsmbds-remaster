@@ -21,10 +21,10 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A standalone x86-64 playtest focused on World 1-1. Other areas can load terrain. Enemies, progression, audio and other systems are incomplete. |
+| [g3_course](renderer/course/README.md) | A partial x86-64 port of the decompilation. World 1-1 includes a playable trip through the underground room. Enemies, progression, audio and other systems are incomplete. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The native display mode selects two screens. The standalone native port refers to the separate x86-64 gameplay implementation.
+The [standalone build](renderer/course/port.py) compiles selected DS source routines for x86-64 and combines them with Linux gameplay code and Vulkan graphics. It reads course data and artwork from your ROM and runs without an emulator. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
 
 ## Progress
 

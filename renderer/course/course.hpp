@@ -1,6 +1,8 @@
 #pragma once
 #include "g3/terrain.hpp"
 #include <array>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -11,13 +13,30 @@ struct Address {
     static Address parse(std::string_view value);
     unsigned index() const;
 };
+enum class Pipe { None, Up, Down, Left, Right };
 struct Course {
     g3::Terrain terrain{};
     int left, top, width, height, spawnX, spawnY;
     unsigned objects;
+    Address address{};
+    unsigned viewId = 0, spawnId = 0;
     struct Spawn {
         int x, y;
     };
+    struct Entrance {
+        int x, y;
+        unsigned id, view, type, flags, targetArea, targetId;
+        Pipe pipe() const;
+        int edge(Pipe mouth) const {
+            if (mouth == Pipe::Up || mouth == Pipe::Down) {
+                return y + (mouth == Pipe::Down ? 16 : 0);
+            }
+            return x + (mouth == Pipe::Right ? 16 : 0);
+        }
+        Spawn position() const;
+    };
+    std::vector<Entrance> entrances;
+    const Entrance *find(unsigned id) const;
     std::vector<Spawn> walkers;
     g3::Camera camera(int x, int y, unsigned frame = 0, bool collision = false) const;
 };
@@ -31,6 +50,22 @@ class Cartridge {
 
 public:
     explicit Cartridge(const char *path);
-    void load(Address address, Course &dest) const;
+    void load(Address address, Course &dest, std::optional<unsigned> entrance = {}) const;
+};
+
+// Own one decoded room per reachable (area, view) pair. Loading the level
+// finishes all ROM reads before the first tick, including return trips.
+class Level {
+    std::vector<std::unique_ptr<Course>> rooms;
+
+public:
+    Level(const Cartridge &cart, Address address, std::optional<unsigned> entrance = {}, bool followPipes = true);
+    Course &start() const {
+        return *rooms.front();
+    }
+    Course *destination(unsigned area, unsigned id) const;
+    size_t size() const {
+        return rooms.size();
+    }
 };
 } // namespace native

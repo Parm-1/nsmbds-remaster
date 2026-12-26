@@ -336,13 +336,30 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     };
     auto &p = stage.player;
     const auto &character = stage.form == Form::Small ? small : large;
-    auto pose = stage.dying() ? character.idle
+    auto pose = stage.dying() || stage.pipe() != Pipe::None ? character.idle
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
     pose.scaleY = stage.verticalScale();
     pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
-    if (!stage.protection || stage.transform || (stage.protection & 4) == 0) {
+    int edge = stage.pipeEdge();
+    switch (stage.pipe()) {
+        case Pipe::Up:
+            pose.clip.bottom = std::clamp(edge - int(view.y), 0, 192);
+            break;
+        case Pipe::Down:
+            pose.clip.top = std::clamp(edge - int(view.y), 0, 192);
+            break;
+        case Pipe::Left:
+            pose.clip.right = std::clamp(edge - int(view.x), 0, 256);
+            break;
+        case Pipe::Right:
+            pose.clip.left = std::clamp(edge - int(view.x), 0, 256);
+            break;
+        case Pipe::None:
+            break;
+    }
+    if (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0) {
         add(pose, p, stage.facing, 0.25f);
     }
     for (auto &b : stage.bumps) {

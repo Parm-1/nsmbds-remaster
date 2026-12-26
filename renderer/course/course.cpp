@@ -140,7 +140,38 @@ void decompress(Bytes data, std::span<u8> output) {
     }
 }
 
-void Cartridge::load(Address address, Course &c) const {
+Pipe Course::Entrance::pipe() const {
+    switch (type) {
+        case 3:
+            return Pipe::Up;
+        case 4:
+            return Pipe::Down;
+        case 5:
+            return Pipe::Left;
+        case 6:
+            return Pipe::Right;
+        default:
+            return Pipe::None;
+    }
+}
+
+Course::Spawn Course::Entrance::position() const {
+    // ComputeEntryPositionAndSetSlotBit uses positive Y up. Our course
+    // coordinates are positive down and all entry offsets are whole pixels.
+    auto &offset = gEntranceTypeOffsets[type < 22 ? type : 0];
+    return {x + ((offset[0] + ((flags & 0x40) ? 0 : offset[2])) >> 12), y - (offset[1] >> 12)};
+}
+
+const Course::Entrance *Course::find(unsigned id) const {
+    for (const auto &entry : entrances) {
+        if (entry.id == id) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+void Cartridge::load(Address address, Course &c, std::optional<unsigned> entrance) const {
     const unsigned index = address.index();
     auto area = file(gCourseTableFileIds[index]);
     auto block = [&](unsigned i) { return slice(area, dword(area, i * 8), dword(area, i * 8 + 4)); };
@@ -151,26 +182,37 @@ void Cartridge::load(Address address, Course &c) const {
     auto view = block(7);
     auto entries = block(5);
     require(view.size() >= 16 && entries.size() >= 20, "Area lacks a view or entrance");
+    c.address = address;
+    c.entrances.clear();
     for (size_t i = 0; i + 20 <= entries.size(); i += 20) {
-        auto entry = entries.subspan(i, 20);
-        if (!i || entry[8] == settings[0]) {
-            c.spawnX = word(entry, 0);
-            c.spawnY = word(entry, 2);
-            if (entry[8] == settings[0]) {
-                break;
-            }
-        }
+        auto e = entries.subspan(i, 20);
+        // ResolveEntryAtPositionForSlot with the single-player slot. Leave
+        // path pipes, stored entries and level changes to their own handlers.
+        bool direct = !(e[15] & (0x80 | 8 | 4)) && !e[17] && !e[19] &&
+                      (!e[9] || ((!e[10] || e[10] == address.course) && (!e[11] || e[11] == address.world)));
+        unsigned dest = direct ? (e[9] ? e[9] : address.area) : 0;
+        c.entrances.push_back({word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12]});
     }
+    auto start = c.find(entrance.value_or(settings[0]));
+    require(start || !entrance, "No such entrance in this area");
+    if (!start) {
+        start = &c.entrances.front();
+    }
+    c.spawnId = start->id;
+    c.spawnX = start->x;
+    c.spawnY = start->y;
+    auto rect = view.first(16);
     for (size_t i = 0; i + 16 <= view.size(); i += 16) {
-        auto rect = view.subspan(i, 16);
-        c.left = word(rect, 0);
-        c.top = word(rect, 2);
-        c.width = word(rect, 4);
-        c.height = word(rect, 6);
-        if (c.spawnX >= c.left && c.spawnX < c.left + c.width && c.spawnY >= c.top && c.spawnY < c.top + c.height) {
+        if (view[i + 8] == start->view) {
+            rect = view.subspan(i, 16);
             break;
         }
     }
+    c.left = word(rect, 0);
+    c.top = word(rect, 2);
+    c.width = word(rect, 4);
+    c.height = word(rect, 6);
+    c.viewId = rect[8];
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
@@ -198,7 +240,23 @@ void Cartridge::load(Address address, Course &c) const {
     image(0x115, t.palette + 0x2000, 0x400);
     image(FILE_BG_NCL_D_2D_A_J_JYOTYU_F_NCL_BIN, t.palette + 0x2f00, 0x200);
     image(FILE_BG_NCL_D_2D_I_S_TIKEI_NOHARA_NCL_BIN, t.palette + 0x2600, 0x400);
-    auto layer = [&](unsigned n, unsigned offset) { return block(n).empty() ? 0xffffu : word(block(n), offset); };
+    // Each view selects a background record by ID, with the original
+    // fallback to the first record when the ID isn't present.
+    std::array<Bytes, 3> backgrounds;
+    for (unsigned n = 0; n < 3; ++n) {
+        auto table = block(n + 2);
+        backgrounds[n] = table;
+        for (size_t j = 0; j + 20 <= table.size(); j += 20) {
+            if (word(table, j) == rect[11 + n]) {
+                backgrounds[n] = table.subspan(j, 20);
+                break;
+            }
+        }
+    }
+    auto layer = [&](unsigned n, unsigned offset) {
+        auto record = backgrounds[n - 2];
+        return record.empty() ? 0xffffu : word(record, offset);
+    };
     image(lookup(gFirstPaletteFileIds, layer(2, 4)), t.palette + 0x3a00, 0x400);
     image(lookup(gCyclePaletteFileIds, layer(3, 4)), t.palette + 0x2200, 0x800);
     image(lookup(gSecondPaletteFileIds, layer(4, 4)), t.palette + 0x3800, 0x400);
@@ -264,6 +322,41 @@ void Cartridge::load(Address address, Course &c) const {
             writer.WriteRectFromBlocks(&w);
         } else {
             writer.WriteRectFromRowEntries(&w);
+        }
+    }
+}
+
+Course *Level::destination(unsigned area, unsigned id) const {
+    for (auto &room : rooms) {
+        if (room->address.area == area) {
+            auto entry = room->find(id);
+            if (entry && entry->view == room->viewId && entry->pipe() != Pipe::None) {
+                return room.get();
+            }
+        }
+    }
+    return nullptr;
+}
+
+Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> entrance, bool followPipes) {
+    rooms.push_back(std::make_unique<Course>());
+    cart.load(address, *rooms.front(), entrance);
+    if (!followPipes) {
+        return;
+    }
+    for (size_t i = 0; i < rooms.size(); ++i) {
+        auto &room = *rooms[i];
+        for (auto &e : room.entrances) {
+            if (e.view != room.viewId || !e.targetArea || e.pipe() == Pipe::None ||
+                destination(e.targetArea, e.targetId)) {
+                continue;
+            }
+            auto target = std::make_unique<Course>();
+            cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
+            auto exit = target->find(e.targetId);
+            if (exit && exit->view == target->viewId && exit->pipe() != Pipe::None) {
+                rooms.push_back(std::move(target));
+            }
         }
     }
 }

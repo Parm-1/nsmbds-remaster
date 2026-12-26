@@ -9,6 +9,7 @@
 #include <chrono>
 #include <ctime>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -20,6 +21,7 @@ struct Options {
     bool realtime = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
+    std::optional<unsigned> entrance;
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
     Options(int argc, char **argv) {
@@ -35,10 +37,18 @@ struct Options {
                 rom = value();
             } else if (key == "--course") {
                 address = native::Address::parse(value());
+            } else if (key == "--entrance") {
+                std::string_view n = value();
+                unsigned id;
+                auto [p, err] = std::from_chars(n.data(), n.data() + n.size(), id);
+                if (err != std::errc{} || p != n.end() || id > 255) {
+                    throw std::invalid_argument("Entrance ID must be 0..255");
+                }
+                entrance = id;
             } else if (key == "--route") {
                 route = value();
-                if (route != "run" && route != "mushroom" && route != "idle") {
-                    throw std::invalid_argument("Expected --route run, mushroom or idle");
+                if (route != "run" && route != "mushroom" && route != "idle" && route != "pipe") {
+                    throw std::invalid_argument("Expected --route run, mushroom, idle or pipe");
                 }
             } else if (key == "--gpu") {
                 std::string_view name = value();
@@ -79,9 +89,10 @@ struct Options {
                 }
             } else if (key == "--help") {
                 std::cout
-                    << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] "
+                    << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
-                       "          [--gpu low-power|performance] [--headless] [--realtime] [--route run|mushroom|idle]\n"
+                       "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
+                       "run|mushroom|idle|pipe]\n"
                        "          [--frames N] [--timestamps] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
@@ -94,9 +105,12 @@ struct Options {
         if (!route.empty() && !play) {
             throw std::invalid_argument("--route requires --play");
         }
+        if (route == "pipe" && (address.index() != 0 || entrance)) {
+            throw std::invalid_argument("--route pipe starts at the default entrance in World 1-1");
+        }
         realtime |= !headless;
         if ((headless || !route.empty()) && !frames) {
-            frames = play ? 450 : 600;
+            frames = route == "pipe" ? native::Controls::pipeTicks : play ? 450 : 600;
         }
     }
 };
@@ -125,9 +139,9 @@ double cpuMicros(clockid_t clock) {
 
 int main(int argc, char **argv) try {
     Options opt(argc, argv);
-    auto course = std::make_unique<native::Course>();
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
-    cart->load(opt.address, *course);
+    native::Level level(*cart, opt.address, opt.entrance, opt.play);
+    auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;
     if (!opt.headless) {
         SDL_SetMainReady();
@@ -141,12 +155,12 @@ int main(int argc, char **argv) try {
                                                  g3::Presenter::Vulkan);
     }
     g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu);
-    native::FrameChanges changes(course->terrain);
+    std::optional<native::FrameChanges> changes(std::in_place, course->terrain);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
     std::unique_ptr<native::Models> models;
     if (opt.play) {
-        stage = std::make_unique<native::Stage>(*course);
+        stage = std::make_unique<native::Stage>(level);
         models = std::make_unique<native::Models>(*cart, renderer, *course);
     }
     cart.reset();
@@ -154,6 +168,7 @@ int main(int argc, char **argv) try {
     auto camera = course->camera(x, y);
     std::span<const g3::Actor> actors;
     if (stage) {
+        camera = stage->camera(opt.collision);
         actors = models->draw(*stage, camera);
     }
     for (unsigned i = 0; i < (opt.headless ? 32u : 1u); ++i) {
@@ -178,12 +193,13 @@ int main(int argc, char **argv) try {
     auto start = Clock::now(), deadline = start;
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
-    bool mushroom = opt.route == "mushroom";
+    bool mushroom = opt.route == "mushroom", pipe = opt.route == "pipe";
     bool idle = opt.route == "idle", paused = false;
     unsigned frames = 0, rendered = 0;
     constexpr auto period = std::chrono::nanoseconds(16666667);
     while (!opt.frames || frames < opt.frames) {
         auto input = idle       ? native::Controls{}
+                     : pipe     ? native::Controls::pipeRoute(frames)
                      : mushroom ? native::Controls::mushroom(frames)
                                 : native::Controls::benchmark(frames);
         bool repaint = false;
@@ -250,7 +266,8 @@ int main(int argc, char **argv) try {
                 auto keys = SDL_GetKeyboardState(nullptr);
                 input = {keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT],
                          bool(keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_X]),
-                         bool(keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z])};
+                         bool(keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z]),
+                         keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]};
                 int step = input.run ? 8 : 2;
                 x += (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * step;
                 y += (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]) * step;
@@ -263,6 +280,11 @@ int main(int argc, char **argv) try {
         bool dirty = false;
         if (stage) {
             stage->step(input);
+            if (course != &stage->room()) {
+                course = &stage->room();
+                renderer.loadTerrain(course->terrain);
+                changes.emplace(course->terrain);
+            }
             dirty = !stage->dirty.empty();
             for (auto cell : stage->dirty) {
                 renderer.updateCell(cell.x, cell.y, course->terrain.cells[cell.y][cell.x]);
@@ -277,7 +299,7 @@ int main(int argc, char **argv) try {
         y = camera.y;
         // Throughput benchmarks always submit. During play, preserve the
         // current swapchain image while simulation and input continue at 60 Hz.
-        bool changed = !opt.realtime || changes.update(camera, actors, dirty);
+        bool changed = !opt.realtime || changes->update(camera, actors, dirty);
         if (changed) {
             renderer.submitTerrain(camera, false, actors);
             ++rendered;
@@ -301,7 +323,8 @@ int main(int argc, char **argv) try {
                   << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed
                   << " rendered_frames=" << rendered
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
-                  << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors;
+                  << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
+                  << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
         if (opt.realtime) {
             std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed;
         }
@@ -311,7 +334,8 @@ int main(int argc, char **argv) try {
                                                              : "small";
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins
                       << " stomps=" << stage->stomps << " deaths=" << stage->deaths << " form=" << form
-                      << " bonus_lives=" << stage->extraLives;
+                      << " bonus_lives=" << stage->extraLives << " pipes=" << stage->transfers
+                      << " final_area=" << course->address.area << " final_view=" << course->viewId;
         }
         if (opt.timestamps) {
             std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);

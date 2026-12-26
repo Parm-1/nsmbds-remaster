@@ -1,10 +1,57 @@
 #include "movement.hpp"
+#include "types.h"
 #include <algorithm>
 #include <cstdlib>
 
 namespace native {
 namespace {
-using s32 = std::int32_t;
+// Only the contact and motion state read by the matching routines is
+// needed here. DS positions use fixed12 with positive Y up.
+struct Vector {
+    s32 x, y, z;
+};
+struct TileBoundsRecord {
+    u32 mFlags;
+    s32 mFirst, mSecond, mThirdValues[1];
+};
+struct SlotPlayer {
+    Vector mPos, mTargetPos;
+    BOOL ApproachTargetPosX(s32);
+    BOOL ApproachTargetPosXWithinRange(s32, s32);
+    BOOL ApproachTargetPosYWithOffset(s32, s32);
+};
+struct TileContact {
+    const Course &room;
+    const Vector *mPosition;
+    const TileBoundsRecord *mTopBounds, *mUndersideBounds, *mSideBounds;
+    const Course::Entrance *source = nullptr;
+    static constexpr int mOwnerSlot = 0;
+    static constexpr bool tiny = false;
+    u32 ProbePipeEntranceAbove(Vector *);
+    u32 ProbePipeEntranceBelow(Vector *);
+    u32 ProbePipeEntranceSide(Vector *, s32);
+    u32 GetTileValueAt(u16 x, u16 y) const {
+        if (x >= 8192 || y >= 4096) {
+            return 0;
+        }
+        auto id = room.terrain.cells[y >> 4][x >> 4];
+        return id < 0x600 ? room.terrain.flags[id] : 0;
+    }
+    u32 ResolveEntryAtPositionForSlot(s32 x, s32 y, s32) {
+        int px = x >> 12, py = (-y) >> 12;
+        for (const auto &e : room.entrances) {
+            if (e.view != room.viewId || !e.targetArea || e.pipe() == Pipe::None) {
+                continue;
+            }
+            bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
+            if (unsigned(px - e.x) < (side ? 16u : 32u) && unsigned(py - e.y) < (side ? 32u : 16u)) {
+                source = &e;
+                return 1;
+            }
+        }
+        return 0;
+    }
+};
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -45,8 +92,11 @@ int gravity(int vy, bool held) {
     return std::min(vy - gVerticalAccelerationTables[0][band], -gVerticalTargetTables[0][0]);
 }
 } // namespace
-Stage::Stage(Course &level) : course(level) {
-    enemies.reserve(course.walkers.size());
+Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
+    level = &rooms;
+}
+Stage::Stage(Course &room) : home(room), course(&room) {
+    enemies.reserve(course->walkers.size());
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
@@ -55,42 +105,163 @@ Stage::Stage(Course &level) : course(level) {
     restart();
 }
 void Stage::restart() {
-    // A bump can write the same cell twice. Undo the writes in reverse.
+    // A bump can write the same cell twice. Undo writes in reverse,
+    // including changes in rooms visited earlier in this attempt.
+    if (course != &home) {
+        dirty.clear();
+    }
     for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
         auto c = *it;
-        course.terrain.cells[c.y][c.x] = c.original;
-        dirty.push_back({c.x, c.y});
+        c.room->terrain.cells[c.y][c.x] = c.original;
+        if (c.room == &home) {
+            dirty.push_back({c.x, c.y});
+        }
     }
+    course = &home;
     changes.clear();
-    player = {(course.spawnX + 8) * unit, (course.spawnY + 16) * unit};
+    coinBlocks.clear();
+    coins = stomps = ticks = transfers = 0;
+    transform = protection = star = extraLives = 0;
+    requested = form = previous = Form::Small;
+    place(home.find(home.spawnId));
+}
+
+void Stage::place(const Course::Entrance *entry) {
+    auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
+    player = {at.x * unit, at.y * unit};
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
-    held = startFall = false;
+    held = runHeld = startFall = false;
     landing = -1;
-    groundTimer = deathTicks = 0;
-    stride = coins = stomps = ticks = 0;
+    fireDelay = horizontalFrames = 0;
+    stride = groundTimer = deathTicks = exitProtection = 0;
     enemies.clear();
     bumps.clear();
     items.clear();
-    coinBlocks.clear();
     shots.clear();
-    transform = protection = star = extraLives = 0;
-    requested = form = previous = Form::Small;
-    runHeld = false;
-    fireDelay = 0;
     next = 0;
-    cameraX = course.spawnX - 32;
-    cameraY = course.spawnY - 160;
+    transit = {};
+    cameraX = at.x - 40;
+    cameraY = at.y - 176;
+    if (entry && entry->pipe() != Pipe::None) {
+        transit.mouth = entry->pipe();
+        transit.edge = entry->edge(transit.mouth);
+        transit.targetX = player.x;
+        transit.targetY = player.y;
+        cameraX = at.x - 128;
+        cameraY = entry->y - 144;
+        switch (transit.mouth) {
+            case Pipe::Up:
+                transit.targetY -= 32 * unit;
+                break;
+            case Pipe::Down:
+                transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
+                cameraY = entry->y - 32;
+                break;
+            case Pipe::Left:
+                transit.targetX -= 24 * unit;
+                facing = -1;
+                break;
+            case Pipe::Right:
+                transit.targetX += 24 * unit;
+                break;
+            default:
+                break;
+        }
+    }
     spawn();
 }
+
+bool Stage::enterPipe(Controls input) {
+    if (!level) {
+        return false;
+    }
+    int dx = input.direction;
+    if (!dx || dx * horizontalFrames < 0) {
+        horizontalFrames = 0;
+    }
+    horizontalFrames = std::clamp(horizontalFrames + dx, -SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT,
+                                  SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT);
+    bool side = player.grounded && std::abs(horizontalFrames) == SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT;
+    if (!input.vertical && !side) {
+        return false;
+    }
+
+    Vector pos{player.x, -player.y, 0}, target{};
+    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+    TileContact contact{*course, &pos, bounds, bounds + 1, bounds + 2};
+    // The tile determines the direction of travel into the opening.
+    // The destination record selects the direction of the exit.
+    Pipe mouth;
+    if (input.vertical > 0 && player.grounded && contact.ProbePipeEntranceBelow(&target)) {
+        mouth = Pipe::Up;
+    } else if (input.vertical < 0 && contact.ProbePipeEntranceAbove(&target)) {
+        mouth = Pipe::Down;
+    } else if (side && contact.ProbePipeEntranceSide(&target, dx < 0)) {
+        mouth = dx < 0 ? Pipe::Right : Pipe::Left;
+    } else {
+        return false;
+    }
+    auto &source = *contact.source;
+    auto destination = level->destination(source.targetArea, source.targetId);
+    if (!destination) {
+        return false;
+    }
+    transit.mouth = mouth;
+    transit.destination = destination;
+    transit.exit = destination->find(source.targetId);
+    transit.targetX = target.x;
+    transit.targetY = -target.y;
+    transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
+    transit.edge = source.edge(mouth);
+    player.vx = player.vy = 0;
+    return true;
+}
+
+void Stage::advancePipe() {
+    SlotPlayer motion{{player.x, -player.y, 0}, {transit.targetX, -transit.targetY, 0}};
+    if (transit.aligning) {
+        transit.aligning = !motion.ApproachTargetPosXWithinRange(unit, SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH);
+        player.x = motion.mPos.x;
+        return;
+    }
+    bool horizontal = transit.mouth == Pipe::Left || transit.mouth == Pipe::Right;
+    int offset = transit.destination ? (transit.mouth == Pipe::Up ? -2 : 2) * unit : 0;
+    bool done = horizontal ? motion.ApproachTargetPosX(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL)
+                           : motion.ApproachTargetPosYWithOffset(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL, offset);
+    player.x = motion.mPos.x;
+    player.y = -motion.mPos.y;
+    if (!done) {
+        return;
+    }
+    if (transit.destination) {
+        // Resolve in-flight bumps before leaving, so a return never shows
+        // an invisible but solid block. The progress counters stay live.
+        for (auto &b : bumps) {
+            replace(b.body.x, b.homeY - tileSize, b.result);
+        }
+        if (course != transit.destination) {
+            dirty.clear();
+        }
+        course = transit.destination;
+        ++transfers;
+        place(transit.exit);
+    } else {
+        transit = {};
+        player.grounded = (flags(player.x, player.y) & solid) != 0;
+        // Pipe exits grant brief protection without the damage blink.
+        exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+    }
+}
 g3::Camera Stage::camera(bool collision) const {
-    return course.camera(cameraX, cameraY, ticks, collision);
+    return course->camera(cameraX, cameraY, ticks, collision);
 }
 void Stage::spawn() {
     auto view = camera();
-    while (next < course.walkers.size() && course.walkers[next].x < int(view.x) + 256 + 64) {
-        auto p = course.walkers[next++];
-        if (p.x >= course.left && p.y >= course.top && p.y <= course.top + course.height) {
+    while (next < course->walkers.size() && course->walkers[next].x < int(view.x) + 256 + 64) {
+        auto p = course->walkers[next++];
+        if (p.x >= course->left && p.x >= int(view.x) - 64 && p.x < course->left + course->width &&
+            p.y >= course->top && p.y <= course->top + course->height) {
             enemies.push_back({p.x * unit, p.y * unit, -unit / 2});
         }
     }
@@ -99,12 +270,12 @@ unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
-    auto id = course.terrain.cells[y >> 16][x >> 16];
-    return id < 0x600 ? course.terrain.flags[id] : 0;
+    auto id = course->terrain.cells[y >> 16][x >> 16];
+    return id < 0x600 ? course->terrain.flags[id] : 0;
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
-    auto &cell = course.terrain.cells[y >> 16][x >> 16];
-    changes.push_back({x >> 16, y >> 16, cell});
+    auto &cell = course->terrain.cells[y >> 16][x >> 16];
+    changes.push_back({course, x >> 16, y >> 16, cell});
     cell = value;
     dirty.push_back({x >> 16, y >> 16});
 }
@@ -123,8 +294,8 @@ void Stage::move(Body &b, bool controlled) {
         b.vx = controlled ? 0 : -b.vx;
     }
     if (controlled) {
-        int left = course.left * unit + side;
-        int right = std::max(left, (course.left + course.width) * unit - side - 1);
+        int left = course->left * unit + side;
+        int right = std::max(left, (course->left + course->width) * unit - side - 1);
         if (x < left || x > right) {
             b.vx = 0;
         }
@@ -135,20 +306,19 @@ void Stage::move(Body &b, bool controlled) {
     bool grounded = b.grounded;
     b.grounded = false;
     if (b.vy >= 0) {
-        // The centre probe follows the original linear profile. Shape 10
-        // fills the row under a slope. A grounded body can also cross the
-        // seam into the profile immediately above the current row.
+        // Shape 10 fills the row below a slope. Where the surface
+        // above ends, its own zero-depth profile is the flat landing.
         int row = y & -tileSize;
         auto shape = flags(x, row);
-        if ((shape & 0x2000ff) == 0x20000a ||
-            (grounded && (y - row) < 4 * unit && (flags(x, row - tileSize) & 0x200000))) {
-            row -= tileSize;
-            shape = flags(x, row);
+        if ((shape & 0x2000ff) == 0x20000a || (grounded && (y - row) < 4 * unit)) {
+            auto above = flags(x, row - tileSize);
+            if ((above & 0x200000) && (above & 255) != 10) {
+                row -= tileSize;
+                shape = above;
+            }
         }
-        auto index = shape & 255;
-        if ((shape & 0x200000) && index < 19 && index != 10) {
-            auto slope = gTopSlopeProfiles[index];
-            int surface = row + slope.mLeftDepth + (((x & 65535) * slope.mDepthSlope + 2048) >> 12);
+        if ((shape & 0x200000) && (shape & 255) < std::size(gTopSlopeProfiles)) {
+            int surface = row + ComputeTopSlopeDepth(shape, x);
             if (surface >= b.y - 6 * unit && surface <= y + (grounded ? 6 * unit : 0)) {
                 y = surface;
                 b.grounded = true;
@@ -219,7 +389,7 @@ void Stage::strike(int x, int y, unsigned info) {
                 return;
             }
             reward = Reward::None;
-            result = course.terrain.cells[y >> 16][x >> 16];
+            result = course->terrain.cells[y >> 16][x >> 16];
             break;
         case CONTENT_MUSHROOM:
             reward = form == Form::Small ? Reward::Mushroom : Reward::Flower;
@@ -234,14 +404,14 @@ void Stage::strike(int x, int y, unsigned info) {
             reward = Reward::Life;
             break;
         case CONTENT_COIN_PER_HIT: {
-            auto it =
-                std::find_if(coinBlocks.begin(), coinBlocks.end(), [&](auto c) { return c.x == column && c.y == row; });
+            auto it = std::find_if(coinBlocks.begin(), coinBlocks.end(),
+                                   [&](auto c) { return c.room == course && c.x == column && c.y == row; });
             if (it == coinBlocks.end()) {
-                coinBlocks.push_back({column, row, 0});
+                coinBlocks.push_back({course, column, row, 0});
                 it = coinBlocks.end() - 1;
             }
             if (++it->hits < 10) {
-                result = course.terrain.cells[y >> 16][x >> 16];
+                result = course->terrain.cells[y >> 16][x >> 16];
             }
             [[fallthrough]];
         }
@@ -316,8 +486,8 @@ void Stage::updateRewards() {
                 b.vy = -0x4000;
             }
         }
-        if (b.row() > course.top + course.height + 24 || b.column() < course.left - 32 ||
-            b.column() > course.left + course.width + 32) {
+        if (b.row() > course->top + course->height + 24 || b.column() < course->left - 32 ||
+            b.column() > course->left + course->width + 32) {
             return true;
         }
         if (item.rise > 8 * unit || transform || std::abs(b.x - p.x) >= 13 * unit || p.y - b.y >= height() ||
@@ -428,8 +598,18 @@ void Stage::step(Controls input) {
         }
         return;
     }
+    if (transit.mouth != Pipe::None) {
+        advancePipe();
+        return;
+    }
+    if (enterPipe(input)) {
+        return;
+    }
     if (protection) {
         --protection;
+    }
+    if (exitProtection) {
+        --exitProtection;
     }
     if (star) {
         --star;
@@ -480,7 +660,7 @@ void Stage::step(Controls input) {
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
     cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
     spawn();
-    int bottom = (course.top + course.height + 24) * unit;
+    int bottom = (course->top + course->height + 24) * unit;
     if (p.y > bottom) {
         ++deaths;
         restart();
@@ -499,7 +679,7 @@ void Stage::step(Controls input) {
         if (star) {
             return true;
         }
-        if (protection || transform) {
+        if (protection || exitProtection || transform) {
             return false;
         }
         if (p.vy > 0 && !p.grounded && oldY <= e.y - 15 * unit) {

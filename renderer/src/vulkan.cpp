@@ -84,9 +84,12 @@ struct ActorBounds {
             float y0 = a.anchor[1] - high * a.scaleY;
             float y1 = a.anchor[1] - low * a.scaleY;
             // Round outwards, allowing a native pixel for subpixel snapping.
-            auto clip = [](float v, int limit) { return int(std::clamp(v, 0.f, float(limit))); };
-            int l = clip(a.anchor[0] - width - 1, 256), r = clip(a.anchor[0] + width + 2, 256);
-            int t = clip(std::min(y0, y1) - 1, 192), b = clip(std::max(y0, y1) + 2, 192);
+            auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
+            auto c = a.clip;
+            int l = clip(a.anchor[0] - width - 1, c.left, c.right);
+            int r = clip(a.anchor[0] + width + 2, c.left, c.right);
+            int t = clip(std::min(y0, y1) - 1, c.top, c.bottom);
+            int b = clip(std::max(y0, y1) + 2, c.top, c.bottom);
             if (l >= r || t >= b) {
                 continue;
             }
@@ -508,8 +511,8 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
                                                 vk::BlendOp::eAdd, Factor::eOne, Factor::eOne, vk::BlendOp::eMax,
                                                 Component::eR | Component::eG | Component::eB | Component::eA);
     vk::PipelineColorBlendStateCreateInfo blending({}, false, vk::LogicOp::eCopy, blend);
-    const auto dynamicViewport = vk::DynamicState::eViewport;
-    vk::PipelineDynamicStateCreateInfo dynamic({}, dynamicViewport);
+    const vk::DynamicState states[] = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    vk::PipelineDynamicStateCreateInfo dynamic({}, actor ? 2u : 1u, states);
     vk::GraphicsPipelineCreateInfo create({}, stages, &input, &assembly, nullptr, &viewport, &raster, &samples, &depth,
                                           &blending, &dynamic, *layout, *pass);
     p = device->createGraphicsPipelineUnique(*cache, create).value;
@@ -804,6 +807,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
     if (camera) {
         if (atlasDirty) {
             buildAtlas(slot);
+            ++stats.atlasBuilds;
         }
         if (!actors.empty() && !slot.keepActors) {
             drawActors(slot, actors, slot.area);
@@ -909,7 +913,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
         reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture && slot.keepActors == keep &&
-                slot.lastActors.size() == actors.size() && covers(slot.area, area);
+                slot.lastActors.size() == actors.size() && covers(slot.area, area) &&
+                (keep || std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
+                                    [](const Actor &a, const Actor &b) { return a.clip == b.clip; }));
         if (!keep) {
             if (actors.empty()) {
                 slot.lastActors.clear();
@@ -984,8 +990,14 @@ void Vulkan::loadTerrain(const Terrain &terrain) {
     if (!v.terrainPipeline) {
         v.initCompositor(true);
     }
-    v.update(0, std::as_bytes(std::span(&terrain, 1)), sizeof(terrain), textureRegion);
-    v.terrainLoaded = v.atlasDirty = true;
+    // Switching views may only change cells, flags or scroll state. Only
+    // the graphics, palettes and maps preceding cells feed the atlas pass.
+    auto bytes = std::as_bytes(std::span(&terrain, 1));
+    constexpr auto prefix = offsetof(Terrain, cells);
+    bool changed = v.update(0, bytes.first(prefix), sizeof(terrain), textureRegion);
+    v.update(prefix, bytes.subspan(prefix), sizeof(terrain), textureRegion);
+    v.atlasDirty |= !v.terrainLoaded || changed;
+    v.terrainLoaded = true;
 }
 void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
     if (!impl->terrainLoaded || column >= 512 || row >= 256) {
@@ -1047,13 +1059,29 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     cmd.bindVertexBuffers(1, *slot.upload.buffer, vk::DeviceSize(actorOffset));
-    if (actors.size() <= indirectLimit) {
-        cmd.drawIndexedIndirect(*slot.upload.buffer, actorOffset, actors.size(), sizeof(ActorCommand));
-    } else {
-        // Vulkan 1.1 allows devices without multi-draw or indirect firstInstance.
-        for (unsigned i = 0; i < actors.size(); ++i) {
-            cmd.drawIndexed(actors[i].count, 1, actors[i].first, 0, i);
+    // A pipe clips just the entering actor. Keep adjacent draws with
+    // identical scissors in one indirect batch and preserve depth order.
+    for (unsigned first = 0; first < actors.size();) {
+        auto c = actors[first].clip;
+        unsigned end = first + 1;
+        while (end < actors.size() && actors[end].clip == c) {
+            ++end;
         }
+        if (c.left < c.right && c.top < c.bottom) {
+            vk::Rect2D scissor({int(c.left * scale), int(c.top * scale)},
+                               {unsigned((c.right - c.left) * scale), unsigned((c.bottom - c.top) * scale)});
+            cmd.setScissor(0, scissor);
+            if (actors.size() <= indirectLimit) {
+                cmd.drawIndexedIndirect(*slot.upload.buffer, actorOffset + first * sizeof(ActorCommand), end - first,
+                                        sizeof(ActorCommand));
+            } else {
+                // Vulkan 1.1 allows devices without multi-draw or indirect firstInstance.
+                for (unsigned i = first; i < end; ++i) {
+                    cmd.drawIndexed(actors[i].count, 1, actors[i].first, 0, i);
+                }
+            }
+        }
+        first = end;
     }
     cmd.endRenderPass();
     makeReadable(slot);
@@ -1073,7 +1101,8 @@ void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const A
     for (auto &a : actors) {
         if (!std::isfinite(a.anchor[0]) || !std::isfinite(a.anchor[1]) || !std::isfinite(a.anchor[2]) ||
             !std::isfinite(a.scaleY) || !a.count || a.first > impl->meshIndices ||
-            a.count > impl->meshIndices - a.first) {
+            a.count > impl->meshIndices - a.first || a.clip.left < 0 || a.clip.top < 0 || a.clip.right > 256 ||
+            a.clip.bottom > 192 || a.clip.left > a.clip.right || a.clip.top > a.clip.bottom) {
             throw std::invalid_argument("invalid actor draw");
         }
     }

@@ -3,6 +3,7 @@
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <limits>
@@ -97,6 +98,11 @@ static void movement() {
     s.player.y = 220 * Body::unit;
     s.step({});
     CHECK(s.deaths == 2 && s.player.row() == 160);
+    // A flat slope cap with no continuation above must support the player.
+    t.flags[4] = 0x20000a;
+    t.cells[10][2] = 4;
+    s.step({});
+    CHECK(s.player.grounded && s.player.row() == 160);
 }
 
 static void rewards() {
@@ -209,6 +215,9 @@ static void changes() {
     g3::Actor a[] = {{0, 3, {1, 1, 1, 0.5f}}};
     CHECK(check.update({1, 1, 5, 1}, a, false));
     CHECK(!check.update({1, 1, 5, 1}, a, false));
+    a[0].clip.bottom = 1;
+    CHECK(check.update({1, 1, 5, 1}, a, false));
+    CHECK(!check.update({1, 1, 5, 1}, a, false));
     a[0].paletteShift = 1;
     CHECK(check.update({1, 1, 5, 1}, a, false));
     CHECK(check.update({1, 1, 5, 1}, {}, false));
@@ -255,6 +264,14 @@ static void pixels() {
     gpu.submitTerrain({16, 16, 0, 0}, true);
     CHECK(rgb(0) == 0);
     expectError<std::out_of_range>([&] { gpu.updateCell(512, 0, 0); });
+    // A room change with the same atlas only uploads the changed pages.
+    CHECK(gpu.terrainStats().atlasBuilds == 1);
+    t.cells[1][1] = 0;
+    t.layers[0].rows[5].velocity = 1024;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 0 && gpu.terrainStats().atlasBuilds == 1);
+    t.cells[1][1] = 2;
     // One resident triangle at 2x, reused with a translated anchor.
     g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
                              {{4, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
@@ -298,6 +315,28 @@ static void pixels() {
         gpu.submitTerrain({}, true, pair);
         CHECK(rgb(i * 2) == 0x123456 && rgb(512 * 384 - 1) == 0x123456);
     }
+    // Change only the first draw's clip while retaining the other one.
+    // Cycling the scissors across the ring must not replay stale commands.
+    pair[0].anchor[0] = 0;
+    for (int i = 0; i < 12; ++i) {
+        bool vertical = i % 2;
+        auto &c = pair[0].clip;
+        c.bottom = vertical ? 1 : 192;
+        c.right = vertical ? 256 : 1;
+        gpu.submitTerrain({}, true, pair);
+        CHECK(rgb(0) == 0x123456 && rgb(1) == 0x123456);
+        CHECK((rgb(2) == 0x123456) == vertical);
+        CHECK((rgb(512 * 2) == 0x123456) != vertical);
+        CHECK(rgb(512 * 384 - 1) == 0x123456);
+    }
+    pair[0].clip = {0, 0, 0, 0};
+    gpu.submitTerrain({}, true, pair);
+    CHECK(rgb(0) != 0x123456 && rgb(512 * 384 - 1) == 0x123456);
+    pair[0].clip = {0, 0, 257, 192};
+    expectError<std::invalid_argument>([&] { gpu.submitTerrain({}, true, pair); });
+    pair[0].clip = {0, 10, 5, 9};
+    expectError<std::invalid_argument>([&] { gpu.submitTerrain({}, true, pair); });
+    pair[0].clip = {};
     pair[0].anchor[0] = -100;
     pair[1].anchor[0] = 300;
     gpu.submitTerrain({}, true, pair);
@@ -351,8 +390,9 @@ static void pixels() {
     t.panels[3][0] = 14;
     t.characters[0x16000 + 128] = 1;
     gpu.loadTerrain(t);
+    gpu.loadTerrain(t); // A repeat load cannot cancel a pending build.
     gpu.submitTerrain({32, 16, 0, 0}, true);
-    CHECK(rgb(0) == 0);
+    CHECK(rgb(0) == 0 && gpu.terrainStats().atlasBuilds == 2);
     gpu.submitTerrain({32, 16, 8, 2}, true);
     CHECK(rgb(0) == 251);
     for (int i = 0; i < 7; i++) {
@@ -376,6 +416,104 @@ static void pixels() {
     CHECK(rgb(0) == 251);
 }
 
+// Isolate the opposite two directions from the World 1-1 route.
+// Start at the contact surface in each room with its own cartridge tiles.
+static void pipeContacts(const Cartridge &rom) {
+    constexpr int unit = Body::unit;
+    Level ceiling(rom, {1, 5, 1});
+    Stage jump(ceiling);
+    jump.player = {3248 * unit, 608 * unit};
+    jump.step({0, false, false, -1});
+    CHECK(jump.pipe() == Pipe::Down && jump.pipeEdge() == 592);
+    for (int i = 0; i < 120 && jump.pipe() != Pipe::None; ++i) {
+        jump.step({});
+    }
+    CHECK(jump.transfers == 1 && &jump.room() == ceiling.destination(2, 2));
+    Level side(rom, {5, 6, 1}, 2);
+    Stage left(side);
+    for (int i = 0; i < 60 && left.pipe() != Pipe::None; ++i) {
+        left.step({});
+    }
+    CHECK(left.pipe() == Pipe::None && !left.transfers);
+    left.player = {3320 * unit, 256 * unit, 0, 0, true};
+    for (int i = 0; i < 9; ++i) {
+        left.step({-1});
+        CHECK(left.pipe() == Pipe::None);
+    }
+    left.step({-1});
+    CHECK(left.pipe() == Pipe::Right && left.pipeEdge() == 3312);
+    for (int i = 0; i < 120 && left.pipe() != Pipe::None; ++i) {
+        left.step({});
+    }
+    CHECK(left.transfers == 1 && &left.room() == side.destination(1, 3));
+}
+
+static void pipeRoute(const Cartridge &rom) {
+    expectError<std::runtime_error>([&] { Level missing(rom, {1, 1, 1}, 255); });
+    Level level(rom, {1, 1, 1});
+    auto &surface = level.start();
+    auto *cave = level.destination(3, 0);
+    CHECK(level.size() == 2 && cave && level.destination(1, 5) == &surface);
+    auto originalSurface = std::make_unique<g3::Terrain>(surface.terrain);
+    auto originalCave = std::make_unique<g3::Terrain>(cave->terrain);
+    Stage s(level);
+    g3::Vulkan gpu;
+    Models models(rom, gpu, surface);
+    auto *room = &surface;
+    gpu.loadTerrain(room->terrain);
+    for (unsigned tick = 0; tick < Controls::pipeTicks; ++tick) {
+        auto previous = s.pipe();
+        s.step(Controls::pipeRoute(tick));
+        if (room != &s.room()) {
+            room = &s.room();
+            gpu.loadTerrain(room->terrain);
+        }
+        for (auto p : s.dirty) {
+            gpu.updateCell(p.x, p.y, room->terrain.cells[p.y][p.x]);
+        }
+        s.dirty.clear();
+        if (previous == s.pipe()) {
+            continue;
+        }
+        auto view = s.camera();
+        auto actors = models.draw(s, view);
+        CHECK(!actors.empty() && s.form == Form::Super);
+        auto clip = actors[0].clip;
+        if (s.pipe() == Pipe::Down) {
+            CHECK(s.transfers == 1 && room == cave && view.x == 0 && view.y == 48);
+            CHECK(clip.top == 32 && s.coins == 16);
+        } else if (s.pipe() == Pipe::Left) {
+            CHECK(room == cave && clip.right == 192 && s.coins == 24);
+        } else if (s.pipe() == Pipe::Up) {
+            CHECK(room == &surface && clip.bottom == 144);
+        } else {
+            CHECK(s.pipe() == Pipe::None && clip == g3::Actor::Clip{});
+        }
+        gpu.submitTerrain(view, true, actors);
+        CHECK(!gpu.pixels().empty());
+    }
+    CHECK(s.transfers == 2 && s.pipe() == Pipe::None && &s.room() == &surface);
+    CHECK(s.coins == 24 && s.deaths == 0 && s.stomps == 2 && s.form == Form::Super);
+    CHECK(s.player.column() == 3336 && s.player.row() == 451);
+    CHECK(surface.terrain.cells[26][22] == 0x18 && surface.terrain.cells[27][29] == 0);
+    CHECK(cave->terrain.cells[10][7] == 0 && cave->terrain.cells[9][12] == 0);
+    CHECK(gpu.terrainStats().atlasBuilds == 3);
+    auto restart = [&] {
+        s.restart();
+        CHECK(&s.room() == &surface && s.transfers == 0 && !s.coins && s.form == Form::Small);
+        CHECK(s.player.column() == 88 && s.player.row() == 480);
+        CHECK(std::memcmp(originalSurface.get(), &surface.terrain, sizeof(g3::Terrain)) == 0);
+        CHECK(std::memcmp(originalCave.get(), &cave->terrain, sizeof(g3::Terrain)) == 0);
+    };
+    restart();
+    // Home must also undo both rooms when pressed underground.
+    for (unsigned tick = 0; tick < 1450; ++tick) {
+        s.step(Controls::pipeRoute(tick));
+    }
+    CHECK(&s.room() == cave && s.coins == 20);
+    restart();
+}
+
 int main(int argc, char **argv) {
     parser();
     movement();
@@ -384,6 +522,9 @@ int main(int argc, char **argv) {
     pixels();
     if (argc == 2) {
         Cartridge rom(argv[1]);
+        pipeContacts(rom);
+        pipeRoute(rom);
+        unsigned entrances = 0, links = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {
             for (unsigned c = 1; c <= 12; c++) {
@@ -396,6 +537,24 @@ int main(int argc, char **argv) {
                     }
                     CHECK(at.index() == index);
                     rom.load(at, *area);
+                    entrances += area->entrances.size();
+                    for (const auto &e : area->entrances) {
+                        if (e.pipe() == Pipe::None || !e.targetArea) {
+                            continue;
+                        }
+                        Level rooms(rom, at, e.id);
+                        CHECK(rooms.start().viewId == e.view && rooms.start().spawnId == e.id);
+                        if (auto *to = rooms.destination(e.targetArea, e.targetId)) {
+                            auto *exit = to->find(e.targetId);
+                            CHECK(exit && exit->pipe() != Pipe::None && to->viewId == exit->view);
+                            CHECK(to->address.area == e.targetArea);
+                            ++links;
+                        } else {
+                            Level target(rom, {w, c, e.targetArea}, e.targetId, false);
+                            CHECK(target.start().find(e.targetId)->pipe() == Pipe::None);
+                            ++special;
+                        }
+                    }
                     if (index == 0) {
                         CHECK(area->objects == 29 && area->width == 4224 && area->height == 320);
                         CHECK(area->walkers.size() == 10);
@@ -473,6 +632,7 @@ int main(int argc, char **argv) {
                 CHECK(index == 176);
             }
         }
-        std::cout << "Loaded 176 main-world areas\n";
+        CHECK(entrances == 698 && links == 182 && special == 3);
+        std::cout << "Loaded 176 main-world areas, resolved 182 pipe links and played the World 1-1 round trip\n";
     }
 }

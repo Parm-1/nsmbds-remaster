@@ -5,8 +5,29 @@ namespace native {
 struct Controls {
     int direction = 0;
     bool run = false, jump = false;
+    int vertical = 0;
     static Controls mushroom(unsigned tick) {
         return {tick < 140 ? 1 : 0, tick < 140, tick >= 114 && tick < 135};
+    }
+    // World 1-1. Pick up the mushroom, enter the underground room
+    // from above, then hold Right to take its side exit back outside.
+    static constexpr unsigned pipeTicks = 1620;
+    static Controls pipeRoute(unsigned tick) {
+        if (tick < 305) {
+            return mushroom(tick);
+        }
+        static constexpr struct {
+            unsigned start, end;
+        } jumps[] = {{341, 369}, {412, 439}, {516, 541},   {573, 593},   {644, 657},   {725, 739},   {791, 808},
+                     {891, 913}, {942, 966}, {1032, 1061}, {1076, 1099}, {1197, 1229}, {1394, 1417}, {1467, 1489}};
+        bool jump = false;
+        for (auto interval : jumps) {
+            if (tick < interval.end) {
+                jump = tick >= interval.start;
+                break;
+            }
+        }
+        return {1, true, jump, tick >= 1235 && tick < 1250 ? 1 : 0};
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -47,8 +68,22 @@ struct Bump {
 };
 
 class Stage {
-    Course &course;
+    Course &home;
+    Course *course;
+    const Level *level = nullptr;
+    struct Transit {
+        Pipe mouth = Pipe::None;
+        int edge = 0, targetX = 0, targetY = 0;
+        Course *destination = nullptr;
+        const Course::Entrance *exit = nullptr;
+        bool aligning = false;
+    } transit;
+    int horizontalFrames = 0;
+    bool enterPipe(Controls);
+    void advancePipe();
+    void place(const Course::Entrance *entry);
     struct Change {
+        Course *room;
         int x, y;
         std::uint16_t original;
     };
@@ -60,6 +95,7 @@ class Stage {
     int fireDelay = 0, fireDirection = 1;
     Form previous = Form::Small, requested = Form::Small;
     struct CoinBlock {
+        Course *room;
         int x, y;
         unsigned hits;
     };
@@ -71,7 +107,7 @@ class Stage {
     int height() const {
         return (form == Form::Small ? 16 : 27) * Body::unit;
     }
-    unsigned deathTicks = 0, groundTimer = 0;
+    unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0;
     int cameraX, cameraY;
     unsigned flags(int x, int y) const;
     void move(Body &b, bool player);
@@ -90,7 +126,18 @@ public:
     int facing = 1;
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;
-    explicit Stage(Course &level);
+    unsigned transfers = 0;
+    explicit Stage(Course &room);
+    explicit Stage(const Level &rooms);
+    Course &room() const {
+        return *course;
+    }
+    Pipe pipe() const {
+        return transit.mouth;
+    }
+    int pipeEdge() const {
+        return transit.edge;
+    }
     bool dying() const {
         return deathTicks != 0;
     }

@@ -15,6 +15,11 @@ struct Actor {
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
     float scaleY = 1;
     Word paletteShift = 0; // 16-byte units for indexed character textures
+    // Half-open scissor in native screen coordinates, before internal scaling.
+    struct Clip {
+        std::int16_t left = 0, top = 0, right = 256, bottom = 192;
+        bool operator==(const Clip &) const = default;
+    } clip{};
     bool operator==(const Actor &) const = default;
 };
 
@@ -27,6 +32,7 @@ enum class DevicePreference { Performance, LowPower };
 struct TerrainStats {
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
+    std::uint64_t atlasBuilds = 0;
 };
 
 // One graphics queue, three asynchronous offscreen targets. Single producer.

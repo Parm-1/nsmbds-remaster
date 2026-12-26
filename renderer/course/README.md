@@ -2,9 +2,15 @@
 
 `g3_course --play` starts at a course entrance and runs the simulation as x86-64 code. Vulkan renders the character models and terrain, composites the scene and presents one 4:3 view. The executable has no melonDS, ARM interpreter, JIT, firmware or trace dependency.
 
+## How much of the decompilation runs on Linux?
+
+The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
+
 **Playtest scope** — Start with World 1-1. Walk, run, jump, stomp Goombas and hit blocks. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
-Most enemies and objects, Mini and Mega forms, shells, reserve items, pipes, goals, progression, HUD, audio, saving and the second screen still require the [full playable runtime](../play/README.md). Bonus lives count only for the current attempt. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+The World 1-1 route includes a working descent into the underground room and a side pipe back to the surface. Coins, spent blocks and power state survive the trip. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
+
+Most enemies and objects, Mini and Mega forms, shells, reserve items, special and path-based pipes, goals, progression, HUD, audio, saving and the second screen still require the [ROM player](../play/README.md). Bonus lives count only for the current attempt. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ## Build and run
 
@@ -22,7 +28,8 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 
 | Control | Action |
 | --- | --- |
-| Left and Right | Move |
+| Left and Right | Move. Hold toward a side pipe to enter |
+| Down or Up | Press Down on a pipe or hold Up when jumping against a ceiling pipe |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
 | Home | Restart at the entrance |
@@ -37,23 +44,31 @@ At higher scales the interactive renderer shades scenery just once per native pi
 
 The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu performance` to prefer a discrete GPU. Both choices require a compatible Vulkan device. GPU preference cannot set a particular clock speed or power state.
 
-Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Only the initial view and first background settings are used. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
+Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Use `--entrance ID` to select a particular entrance and its view. For example, `--play --course 1-1-3 --entrance 0` starts in the underground room. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
 
 ## Measure work at gameplay speed
 
 Input and simulation target 60 Hz. If the camera, scroll positions, tiles, animation and visible actors produce the same image as the last tick, the window retains that image. Clouds and other moving backgrounds still advance. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run` or `mushroom`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom` or `pipe`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
 ```
 
-To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. The route supplies all gameplay inputs for 450 ticks. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
+To include the cost of displaying the game, run the same fixed route in a window. Use `--fullscreen` in place of `--window-height 720` for the current desktop. Both options pace gameplay. Each route supplies all gameplay inputs for 450 ticks, except `pipe` which runs for 1,620 ticks. Escape still exits. Keep the window size fixed and check the reported `drawable` value.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route run --window-height 720 --scale 4 --runs 3
 ```
+
+For a longer gameplay sample, run
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route pipe --window-height 720 --scale 4 --runs 3
+```
+
+This 27-second sequence at 60 Hz starts at the default World 1-1 entrance, collects the mushroom, enters the underground room and returns to the surface. The expected result is two transfers, 24 coins, two stomps, Super form and zero deaths. The benchmark rejects an incomplete round trip. This route exercises the standalone simulation. Timing and physics have yet to be compared to a DS run for this sequence.
 
 `frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps cover the earlier rendering commands and exclude the window pass. They cannot measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
 
@@ -68,7 +83,7 @@ build/linux/course/g3_course_tests "$rom"
 
 The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second uses a shorter run and a late jump to collect the mushroom. Both routes start from the entrance. Use `--route run` (the default) or `--route mushroom` with `--play --headless`. The third command sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
-The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. Unpaced headless runs render every tick. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. `atlas_builds` counts terrain atlas builds after warmup. `pipes`, `final_area` and `final_view` report completed transfers and the ending location. Unpaced headless runs render every tick. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
 
 To compare two native builds, run
 
@@ -77,20 +92,22 @@ python3 renderer/course/benchmark.py --rom "$rom" --scale 3 --runs 5 \
   --previous /path/to/older/g3_course
 ```
 
-Both builds must support the World 1-1 routes. This runs each route five times per executable, alternates order, and reports medians. The script checks the Vulkan device, final gameplay counters and final RGB image before comparing timings. The temporary image is captured after the timer stops. Omit `--previous` for a single build or select a route with `--route run` or `--route mushroom`.
+Both builds must support the World 1-1 routes. This runs each route five times per executable, alternates order, and reports medians. The script checks the Vulkan device, final gameplay counters and final RGB image before comparing timings. The temporary image is captured after the timer stops. Omit `--previous` for a single build or select a single route with `--route`.
 
-The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. The checksums do not cover visual parity. Normal CTest runs use synthetic resources without a ROM.
+The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. The checksums do not cover visual parity.
+
+The optional test also checks the 1,620-tick round trip, the state of both rooms after a restart, and isolated ceiling and side contacts. It resolves 182 direct links between ordinary pipe records and excludes three links to other exit types. Some records occupy different sections of one pipe. These counts describe the ROM data, and gameplay through every link is unverified. Normal CTest runs use synthetic resources without a ROM.
 
 ## CPU and GPU work
 
-At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
+At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. It also adapts the original entrance offsets, standing contact bounds, pipe sensors and target-position functions. Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
 
-[The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results.
+[The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results. At startup the loader decodes one room per reachable area and view, then releases the ROM buffer. A transfer switches the active room and uploads only changed pages.
 
 [The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image. A change to the mesh, texture or palette invalidates all retained actors. The host tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
-On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin or hitting a block does not rebuild the atlas.
+On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
-Each frame slot holds a 112-byte camera and coverage uniform followed by a 44-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for the visible list within their draw limit. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+Each frame slot holds a 112-byte camera and coverage uniform followed by a 44-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
-After the slot fence signals, the host can reuse its command buffer when the actor count, actor pass and capture mode match and the previous render area still covers the actors. If keeping that area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.
+After the slot fence signals, the host can reuse its command buffer when the actor count, scissors, actor pass and capture mode match and the previous render area still covers the actors. If keeping that area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.
