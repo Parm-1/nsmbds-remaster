@@ -329,7 +329,7 @@ static void route(const Cartridge &cart, bool stars) {
         stage.step(stars ? Controls::starRoute(tick) : Controls::finishRoute(tick));
         // Frames 4200..5216 match the USA game through the hill,
         // first stomp and first Star Coin. Damage diverges at tick 1017.
-        if (tick < 1017) {
+        if (tick < Controls::hillTicks) {
             reference = (playerHash(reference, stage) ^ stage.starCoinMask) * 16777619u;
         }
         poundPhases |= 1u << unsigned(stage.pound.phase);

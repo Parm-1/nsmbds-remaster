@@ -64,7 +64,7 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks two World 1-1 input sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the two World 1-1 castle routes and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -77,7 +77,7 @@ Input and simulation target 60 Hz. If the camera, scroll positions, tiles, anima
 
 Each of the three source images also tracks its own pending changes. The renderer dispatches terrain work in rows of 32 workgroups, rounding up to the next eight native scanlines. At 1× this includes the actors. At higher scales, an actor can move without recomputing the scenery beneath it. Counter pixels retain their priority when a character enters the top of the screen. A 12-byte indirect dispatch command lets the number of rows vary without recording the command buffer again. Captures and unpaced headless benchmarks still shade the complete view. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `pipe`, `finish` or `stars`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `pipe`, `finish` or `stars`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -114,6 +114,8 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --time
 ```
 
 The 46.2-second route at 60 Hz uses a high jump in the cave and a ground pound on the surface. It finishes with 29 regular coins, four stomps, Super form, zero deaths and a 1-Up. `star_coins` counts collected Star Coins and `star_mask` gives their bits in course order. A mask of 7 means all three. `cleared`, `goal_points` and `goal_one_up` describe the goal result. `seconds` reports the time left rounded up and `time_bonus` reports points from the countdown separately from the flagpole award.
+
+Use `--route hill` for the first 1,017 ticks of the castle routes. The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) can run those inputs in both the port and the original game. To inspect controller input without loading a ROM or Vulkan device, use `g3_course --print-inputs --route hill`. It prints one active-low 12-bit DS button mask per tick.
 
 The long routes test the standalone simulation. In a replay of the USA game with the same controls, fixed-point X and Y, player form, regular coins and Star Coin bits match for 1,017 ticks from input frame 4,200. This includes the first hill, a Goomba bounce and the first Star Coin. At tick 1,017 counting from zero, the DS player takes damage near an enemy and the port stays Super. The castle finishes therefore cannot yet serve as matched full-level benchmarks. The counters update on the current tick. The original DS display can trail the simulation by several frames.
 

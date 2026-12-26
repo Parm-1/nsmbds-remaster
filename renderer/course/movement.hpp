@@ -11,7 +11,8 @@ struct Controls {
     }
     // World 1-1. Pick up the mushroom, enter the underground room
     // from above, then hold Right to take its side exit back outside.
-    static constexpr unsigned pipeTicks = 1620;
+    // The ROM comparison ends immediately before the first damage mismatch.
+    static constexpr unsigned hillTicks = 1017, pipeTicks = 1620;
     static Controls pipeRoute(unsigned tick) {
         if (tick < 305) {
             return mushroom(tick);

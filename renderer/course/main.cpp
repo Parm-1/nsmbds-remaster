@@ -15,11 +15,29 @@
 #include <thread>
 
 namespace {
+using native::Controls;
+
+struct Route {
+    std::string_view name;
+    Controls (*read)(unsigned);
+    unsigned ticks;
+    bool worldOne = false;
+};
+constexpr Route routes[] = {
+    {"run", Controls::benchmark, 450},
+    {"mushroom", Controls::mushroom, 450},
+    {"idle", [](unsigned) { return Controls{}; }, 450},
+    {"hill", Controls::pipeRoute, Controls::hillTicks, true},
+    {"pipe", Controls::pipeRoute, Controls::pipeTicks, true},
+    {"finish", Controls::finishRoute, Controls::finishTicks, true},
+    {"stars", Controls::starRoute, Controls::starTicks, true},
+};
+
 struct Options {
     const char *rom = nullptr, *dump = nullptr;
-    std::string_view route;
+    const Route *route = nullptr;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
-    bool realtime = false;
+    bool realtime = false, printInputs = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
     std::optional<unsigned> entrance;
@@ -47,11 +65,12 @@ struct Options {
                 }
                 entrance = id;
             } else if (key == "--route") {
-                route = value();
-                if (route != "run" && route != "mushroom" && route != "idle" && route != "pipe" && route != "finish" &&
-                    route != "stars") {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, pipe, finish or stars");
+                route = std::ranges::find(routes, std::string_view(value()), &Route::name);
+                if (route == std::end(routes)) {
+                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, pipe, finish or stars");
                 }
+            } else if (key == "--print-inputs") {
+                printInputs = true;
             } else if (key == "--gpu") {
                 std::string_view name = value();
                 if (name == "low-power") {
@@ -94,29 +113,29 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
-                       "run|mushroom|idle|pipe|finish|stars]\n"
-                       "          [--frames N] [--timestamps] [--dump NEW.ppm]\n";
+                       "run|mushroom|idle|hill|pipe|finish|stars]\n"
+                       "          [--frames N] [--timestamps] [--dump NEW.ppm]\n"
+                       "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
             } else {
                 throw std::invalid_argument("Unknown option " + std::string(key));
             }
         }
-        if (!rom || (headless && fullscreen) || (size.height && (headless || fullscreen))) {
+        if (printInputs && !route) {
+            throw std::invalid_argument("--print-inputs requires --route");
+        }
+        if ((!rom && !printInputs) || (headless && fullscreen) || (size.height && (headless || fullscreen))) {
             throw std::invalid_argument("Supply --rom GAME.nds and choose one display mode");
         }
-        if (!route.empty() && !play) {
+        if (route && !play && !printInputs) {
             throw std::invalid_argument("--route requires --play");
         }
-        if ((route == "pipe" || route == "finish" || route == "stars") && (address.index() != 0 || entrance)) {
-            throw std::invalid_argument("The pipe, finish and stars routes start at the default entrance in World 1-1");
+        if (route && route->worldOne && (address.index() != 0 || entrance)) {
+            throw std::invalid_argument("This route starts at the default entrance in World 1-1");
         }
         realtime |= !headless;
-        if ((headless || !route.empty()) && !frames) {
-            frames = route == "stars"    ? native::Controls::starTicks
-                     : route == "finish" ? native::Controls::finishTicks
-                     : route == "pipe"   ? native::Controls::pipeTicks
-                     : play              ? 450
-                                         : 600;
+        if ((headless || route) && !frames) {
+            frames = route ? route->ticks : play ? 450 : 600;
         }
     }
 };
@@ -145,6 +164,18 @@ double cpuMicros(clockid_t clock) {
 
 int main(int argc, char **argv) try {
     Options opt(argc, argv);
+    if (opt.printInputs) {
+        // Active-low DS buttons for the replay harness. No cartridge,
+        // graphics device or window is needed to generate a route.
+        for (unsigned i = 0; i < opt.frames; ++i) {
+            auto key = opt.route->read(i);
+            unsigned horizontal = key.direction > 0 ? 16 : key.direction < 0 ? 32 : 0;
+            unsigned vertical = key.vertical < 0 ? 64 : key.vertical > 0 ? 128 : 0;
+            unsigned buttons = horizontal | vertical | (key.jump ? 1 : 0) | (key.run ? 2048 : 0);
+            std::cout << (4095u ^ buttons) << '\n';
+        }
+        return std::cout ? 0 : 1;
+    }
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     auto *course = &level.start();
@@ -199,18 +230,13 @@ int main(int argc, char **argv) try {
     auto start = Clock::now(), deadline = start;
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
-    bool mushroom = opt.route == "mushroom", pipe = opt.route == "pipe";
-    bool stars = opt.route == "stars";
-    bool idle = opt.route == "idle", finish = opt.route == "finish", paused = false;
+    bool paused = false;
     unsigned frames = 0, rendered = 0;
     constexpr auto period = std::chrono::nanoseconds(16666667);
     while (!opt.frames || frames < opt.frames) {
-        auto input = idle       ? native::Controls{}
-                     : stars    ? native::Controls::starRoute(frames)
-                     : finish   ? native::Controls::finishRoute(frames)
-                     : pipe     ? native::Controls::pipeRoute(frames)
-                     : mushroom ? native::Controls::mushroom(frames)
-                                : native::Controls::benchmark(frames);
+        auto input = opt.route               ? opt.route->read(frames)
+                     : opt.headless && stage ? Controls::benchmark(frames)
+                                             : Controls{};
         bool repaint = false;
         if (window) {
             auto hidden = [&] {
@@ -240,7 +266,7 @@ int main(int argc, char **argv) try {
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
                         quit = true;
                     }
-                    if (!opt.route.empty()) {
+                    if (opt.route) {
                         continue;
                     }
                     if (e.key.keysym.sym == SDLK_F11) {
@@ -272,7 +298,7 @@ int main(int argc, char **argv) try {
                 }
                 continue;
             }
-            if (opt.route.empty()) {
+            if (!opt.route) {
                 auto keys = SDL_GetKeyboardState(nullptr);
                 input = {keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT],
                          bool(keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_X]),

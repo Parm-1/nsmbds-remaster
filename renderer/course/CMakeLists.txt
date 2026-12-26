@@ -41,5 +41,7 @@ if(G3_VULKAN)
         add_executable(g3_course_tests tests.cpp)
         target_link_libraries(g3_course_tests PRIVATE g3_course_data g3_vulkan)
         add_test(NAME course_native COMMAND g3_course_tests)
+        add_test(NAME course_inputs COMMAND "${Python3_EXECUTABLE}" -B
+                 "${CMAKE_CURRENT_SOURCE_DIR}/test_routes.py" $<TARGET_FILE:g3_course>)
     endif()
 endif()

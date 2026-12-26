@@ -9,7 +9,7 @@ import tempfile
 
 def measure(executable, args, route):
     scale = args.scale
-    ticks = {'pipe': '1620', 'finish': '2403', 'stars': '2772'}.get(route, '450')
+    ticks = {'hill': '1017', 'pipe': '1620', 'finish': '2403', 'stars': '2772'}.get(route, '450')
     options = []
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
@@ -38,6 +38,9 @@ def measure(executable, args, route):
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
             or fields['frames'] != ticks):
         raise SystemExit('Incomplete native run')
+    if route == 'hill':
+        if state[:5] != ('2047,480', '16', '1', '0', 'super') or fields['star_mask'] != '1':
+            raise SystemExit('Unexpected World 1-1 hill result')
     if route in ('pipe', 'finish', 'stars'):
         state += tuple(fields[k] for k in ('pipes', 'final_area', 'final_view'))
         if fields['pipes'] != '2' or fields['final_area'] != '1' or fields['deaths'] != '0':
@@ -107,7 +110,7 @@ def main():
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
-    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'pipe', 'finish', 'stars'],
+    parser.add_argument('--route', choices=['run', 'mushroom', 'idle', 'hill', 'pipe', 'finish', 'stars'],
                         help='default runs run and mushroom')
     display = parser.add_mutually_exclusive_group()
     display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
