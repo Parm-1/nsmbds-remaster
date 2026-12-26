@@ -220,6 +220,20 @@ static void changes() {
     hud.setCounters(9, 99);
     CHECK(check.update(hud, {}, false) && check.changedRows() == 16);
     CHECK(check.update({0, 0, 4, 0}, {}, false) && check.changedRows() == 16);
+    hud.setWipe(false, 12);
+    CHECK(check.update(hud, {}, false) && check.changedRows() == 192);
+    hud.setWipe(false, 13);
+    CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
+    hud.setWipe(false, 12);
+    CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
+    CHECK(!check.update(hud, {}, false));
+    hud.setWipe(true, 12);
+    CHECK(check.update(hud, {}, false) && check.changedRows() == 192);
+    hud.setWipe(true, 13);
+    CHECK(check.update(hud, {}, false) && check.sceneryRows() == 192);
+    hud.setCounters(9, 99);
+    CHECK(!hud.wipePhase() && check.update(hud, {}, false) && check.changedRows() == 192);
+    CHECK(check.update({0, 0, 4, 0}, {}, false));
     CHECK(!check.update({0, 0, 5, 0}, {}, false));
     CHECK(check.update({0, 0, 5, 0}, {}, true));
     CHECK(check.update({1, 0, 5, 0}, {}, false));
@@ -316,6 +330,7 @@ static void pixels() {
     CHECK(gpu.terrainStats().atlasBuilds == 1);
     t.cells[1][1] = 0;
     t.layers[0].rows[5].velocity = 1024;
+    std::memset(t.wipe, 128, sizeof(t.wipe));
     t.counters.columns[0] = 0x8300; // coin units, palette 3, even pixel
     t.counters.columns[1] = 0x8301; // same byte, transparent odd pixel
     t.counters.columns[2] = 0x86cf; // clock, palette 6, rightmost column
@@ -346,6 +361,15 @@ static void pixels() {
     hud.setCounters(28, 400);
     gpu.submitTerrain(hud, true, draws);
     CHECK(rgb(0) == 0x123456);
+    hud.setWipe(false, 4);
+    gpu.submitTerrain(hud, true, draws);
+    CHECK(rgb(0) == 0x091a2b && rgb(1) == 0x091a2b);
+    hud.setWipe(true, 4);
+    gpu.submitTerrain(hud, true, draws);
+    CHECK(rgb(0) == 0x123456);
+    hud.setWipe(true, g3::Camera::blackPhase);
+    gpu.submitTerrain(hud, true, draws);
+    CHECK(!rgb(0) && !rgb(1));
     draws[0].anchor[0] = 2;
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) != 0x123456 && rgb(4) == 0x123456);
@@ -535,7 +559,7 @@ static void pipeContacts(const Cartridge &rom) {
     jump.player = {3248 * unit, 608 * unit};
     jump.step({0, false, false, -1});
     CHECK(jump.pipe() == Pipe::Down && jump.pipeEdge() == 592);
-    for (int i = 0; i < 120 && jump.pipe() != Pipe::None; ++i) {
+    for (int i = 0; i < 300 && jump.pipe() != Pipe::None; ++i) {
         jump.step({});
     }
     CHECK(jump.transfers == 1 && &jump.room() == ceiling.destination(2, 2));
@@ -552,7 +576,7 @@ static void pipeContacts(const Cartridge &rom) {
     }
     left.step({-1});
     CHECK(left.pipe() == Pipe::Right && left.pipeEdge() == 3312);
-    for (int i = 0; i < 120 && left.pipe() != Pipe::None; ++i) {
+    for (int i = 0; i < 300 && left.pipe() != Pipe::None; ++i) {
         left.step({});
     }
     CHECK(left.transfers == 1 && &left.room() == side.destination(1, 3));
@@ -606,18 +630,33 @@ static void pipeRoute(const Cartridge &rom) {
             gpu.updateCell(p.x, p.y, room->terrain.cells[p.y][p.x]);
         }
         s.dirty.clear();
-        if (previous == s.pipe()) {
+        if (tick == 1552) {
+            CHECK(s.items.size() == 2 && s.items[0].pending && s.items[1].pending);
+            CHECK(!room->terrain.cells[10][7] && !room->terrain.cells[10][8]);
+            CHECK(!room->terrain.cells[9][7] && !room->terrain.cells[9][8]);
+        }
+        if (previous == s.pipe() && tick != 1305 && tick != 1395 && tick != 1807) {
             continue;
         }
         auto view = s.camera();
         auto actors = models.draw(s, view);
+        if (view.wipePhase() == g3::Camera::blackPhase) {
+            CHECK(actors.empty() && (tick == 1370 || tick == 1783));
+            gpu.submitTerrain(view, true, actors);
+            auto data = gpu.pixels();
+            CHECK(data.size() == 4 * 256 * 192);
+            for (unsigned i = 0; i < data.size(); i += 4) {
+                CHECK(!int(data[i]) && !int(data[i + 1]) && !int(data[i + 2]) && int(data[i + 3]) == 255);
+            }
+            continue;
+        }
         CHECK(!actors.empty() && s.form == Form::Super);
         auto clip = actors[0].clip;
         if (s.pipe() == Pipe::Down) {
             CHECK(s.transfers == 1 && room == cave && view.x == 0 && view.y == 48);
             CHECK(clip.top == 32 && s.coins == 16);
         } else if (s.pipe() == Pipe::Left) {
-            CHECK(room == cave && clip.right == 192 && s.coins == 24);
+            CHECK(room == cave && clip.right == 192 && s.coins == 26);
         } else if (s.pipe() == Pipe::Up) {
             CHECK(room == &surface && clip.bottom == 144);
         } else {
@@ -627,7 +666,7 @@ static void pipeRoute(const Cartridge &rom) {
         CHECK(!gpu.pixels().empty());
     }
     CHECK(s.transfers == 2 && s.pipe() == Pipe::None && &s.room() == &surface && s.starCoinMask == 1);
-    CHECK(s.coins == 24 && s.deaths == 0 && s.stomps == 2 && s.form == Form::Super);
+    CHECK(s.coins == 26 && s.deaths == 0 && s.stomps == 2 && s.form == Form::Super);
     CHECK(s.player.column() == 3336 && s.player.row() == 451);
     CHECK(surface.terrain.cells[26][22] == 0x18 && surface.terrain.cells[27][29] == 0);
     CHECK(cave->terrain.cells[10][7] == 0 && cave->terrain.cells[9][12] == 0);
@@ -649,7 +688,7 @@ static void pipeRoute(const Cartridge &rom) {
             CHECK(!gpu.pixels().empty());
         }
     }
-    CHECK(s.cleared() && s.goal.oneUp && s.coins == 27 && s.deaths == 0);
+    CHECK(s.cleared() && s.goal.oneUp && s.coins == 29 && s.deaths == 0);
     auto restart = [&] {
         s.restart();
         CHECK(!s.cleared() && s.goal.phase == Finish::Playing && !s.extraLives && !s.goal.oneUp);
@@ -661,10 +700,10 @@ static void pipeRoute(const Cartridge &rom) {
     };
     restart();
     // Home must also undo both rooms when pressed underground.
-    for (unsigned tick = 0; tick < 1450; ++tick) {
+    for (unsigned tick = 0; tick < 1602; ++tick) {
         s.step(Controls::pipeRoute(tick));
     }
-    CHECK(&s.room() == cave && s.coins == 20);
+    CHECK(&s.room() == cave && s.coins == 22);
     restart();
     // Replay the detour. Verify that rotating a coin alone invalidates
     // retained actor images and that the transform is reversible.

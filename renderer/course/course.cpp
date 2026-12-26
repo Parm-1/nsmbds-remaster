@@ -110,6 +110,7 @@ Cartridge::Cartridge(const char *path) : rom(32 * 1024 * 1024) {
         id += digits[hash[i] & 15];
     }
     require(id == G3_COURSE_SHA1, "The native course runtime requires the matching USA A2DE dump");
+    readWipe();
 }
 Bytes Cartridge::file(unsigned id) const {
     id &= 65535;
@@ -190,6 +191,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     unsigned set = word(settings, 12);
     auto &t = c.terrain;
     std::memset(&t, 0, sizeof(t));
+    std::memcpy(t.wipe, wipe.data(), sizeof(t.wipe));
     auto view = block(7);
     auto entries = block(5);
     require(view.size() >= 16 && entries.size() >= 20, "Area lacks a view or entrance");

@@ -8,7 +8,7 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1620, 'finish': 2403, 'stars': 2772,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3094,
 }
 
 
@@ -61,8 +61,10 @@ def measure(executable, args, route):
             expected_mask = '7' if route == 'stars' else '1'
             if fields['star_mask'] != expected_mask:
                 raise SystemExit('Unexpected Star Coin collection')
+    if route == 'pipe' and state[:5] != ('3336,451', '26', '2', '0', 'super'):
+        raise SystemExit('Unexpected World 1-1 pipe result')
     if route in ('finish', 'stars'):
-        coins, stomps = ('29', '4') if route == 'stars' else ('27', '2')
+        coins, stomps = ('31', '4') if route == 'stars' else ('29', '2')
         state += tuple(fields[k] for k in ('cleared', 'goal_points', 'goal_one_up'))
         if (state[-3:] != ('1', '0', '1') or fields['coins'] != coins or fields['stomps'] != stomps
                 or fields['form'] != 'super' or fields['player'] != '4248,480'):
@@ -74,7 +76,7 @@ def measure(executable, args, route):
     if 'seconds' in fields:
         state += (fields['seconds'], fields['time_bonus'])
         if route in ('finish', 'stars'):
-            expected = '17450' if route == 'stars' else '17850'
+            expected = '17600' if route == 'stars' else '18050'
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
     return (info, state, pixels), fields

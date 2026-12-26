@@ -64,6 +64,8 @@ class Cartridge {
     friend class Models;
     std::vector<std::uint8_t> rom;
     Bytes file(unsigned id) const;
+    std::array<std::uint8_t, 512> wipe;
+    void readWipe();
 
 public:
     explicit Cartridge(const char *path);

@@ -157,6 +157,11 @@ void Stage::respawn() {
     changes.clear();
     coinBlocks.clear();
     remaining = home.startTime * unit;
+    // The reference World 1-1 start is four idle ticks into the
+    // course clock when control begins at the surface entrance.
+    if (home.address.world == 1 && home.address.course == 1 && home.address.area == 1 && !home.spawnId && remaining) {
+        remaining -= 4 * timerStep;
+    }
     stomps = ticks = transfers = starCoinMask = 0;
     recovery = transform = protection = star = 0;
     requested = form = previous = Form::Small;
@@ -202,9 +207,11 @@ void Stage::place(const Course::Entrance *entry) {
         switch (transit.mouth) {
             case Pipe::Up:
                 transit.targetY -= 32 * unit;
+                player.y += 2 * unit; // SetupExitPipeUp offsets the starting position only.
                 break;
             case Pipe::Down:
                 transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
+                player.y -= 2 * unit; // SetupExitPipeDown
                 cameraY = entry->y - 32;
                 break;
             case Pipe::Left:
@@ -258,6 +265,8 @@ bool Stage::enterPipe(Controls input) {
     }
     transit.mouth = mouth;
     transit.destination = destination;
+    transit.swapScreens = source.flags & 0x10;
+    transit.fromBottom = source.flags & 1;
     transit.exit = destination->find(source.targetId);
     transit.targetX = target.x;
     transit.targetY = -target.y;
@@ -267,7 +276,23 @@ bool Stage::enterPipe(Controls input) {
     return true;
 }
 
+// World 1-1 reference timings, in simulation ticks. The source stays
+// resident during the close. The destination is ready before the reveal.
+namespace {
+constexpr unsigned closeTicks(bool bottom) {
+    return bottom ? 84 : 77;
+}
+constexpr unsigned openTicks(bool bottom) {
+    return bottom ? 73 : 72;
+}
+} // namespace
 void Stage::advancePipe() {
+    if (transit.wait) {
+        if (!--transit.wait && transit.destination) {
+            transfer();
+        }
+        return;
+    }
     SlotPlayer motion{{player.x, -player.y, 0}, {transit.targetX, -transit.targetY, 0}};
     if (transit.aligning) {
         transit.aligning = !motion.ApproachTargetPosXWithinRange(unit, SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH);
@@ -284,26 +309,50 @@ void Stage::advancePipe() {
         return;
     }
     if (transit.destination) {
-        // Resolve in-flight bumps before leaving, so a return never shows
-        // an invisible but solid block. The progress counters stay live.
-        for (auto &b : bumps) {
-            replace(b.body.x, b.homeY - tileSize, b.result);
+        if (transit.swapScreens) {
+            transit.wait = closeTicks(transit.fromBottom);
+        } else {
+            transfer();
         }
-        if (course != transit.destination) {
-            dirty.clear();
-        }
-        course = transit.destination;
-        ++transfers;
-        place(transit.exit);
     } else {
-        transit = {};
         player.grounded = (flags(player.x, player.y) & solid) != 0;
+        if (transit.mouth == Pipe::Up && player.grounded) {
+            player.vy = 2 * unit;
+        }
+        transit = {};
         // Pipe exits grant brief protection without the damage blink.
         exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
     }
 }
+void Stage::transfer() {
+    // Resolve in-flight bumps before leaving, so a return never shows
+    // an invisible but solid block. The progress counters stay live.
+    for (auto &b : bumps) {
+        replace(b.body.x, b.homeY - tileSize, b.result);
+    }
+    if (course != transit.destination) {
+        dirty.clear();
+    }
+    course = transit.destination;
+    ++transfers;
+    bool swap = transit.swapScreens, bottom = transit.fromBottom;
+    place(transit.exit);
+    if (swap && transit.mouth != Pipe::None) {
+        transit.fromBottom = bottom;
+        transit.wait = openTicks(bottom);
+    }
+}
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
+    if (transit.wait) {
+        bool closing = transit.destination != nullptr;
+        int phase = closing ? int(closeTicks(transit.fromBottom) - transit.wait) : int(transit.wait) - 35;
+        if (phase >= 2) {
+            view.setWipe(closing ? transit.fromBottom : !transit.fromBottom,
+                         std::min(unsigned(phase), g3::Camera::blackPhase));
+            return view;
+        }
+    }
     view.setCounters(coins, seconds());
     return view;
 }
@@ -436,6 +485,18 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             b.vy = 0;
             if (controlled && (info & (block | brick))) {
                 strike(probe, top, info);
+                // A wide underside contact can break both plain bricks
+                // at a seam. A question block still gets only one strike.
+                if (form != Form::Small && (info & (brick | 63)) == brick) {
+                    for (int side : {x - 2 * unit, x + unit}) {
+                        if ((side & -tileSize) != (probe & -tileSize)) {
+                            auto adjacent = flags(side, top);
+                            if ((adjacent & (brick | 63)) == brick) {
+                                strike(side, top, adjacent);
+                            }
+                        }
+                    }
+                }
             }
             break;
         }
@@ -489,6 +550,12 @@ void Stage::strike(int x, int y, unsigned info) {
             }
             if (form != Form::Small) {
                 replace(x, y, 0);
+                // The break creates a one-tick bump before the loose
+                // coin above it starts its ordinary rise animation.
+                if ((flags(column, row - tileSize) & 0xffff0000u) == coin) {
+                    replace(column, row - tileSize, 0);
+                    items.push_back({{column + tileSize / 2, row, 0, -0x3000}, Reward::Coin, 0, 0, true});
+                }
                 return;
             }
             reward = Reward::None;
@@ -660,6 +727,10 @@ void Stage::updateRewards() {
     auto &p = player;
     std::erase_if(items, [&](Item &item) {
         auto &b = item.body;
+        if (item.pending) {
+            item.pending = false;
+            return false;
+        }
         ++item.age;
         if (item.kind == Reward::Coin) {
             b.vy += 0x300;
@@ -930,8 +1001,10 @@ bool Stage::tryGoal() {
     }
     pound = {};
     goal.phase = Finish::Grab;
-    player.x = pole.x * unit;
-    player.vx = player.vy = 0;
+    // The horizontal blocker is two pixels to the right of the
+    // animation target. Vertical motion continues through the contact.
+    player.x = (pole.x + 2) * unit;
+    player.vx = 0;
     player.grounded = false;
     facing = 1;
     star = protection = 0;
@@ -948,8 +1021,8 @@ void Stage::advanceGoal() {
         goal.frame = 0;
     };
     ++goal.frame;
-    // AdvanceGoalPutonCapFirstPart reaches the score conversion at frame 59.
-    if (remaining && ((goal.phase == Finish::Celebrate && goal.frame >= 0x3b) || goal.phase == Finish::Run)) {
+    // CourseScene sees the flag set by AdvanceGoalPutonCapFirstPart on the next tick.
+    if (remaining && ((goal.phase == Finish::Celebrate && goal.frame > 0x3b) || goal.phase == Finish::Run)) {
         goal.timeBonus += drainTime(remaining);
     }
     if (goal.phase == Finish::Slide || goal.phase == Finish::Wait) {
@@ -957,14 +1030,26 @@ void Stage::advanceGoal() {
     }
     switch (goal.phase) {
         case Finish::Grab:
-            if (goal.frame == 18) {
+            if (goal.frame == 1) {
+                // GoalFlag processes the preceding collision after one
+                // last movement and clock update.
+                remaining = std::max(0, remaining - timerStep);
+                p.y = std::min(p.y + p.vy, (pole.y + 16) * unit);
+            } else if (goal.frame == 2) {
+                p.x = pole.x * unit; // StartTreeStartAtTargetPosX
+                p.vy = 0;
+            } else if (goal.frame == 3) {
+                p.x = (pole.x + 2) * unit;
+            } else if (goal.frame == 21) {
+                p.vy = 0x1800;
                 start(Finish::Slide);
             }
             break;
         case Finish::Slide:
-            p.y += 0x1800;
+            p.y += p.vy;
             if (p.y >= (pole.y + 16) * unit) {
                 p.y = (pole.y + 16) * unit;
+                p.vy = 0;
                 p.grounded = true;
                 start(Finish::Wait);
             }
@@ -976,8 +1061,10 @@ void Stage::advanceGoal() {
             }
             break;
         case Finish::Turn:
-            if (goal.frame == 20) {
+            // Finish turning, then wait out the ten-tick goal jump timer.
+            if (goal.frame == 29) {
                 facing = 1;
+                p.vx = 0x1800;
                 p.vy = -0x4800;
                 p.grounded = false;
                 start(Finish::Leap);
@@ -988,7 +1075,8 @@ void Stage::advanceGoal() {
             p.vy = std::min(0x4000, p.vy + 0x400);
             move(p, true);
             if (p.grounded) {
-                p.vx = p.vy = 0;
+                p.vx = 0;
+                p.vy = 0x4000;
                 start(Finish::Land);
             }
             break;
@@ -998,23 +1086,36 @@ void Stage::advanceGoal() {
             }
             break;
         case Finish::Celebrate:
-            if (goal.frame == 130) {
+            if (goal.frame == 131) {
                 stride = 0;
+                p.vx = 0x1800;
+                p.vy = 0;
                 start(Finish::Run);
             }
             break;
-        case Finish::Run:
-            p.vx = 0x1800;
-            p.vy = std::min(0x4000, p.vy + 0x580);
-            move(p, true);
-            stride += p.vx;
-            if (!p.vx) {
-                p.vy = 0;
-                if (!remaining) {
-                    start(Finish::Clear);
+        case Finish::Run: {
+            // AdvanceRunToRight retains the final step into the castle.
+            // Keep the falling velocity while the top contact holds Y.
+            if (p.vx) {
+                int nextX = p.x + p.vx;
+                int falling = std::min(0x4000, p.vy + 0x580);
+                // Keep the side probes above the floor until the
+                // ground test has snapped the feet back onto it.
+                p.vy = p.grounded ? std::min(2 * unit, falling) : falling;
+                move(p, true);
+                stride += p.vx;
+                if (p.grounded) {
+                    p.vy = falling;
+                }
+                if (!p.vx) {
+                    p.x = nextX;
                 }
             }
+            if (!p.vx && !remaining) {
+                start(Finish::Clear);
+            }
             break;
+        }
         default:
             break;
     }
@@ -1048,6 +1149,14 @@ void Stage::step(Controls input) {
             ++ticks;
             advanceGoal();
         }
+        return;
+    }
+    // Pipe travel blocks the level clock and world animations. The
+    // transfer itself advances using simulation ticks, without sleeping.
+    if (transit.mouth != Pipe::None) {
+        held = input.jump;
+        runHeld = input.run;
+        advancePipe();
         return;
     }
     // CourseScene runs its clock during a model change, even while the
@@ -1091,10 +1200,6 @@ void Stage::step(Controls input) {
                 respawn();
             }
         }
-        return;
-    }
-    if (transit.mouth != Pipe::None) {
-        advancePipe();
         return;
     }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.

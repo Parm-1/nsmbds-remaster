@@ -126,7 +126,15 @@ public:
         if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0) {
             scenery = std::max(scrollRows(next), animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
-                scenery = std::max(scenery, 16u);
+                unsigned bottom = 16;
+                if (next.options & g3::Camera::topWipe) {
+                    // The leading edge moves eight rows per tick. Keep a
+                    // conservative full tile at its tip in either direction.
+                    bottom = std::min(192u, 8u * std::max(next.wipePhase(), last.wipePhase()));
+                } else if (next.options & g3::Camera::bottomWipe) {
+                    bottom = 192;
+                }
+                scenery = std::max(scenery, bottom);
             }
             if (std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
                 rows = scenery;

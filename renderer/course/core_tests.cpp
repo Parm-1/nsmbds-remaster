@@ -429,23 +429,33 @@ static void route(const Cartridge &cart, bool stars) {
     Models models(cart, resources, level.start());
     std::uint32_t hash = 2166136261u, reference = 2166136261u;
     unsigned tiles = 0, phases = 0;
+    std::uint32_t castle = 2166136261u;
     auto length = stars ? Controls::starTicks : Controls::finishTicks;
     unsigned poundPhases = 0, coinPhases = 0;
     for (unsigned tick = 0; tick < length; ++tick) {
         CHECK(!stage.cleared());
         stage.step(stars ? Controls::starRoute(tick) : Controls::finishRoute(tick));
-        // Frames 4200..5492 in the USA game, ending at the pipe transfer.
+        // The two routes share the approach to the underground pipe.
         if (tick == 1012) {
             CHECK(stage.player.vy == -16691);
         }
         if (tick < Controls::contactTicks) {
             reference = (playerHash(reference, stage) ^ stage.starCoinMask) * 16777619u;
         }
+        // Clean USA boot, frames 4200..6924. The DS has no player
+        // object on the two room-load ticks, one per transfer.
+        if (!stars && tick != 1369 && tick != 1782) {
+            castle = playerHash(castle, stage);
+            for (int v :
+                 {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+                castle = (castle ^ std::uint32_t(v)) * 16777619u;
+            }
+        }
         poundPhases |= 1u << unsigned(stage.pound.phase);
         for (auto &coin : stage.starCoins) {
             coinPhases |= 1u << unsigned(coin.phase);
         }
-        if (stars && tick == 1638) {
+        if (stars && tick == 1950) {
             CHECK(stage.starCoinMask == 3 && stage.starCoins.size() == 1 && stage.starCoins[0].spawn.index == 2);
         }
         phases |= 1u << unsigned(stage.goal.phase);
@@ -464,20 +474,21 @@ static void route(const Cartridge &cart, bool stars) {
             hash = (hash ^ std::uint32_t(value)) * 16777619u;
         }
         if (!stars && tick + 1 == Controls::pipeTicks) {
-            CHECK(stage.seconds() == 364);
-            CHECK(hash == 0x924a6934u && stage.coins == 24 && stage.transfers == 2);
+            CHECK(stage.seconds() == 368 && castle == 0x0cfdba7eu);
+            CHECK(hash == 0x6d7f7004u && stage.coins == 26 && stage.transfers == 2);
         }
         stage.dirty.clear();
     }
     CHECK(reference == 0x68d5fc6cu);
+    CHECK(stars || castle == 0xeb764437u);
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0xcfc7b20au : 0xd5d116c1u));
+    CHECK(hash == (stars ? 0xef88853fu : 0x6f01d306u));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
-    CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17450u : 17850u));
+    CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17600u : 18050u));
     CHECK(stage.starCoinMask == (stars ? 7u : 1u));
     CHECK(stage.cleared() && stage.goal.oneUp && !stage.goal.points && stage.extraLives == 1);
-    CHECK(stage.transfers == 2 && stage.coins == (stars ? 29u : 27u) && stage.deaths == 0);
+    CHECK(stage.transfers == 2 && stage.coins == (stars ? 31u : 29u) && stage.deaths == 0);
     CHECK(stage.stomps == (stars ? 4u : 2u) && stage.form == Form::Super);
     CHECK(stage.player.column() == 4248 && stage.player.row() == 480);
     if (stars) {

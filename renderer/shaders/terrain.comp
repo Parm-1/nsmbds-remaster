@@ -3,12 +3,15 @@
 // Course geometry lives in world coordinates, independent of the DS VRAM ring.
 layout(local_size_x=8, local_size_y=8) in;
 layout(constant_id=0) const uint scale=1u;
+// Specialize away the mask and all blending during ordinary play.
+layout(constant_id=1) const bool wiping=false;
 struct Layer { ivec4 params; ivec2 rates[512]; };
 layout(std430,binding=0) readonly buffer Terrain {
     uint characters[24576], palette[8192], distantMap[2048], nearMap[2048];
     uint panels[3072], cells[65536], flags[1536];
     Layer layers[2];
     uint counterChars[416], counterPalette[56], counterColumns[128];
+    uint wipe[128];
 };
 // RGBA8 panels and the two unscrolled 512x512 maps. The only dynamic
 // foreground entries are tagged references to the shared animation tiles.
@@ -131,9 +134,28 @@ uint scroll(uint layer, uvec2 p) {
     uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
     return line*512u+((p.x+(dx>>12))&511u);
 }
+// The DS moves the edge by eight pixels a tick and mirrors the texture
+// every 36 pixels. Only the narrow leading band needs a texture fetch.
+uint transmission(uvec2 p) {
+    bool bottom=(view.options&0x20000000u)!=0u;
+    int y=bottom ? 191-int(p.y) : int(p.y);
+    int dy=y-8*int((view.options>>8)&255u)+(bottom ? 38 : 37);
+    if (dy<0) return 0u;
+    if (dy>=31) return 255u; // rows 0..30 project to texture rows 14..31
+    uint u=(p.x*4u+uint(p.x>=128u))/9u+7u;
+    u=(u&16u)==0u ? (u&15u) : 15u-(u&15u);
+    uint v=(uint(dy)*9u+239u)>>4;
+    return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
+}
+
 void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
+    uint fade=255u;
     uint ink=counterPixel(p);
+    if (wiping) {
+        fade=transmission(p);
+        if (fade==0u) ink=0xff000000u;
+    }
     if (ink!=0u) {
 #if defined(WINDOW) && !defined(ACTORS)
         // Only the layered window path needs priority in the alpha
@@ -157,6 +179,13 @@ void main() {
         color=((color&0xfefefeu)>>1)+0x204080u;
 
     color |= 0xff000000u;
+    if (fade<255u) {
+        color=packUnorm4x8(vec4(unpackUnorm4x8(color).rgb*(float(fade)/255.0),1));
+#if defined(WINDOW) && !defined(ACTORS)
+        // The high-resolution actor overlay consumes the same mask.
+        if ((view.options&0x40000000u)!=0u) color=(color&0xffffffu)|(fade<<24);
+#endif
+    }
 #ifdef ACTORS
     // A workgroup shares one occupancy bit, even at high output scales.
     // Unmarked groups never sample the uncleared part of the attachment.
@@ -164,6 +193,7 @@ void main() {
         for(uint dy=0;dy<scale;++dy)
             for(uint dx=0;dx<scale;++dx) {
                 vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
+                if (fade<255u) actor.rgb*=float(fade)/255.0;
                 storePixel(p*scale+uvec2(dx,dy), actor.a>0.0 ? packUnorm4x8(actor) : color);
             }
         return;

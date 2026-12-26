@@ -318,6 +318,24 @@ struct Cache {
 };
 } // namespace
 
+// ScreenTransitionShapeModel uses texture 8 of the shared wipe model.
+// Decode its three-bit alpha once, keeping the sampled mask resident.
+void Cartridge::readWipe() {
+    auto data = unpack(file(0x614));
+    Resource model{data};
+    auto texture = model.at(model.word(20));
+    auto param = texture.at(texture.u16(14)).entry(8).word(0);
+    if (((param >> 20) & 511u) != 0x51u) {
+        throw std::runtime_error("Expected a 16x32 A3I5 wipe");
+    }
+    auto pixels = texture.range(texture.word(20) + 8u * (param & 65535u), wipe.size());
+    std::transform(pixels.begin(), pixels.end(), wipe.begin(), [](unsigned pixel) {
+        unsigned a = pixel >> 5;
+        unsigned alpha = (a << 2) | (a >> 1);
+        return std::uint8_t(((31u - alpha) * 255u + 15u) / 31u);
+    });
+}
+
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course) {
     visible.reserve(course.walkers.size() + course.koopas.size() + 16);
     auto bodyData = unpack(cart.file(0x6dc));
@@ -438,6 +456,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
+    if (view.wipePhase() == g3::Camera::blackPhase) {
+        return visible;
+    }
     auto add = [&](g3::Actor pose, const Body &b, int sign, float depth, int reach = 20) {
         float x = float(b.x) / Body::unit - view.x, y = float(b.y) / Body::unit - view.y;
         if (x >= -reach && x <= 256 + reach && y >= -16 && y <= 240) {
@@ -469,7 +490,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto frame = stage.goal.frame;
     switch (stage.goal.phase) {
         case Finish::Grab:
-            pose = character.grab[frame / 6];
+            pose = character.grab[(std::max(frame, 3u) - 3) / 6];
             break;
         case Finish::Slide:
             pose = character.slide;
@@ -530,6 +551,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         add(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
     }
     for (auto &item : stage.items) {
+        if (item.pending) {
+            continue;
+        }
         if (item.kind == Reward::Coin) {
             add(coin[(item.age / 3) % 4], item.body, 1, 0.38f);
             continue;

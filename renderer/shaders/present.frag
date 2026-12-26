@@ -11,7 +11,7 @@ void main() {
 #elif defined(ACTORS)
 layout(binding=0) uniform sampler2D scenery;
 layout(binding=2) uniform sampler2D actors;
-layout(location=1) flat in ivec2 tile;
+layout(location=1) flat in ivec3 tile;
 void main() {
     // At fractional zoom a tile and the full-screen triangle can round
     // opposite ways on a texel boundary. Resolve both layers from the
@@ -19,12 +19,13 @@ void main() {
     ivec2 size=textureSize(actors,0);
     int scale=size.x>>8;
     int side=8*scale;
-    ivec2 first=tile*side;
+    ivec2 first=tile.xy*side;
     ivec2 p=clamp(ivec2(uv*size),first,first+side-1);
     color=texelFetch(actors,p,0);
-    if (color.a==0.0 || tile.y<2) {
+    if (color.a==0.0 || tile.y<2 || tile.z!=0) {
         vec4 base=texelFetch(scenery,p/scale,0);
         if (color.a==0.0 || base.a==0.0) color=vec4(base.rgb,1);
+        else color.rgb*=base.a;
     }
 }
 #else

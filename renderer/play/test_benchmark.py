@@ -14,7 +14,7 @@ import benchmark
 
 class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None):
-        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293}.get(route, 450)
+        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725}.get(route, 450)
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
                                native_route=route, native_gpu=gpu, runs=2, timestamps=False)
@@ -41,8 +41,14 @@ class CourseBenchmark(unittest.TestCase):
                     damage = int(route == 'damage')
                     form = 'small' if damage else 'super'
                     coins = 16 + damage + int(fault == 'state')
+                    pipes = 2 if route in ('pipe', 'finish') else 0
+                    if pipes:
+                        pos = '3336,451' if route == 'pipe' else '4248,480'
+                        coins += 10 if route == 'pipe' else 13
+                    bonus = 0 if fault == 'goal' else 18050
                     return (f'device=GPU\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
-                            f'stomps={1 + damage} star_mask={mask} pipes=0 rendered_frames={ticks}\n')
+                            f'stomps={1 + damage + int(bool(pipes))} star_mask={mask} pipes={pipes} '
+                            f'cleared=1 goal_one_up=1 time_bonus={bonus} rendered_frames={ticks}\n')
                 coins = 8 if fault == 'state' else 9
                 return (f'device=GPU\n{metrics} player=958,467 coins={coins} deaths=1 '
                         'form=small rendered_frames=450\n')
@@ -70,11 +76,15 @@ class CourseBenchmark(unittest.TestCase):
             self.compare('star', 'hill')
 
     def test_contact(self):
-        for route in ('damage', 'triple'):
+        for route in ('damage', 'triple', 'pipe', 'finish'):
             with self.subTest(route=route):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
                     self.compare('state', route)
+
+    def test_castle_bonus(self):
+        with self.assertRaises(SystemExit):
+            self.compare('goal', 'finish')
 
     def test_controller_sequence(self):
         keys = [2031, 2030, 4095] * 339

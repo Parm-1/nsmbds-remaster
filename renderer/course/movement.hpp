@@ -11,7 +11,7 @@ struct Controls {
     }
     // World 1-1. Pick up the mushroom, enter the underground room
     // from above, then hold Right to take its side exit back outside.
-    static constexpr unsigned hillTicks = 1017, contactTicks = 1293, pipeTicks = 1620;
+    static constexpr unsigned hillTicks = 1017, contactTicks = 1293, pipeTicks = 1932;
     static Controls pipeRoute(unsigned tick) {
         if (tick < 305) {
             return mushroom(tick);
@@ -20,7 +20,7 @@ struct Controls {
             unsigned start, end;
         } jumps[] = {{341, 369},   {412, 439},   {516, 541},   {573, 593},   {651, 664},
                      {725, 739},   {791, 808},   {891, 913},   {942, 966},   {1012, 1028},
-                     {1032, 1061}, {1076, 1099}, {1197, 1229}, {1395, 1417}, {1467, 1489}};
+                     {1032, 1061}, {1076, 1099}, {1197, 1229}, {1547, 1569}, {1619, 1641}};
         bool jump = false;
         for (auto interval : jumps) {
             if (tick < interval.end) {
@@ -40,13 +40,13 @@ struct Controls {
     }
     // Continue the underground route across the last gap, up the
     // staircase and onto the top of the pole using only controller inputs.
-    static constexpr unsigned finishTicks = 2403;
+    static constexpr unsigned finishTicks = 2725;
     static Controls finishRoute(unsigned tick) {
         if (tick < pipeTicks) {
             return pipeRoute(tick);
         }
-        bool jump = (tick >= 1668 && tick < 1722) || (tick >= 1742 && tick < 1762) || (tick >= 1805 && tick < 1836) ||
-                    (tick >= 1844 && tick < 1874) || (tick >= 1887 && tick < 1928);
+        bool jump = (tick >= 1980 && tick < 2034) || (tick >= 2054 && tick < 2074) || (tick >= 2117 && tick < 2148) ||
+                    (tick >= 2156 && tick < 2186) || (tick >= 2199 && tick < 2240);
         return {1, true, jump};
     }
     // Take the high jump in the cave, turn back toward the buried coin
@@ -54,23 +54,23 @@ struct Controls {
     // finish route on the far side of the pipe.
     static constexpr unsigned detourTicks = 369, starTicks = finishTicks + detourTicks;
     static Controls starRoute(unsigned tick) {
-        if (tick < 1450) {
+        if (tick < 1602) {
             return pipeRoute(tick);
         }
         if (tick >= pipeTicks + detourTicks) {
             // The detour approaches the green Koopa at full speed.
             auto t = tick - detourTicks;
-            if (t < 1742) {
-                return {1, true, (t >= 1646 && t < 1674) || (t >= 1676 && t < 1722)};
+            if (t < 2054) {
+                return {1, true, (t >= 1958 && t < 1986) || (t >= 1988 && t < 2034)};
             }
             return finishRoute(t);
         }
-        if (tick >= 1793 && tick < 1833) {
+        if (tick >= 2105 && tick < 2145) {
             return {0, true, false, 1};
         }
-        bool left = (tick >= 1510 && tick < 1524) || (tick >= 1639 && tick < 1793);
-        bool jump = (tick >= 1458 && tick < 1481) || (tick >= 1505 && tick < 1540) || (tick >= 1706 && tick < 1736) ||
-                    (tick >= 1782 && tick < 1789) || (tick >= 1833 && tick < 1874) || (tick >= 1968 && tick < 1978);
+        bool left = (tick >= 1662 && tick < 1676) || (tick >= 1951 && tick < 2105);
+        bool jump = (tick >= 1610 && tick < 1633) || (tick >= 1657 && tick < 1692) || (tick >= 2018 && tick < 2048) ||
+                    (tick >= 2094 && tick < 2101) || (tick >= 2145 && tick < 2186) || (tick >= 2280 && tick < 2290);
         return {left ? -1 : 1, true, jump};
     }
     static Controls benchmark(unsigned tick) {
@@ -100,6 +100,7 @@ struct Item {
     Reward kind;
     int rise; // remaining distance below the top of its source block
     unsigned age = 0;
+    bool pending = false;
 };
 
 struct Koopa {
@@ -153,10 +154,14 @@ class Stage {
         Course *destination = nullptr;
         const Course::Entrance *exit = nullptr;
         bool aligning = false;
+        // The two DS displays trade roles during an ordinary cross-screen pipe.
+        bool swapScreens = false, fromBottom = false;
+        unsigned wait = 0;
     } transit;
     int horizontalFrames = 0;
     bool enterPipe(Controls);
     void advancePipe();
+    void transfer();
     bool advancePound(Controls);
     void landPound();
     bool tryGoal();
@@ -206,6 +211,9 @@ public:
     Body player;
     GoalState goal;
     GroundPound pound;
+    int remainingFixed() const {
+        return remaining;
+    }
     unsigned seconds() const {
         return (remaining + Body::unit - 1) >> 12;
     }
