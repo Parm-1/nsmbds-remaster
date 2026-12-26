@@ -1,9 +1,16 @@
 #pragma once
 #include "g3/layout.hpp"
-#include "g3/terrain.hpp"
+#include "g3/vulkan.hpp"
 #include <bit>
 
 namespace g3 {
+// Both dimensions must contain an integral number of output pixels per
+// 8x8 native tile. Defer to the existing scissors on fractional edges.
+inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
+    return rect.w > 0 && rect.h > 0 && !(rect.w % 32) && !(rect.h % 24) &&
+           (mode == WindowTileMode::On || (mode == WindowTileMode::Auto && rect.h >= 1080));
+}
+
 // A moving actor and a scrolling band near the HUD often leave most of
 // the window untouched. Find the cheapest horizontal split in two linear
 // scans. Limit the result to two scissors even with hundreds of tile runs.

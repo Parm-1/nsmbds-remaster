@@ -10,6 +10,14 @@ def route(name, *options):
 
 run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
+# The window selection cannot change simulation inputs. Reject
+# contradictory requests before reading a ROM or creating a window.
+for mode in ('auto', 'on', 'off'):
+    assert route('run', '--window-tiles', mode) == run
+for options in (['--window-tiles', 'unknown'], ['--window-tiles', 'on', '--headless'],
+                ['--window-tiles', 'on', '--full-redraw']):
+    result = subprocess.run([sys.argv[1], '--print-inputs', '--route', 'run', *options], capture_output=True, text=True)
+    assert result.returncode != 0 and '--window-tiles' in result.stderr
 assert route('idle', '--frames', '3') == [4095] * 3
 hill = route('hill')
 damage = route('damage')

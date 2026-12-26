@@ -1,22 +1,28 @@
 #version 450
 layout(location=0) out vec2 uv;
+layout(push_constant) uniform Layout { float height, first, bias; } lcd;
+#if defined(ACTORS) || defined(CHANGED)
 #ifdef ACTORS
 layout(location=1) flat out ivec3 tile;
+#endif
 layout(location=0) in uint id;
 void main() {
-    // The indirect instance stream contains only occupied native tiles.
+    // One quad per changed background tile or occupied overlay tile.
+    uvec2 cell=uvec2(id&31u,id>>5);
+#ifdef ACTORS
     // The indirect draw selects vertices 4..7 during a screen wipe.
-    tile=ivec3(id&31u,id>>5,gl_VertexIndex>>2);
+    tile=ivec3(cell,gl_VertexIndex>>2);
+#endif
     vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
-    uv=(vec2(tile.xy)+corner)/vec2(32,24);
+    uv=(vec2(cell)+corner)/vec2(32,24);
     gl_Position=vec4(2*uv-1,0,1);
+    uv+=lcd.bias;
 }
 #else
 // The two 4:3 LCDs share a texture. A single triangle presents one or both.
-layout(push_constant) uniform Layout { float height, first; } lcd;
 void main() {
     vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);
-    uv=vec2(p.x, lcd.first+p.y*lcd.height);
+    uv=vec2(p.x, lcd.first+p.y*lcd.height)+lcd.bias;
     gl_Position=vec4(2*p-1,0,1);
 }
 #endif

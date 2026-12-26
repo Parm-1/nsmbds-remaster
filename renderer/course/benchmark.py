@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare native World 1-1 runs on the same Vulkan device."""
+"""Compare native course runs on the same Vulkan device."""
 import argparse
 from pathlib import Path
 import statistics
@@ -12,10 +12,12 @@ ROUTE_TICKS = {
 }
 
 
-def measure(executable, args, route, full_redraw=False):
+def measure(executable, args, route, full_redraw=False, window_tiles=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
+    if window_tiles:
+        options.extend(['--window-tiles', window_tiles])
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
     elif args.fullscreen:
@@ -40,6 +42,18 @@ def measure(executable, args, route, full_redraw=False):
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if window_tiles:
+        compared = int(fields['compared_windows'])
+        if window_tiles == 'off' and compared:
+            raise SystemExit('Disabled window comparison still dispatched')
+        if window_tiles == 'on' and not compared:
+            raise SystemExit('No eligible window frames. Try --window-height 1080 --route run.')
+        if args.timestamps:
+            skipped = int(fields['skipped_window_pixels'])
+            available = int(fields['window_pixels'])
+            if skipped < 0 or skipped > available or (not compared and skipped):
+                raise SystemExit('Inconsistent window pixel count')
+            fields['background_pixels'] = str(available - skipped)
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
@@ -93,11 +107,14 @@ def compare(args, route):
         targets = {'previous': args.previous.resolve(), **targets}
     elif args.compare_redraw:
         targets = {'full': args.player.resolve(), **targets}
+    elif args.compare_window_tiles:
+        targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
     samples = {name: [] for name in targets}
     expected = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
-            result, fields = measure(targets[name], args, route, full_redraw=name == 'full')
+            result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
+                                     window_tiles=name if args.compare_window_tiles else None)
             if name == 'full' and int(fields['terrain_groups']) != 768 * int(fields['rendered_frames']):
                 raise SystemExit('Full redraw did not dispatch every terrain tile')
             if expected is None:
@@ -110,7 +127,8 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds', 'terrain_groups',
-                'batched_presents', 'partial_presents', 'window_pixels', 'overlay_frames', 'overlay_tiles'):
+                'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
+                'background_pixels', 'overlay_frames', 'overlay_tiles'):
         for name, group in samples.items():
             if key in group[0]:
                 n = statistics.median(int(row[key]) for row in group)
@@ -134,6 +152,8 @@ def main():
     comparison.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     comparison.add_argument('--compare-redraw', action='store_true',
                             help='alternate full redraws and incremental rendering in the same build')
+    comparison.add_argument('--compare-window-tiles', action='store_true',
+                            help='alternate direct and GPU tile presentation in an aligned window')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),
@@ -149,6 +169,8 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
+    if args.compare_window_tiles and not (args.fullscreen or args.window_height):
+        parser.error('--compare-window-tiles requires --window-height or --fullscreen')
     if args.runs < 1:
         parser.error('--runs must be positive')
     print('Native course playtest starting in World 1-1. ' +

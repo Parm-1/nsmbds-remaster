@@ -2,6 +2,8 @@
 #include "g3/surface.hpp"
 #include "g3/layout.hpp"
 #include "window_damage.hpp"
+#include "window_history.hpp"
+#include <cstring>
 #include <vulkan/vulkan.hpp>
 #include <array>
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include "presentVertex.h"
 #include "presentFragment.h"
 #include "presentSoftware.h"
+#include "changedVertex.h"
 #include "tileVertex.h"
 #include "tileFragment.h"
 
@@ -24,6 +27,9 @@ template <unsigned Slots> class Swapchain {
         vk::DescriptorSet set;
         vk::Buffer upload;
         vk::DeviceSize tiles = 0;
+        const std::byte *counter = nullptr;
+        vk::DeviceSize counterOffset = 0;
+        uint32_t tilePixels = 0;
         bool pending = false;
     };
     struct Recording {
@@ -37,12 +43,12 @@ template <unsigned Slots> class Swapchain {
         vk::UniqueSemaphore rendered;
         // Acquired images and producer slots advance independently.
         // One command per area variant, populated only on demand.
-        std::array<std::array<Recording, 4>, Slots> recordings;
+        std::array<std::array<Recording, 6>, Slots> recordings;
         TerrainDamage damage;
-        bool terrainReady = false;
+        bool terrainReady = false, cached = false;
     };
     struct Layout {
-        float height, first;
+        float height, first, bias;
     };
     Surface &window;
     vk::PhysicalDevice gpu;
@@ -52,6 +58,11 @@ template <unsigned Slots> class Swapchain {
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptors;
     vk::UniquePipelineLayout layout;
+    vk::UniquePipeline changed;
+    WindowHistory history;
+    WindowTileMode tileMode;
+    bool tiled = false;
+    uint64_t skipped = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -69,12 +80,17 @@ template <unsigned Slots> class Swapchain {
     void initPipeline() {
         using Stage = vk::ShaderStageFlagBits;
         using Type = vk::DescriptorType;
-        vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eCombinedImageSampler, 1, Stage::eFragment},
-                                                     {1, Type::eStorageBuffer, 1, Stage::eFragment},
-                                                     {2, Type::eCombinedImageSampler, 1, Stage::eFragment}};
+        vk::DescriptorSetLayoutBinding bindings[] = {
+            {0, Type::eCombinedImageSampler, 1, Stage::eFragment | Stage::eCompute},
+            {1, Type::eStorageBuffer, 1, Stage::eFragment},
+            {2, Type::eCombinedImageSampler, 1, Stage::eFragment},
+            {3, Type::eUniformBuffer, 1, Stage::eCompute}};
         setLayout = device.createDescriptorSetLayoutUnique({{}, bindings});
-        vk::DescriptorPoolSize sizes[] = {{Type::eCombinedImageSampler, 2 * Slots}, {Type::eStorageBuffer, Slots}};
-        descriptors = device.createDescriptorPoolUnique({{}, Slots, sizes});
+        vk::DescriptorPoolSize sizes[] = {{Type::eCombinedImageSampler, 2 * Slots},
+                                          {Type::eStorageBuffer, Slots},
+                                          {Type::eUniformBuffer, Slots},
+                                          {Type::eStorageBufferDynamic, 1}};
+        descriptors = device.createDescriptorPoolUnique({{}, Slots + 1, sizes});
         vk::SamplerCreateInfo sampler;
         sampler.magFilter = sampler.minFilter = vk::Filter::eNearest;
         sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = vk::SamplerAddressMode::eClampToEdge;
@@ -134,6 +150,10 @@ template <unsigned Slots> class Swapchain {
         input.setVertexAttributeDescriptions(attribute);
         assembly.topology = vk::PrimitiveTopology::eTriangleStrip;
         tilePipeline = device.createGraphicsPipelineUnique({}, info).value;
+        auto regions = device.createShaderModuleUnique({{}, sizeof(changedVertex), changedVertex});
+        stages[0].module = *regions;
+        stages[1].module = *fs;
+        changed = device.createGraphicsPipelineUnique({}, info).value;
     }
     void resize(vk::Extent2D requested) {
         auto caps = gpu.getSurfaceCapabilitiesKHR(surface);
@@ -169,6 +189,7 @@ template <unsigned Slots> class Swapchain {
                                         caps.currentTransform, alpha, mode, false, chain.get());
         auto replacement = device.createSwapchainKHRUnique(info);
         images.clear();
+        history.release();
         chain = std::move(replacement);
         for (auto image : device.getSwapchainImagesKHR(*chain)) {
             Image out;
@@ -183,8 +204,9 @@ template <unsigned Slots> class Swapchain {
 
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
-              vk::CommandPool pool, bool incremental)
-        : window(w), gpu(physical), device(d), queue(q), surface(s), incremental(incremental), pool(pool) {
+              vk::CommandPool pool, bool incremental, WindowTileMode mode)
+        : window(w), gpu(physical), device(d), queue(q), surface(s), tileMode(mode), incremental(incremental),
+          pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
         auto selected = std::find_if(formats.begin(), formats.end(), [](auto f) {
             return (f.format == vk::Format::eB8G8R8A8Unorm || f.format == vk::Format::eR8G8B8A8Unorm) &&
@@ -209,18 +231,31 @@ public:
         if (device.waitForFences(*f.done, true, UINT64_MAX) != vk::Result::eSuccess) {
             throw std::runtime_error("Vulkan present fence failed");
         }
+        if (f.tilePixels) {
+            uint32_t count;
+            std::memcpy(&count, f.counter + f.counterOffset, sizeof(count));
+            if (count > 768) {
+                throw std::runtime_error("Invalid Vulkan window tile count");
+            }
+            skipped += uint64_t(768 - count) * f.tilePixels;
+            f.tilePixels = 0;
+        }
         f.pending = false;
     }
-    void attach(unsigned slot, vk::ImageView color, vk::Buffer upload, vk::DeviceSize tileOffset) {
+    void attach(unsigned slot, vk::ImageView color, const vk::DescriptorBufferInfo &camera, vk::DeviceSize tileOffset,
+                vk::DeviceSize counterOffset, const std::byte *counter) {
         auto &frame = frames[slot];
-        frame.upload = upload;
+        frame.upload = camera.buffer;
+        frame.counter = counter;
+        frame.counterOffset = counterOffset;
         frame.tiles = tileOffset;
         auto set = frame.set;
         vk::DescriptorImageInfo actors(*nearest, color, vk::ImageLayout::eGeneral);
-        vk::DescriptorBufferInfo scanout(upload, 0, 256 * 384 * sizeof(uint32_t));
+        vk::DescriptorBufferInfo scanout(camera.buffer, 0, 256 * 384 * sizeof(uint32_t));
         using Type = vk::DescriptorType;
         vk::WriteDescriptorSet writes[] = {{set, 1, 0, 1, Type::eStorageBuffer, nullptr, &scanout},
-                                           {set, 2, 0, 1, Type::eCombinedImageSampler, &actors}};
+                                           {set, 2, 0, 1, Type::eCombinedImageSampler, &actors},
+                                           {set, 3, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
         device.updateDescriptorSets(writes, {});
     }
     void setLCD(unsigned slot, vk::ImageView lcd) {
@@ -233,6 +268,12 @@ public:
                 rec.key = ~0u;
             }
         }
+    }
+    bool compared() const {
+        return tiled;
+    }
+    uint64_t skippedPixels() const {
+        return skipped;
     }
     bool partial() const {
         return partialFrame;
@@ -251,7 +292,7 @@ public:
         for (auto &image : images) {
             image.damage.include(damage);
             if (!terrain) {
-                image.terrainReady = false;
+                image.terrainReady = image.cached = false;
             }
         }
         auto requested = window.drawable();
@@ -299,6 +340,23 @@ public:
         } else {
             clips[0] = rect({r.x, r.y, r.w, r.h * count});
         }
+        // Compare only large redraws at integral tile boundaries. Smaller
+        // changes already have tight scissors. Captures, resizes and the
+        // dual LCD path use the ordinary full-size presentation shader.
+        bool eligible = terrain && render && compareWindowTiles(r, tileMode);
+        if (eligible) {
+            // Prepare on the initial presentation, before timed gameplay.
+            history.prepare(device, gpu, *descriptors, *setLayout, images.size());
+        }
+        tiled = eligible && variant == 3;
+        if (tiled) {
+            // A partial update can invalidate the snapshot. Seed it from
+            // the next complete native frame before comparing again.
+            variant = image.cached ? 4 : 5;
+            if (f.counter) {
+                f.tilePixels = (r.w / 32) * (r.h / 24);
+            }
+        }
         auto &rec = image.recordings[slot][variant];
         unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
         if (!rec.cmd) {
@@ -310,25 +368,43 @@ public:
             cmd.begin(vk::CommandBufferBeginInfo{});
             if (!software) {
                 vk::MemoryBarrier readable(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead);
-                cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
-                                    vk::PipelineStageFlagBits::eFragmentShader, {}, readable, {}, {});
+                vk::PipelineStageFlags consumers = vk::PipelineStageFlagBits::eFragmentShader;
+                if (tiled) {
+                    consumers |= vk::PipelineStageFlagBits::eComputeShader;
+                }
+                cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, consumers, {}, readable, {}, {});
+            }
+            if (tiled) {
+                history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers,
+                               f.counter ? f.upload : vk::Buffer{}, f.counterOffset);
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
-            cmd.beginRenderPass({draws == 2 ? *split
-                                 : variant  ? *retain
-                                            : *pass,
+            cmd.beginRenderPass({draws == 2 || tiled ? *split
+                                 : variant           ? *retain
+                                                     : *pass,
                                  *image.fb, area, black},
                                 vk::SubpassContents::eInline);
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, software ? *softwarePipeline : *pipeline);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, software ? *softwarePipeline
+                                                               : tiled  ? *changed
+                                                                        : *pipeline);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, f.set, {});
             if (r.w) {
                 int h = r.h * count;
                 cmd.setViewport(0, vk::Viewport(float(r.x), float(r.y), float(r.w), float(h), 0, 1));
-                Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f};
+                // The triangle and the tile quads can interpolate a texel
+                // boundary from opposite sides. Break exact ties the same
+                // way, with a shift smaller than the nearest non-tie.
+                float bias = terrain && !(r.w % 32) && r.w <= 8192 ? 1.f / 1048576 : 0.f;
+                Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f, bias};
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
-                for (unsigned i = 0; i < draws; ++i) {
-                    cmd.setScissor(0, clips[i]);
-                    cmd.draw(3, 1, 0, 0);
+                if (tiled) {
+                    cmd.setScissor(0, clips[0]);
+                    history.draw(cmd, index);
+                } else {
+                    for (unsigned i = 0; i < draws; ++i) {
+                        cmd.setScissor(0, clips[i]);
+                        cmd.draw(3, 1, 0, 0);
+                    }
                 }
                 if (source == Scanout::Layers) {
                     // Both the count and tile IDs can change without
@@ -371,6 +447,7 @@ public:
         auto result = queue.presentKHR(&present);
         image.damage = {};
         image.terrainReady = terrain;
+        image.cached = tiled;
         if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
             rebuild = true;
         } else if (result != vk::Result::eSuccess) {

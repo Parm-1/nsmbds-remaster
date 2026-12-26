@@ -15,12 +15,16 @@ constexpr unsigned tilePageSize = 4096;
 using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, bgA)) / tilePageSize>;
 
 enum class DevicePreference { Performance, LowPower };
+enum class WindowTileMode { Auto, On, Off };
 struct TerrainStats {
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
+    // Pixels are measured before overlay. The optional skipped count
+    // becomes available after a drain when timestamps are requested.
+    std::uint64_t comparedWindows = 0, skippedWindowPixels = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
 };
 
@@ -28,7 +32,8 @@ struct TerrainStats {
 class Vulkan final : public ActorUpload {
 public:
     explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
-                    DevicePreference preference = DevicePreference::Performance);
+                    DevicePreference preference = DevicePreference::Performance,
+                    WindowTileMode mode = WindowTileMode::Auto);
     ~Vulkan() override;
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;

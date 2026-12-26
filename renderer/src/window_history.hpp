@@ -1,0 +1,114 @@
+#pragma once
+#include "changes.h"
+#include <vulkan/vulkan.hpp>
+#include <cstdint>
+#include <cstddef>
+#include <stdexcept>
+
+namespace g3 {
+// One indirect draw, its tile IDs, the last overlay mask and a 256x192
+// RGBA8 image per swapchain entry. A dynamic offset selects the image
+// independently of the producer slot. Vulkan 1.1 permits 256-byte alignment.
+class WindowHistory {
+    static constexpr uint32_t bytes = sizeof(vk::DrawIndirectCommand) + (768 * 2 + 256 * 192) * sizeof(uint32_t);
+    static constexpr uint32_t stride = (bytes + 255) & ~255u;
+    vk::UniqueDescriptorSetLayout historyLayout;
+    vk::UniquePipelineLayout layout;
+    vk::UniquePipeline pipeline;
+    vk::DescriptorSet set;
+    vk::UniqueDeviceMemory memory;
+    vk::UniqueBuffer buffer;
+
+public:
+    void release() {
+        buffer.reset();
+        memory.reset();
+    }
+
+    // Only native gameplay windows need this pipeline or storage. Old
+    // recordings are discarded at resize before the buffer is replaced.
+    void prepare(vk::Device device, vk::PhysicalDevice gpu, vk::DescriptorPool pool,
+                 vk::DescriptorSetLayout frameLayout, unsigned count) {
+        if (buffer) {
+            return;
+        }
+        constexpr auto type = vk::DescriptorType::eStorageBufferDynamic;
+        constexpr auto stage = vk::ShaderStageFlagBits::eCompute;
+        if (!pipeline) {
+            vk::DescriptorSetLayoutBinding state(0, type, 1, stage);
+            historyLayout = device.createDescriptorSetLayoutUnique({{}, state});
+            set = device.allocateDescriptorSets({pool, *historyLayout}).front();
+            vk::DescriptorSetLayout sets[] = {frameLayout, *historyLayout};
+            vk::PushConstantRange mode(stage, 0, 8);
+            layout = device.createPipelineLayoutUnique({{}, sets, mode});
+            auto module = device.createShaderModuleUnique({{}, sizeof(changes), changes});
+            pipeline = device.createComputePipelineUnique({}, {{}, {{}, stage, *module, "main"}, *layout}).value;
+        }
+        using Flags = vk::BufferUsageFlagBits;
+        auto usage = Flags::eStorageBuffer | Flags::eIndirectBuffer | Flags::eVertexBuffer | Flags::eTransferDst |
+                     Flags::eTransferSrc;
+        auto storage = device.createBufferUnique({{}, vk::DeviceSize(count) * stride, usage});
+        auto req = device.getBufferMemoryRequirements(*storage);
+        auto properties = gpu.getMemoryProperties();
+        for (unsigned i = 0; i < properties.memoryTypeCount; ++i) {
+            if ((req.memoryTypeBits & (1u << i)) &&
+                (properties.memoryTypes[i].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal)) {
+                memory = device.allocateMemoryUnique({req.size, i});
+                device.bindBufferMemory(*storage, *memory, 0);
+                buffer = std::move(storage);
+                vk::DescriptorBufferInfo view(*buffer, 0, bytes);
+                device.updateDescriptorSets(vk::WriteDescriptorSet(set, 0, 0, 1, type, nullptr, &view), {});
+                return;
+            }
+        }
+        throw std::runtime_error("No device-local memory for presentation history");
+    }
+
+    void select(vk::CommandBuffer cmd, vk::DescriptorSet frame, unsigned index, bool reset, bool layered,
+                vk::Buffer counter, vk::DeviceSize at) {
+        using Stage = vk::PipelineStageFlagBits;
+        using Access = vk::AccessFlagBits;
+        using Point = vk::PipelineBindPoint;
+        auto draw = Stage::eDrawIndirect | Stage::eVertexInput;
+        auto compute = Stage::eComputeShader;
+        auto transfer = Stage::eTransfer;
+        uint32_t offset = index * stride;
+        // The preceding use of this history entry may still be queued.
+        // Its compute writes must reach the comparison, and its draw
+        // must finish reading the indirect command before we reset it.
+        vk::BufferMemoryBarrier reuse(Access::eShaderWrite | Access::eTransferWrite,
+                                      Access::eTransferWrite | Access::eShaderRead | Access::eShaderWrite,
+                                      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *buffer, offset, bytes);
+        cmd.pipelineBarrier(draw | compute | transfer, compute | transfer, {}, {}, reuse, {});
+        vk::DrawIndirectCommand init{4, 0, 0, 0};
+        cmd.updateBuffer(*buffer, offset, sizeof(init), &init);
+        vk::MemoryBarrier ready(Access::eTransferWrite, Access::eShaderRead | Access::eShaderWrite);
+        cmd.pipelineBarrier(transfer, compute, {}, ready, {}, {});
+        cmd.bindPipeline(Point::eCompute, *pipeline);
+        vk::DescriptorSet sets[] = {frame, set};
+        cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
+        uint32_t mode[] = {reset, layered};
+        cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
+        cmd.dispatch(4, 24, 1);
+        vk::MemoryBarrier indirect(Access::eShaderWrite | Access::eTransferWrite,
+                                   Access::eIndirectCommandRead | Access::eVertexAttributeRead);
+        if (counter) {
+            draw |= transfer;
+            indirect.dstAccessMask |= Access::eTransferRead;
+        }
+        cmd.pipelineBarrier(transfer | compute, draw, {}, indirect, {}, {});
+        if (counter) {
+            // Timed runs read one word only after the usual slot fence.
+            cmd.copyBuffer(
+                *buffer, counter,
+                vk::BufferCopy(offset + offsetof(vk::DrawIndirectCommand, instanceCount), at, sizeof(uint32_t)));
+        }
+    }
+
+    void draw(vk::CommandBuffer cmd, unsigned index) {
+        vk::DeviceSize offset = index * stride;
+        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(vk::DrawIndirectCommand));
+        cmd.drawIndirect(*buffer, offset, 1, sizeof(vk::DrawIndirectCommand));
+    }
+};
+} // namespace g3

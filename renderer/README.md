@@ -6,7 +6,7 @@ For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM usin
 
 The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Use `--play` to start World 1-1. At the castle, press Enter to play World 1-2. Use `--route relay` to replay both courses through the normal exit. The route collects four Star Coins, rides both seesaws and reaches the second castle. Menus, map navigation, some enemies and many other systems remain unfinished.
 
-Vulkan shades changed 8 × 8 tiles, rotates resident meshes and composites the original coin and clock graphics over scrolling terrain. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws for all 6,072 gameplay ticks. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core. The [portable core](course/README.md#portable-core) also builds without Vulkan or SDL.
+Vulkan shades changed 8 × 8 tiles, rotates resident meshes and composites the original coin and clock graphics over scrolling terrain. For large windows Vulkan [checks which native pixels changed](course/README.md#reduce-window-shading-during-camera-movement) before scaling the view. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws for all 6,072 gameplay ticks. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core. The [portable core](course/README.md#portable-core) also builds without Vulkan or SDL.
 
 The separate `g3_linux` sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The sample also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
@@ -35,7 +35,7 @@ VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 ctest --test-dir build/renderer -V
 ```
 
-Set `G3_TEST_WSI=x11` or `G3_TEST_WSI=wayland` on a Vulkan-capable display to extend `presentation_pixels` with live swapchain tests. This covers transitions between software frames, layered native gameplay, scaled readback, dual LCDs and individual screens.
+Set `G3_TEST_WSI=x11` or `G3_TEST_WSI=wayland` on a Vulkan-capable display to extend `presentation_pixels` with live swapchain tests. This covers transitions between software frames, layered native gameplay, scaled readback, dual LCDs and individual screens. On devices with timestamp queries, also set `G3_TEST_TIMESTAMPS=1` to test the GPU window tile count across moving and disappearing actors.
 
 ## Display modes
 

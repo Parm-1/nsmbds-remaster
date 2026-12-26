@@ -1,0 +1,47 @@
+#version 450
+// Compare the native image against this swapchain image's last presentation.
+// Each group handles eight tiles. Adjacent lanes check adjacent columns.
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D lcd;
+layout(std140,binding=3) uniform Camera {
+    uvec4 view;
+    uvec4 rows[6];
+} camera;
+layout(std430,set=1,binding=0) buffer History {
+    uint vertices, count, first, instance;
+    uint tiles[768];
+    uint overlaid[768];
+    uint pixels[49152];
+} prev;
+layout(push_constant) uniform Mode { uint reset, layered; } mode;
+shared uint changes[64];
+
+void main() {
+    uint x=gl_GlobalInvocationID.x;
+    uint row=gl_WorkGroupID.y;
+    uint y=row*8u;
+    uint delta=0u;
+    for (uint i=0u;i<8u;i++) {
+        uint index=(y+i)*256u+x;
+        uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
+        if (mode.reset==0u) delta|=rgba^prev.pixels[index];
+        prev.pixels[index]=rgba;
+    }
+    uint lane=gl_LocalInvocationIndex;
+    changes[lane]=delta;
+    barrier();
+    if (lane<8u) {
+        uint column=gl_WorkGroupID.x*8u+lane;
+        uint id=row*32u+column;
+        uint changed=mode.reset!=0u ? 1u : prev.overlaid[id];
+        for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
+        // Each overlay quad also supplies the background behind transparent
+        // texels. Restore the entire tile on the first frame after it moves.
+        uint covered=mode.layered & (camera.rows[row>>2][row&3u]>>column);
+        prev.overlaid[id]=covered;
+        if (covered==0u && changed!=0u) {
+            uint at=atomicAdd(prev.count,1u);
+            prev.tiles[at]=id;
+        }
+    }
+}

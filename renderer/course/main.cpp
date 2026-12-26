@@ -41,6 +41,7 @@ struct Options {
     const char *rom = nullptr, *dump = nullptr;
     const Route *route = nullptr;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
+    g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
     bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
@@ -85,6 +86,17 @@ struct Options {
                 } else {
                     throw std::invalid_argument("Expected --gpu low-power or performance");
                 }
+            } else if (key == "--window-tiles") {
+                std::string_view mode = value();
+                if (mode == "off") {
+                    windowTiles = g3::WindowTileMode::Off;
+                } else if (mode == "on") {
+                    windowTiles = g3::WindowTileMode::On;
+                } else if (mode == "auto") {
+                    windowTiles = g3::WindowTileMode::Auto;
+                } else {
+                    throw std::invalid_argument("Expected --window-tiles auto, on or off");
+                }
             } else if (key == "--full-redraw") {
                 fullRedraw = true;
             } else if (key == "--realtime") {
@@ -119,8 +131,8 @@ struct Options {
                 std::cout
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
-                       "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay]\n"
+                       "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
+                       "\n          [--route run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -133,6 +145,12 @@ struct Options {
         }
         if ((!rom && !printInputs) || (headless && fullscreen) || (size.height && (headless || fullscreen))) {
             throw std::invalid_argument("Supply --rom GAME.nds and choose one display mode");
+        }
+        if (windowTiles == g3::WindowTileMode::On && (headless || fullRedraw)) {
+            throw std::invalid_argument("--window-tiles on needs a window with incremental rendering");
+        }
+        if (fullRedraw) {
+            windowTiles = g3::WindowTileMode::Off;
         }
         if (route && !play && !printInputs) {
             throw std::invalid_argument("--route requires --play");
@@ -201,7 +219,7 @@ int main(int argc, char **argv) try {
                                                  size.height, false, opt.fullscreen, opt.scale, false,
                                                  g3::Presenter::Vulkan);
     }
-    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu);
+    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles);
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
@@ -392,8 +410,12 @@ int main(int argc, char **argv) try {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
                       << " partial_presents=" << stats.partialPresents - warmup.partialPresents
                       << " window_pixels=" << stats.windowPixels - warmup.windowPixels
+                      << " compared_windows=" << stats.comparedWindows - warmup.comparedWindows
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
+            if (opt.timestamps) {
+                std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels;
+            }
         }
         if (opt.realtime) {
             std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed;

@@ -63,6 +63,19 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
 // Scissors must cover the entire footprint of every damaged tile. The
 // two panels need not touch, even at odd or fractional window sizes.
 void checkDamage() {
+    using Mode = g3::WindowTileMode;
+    auto small = g3::firstLCD(1280, 720, 1);
+    CHECK(!g3::compareWindowTiles(small, Mode::Auto));
+    CHECK(g3::compareWindowTiles(small, Mode::On));
+    for (int h : {1080, 1440, 2160}) {
+        auto lcd = g3::firstLCD(h * 16 / 9, h, 1);
+        CHECK(g3::compareWindowTiles(lcd, Mode::Auto));
+        CHECK(g3::compareWindowTiles(lcd, Mode::On));
+        CHECK(!g3::compareWindowTiles(lcd, Mode::Off));
+    }
+    CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::On));
+    CHECK(!g3::compareWindowTiles({}, Mode::On));
+
     g3::TerrainDamage damage;
     damage.add(-10, -10, 8, 8);
     damage.add(248, 184, 280, 240);
@@ -125,7 +138,8 @@ struct TestSurface : g3::Surface {
 // G3_TEST_WSI=x11 or wayland and synchronization validation enabled.
 void checkSwapchain() {
     TestSurface window;
-    g3::Vulkan gpu(3, false, &window);
+    bool measure = std::getenv("G3_TEST_TIMESTAMPS");
+    g3::Vulkan gpu(3, measure, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::On);
     auto screen = std::make_unique<g3::Display>();
     screen->mainOnTop = 1;
     std::vector<g3::Word> software(256 * 192, 0xff123456);
@@ -168,6 +182,47 @@ void checkSwapchain() {
         gpu.presentTerrain({});
         gpu.present(false, false);
         CHECK(gpu.terrainStats().overlayTiles == after.overlayTiles);
+        // Exercise frame reuse, including the stationary scenery behind
+        // the moving triangle. A previously occupied tile needs a redraw
+        // when the overlay leaves, even though its scenery hasn't changed.
+        auto lcd = window.drawable();
+        auto rect = g3::firstLCD(lcd.width, lcd.height, 1);
+        if (g3::compareWindowTiles(rect, g3::WindowTileMode::On)) {
+            gpu.wait();
+            auto start = gpu.terrainStats();
+            for (int i = 0; i < 24; ++i) {
+                auto moved = actor[0];
+                moved.anchor[0] = float(16 * (i % 12));
+                gpu.presentTerrain(hud, std::span(&moved, 1));
+            }
+            for (int i = 0; i < 12; ++i) {
+                gpu.presentTerrain(hud);
+            }
+            gpu.wait();
+            auto end = gpu.terrainStats();
+            auto compared = end.comparedWindows - start.comparedWindows;
+            CHECK(compared > 0 && compared <= 36);
+            if (measure) {
+                auto saved = end.skippedWindowPixels - start.skippedWindowPixels;
+                auto tileArea = uint64_t(rect.w / 32) * (rect.h / 24);
+                CHECK(saved > 0 && saved <= compared * 768 * tileArea);
+                CHECK(saved % tileArea == 0);
+
+                // A software frame invalidates every snapshot. With no
+                // actors and a constant HUD, each acquired image must
+                // seed all 768 tiles once and then draw zero tiles.
+                gpu.present(true, false, software.data(), software.data());
+                for (int i = 0; i < 24; ++i) {
+                    gpu.presentTerrain(hud);
+                }
+                gpu.wait();
+                auto flat = gpu.terrainStats();
+                compared = flat.comparedWindows - end.comparedWindows;
+                saved = flat.skippedWindowPixels - end.skippedWindowPixels;
+                CHECK(saved > 0 && saved < compared * 768 * tileArea);
+                CHECK(saved % (768 * tileArea) == 0);
+            }
+        }
         // Three slots, first at native scenery size and then with an
         // explicit combined capture at the requested 3D scale.
         for (int i = 0; i < 12; ++i) {

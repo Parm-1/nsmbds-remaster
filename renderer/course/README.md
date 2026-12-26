@@ -82,11 +82,27 @@ Input and simulation target 60 Hz. A short stall leaves the next tick on its ori
 
 The [camera tracker](frame_changes.hpp) marks 8 × 8 tiles affected by animated panels, moving background bands, the counters and the leading edge of a pipe transition. During paced play the window keeps its last image if both scenery and actors are unchanged. Each of the three Vulkan source images collects the scenery changes since its last use. In a combined image, moving or removing an actor also marks its old and new tiles. At higher window scales the actors have their own layer, so they can move without repainting the scenery.
 
-A full refresh uses a direct 32 × 24 compute dispatch. For smaller updates, Vulkan dispatches either a strip of complete rows or one workgroup per affected tile. A 12-byte indirect command selects the amount of work. Empty updates skip the terrain pass. Moving the camera or editing terrain refreshes the complete view. Full-resolution window captures also refresh the complete view.
+A full terrain refresh uses a direct 32 × 24 compute dispatch. For smaller updates, Vulkan dispatches either a strip of complete rows or one workgroup per affected tile. A 12-byte indirect command selects the amount of work. Empty updates skip the terrain pass. Moving the camera or editing terrain recomputes the native view. The window can still reuse pixels after that step. Full-resolution window captures also refresh the complete view.
 
 A single queue submission contains the rendering and window batches. Only the latter waits for the acquired image. Each swapchain image tracks changes independently of the source images. After the first clear the [window pass](../src/window_damage.hpp) preserves the bars and can redraw one or two rectangles. A second rectangle lets clouds and a moving actor update separately, preserving the gap between them. The driver receives these rectangles when it supports `VK_KHR_incremental_present`.
 
 For the relay, the loader prepares the four reachable World 1-2 room views before releasing the ROM. Single-course benchmarks skip this preload. Both courses share the resident meshes and textures. The [matching seesaw code](../../src/ov089/seesaw.cpp) supplies the angle update. The CPU projects player contact onto the moving line in fixed-point coordinates. Vulkan rotates a single platform mesh with the same sine and cosine. Short strips bound tilted boards so empty corners of their bounding boxes can skip shading.
+
+### Reduce window shading during camera movement
+
+A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, the centered 4:3 view has 1,555,200 pixels. Vulkan can compare 49,152 source pixels before scaling. Each 8 × 8 source tile it keeps saves shading a 45 × 45 window region. At 4K the same tile covers 90 × 90 window pixels.
+
+With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full window updates when the game view is at least 1,080 pixels high and each native tile has integer output dimensions. At 720p the default uses the original rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
+
+The [compute shader](../shaders/changes.comp) compares all four channels without a hash. It appends changed tile IDs to a GPU buffer. One indirect draw scales those tiles. Each swapchain image has its own [snapshot and draw list](../src/window_history.hpp), about 198 KiB per image. A partial update invalidates that image’s snapshot. Its next full update restores the snapshot before further comparisons. High-resolution actor quads already draw the scenery behind their transparent pixels. The shader skips the corresponding background quads and restores them as actors move away.
+
+To measure both paths on the same GPU, alternate run order with
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route relay --window-height 1080 --compare-window-tiles --runs 3 --timestamps
+```
+
+Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `--scale 4`. The script checks the final game state and offscreen capture. It rejects a tile comparison when the window never used it. Check the reported drawable size, particularly with desktop scaling or fullscreen. For power tests, repeat without timestamps and measure energy at the same frame rate and brightness. Timestamp queries exclude the window pass.
 
 ### Verify incremental rendering
 
@@ -180,12 +196,15 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | Frames and tile instances for high-resolution actors. At 1× both layers share one compute pass |
-| `partial_presents` | Window submissions that shade less than the full viewport |
+| `partial_presents` | Window submissions with smaller display rectangles |
 | `window_pixels` | Sum of the display rectangles in physical pixels, including the initial clear. Excludes overlay overdraw |
+| `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
+| `skipped_window_pixels` | With `--timestamps`, background pixels saved within the rectangles, including regions covered by the detailed actor overlay |
+| `background_pixels` | Reported by the timed window comparison as `window_pixels` minus `skipped_window_pixels`. Includes clears and excludes any separate actor draw |
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
-Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
+Only `--timestamps` copies the four-byte indirect tile count to the CPU. The program reads it after the existing presentation fence. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
 
 ## Measure uncapped throughput
 

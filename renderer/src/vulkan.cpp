@@ -84,6 +84,10 @@ struct TileDraw {
 };
 static_assert(offsetof(TileDraw, ids) == sizeof(vk::DrawIndirectCommand));
 
+constexpr unsigned uploadBytes(bool layered) {
+    return tileOffset + (layered ? sizeof(TileDraw) : 0);
+}
+
 struct Buffer {
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer buffer;
@@ -209,7 +213,7 @@ struct Vulkan::Impl {
     unsigned scale;
     vk::Extent2D extent;
 
-    Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference);
+    Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -254,7 +258,7 @@ struct Vulkan::Impl {
     }
 };
 
-Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference)
+Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode)
     : scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
@@ -323,7 +327,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     queue = device->getQueue(family, 0);
     pool = device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, family});
     if (window) {
-        swapchain = std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental);
+        swapchain =
+            std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental, mode);
     }
     initPass();
 
@@ -352,7 +357,9 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         initSlot(ring[i]);
         if (swapchain) {
             auto &slot = ring[i];
-            swapchain->attach(i, *slot.color.view, *slot.upload.buffer, tileOffset);
+            vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, sizeof(TerrainView));
+            swapchain->attach(i, *slot.color.view, camera, tileOffset, uploadBytes(scale > 1),
+                              timestamps ? slot.upload.mapped : nullptr);
         }
     }
 }
@@ -464,8 +471,12 @@ void Vulkan::Impl::initSlot(Slot &slot) {
         target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth, extent);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
-    slot.upload = buffer(tileOffset + (swapchain && scale > 1 ? sizeof(TileDraw) : 0),
-                         Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
+    // A timed window copies one counter to the end of the staging slot.
+    // Interactive play needs neither the copy nor a GPU-to-host transfer.
+    auto measure = swapchain && queries;
+    slot.upload = buffer(uploadBytes(swapchain && scale > 1) + (measure ? sizeof(uint32_t) : 0),
+                         (measure ? vk::BufferUsageFlags(Usage::eTransferDst) : vk::BufferUsageFlags{}) |
+                             Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
                              Usage::eUniformBuffer | Usage::eIndirectBuffer,
                          true);
     slot.graphics = device->allocateDescriptorSets({*descriptorPool, *setLayout}).front();
@@ -1081,6 +1092,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     auto source = normal.background && !actors.empty() ? Scanout::Layers : Scanout::Terrain;
     if (present && swapchain->draw(next, source, false, false, *slot.cmd, windowDamage)) {
         stats.partialPresents += swapchain->partial();
+        stats.comparedWindows += swapchain->compared();
         stats.windowPixels += swapchain->drawnPixels();
         ++stats.batchedPresents;
     } else {
@@ -1113,8 +1125,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     current = next;
 }
 
-Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference)) {}
+Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
@@ -1247,7 +1259,11 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
 }
 
 TerrainStats Vulkan::terrainStats() const {
-    return impl->stats;
+    auto stats = impl->stats;
+    if (impl->swapchain) {
+        stats.skippedWindowPixels = impl->swapchain->skippedPixels();
+    }
+    return stats;
 }
 
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors,
