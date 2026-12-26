@@ -22,11 +22,14 @@ void main() {
     ivec2 first=tile*side;
     ivec2 p=clamp(ivec2(uv*size),first,first+side-1);
     color=texelFetch(actors,p,0);
-    if (color.a==0.0) color=texelFetch(scenery,p/scale,0);
+    if (color.a==0.0 || tile.y<2) {
+        vec4 base=texelFetch(scenery,p/scale,0);
+        if (color.a==0.0 || base.a==0.0) color=vec4(base.rgb,1);
+    }
 }
 #else
 layout(binding=0) uniform sampler2D lcd;
 void main() {
-    color=texture(lcd,uv);
+    color=vec4(texture(lcd,uv).rgb,1);
 }
 #endif

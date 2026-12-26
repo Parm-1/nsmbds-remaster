@@ -357,6 +357,7 @@ int main(int argc, char **argv) try {
                         : stage->form == native::Form::Super ? "super"
                                                              : "small";
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins
+                      << " seconds=" << stage->seconds() << " time_bonus=" << stage->goal.timeBonus
                       << " stomps=" << stage->stomps << " deaths=" << stage->deaths << " form=" << form
                       << " bonus_lives=" << stage->extraLives << " pipes=" << stage->transfers
                       << " final_area=" << course->address.area << " final_view=" << course->viewId

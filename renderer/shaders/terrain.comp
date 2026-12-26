@@ -8,6 +8,7 @@ layout(std430,binding=0) readonly buffer Terrain {
     uint characters[24576], palette[8192], distantMap[2048], nearMap[2048];
     uint panels[3072], cells[65536], flags[1536];
     Layer layers[2];
+    uint counterChars[416], counterPalette[56], counterColumns[128];
 };
 // RGBA8 panels and the two unscrolled 512x512 maps. The only dynamic
 // foreground entries are tagged references to the shared animation tiles.
@@ -49,6 +50,11 @@ layout(std140,binding=4) uniform Camera {
 uint halfAt(uint packed, uint index) {
     return (packed >> ((index & 1u) * 16u)) & 65535u;
 }
+uint rgba555(uint c) {
+    uvec3 rgb = ((uvec3(c)>>uvec3(0,5,10))&31u)<<1;
+    rgb = (rgb<<2) | (rgb>>4);
+    return 0xff000000u | rgb.r | (rgb.g<<8) | (rgb.b<<16);
+}
 uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     uvec2 p = (pos & 7u) ^ uvec2((tile & 1024u)!=0 ? 7 : 0, (tile & 2048u)!=0 ? 7 : 0);
     uint character = tile & 1023u;
@@ -79,9 +85,7 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     if (idx==0) return 0;
     uint entry = slot + (tile>>12)*256u + idx;
     uint c = halfAt(palette[entry>>1],entry);
-    uvec3 rgb = ((uvec3(c)>>uvec3(0,5,10))&31u)<<1;
-    rgb = (rgb<<2) | (rgb>>4);
-    return 0xff000000u | rgb.r | (rgb.g<<8) | (rgb.b<<16);
+    return rgba555(c);
 }
 #ifdef BUILD_ATLAS
 void main() {
@@ -101,6 +105,22 @@ void main() {
     }
 }
 #else
+// Resolve the 8x16 digits and 16x16 symbols directly from resident OBJ
+// tiles. Five digit slots select nibbles in the existing camera uniform.
+uint counterPixel(uvec2 p) {
+    if (p.y>=16u || (view.options&0x80000000u)==0u) return 0u;
+    uint column=halfAt(counterColumns[p.x>>1],p.x);
+    if ((column&0x8000u)==0u) return 0u;
+    uint x=column&15u, glyph=(column>>4)&15u;
+    bool digit=glyph<5u;
+    if (digit) glyph=min((view.options>>(8u+4u*glyph))&15u,9u);
+    uint tile=(p.y>>3)*(digit ? 1u : 2u)+(x>>3);
+    uint row=counterChars[glyph*32u+tile*8u+(p.y&7u)];
+    uint idx=(row>>((x&7u)*4u))&15u;
+    if (idx==0u) return 0u;
+    uint entry=((column>>4)&0xf0u)+idx;
+    return rgba555(halfAt(counterPalette[entry>>1],entry));
+}
 uint scroll(uint layer, uvec2 p) {
     ivec4 a = layers[layer].params;
     int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
@@ -113,6 +133,18 @@ uint scroll(uint layer, uvec2 p) {
 }
 void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
+    uint ink=counterPixel(p);
+    if (ink!=0u) {
+#if defined(WINDOW) && !defined(ACTORS)
+        // Only the layered window path needs priority in the alpha
+        // channel. Captures and fully composed frames remain opaque.
+        if ((view.options&0x40000000u)!=0u) ink &= 0x00ffffffu;
+#endif
+        for(uint dy=0;dy<scale;++dy)
+            for(uint dx=0;dx<scale;++dx)
+                storePixel(p*scale+uvec2(dx,dy),ink);
+        return;
+    }
     uvec2 world=(view.origin+p)&uvec2(8191,4095);
     uint index=(world.y>>4)*512u+(world.x>>4);
     uint id=min(halfAt(cells[index>>1],index),1535u);

@@ -115,7 +115,7 @@ enum class Finish { Playing, Grab, Slide, Wait, Turn, Leap, Land, Celebrate, Run
 
 struct GoalState {
     Finish phase = Finish::Playing;
-    unsigned frame = 0, points = 0;
+    unsigned frame = 0, points = 0, timeBonus = 0;
     bool topContact = false, oneUp = false;
     int drop = 0; // fixed12 distance traveled by the flag
 };
@@ -138,6 +138,10 @@ class Stage {
     void landPound();
     bool tryGoal();
     void advanceGoal();
+    void addCoin();
+    void die();
+    void respawn();
+    std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
         Course *room;
@@ -176,6 +180,9 @@ public:
     Body player;
     GoalState goal;
     GroundPound pound;
+    unsigned seconds() const {
+        return (remaining + Body::unit - 1) >> 12;
+    }
     bool cleared() const {
         return goal.phase == Finish::Clear;
     }

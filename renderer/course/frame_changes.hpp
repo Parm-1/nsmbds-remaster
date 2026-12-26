@@ -117,9 +117,12 @@ public:
         bool stationary = valid && !dirty && next.x == last.x && next.y == last.y;
         haveAnimation &= stationary;
         rows = 192;
-        if (stationary && ((next.options ^ last.options) & ~126u) == 0 &&
+        if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0 &&
             std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
             rows = std::max(scrollRows(next), animationRows(next));
+            if ((next.options ^ last.options) & g3::Camera::counterMask) {
+                rows = std::max(rows, 16u);
+            }
             if (!rows) {
                 return false;
             }

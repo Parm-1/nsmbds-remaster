@@ -186,6 +186,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto area = file(gCourseTableFileIds[index]);
     auto block = [&](unsigned i) { return slice(area, dword(area, i * 8), dword(area, i * 8 + 4)); };
     auto settings = block(0);
+    c.startTime = word(settings, 4);
     unsigned set = word(settings, 12);
     auto &t = c.terrain;
     std::memset(&t, 0, sizeof(t));
@@ -260,6 +261,35 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             decompress(bytes, {static_cast<u8 *>(dest), capacity});
         }
     };
+    // File-table slot 7. Keep the coin and clock sprites resident.
+    // Decode the layout anchors and matching OAM entries only on load.
+    auto &hud = t.counters;
+    std::array<u8, 0x2a80> glyphs{};
+    image(0x789, glyphs.data(), glyphs.size());
+    std::memcpy(hud.characters, glyphs.data(), sizeof(hud.characters));
+    copy(slice(file(0x787), 0, sizeof(hud.palette)), hud.palette, sizeof(hud.palette));
+    auto layout = file(0x788);
+    auto counter = [&](unsigned slot, const CounterEntry(&entries)[4], unsigned digits, unsigned first) {
+        int anchor = word(layout, 8 + slot * 8) & 4095;
+        int top = word(layout, 10 + slot * 8) & 4095;
+        for (unsigned i = 0; i < 4; ++i) {
+            auto [xy, tile] = entries[i];
+            int start = anchor + int(((xy >> 16) & 511) ^ 256) - 256;
+            unsigned width = 8u << (xy >> 30);
+            unsigned kind = i < digits ? first + i : tile & 1023;
+            unsigned palette = (tile >> 12) & 15;
+            require(start >= 0 && start + width <= 256 && top + int(xy & 255) == 256 &&
+                        width == (i < digits ? 8u : 16u) && kind <= 12 && palette < 7,
+                    "Unexpected counter layout");
+            // Bit 15 enables a column. Pack palette, digit slot or fixed
+            // character, and local X into the remaining three nibbles.
+            for (unsigned x = 0; x < width; ++x) {
+                hud.columns[start + x] = 0x8000 | (palette << 8) | (kind << 4) | x;
+            }
+        }
+    };
+    counter(0, gCoinDigitEntries, 2, 0);
+    counter(1, gSecondsDigitEntries, 3, 2);
     image(0x68, t.characters, 0x3000);
     image(lookup(gBg2CharFileIds, set), t.characters + 0x3000, 0x7000);
     image(FILE_BG_NCG_D_2D_I_S_TIKEI_NOHARA_NCG_BIN, t.characters + 0xa000, 0x2000);

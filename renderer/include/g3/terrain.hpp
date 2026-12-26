@@ -17,10 +17,22 @@ struct Terrain {
             std::int32_t horizontalRate, velocity;
         } rows[512];
     } layers[2];
+    // Single-player top-screen counters. Four-bit OBJ tiles with a
+    // 128-byte character stride, seven palettes and one lookup per column.
+    struct Counters {
+        std::uint8_t characters[13 * 128];
+        std::uint16_t palette[7 * 16], columns[256];
+    } counters;
 };
-static_assert(sizeof(Terrain) == 0x6a820);
+static_assert(sizeof(Terrain) == 0x6b180);
 struct Camera {
     std::uint32_t x, y;
-    std::uint32_t frame, options; // collision tint, then 3 two-bit animation indices
+    std::uint32_t frame, options; // tint, three animation indices, then five decimal digits
+    static constexpr std::uint32_t counterMask = 0x8fffff00u;
+    void setCounters(unsigned coins, unsigned seconds) {
+        auto pair = [](unsigned n) { return n % 10 | (n / 10) << 4; };
+        options = (options & ~counterMask) | 0x80000000u | (pair(coins % 100) << 8) | (pair(seconds % 100) << 16) |
+                  (seconds / 100 % 10 << 24);
+    }
 };
 } // namespace g3

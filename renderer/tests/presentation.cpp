@@ -92,6 +92,11 @@ void checkSwapchain() {
     const g3::Index indices[] = {0, 1, 2};
     const g3::Actor actor[] = {{0, 3, {0, 0, 1, 0.5f}}};
     auto terrain = std::make_unique<g3::Terrain>();
+    terrain->counters.columns[0] = 0x8000;
+    terrain->counters.characters[0] = 1;
+    terrain->counters.palette[1] = 31;
+    g3::Camera hud{};
+    hud.setCounters(0, 400);
     gpu.loadActors(vertices, indices);
     for (int cycle = 0; cycle < 2; ++cycle) {
         gpu.loadTerrain(*terrain);
@@ -120,11 +125,12 @@ void checkSwapchain() {
         // explicit combined capture at the requested 3D scale.
         for (int i = 0; i < 12; ++i) {
             bool capture = i >= 9;
-            gpu.submitTerrain({}, capture, actor);
+            gpu.submitTerrain(cycle ? hud : g3::Camera{}, capture, actor);
             gpu.present(false, false);
             if (capture) {
                 auto pixels = gpu.pixels();
-                CHECK(pixels.size() == 768 * 576 * 4 && pixels[0] == std::byte{0x56});
+                CHECK(pixels.size() == 768 * 576 * 4 && pixels[0] == (cycle ? std::byte{251} : std::byte{0x56}));
+                CHECK(pixels[3] == std::byte{255} && pixels[3 * 4] == std::byte{0x56});
             }
         }
         // Switch back from per-slot capture to layered presentation.

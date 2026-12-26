@@ -209,6 +209,13 @@ static void changes() {
     CHECK(check.changedRows() == 2);
     CHECK(check.update({0, 0, 4, 0}, {}, false)); // line zero also moves
     CHECK(check.changedRows() == 1);
+    g3::Camera hud{0, 0, 4, 0};
+    hud.setCounters(9, 100);
+    CHECK(check.update(hud, {}, false) && check.changedRows() == 16);
+    CHECK(!check.update(hud, {}, false));
+    hud.setCounters(9, 99);
+    CHECK(check.update(hud, {}, false) && check.changedRows() == 16);
+    CHECK(check.update({0, 0, 4, 0}, {}, false) && check.changedRows() == 16);
     CHECK(!check.update({0, 0, 5, 0}, {}, false));
     CHECK(check.update({0, 0, 5, 0}, {}, true));
     CHECK(check.update({1, 0, 5, 0}, {}, false));
@@ -299,6 +306,13 @@ static void pixels() {
     CHECK(gpu.terrainStats().atlasBuilds == 1);
     t.cells[1][1] = 0;
     t.layers[0].rows[5].velocity = 1024;
+    t.counters.columns[0] = 0x8300; // coin units, palette 3, even pixel
+    t.counters.columns[1] = 0x8301; // same byte, transparent odd pixel
+    t.counters.columns[2] = 0x86cf; // clock, palette 6, rightmost column
+    t.counters.characters[7 * 128] = 1;
+    t.counters.characters[12 * 128 + 127] = 0x20;
+    t.counters.palette[3 * 16 + 1] = 31 << 5;
+    t.counters.palette[6 * 16 + 2] = 31 << 10;
     gpu.loadTerrain(t);
     gpu.submitTerrain({16, 16}, true);
     CHECK(rgb(0) == 0 && gpu.terrainStats().atlasBuilds == 1);
@@ -314,6 +328,14 @@ static void pixels() {
     expectError<std::logic_error>([&] { gpu.presentTerrain({}, draws); });
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) == 0x123456 && rgb(1) == 0x123456);
+    g3::Camera hud{};
+    hud.setCounters(27, 400);
+    gpu.submitTerrain(hud, true, draws);
+    CHECK(rgb(0) == (251 << 8) && rgb(1) == (251 << 8) && rgb(2) == 0x123456);
+    CHECK(rgb(31 * 512 + 5) == (251 << 16));
+    hud.setCounters(28, 400);
+    gpu.submitTerrain(hud, true, draws);
+    CHECK(rgb(0) == 0x123456);
     draws[0].anchor[0] = 2;
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) != 0x123456 && rgb(4) == 0x123456);

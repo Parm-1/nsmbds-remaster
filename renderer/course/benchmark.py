@@ -56,6 +56,12 @@ def measure(executable, args, route):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
+    if 'seconds' in fields:
+        state += (fields['seconds'], fields['time_bonus'])
+        if route in ('finish', 'stars'):
+            expected = '17450' if route == 'stars' else '17850'
+            if state[-2:] != ('0', expected):
+                raise SystemExit('Unexpected course time bonus')
     return (info, state, pixels), fields
 
 

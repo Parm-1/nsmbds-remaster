@@ -905,6 +905,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         if (!required.extent.width) {
             actors = {};
         }
+        // Mark foreground pixels for the separate actor pass only when
+        // an occupied tile can actually cover a counter.
+        if (backgroundPipeline && !capture && (view.rows[0] | view.rows[1])) {
+            view.camera.options |= 1u << 30;
+        }
         std::memcpy(dst, &view, sizeof(view));
         bool keep = slot.terrain && !actors.empty() &&
                     std::equal(actors.begin(), actors.end(), slot.lastActors.begin(), slot.lastActors.end());

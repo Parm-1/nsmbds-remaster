@@ -80,6 +80,11 @@ for name in ['gHoldFrameCounts', 'gQuarterFrameCounts']:
 parts.append(select(cycles, r'^FrameCycles::FrameCycles\(\).*?^\}'))
 parts.append(select(cycles, r'^BOOL UpdateFrameCycles\(void\).*?^\}').replace(
     'BOOL UpdateFrameCycles', 'BOOL FrameCycles::UpdateFrameCycles'))
+counters = (root / 'src/ov054/counter_digit_gauge_cell_oam_entries.cpp').read_text()
+parts.append('struct CounterEntry { u32 xy, tile; };')
+for name in ['gCoinDigitEntries', 'gSecondsDigitEntries']:
+    definition = select(counters, rf'^OamSourceEntry {name}\[4\] = \{{.*?\}};')
+    parts.append(definition.replace('OamSourceEntry', 'constexpr CounterEntry'))
 Path(sys.argv[1]).write_text('\n'.join(parts) + '\n')
 
 # The movement tables have no pointers. Keep the original member names and
@@ -93,6 +98,13 @@ bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
                 r'^typedef struct AccelerationTable \{.*?^\} AccelerationTable;')]
+# CourseScene uses a fixed12 clock and converts the leftover time into
+# points during the goal animation. Keep its partial last tick intact.
+scene = (root / 'src/ov000/course_scene.cpp').read_text()
+tick = select(scene, r'gTimeRemainingGateFlags == 0\) \{\s+gTimeRemaining -= (0x[0-9a-f]+);')
+parts.append(f'constexpr s32 timerStep = {tick};')
+drain = select(scene, r's32 bonusScore = 0;\s+s32 drainCount;.*?^            \}')
+parts.append('s32 drainTime(s32 &gTimeRemaining) {\n' + drain + '\nreturn bonusScore;\n}')
 parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
 parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
 player_header = (root / 'include/ov010/slot_player.h').read_text()

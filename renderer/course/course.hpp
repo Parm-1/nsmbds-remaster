@@ -18,6 +18,7 @@ struct Course {
     g3::Terrain terrain{};
     int left, top, width, height, spawnX, spawnY;
     unsigned objects;
+    std::uint16_t startTime = 0;
     Address address{};
     unsigned viewId = 0, spawnId = 0;
     struct Spawn {

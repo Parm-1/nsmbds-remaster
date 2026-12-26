@@ -108,6 +108,11 @@ Stage::Stage(Course &room) : home(room), course(&room) {
     restart();
 }
 void Stage::restart() {
+    coins = extraLives = 0;
+    respawn();
+}
+
+void Stage::respawn() {
     // A bump can write the same cell twice. Undo writes in reverse,
     // including changes in rooms visited earlier in this attempt.
     if (course != &home) {
@@ -123,8 +128,9 @@ void Stage::restart() {
     course = &home;
     changes.clear();
     coinBlocks.clear();
-    coins = stomps = ticks = transfers = starCoinMask = 0;
-    transform = protection = star = extraLives = 0;
+    remaining = home.startTime * unit;
+    stomps = ticks = transfers = starCoinMask = 0;
+    transform = protection = star = 0;
     requested = form = previous = Form::Small;
     place(home.find(home.spawnId));
 }
@@ -265,7 +271,9 @@ void Stage::advancePipe() {
     }
 }
 g3::Camera Stage::camera(bool collision) const {
-    return course->camera(cameraX, cameraY, ticks, collision);
+    auto view = course->camera(cameraX, cameraY, ticks, collision);
+    view.setCounters(coins, seconds());
+    return view;
 }
 void Stage::spawn() {
     auto view = camera();
@@ -386,6 +394,13 @@ void Stage::move(Body &b, bool controlled) {
     }
 }
 
+void Stage::addCoin() {
+    if (++coins == 100) {
+        coins = 0;
+        ++extraLives;
+    }
+}
+
 // ResolveTileStrike uses separate content tables for question blocks and
 // bricks. Preserve unsupported contents instead of silently consuming them.
 void Stage::strike(int x, int y, unsigned info) {
@@ -437,7 +452,7 @@ void Stage::strike(int x, int y, unsigned info) {
         }
         case CONTENT_COIN:
             reward = Reward::Coin;
-            ++coins;
+            addCoin();
             items.push_back({{column + tileSize / 2, row, 0, -0x3000}, reward, 0});
             break;
         default:
@@ -756,6 +771,10 @@ void Stage::advanceGoal() {
         goal.frame = 0;
     };
     ++goal.frame;
+    // AdvanceGoalPutonCapFirstPart reaches the score conversion at frame 59.
+    if (remaining && ((goal.phase == Finish::Celebrate && goal.frame >= 0x3b) || goal.phase == Finish::Run)) {
+        goal.timeBonus += drainTime(remaining);
+    }
     if (goal.phase == Finish::Slide || goal.phase == Finish::Wait) {
         goal.drop = std::min(106 * unit, goal.drop + 0x1800);
     }
@@ -814,7 +833,9 @@ void Stage::advanceGoal() {
             stride += p.vx;
             if (!p.vx) {
                 p.vy = 0;
-                start(Finish::Clear);
+                if (!remaining) {
+                    start(Finish::Clear);
+                }
             }
             break;
         default:
@@ -824,12 +845,24 @@ void Stage::advanceGoal() {
     // Apply the usual fall boundary during an unsupported dismount too.
     if (p.row() > course->top + course->height + 24) {
         ++deaths;
-        restart();
+        respawn();
         return;
     }
     auto view = camera();
     cameraX = std::clamp(int(view.x), p.column() - 112, p.column() - 64);
     cameraY = std::clamp(int(view.y), p.row() - 176, p.row() - 48);
+}
+
+void Stage::die() {
+    requested = form;
+    transit = {};
+    pound = {};
+    transform = protection = star = 0;
+    ++deaths;
+    deathTicks = 1;
+    player.y -= 2 * unit;
+    player.vx = player.vy = 0;
+    player.grounded = false;
 }
 
 void Stage::step(Controls input) {
@@ -839,6 +872,15 @@ void Stage::step(Controls input) {
             advanceGoal();
         }
         return;
+    }
+    // CourseScene runs its clock during a model change, even while the
+    // player and world animations are held. Zero at entry means untimed.
+    if (!deathTicks && remaining) {
+        remaining = std::max(0, remaining - timerStep);
+        if (!remaining) {
+            die();
+            return;
+        }
     }
     if (requested != form) {
         changeForm(requested);
@@ -861,7 +903,7 @@ void Stage::step(Controls input) {
             p.vy = std::min(4 * unit, p.vy + 0x200);
             p.y += p.vy;
             if (p.row() > int(camera().y) + 216) {
-                restart();
+                respawn();
             }
         }
         return;
@@ -929,13 +971,24 @@ void Stage::step(Controls input) {
         landing = 0;
     }
     stride += std::abs(p.vx);
-    for (int x : {p.x - 5 * unit, p.x + 5 * unit}) {
-        for (int y : {p.y - unit, p.y - height() + unit}) {
-            if ((flags(x, y) & 0xffff0000) == coin) {
-                replace(x, y, 0);
-                ++coins;
-            }
+    // The foot, head and side probes have different spans. The left
+    // side is mirrored around the pixel boundary as in RefreshPlayerSideContacts.
+    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+    auto collect = [&](int dx, int dy) {
+        int x = p.x + dx, y = p.y - dy;
+        if ((flags(x, y) & 0xffff0000) == coin) {
+            replace(x, y, 0);
+            addCoin();
         }
+    };
+    for (unsigned i = 0; i < 2; ++i) {
+        collect(bounds[i].mFirst, bounds[i].mThirdValues[0]);
+        collect(bounds[i].mSecond, bounds[i].mThirdValues[0]);
+    }
+    int side = bounds[2].mThirdValues[0];
+    for (int dx : {side, -unit - side}) {
+        collect(dx, bounds[2].mFirst);
+        collect(dx, bounds[2].mSecond);
     }
     auto old = camera();
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
@@ -944,7 +997,7 @@ void Stage::step(Controls input) {
     int bottom = (course->top + course->height + 24) * unit;
     if (p.y > bottom) {
         ++deaths;
-        restart();
+        respawn();
         return;
     }
     bool died = false;
@@ -985,12 +1038,7 @@ void Stage::step(Controls input) {
         return false;
     });
     if (died) {
-        requested = form;
-        ++deaths;
-        deathTicks = 1;
-        p.y -= 2 * unit;
-        p.vx = p.vy = 0;
-        p.grounded = false;
+        die();
     }
 }
 } // namespace native

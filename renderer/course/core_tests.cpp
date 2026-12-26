@@ -114,6 +114,75 @@ static void groundPound() {
     CHECK(!stage.starCoinMask && stage.starCoins.size() == 1);
 }
 
+static void counters() {
+    g3::Camera view{0, 0, 0, 127};
+    view.setCounters(78, 901);
+    CHECK(view.options == 0x8901787fu);
+    view.setCounters(0, 9);
+    CHECK(view.options == 0x8009007fu);
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->startTime = 2;
+    room->terrain.flags[1] = 0x10000;
+    room->terrain.flags[2] = 0x20000;
+    room->terrain.cells[10][2] = 1;
+    room->terrain.cells[9][2] = 2;
+    Stage stage(*room);
+    stage.coins = 99;
+    stage.step({});
+    CHECK(!stage.coins && stage.extraLives == 1 && !room->terrain.cells[9][2]);
+    for (int i = 1; i < 44; ++i) {
+        stage.step({});
+    }
+    CHECK(stage.seconds() == 2);
+    stage.coins = 13;
+    stage.transform = 50;
+    stage.step({});
+    CHECK(stage.seconds() == 1 && stage.transform == 49 && stage.ticks == 44);
+    for (int i = 45; i < 89; ++i) {
+        stage.step({});
+    }
+    CHECK(!stage.dying() && stage.seconds() == 1);
+    stage.step({});
+    CHECK(stage.dying() && !stage.transform && !stage.seconds() && stage.deaths == 1);
+    for (int i = 0; i < 200 && stage.dying(); ++i) {
+        stage.step({});
+    }
+    CHECK(!stage.dying() && stage.seconds() == 2 && stage.deaths == 1 && !stage.ticks);
+    CHECK(room->terrain.cells[9][2] == 2 && stage.coins == 13 && stage.extraLives == 1);
+    room->startTime = 0;
+    stage.restart();
+    CHECK(!stage.coins && !stage.extraLives);
+    for (int i = 0; i < 200; ++i) {
+        stage.step({});
+    }
+    CHECK(!stage.seconds() && !stage.dying() && stage.deaths == 1);
+}
+
+static void coinContacts() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 143;
+    auto &t = room->terrain;
+    t.flags[1] = 0x20000;
+    t.cells[9][1] = t.cells[9][3] = 1;
+    Stage stage(*room);
+    stage.step({});
+    CHECK(stage.coins == 2 && !t.cells[9][1] && !t.cells[9][3]);
+    stage.restart();
+    t.cells[9][1] = t.cells[9][3] = 0;
+    // At exactly 160 pixels the feet can collect on the next row.
+    stage.player.y = 160 * Body::unit;
+    t.cells[10][2] = 1;
+    stage.step({});
+    CHECK(stage.coins == 1 && !t.cells[10][2]);
+}
+
 static void goals() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -121,6 +190,7 @@ static void goals() {
     room->spawnX = 32;
     room->spawnY = 144;
     room->goal = Course::Goal{112, 144, false};
+    room->startTime = 7;
     room->terrain.flags[1] = 0x10000;
     for (int x = 0; x < 32; ++x) {
         room->terrain.cells[10][x] = 1;
@@ -137,6 +207,7 @@ static void goals() {
             stage.step({-1, true, true});
         }
         CHECK(stage.cleared() && stage.goal.points == points[i] && !stage.extraLives);
+        CHECK(stage.goal.timeBonus == 350 && !stage.seconds());
         CHECK(stage.goal.drop == 106 * Body::unit && stage.player.grounded);
         auto ticks = stage.ticks;
         stage.step({1, true, true});
@@ -159,15 +230,23 @@ static void goals() {
 static void route(const Cartridge &cart, bool stars) {
     Level level(cart, {1, 1, 1});
     Stage stage(level);
+    CHECK(stage.seconds() == 400);
     Resources resources;
     Models models(cart, resources, level.start());
-    std::uint32_t hash = 2166136261u;
+    std::uint32_t hash = 2166136261u, reference = 2166136261u;
     unsigned tiles = 0, phases = 0;
     auto length = stars ? Controls::starTicks : Controls::finishTicks;
     unsigned poundPhases = 0, coinPhases = 0;
     for (unsigned tick = 0; tick < length; ++tick) {
         CHECK(!stage.cleared());
         stage.step(stars ? Controls::starRoute(tick) : Controls::finishRoute(tick));
+        // Fixed12 positions, form and regular coins in the USA game from input
+        // frame 4200. The first uphill slope diverges at tick 542.
+        if (tick < 542) {
+            for (int v : {stage.player.x, stage.player.y, int(stage.form), int(stage.coins)}) {
+                reference = (reference ^ std::uint32_t(v)) * 16777619u;
+            }
+        }
         poundPhases |= 1u << unsigned(stage.pound.phase);
         for (auto &coin : stage.starCoins) {
             coinPhases |= 1u << unsigned(coin.phase);
@@ -191,14 +270,17 @@ static void route(const Cartridge &cart, bool stars) {
             hash = (hash ^ std::uint32_t(value)) * 16777619u;
         }
         if (!stars && tick + 1 == Controls::pipeTicks) {
-            CHECK(hash == 0x28b4892au && stage.coins == 24 && stage.transfers == 2);
+            CHECK(stage.seconds() == 364);
+            CHECK(hash == 0x2f738e78u && stage.coins == 24 && stage.transfers == 2);
         }
         stage.dirty.clear();
     }
+    CHECK(reference == 0x52f4eeeau);
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0x94eadd9cu : 0xa57d2c85u));
+    CHECK(hash == (stars ? 0x94d60fa8u : 0x48d2d226u));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
+    CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17450u : 17850u));
     CHECK(stage.starCoinMask == (stars ? 7u : 1u));
     CHECK(stage.cleared() && stage.goal.oneUp && !stage.goal.points && stage.extraLives == 1);
     CHECK(stage.transfers == 2 && stage.coins == (stars ? 29u : 27u) && stage.deaths == 0);
@@ -218,6 +300,8 @@ static void route(const Cartridge &cart, bool stars) {
 int main(int argc, char **argv) {
     coverage();
     groundPound();
+    counters();
+    coinContacts();
     goals();
     if (argc == 2) {
         Cartridge cart(argv[1]);
