@@ -69,6 +69,10 @@ static void movement() {
     for (int i = 0; i < 30; ++i) {
         s.step({0, false, true});
     }
+    CHECK(s.coins == 1 && !s.items.empty() && s.items[0].kind == Reward::Coin);
+    for (int i = 0; i < 20; ++i) {
+        s.step({});
+    }
     CHECK(s.coins == 2 && t.cells[6][2] == 0x18);
     s.restart();
     CHECK(t.cells[9][2] == 2 && t.cells[6][2] == 3);
@@ -492,6 +496,34 @@ static void pixels() {
         CHECK(rgb(0) == (side ? 0x848484u : 0xffffffu));
         CHECK((rgb(17) == 0x848484u) == side);
     }
+    // Last texel of a 16x32 OBJ, including a palette change on an
+    // otherwise identical draw and index zero over a moving camera.
+    for (auto &v : vertices) {
+        v.texture = (1u << 20) | (2u << 23) | (4u << 26);
+        v.paletteMode = 0x8000;
+        v.s = 15.5f;
+        v.t = 31.5f;
+    }
+    vertices[1].position[2] = 0;
+    draws[0].turn = {};
+    gpu.loadActors(vertices, indices);
+    g3::Word expanded[512]{};
+    expanded[0] = 0xffffffff;
+    expanded[255] = 0xff4182fb;
+    expanded[511] = 0xfffb8241;
+    gpu.writePalette(0, std::as_bytes(std::span(expanded)));
+    pixel = 255;
+    gpu.writeTexture(511, std::as_bytes(std::span(&pixel, 1)));
+    for (int i = 0; i < 12; ++i) {
+        draws[0].paletteShift = i < 6 ? 0 : 64;
+        gpu.submitTerrain({unsigned(i), 0}, true, draws);
+        CHECK(rgb(0) == (i < 6 ? 0x4182fbu : 0xfb8241u));
+    }
+    pixel = 0;
+    draws[0].paletteShift = 0;
+    gpu.writeTexture(511, std::as_bytes(std::span(&pixel, 1)));
+    gpu.submitTerrain({16, 16}, true, draws);
+    CHECK(rgb(0) == 251);
 }
 
 // Isolate the opposite two directions from the World 1-1 route.
@@ -524,6 +556,30 @@ static void pipeContacts(const Cartridge &rom) {
         left.step({});
     }
     CHECK(left.transfers == 1 && &left.room() == side.destination(1, 3));
+}
+
+// DS OBJ samples from World 1-1 on the damage route, ticks 1010 and 1090.
+// Check the full 16x32 RGB rectangles with transparent pixels over black.
+static void koopaPixels(Stage &s, Models &models, g3::Vulkan &gpu) {
+    constexpr int u = Body::unit;
+    s.player.x = 600 * u;
+    s.koopas = {{{136 * u, 176 * u}, false, -1, Koopa::Phase::Walk, 51},
+                {{192 * u, 112 * u}, true, 1, Koopa::Phase::Walk, 15}};
+    gpu.loadTerrain(*std::make_unique<g3::Terrain>());
+    gpu.submitTerrain({}, true, models.draw(s, {}));
+    auto pixels = gpu.pixels();
+    auto hash = [&](unsigned x, unsigned y) {
+        std::uint32_t h = 2166136261u;
+        for (unsigned row = y; row < y + 32; ++row) {
+            for (unsigned col = x; col < x + 16; ++col) {
+                for (unsigned c = 0; c < 3; ++c) {
+                    h = (h ^ std::uint32_t(pixels[(row * 256 + col) * 4 + c])) * 16777619u;
+                }
+            }
+        }
+        return h;
+    };
+    CHECK(hash(125, 144) == 0xb30b3146u && hash(187, 80) == 0x180b5e7fu);
 }
 
 static void pipeRoute(const Cartridge &rom) {
@@ -697,11 +753,15 @@ int main(int argc, char **argv) {
                     }
                     if (index == 0) {
                         CHECK(area->objects == 29 && area->width == 4224 && area->height == 320);
-                        CHECK(area->walkers.size() == 10);
+                        CHECK(area->walkers.size() == 10 && area->koopas.size() == 4);
+                        CHECK(!area->koopas[0].red && area->koopas[1].red && !area->koopas[2].red &&
+                              area->koopas[3].red);
                         Stage stage(*area);
                         g3::Vulkan gpu;
-                        gpu.loadTerrain(area->terrain);
                         Models models(rom, gpu, *area);
+                        koopaPixels(stage, models, gpu);
+                        stage.restart();
+                        gpu.loadTerrain(area->terrain);
                         // Rolling checksum over fixed12 player X and Y from frames
                         // 4200..4649 of the USA player benchmark.
                         std::uint32_t hash = 2166136261u;

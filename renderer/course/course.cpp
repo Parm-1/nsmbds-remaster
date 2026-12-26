@@ -227,6 +227,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
+    c.koopas.clear();
     c.goal.reset();
     c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
@@ -237,6 +238,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
+        }
+        // Plain green and red ground walkers. Other creation parameters
+        // select special states, such as a shell already at rest.
+        if (word(entry, 0) == 0x95 && !word(entry, 6) && dword(entry, 8) <= 1) {
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8])});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -254,6 +260,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    std::ranges::sort(c.koopas, {}, &Course::KoopaSpawn::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {
         auto bytes = file(id);

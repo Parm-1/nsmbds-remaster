@@ -8,6 +8,7 @@
 namespace native {
 namespace {
 using g3::Word;
+#include "koopa.inc"
 
 // The cartridge digest is checked before decoding. These readers cover the
 // MDL0, TEX0 and JNT0 records used by the three selected character models.
@@ -220,26 +221,43 @@ struct Cache {
     // OBJ characters use 8x8 tiles. Convert each source region to a
     // row-major indexed texture once. Palette index zero is transparent.
     unsigned spriteBase = 0x18000;
-    static constexpr unsigned paletteBase = 0x6000;
-    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, bool padded = false) {
-        std::array<std::uint8_t, 256> texels{};
-        auto tiles = Resource{source}.range(offset, padded ? 1024 : 256);
-        for (unsigned y = 0; y < 16; ++y) {
+    static constexpr unsigned paletteBase = 0x8000;
+    static void spritePalettes(g3::ActorUpload &gpu, const Course &course, Bytes enemyPalette) {
+        // Match the LCD's RGB555 -> RGB666 -> RGBA8 expansion in terrain.comp.
+        // Do it once per palette, keeping the much larger sprite bank indexed.
+        std::array<Word, 4 * 256> colors{};
+        Resource enemies{enemyPalette};
+        for (unsigned i = 0; i < colors.size(); ++i) {
+            if ((i & 255) == 0) {
+                continue;
+            }
+            unsigned c = i < 512 ? course.terrain.palette[8192 + i] : enemies.u16((i - 512) * 2);
+            auto channel = [](unsigned v) { return ((v & 31) << 3) | ((v & 31) >> 3); };
+            colors[i] = 0xff000000u | channel(c) | (channel(c >> 5) << 8) | (channel(c >> 10) << 16);
+        }
+        gpu.writePalette(paletteBase, std::as_bytes(std::span(colors)));
+    }
+
+    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, bool padded = false) {
+        std::array<std::uint8_t, 512> pixels;
+        auto texels = std::span(pixels).first(height * 16);
+        auto tiles = Resource{source}.range(offset, padded ? 1024 : texels.size());
+        for (unsigned y = 0; y < height; ++y) {
             for (unsigned x = 0; x < 16; ++x) {
                 unsigned tile = (y / 8 + padded) * (padded ? 4 : 2) + x / 8 + padded;
                 texels[y * 16 + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
             }
         }
         if (spriteBase + texels.size() > flagBase) {
-            throw std::length_error("Item texture bank full");
+            throw std::length_error("Sprite texture bank full");
         }
-        gpu.writeTexture(spriteBase, std::as_bytes(std::span(texels)));
-        auto attr = (spriteBase / 8) | (1u << 20) | (1u << 23) | (4u << 26) | (1u << 29);
+        gpu.writeTexture(spriteBase, std::as_bytes(texels));
+        auto attr = (spriteBase / 8) | (1u << 20) | ((height / 16) << 23) | (4u << 26) | (1u << 29);
         spriteBase += texels.size();
         return attr;
     }
 
-    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16) {
+    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false) {
         if (vertices.size() + 4 > g3::Geometry::maxVertices) {
             throw std::length_error("Actor pose cache full");
         }
@@ -247,10 +265,13 @@ struct Cache {
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
             indices.push_back(vertices.size() + offset);
         }
+        float height = float(8u << ((texture >> 23) & 7));
+        // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
+        auto material = 0x8000u | (paletteBase / 16 + palette * 64);
         for (float v : {0.f, float(rows)}) {
             for (float u : {0.f, 16.f}) {
                 vertices.push_back(
-                    {{u - 8, 16 - v, 0, 1}, u, v, 0xffffffffu, texture, paletteBase / 16 + palette * 32});
+                    {{u + left, height - v, 0, 1}, flip ? 16 - u : u, v, 0xffffffffu, texture, material});
             }
         }
         poseEnds.push_back(unsigned(indices.size()));
@@ -298,7 +319,7 @@ struct Cache {
 } // namespace
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course) {
-    visible.reserve(course.walkers.size() + 16);
+    visible.reserve(course.walkers.size() + course.koopas.size() + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
     auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
@@ -385,10 +406,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
-    auto enemyPalette = unpack(cart.file(0x69f));
-    gpu.writePalette(Cache::paletteBase, std::as_bytes(std::span(course.terrain.palette + 8192, 512)));
-    gpu.writePalette(Cache::paletteBase + 1024, std::as_bytes(std::span(enemyPalette).first(512)));
-    Word cap = cache.sprite(gpu, contents, 0, true);
+    Cache::spritePalettes(gpu, course, unpack(cart.file(0x69f)));
+    Word cap = cache.sprite(gpu, contents, 0, 16, true);
     auto rising = [&](Rising &out, Word tex, unsigned palette) {
         // Clip the emerging sprite to the top of the block in geometry.
         for (unsigned i = 0; i < 16; ++i) {
@@ -405,6 +424,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
     }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
+    auto tiles = unpack(cart.file(koopaFile));
+    static_assert(std::size(koopaFrames) == std::tuple_size_v<decltype(koopa)>);
+    std::array<Word, std::size(koopaFrames)> textures{};
+    for (unsigned i = 0; i < koopa.size(); ++i) {
+        auto [offset, height, left, flip] = koopaFrames[i];
+        auto first = std::find_if(koopaFrames, koopaFrames + i, [&](auto frame) { return frame.offset == offset; });
+        textures[i] =
+            first == koopaFrames + i ? cache.sprite(gpu, tiles, offset, height) : textures[first - koopaFrames];
+        koopa[i] = cache.quad(textures[i], 2, height, left, flip);
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poseEnds);
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
@@ -520,6 +549,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     for (auto &e : stage.enemies) {
         add(walk[stage.ticks / 5 % walk.size()], e, e.vx < 0 ? -1 : 1, 0.75f);
+    }
+    for (auto &k : stage.koopas) {
+        using Phase = Koopa::Phase;
+        // The current entry is displayed before the walking timer advances.
+        unsigned age = k.age ? k.age - 1 : 0;
+        unsigned frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]
+                         : k.phase == Phase::Turn  ? koopaTurn[k.age % std::size(koopaTurn)]
+                         : k.phase == Phase::Slide ? koopaSpin[(2 * k.age) % std::size(koopaSpin)]
+                                                   : koopaSpin[0];
+        auto draw = koopa[frame];
+        draw.paletteShift = k.red ? 64 : 0;
+        add(draw, k.body, k.direction, 0.75f);
     }
     return visible;
 }

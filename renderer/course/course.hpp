@@ -39,6 +39,11 @@ struct Course {
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
     std::vector<Spawn> walkers;
+    struct KoopaSpawn {
+        int x, y;
+        bool red;
+    };
+    std::vector<KoopaSpawn> koopas;
     struct Goal {
         int x, y;
         bool secret;

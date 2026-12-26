@@ -12,10 +12,15 @@ run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
 assert route('idle', '--frames', '3') == [4095] * 3
 hill = route('hill')
-assert len(hill) == 1017
-assert hill == route('pipe')[:1017] == route('finish')[:1017] == route('stars')[:1017]
-# Active-low masks from the input movie used to verify fixed-point player state.
-checksum = 2166136261
-for mask in hill:
-    checksum = ((checksum ^ mask) * 16777619) & 0xffffffff
-assert checksum == 0x59484a37
+damage = route('damage')
+triple = route('triple')
+assert len(hill) == 1017 and len(damage) == len(triple) == 1293
+assert hill == damage[:1017]
+assert triple == route('pipe')[:1293] == route('finish')[:1293] == route('stars')[:1293]
+assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(damage)]
+# Active-low masks from the input movies used to verify fixed-point player state.
+for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5)):
+    checksum = 2166136261
+    for mask in keys:
+        checksum = ((checksum ^ mask) * 16777619) & 0xffffffff
+    assert checksum == expected

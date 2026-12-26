@@ -70,6 +70,18 @@ vec4 sampleDS(uint p, uint fmt) {
 }
 
 void main() {
+    // Only the standalone actor pipeline has OBJ materials. Their 16-wide
+    // clamped texture and RGBA8 palette need just two fetches, including alpha.
+    if (formatHint == 9u && (material.y & 0x8000u) != 0u) {
+        uint height = 8u << ((material.x >> 23) & 7u);
+        uvec2 st = uvec2(clamp(uv, vec2(0), vec2(15, height - 1u)));
+        uint base = (material.x & 65535u) * 8u;
+        uint index = readTex(base + 16u * st.y + st.x) & 255u;
+        uint pal = (material.y & 0x1fffu) * 4u;
+        if (index == 0u || pal > 0x5f00u) discard;
+        result = unpackUnorm4x8(data[0x20000u + pal + index]);
+        return;
+    }
     uint fmt = formatHint < 8u ? formatHint : (material.x >> 26) & 7u;
     result = color;
     if (fmt != 0u) {

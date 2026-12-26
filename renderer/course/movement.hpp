@@ -11,16 +11,16 @@ struct Controls {
     }
     // World 1-1. Pick up the mushroom, enter the underground room
     // from above, then hold Right to take its side exit back outside.
-    // The ROM comparison ends immediately before the first damage mismatch.
-    static constexpr unsigned hillTicks = 1017, pipeTicks = 1620;
+    static constexpr unsigned hillTicks = 1017, contactTicks = 1293, pipeTicks = 1620;
     static Controls pipeRoute(unsigned tick) {
         if (tick < 305) {
             return mushroom(tick);
         }
         static constexpr struct {
             unsigned start, end;
-        } jumps[] = {{341, 369}, {412, 439}, {516, 541},   {573, 593},   {651, 664},   {725, 739},   {791, 808},
-                     {891, 913}, {942, 966}, {1032, 1061}, {1076, 1099}, {1197, 1229}, {1395, 1417}, {1467, 1489}};
+        } jumps[] = {{341, 369},   {412, 439},   {516, 541},   {573, 593},   {651, 664},
+                     {725, 739},   {791, 808},   {891, 913},   {942, 966},   {1012, 1028},
+                     {1032, 1061}, {1076, 1099}, {1197, 1229}, {1395, 1417}, {1467, 1489}};
         bool jump = false;
         for (auto interval : jumps) {
             if (tick < interval.end) {
@@ -30,6 +30,14 @@ struct Controls {
         }
         return {1, true, jump, tick >= 1235 && tick < 1250 ? 1 : 0};
     }
+    // Skip the third jump to take the hit and reach the pipe as Small.
+    static Controls damageRoute(unsigned tick) {
+        auto input = pipeRoute(tick);
+        if (tick >= 1012 && tick < 1028) {
+            input.jump = false;
+        }
+        return input;
+    }
     // Continue the underground route across the last gap, up the
     // staircase and onto the top of the pole using only controller inputs.
     static constexpr unsigned finishTicks = 2403;
@@ -37,8 +45,8 @@ struct Controls {
         if (tick < pipeTicks) {
             return pipeRoute(tick);
         }
-        bool jump = (tick >= 1646 && tick < 1674) || (tick >= 1676 && tick < 1722) || (tick >= 1742 && tick < 1762) ||
-                    (tick >= 1805 && tick < 1836) || (tick >= 1844 && tick < 1874) || (tick >= 1887 && tick < 1928);
+        bool jump = (tick >= 1668 && tick < 1722) || (tick >= 1742 && tick < 1762) || (tick >= 1805 && tick < 1836) ||
+                    (tick >= 1844 && tick < 1874) || (tick >= 1887 && tick < 1928);
         return {1, true, jump};
     }
     // Take the high jump in the cave, turn back toward the buried coin
@@ -50,7 +58,12 @@ struct Controls {
             return pipeRoute(tick);
         }
         if (tick >= pipeTicks + detourTicks) {
-            return finishRoute(tick - detourTicks);
+            // The detour approaches the green Koopa at full speed.
+            auto t = tick - detourTicks;
+            if (t < 1742) {
+                return {1, true, (t >= 1646 && t < 1674) || (t >= 1676 && t < 1722)};
+            }
+            return finishRoute(t);
         }
         if (tick >= 1793 && tick < 1833) {
             return {0, true, false, 1};
@@ -87,6 +100,15 @@ struct Item {
     Reward kind;
     int rise; // remaining distance below the top of its source block
     unsigned age = 0;
+};
+
+struct Koopa {
+    enum class Phase { Walk, Turn, Rest, Slide };
+    Body body;
+    bool red;
+    int direction;
+    Phase phase = Phase::Walk;
+    unsigned age = 0, grace = 0;
 };
 
 struct StarCoin {
@@ -150,10 +172,11 @@ class Stage {
         std::uint16_t original;
     };
     std::vector<Change> changes;
-    size_t next = 0;
+    size_t next = 0, nextKoopa = 0;
     bool held = false, startFall = false;
     int landing = -1;
-    bool runHeld = false;
+    bool runHeld = false, jumping = false;
+    unsigned jumpStage = 0, jumpChain = 0;
     int fireDelay = 0, fireDirection = 1;
     Form previous = Form::Small, requested = Form::Small;
     struct CoinBlock {
@@ -165,16 +188,17 @@ class Stage {
     void strike(int x, int y, unsigned info);
     void updateRewards();
     void updateShots(bool fire);
+    void updateKoopas(int viewX);
     void updateStarCoins();
     void changeForm(Form target);
     int height() const {
         return (form == Form::Small ? 16 : 27) * Body::unit;
     }
-    unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0;
+    unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     int cameraX, cameraY;
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
-    void move(Body &b, bool player);
+    void move(Body &b, bool player, bool centerFoot = false);
     void replace(int x, int y, std::uint16_t tile);
     void spawn();
 
@@ -189,6 +213,7 @@ public:
         return goal.phase == Finish::Clear;
     }
     std::vector<Body> enemies, shots;
+    std::vector<Koopa> koopas;
     std::vector<Item> items;
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;

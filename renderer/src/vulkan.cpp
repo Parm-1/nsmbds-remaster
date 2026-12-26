@@ -486,8 +486,10 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
                                                   {{}, Shader::eFragment, *fs, "main"}};
     // Retain a generic shader for mixed batches. For homogeneous draws the
     // driver can eliminate all unrelated texture decoders at pipeline creation.
-    const vk::SpecializationMapEntry entry(0, 0, sizeof(b.format));
-    const vk::SpecializationInfo format(1, &entry, sizeof(b.format), &b.format);
+    // Hint 9 adds the native OBJ fast path to mixed actor batches only.
+    const unsigned hint = actor ? 9u : b.format;
+    const vk::SpecializationMapEntry entry(0, 0, sizeof(hint));
+    const vk::SpecializationInfo format(1, &entry, sizeof(hint), &hint);
     stages[1].pSpecializationInfo = &format;
     vk::VertexInputBindingDescription bindings[] = {{0, sizeof(Vertex)},
                                                     {1, sizeof(ActorCommand), vk::VertexInputRate::eInstance}};
@@ -921,37 +923,44 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             vk::DispatchIndirectCommand dispatch{32, groups, 1};
             std::memcpy(slot.upload.mapped + dispatchOffset, &dispatch, sizeof(dispatch));
         }
-        TerrainView view{*camera};
-        auto region = bounds.mask(view.rows, actors);
-        auto required = renderArea(region, scale);
-        // Give nearby actors a tile of travel in each direction when
-        // recording. Reuse needs only the actual bounds. Avoid growing
-        // wide clears when actors are already spread across the screen.
-        auto area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, 16) : required;
-        if (!required.extent.width) {
-            actors = {};
-        }
-        // Preserve counter priority in the retained scenery even if an
-        // actor first overlaps the counter several submissions later.
-        if (backgroundPipeline && !capture) {
-            view.camera.options |= 1u << 30;
-        }
-        std::memcpy(dst, &view, sizeof(view));
         bool keep = slot.terrain && !actors.empty() &&
                     std::equal(actors.begin(), actors.end(), slot.lastActors.begin(), slot.lastActors.end());
+        bool layered = backgroundPipeline && !capture;
+        TerrainView view{*camera};
+        if (layered) {
+            // Preserve counter priority even if an actor enters the counter area later.
+            view.camera.options |= 1u << 30;
+        }
+        vk::Rect2D area, required;
         if (keep) {
+            // The slot's mask follows its camera in the same persistent upload.
+            // Identical actors reuse both the mask and the rendered attachment.
             ++stats.reusedActors;
+            std::memcpy(dst, &view.camera, sizeof(Camera));
         } else {
+            auto region = bounds.mask(view.rows, actors);
+            required = renderArea(region, scale);
+            // Give nearby actors a tile of travel in each direction when
+            // recording. Reuse needs only the actual bounds. Avoid growing
+            // wide clears when actors are already spread across the screen.
+            area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, 16) : required;
+            if (!required.extent.width) {
+                actors = {};
+            }
+            std::memcpy(dst, &view, sizeof(view));
             for (unsigned i = 0; i < actors.size(); ++i) {
                 const auto &a = actors[i];
                 ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, a.paletteShift, a.turn};
                 std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
             }
         }
-        if (backgroundPipeline && !capture && !actors.empty()) {
-            // Identical poses in this slot imply the same coverage. A
-            // combined capture has no tile list, so rebuild after one.
+        if (layered && !actors.empty()) {
+            // A combined capture has no tile list. Rebuild it once when
+            // returning to layered presentation, without reading mapped VRAM.
             if (!keep || slot.captured) {
+                if (keep) {
+                    bounds.mask(view.rows, actors);
+                }
                 TileDraw tiles;
                 slot.tileCount = ActorCoverage::listTiles(view.rows, tiles.ids);
                 tiles.draw.instanceCount = slot.tileCount;
@@ -964,9 +973,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
         reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture && slot.keepActors == keep &&
-                slot.lastActors.size() == actors.size() && covers(slot.area, required, area) &&
-                (keep || std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
-                                    [](const Actor &a, const Actor &b) { return a.clip == b.clip; }));
+                (keep || (slot.lastActors.size() == actors.size() && covers(slot.area, required, area) &&
+                          std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
+                                     [](const Actor &a, const Actor &b) { return a.clip == b.clip; })));
         if (!keep) {
             if (actors.empty()) {
                 slot.lastActors.clear();
@@ -976,7 +985,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         }
         if (!reuse) {
             slot.keepActors = keep;
-            slot.area = area;
+            if (!keep) {
+                slot.area = area;
+            }
         }
     } else if (packed) {
         std::memcpy(dst, f.polygons.data(), f.polygons.size_bytes());

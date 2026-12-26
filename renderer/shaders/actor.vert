@@ -32,7 +32,7 @@ void main() {
     vec2 p = anchor.xy + local.xy * vec2(anchor.z,-scaleY);
     gl_Position = vec4(p / vec2(128,96) - 1.0, anchor.w - local.z/128.0, 1);
     material = params;
-    // The eyes have their own compressed texture. Only indexed body
-    // and cap materials switch palette during a power change.
+    // The eyes have their own compressed texture. Only 8-bit indexed
+    // materials switch palette for power changes and enemy variants.
     if (((params.x>>26)&7u)==4u) material.y += paletteShift;
 }

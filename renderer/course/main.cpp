@@ -27,7 +27,9 @@ constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
     {"mushroom", Controls::mushroom, 450},
     {"idle", [](unsigned) { return Controls{}; }, 450},
-    {"hill", Controls::pipeRoute, Controls::hillTicks, true},
+    {"hill", Controls::damageRoute, Controls::hillTicks, true},
+    {"damage", Controls::damageRoute, Controls::contactTicks, true},
+    {"triple", Controls::pipeRoute, Controls::contactTicks, true},
     {"pipe", Controls::pipeRoute, Controls::pipeTicks, true},
     {"finish", Controls::finishRoute, Controls::finishTicks, true},
     {"stars", Controls::starRoute, Controls::starTicks, true},
@@ -67,7 +69,8 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, pipe, finish or stars");
+                    throw std::invalid_argument(
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, finish or stars");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -113,7 +116,7 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
-                       "run|mushroom|idle|hill|pipe|finish|stars]\n"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars]\n"
                        "          [--frames N] [--timestamps] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);

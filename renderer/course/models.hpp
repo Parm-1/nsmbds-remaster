@@ -23,6 +23,7 @@ class Models {
     g3::Actor brick{}, starCoin{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 8> walk{};
+    std::array<g3::Actor, 23> koopa{};
     std::vector<g3::Actor> visible;
 
 public:

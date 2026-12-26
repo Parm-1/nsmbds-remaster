@@ -95,6 +95,7 @@ contact = (root / 'src/ov000/tile_contact.cpp').read_text()
 goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
 goomba = (root / 'src/ov010/goomba.cpp').read_text()
+koopa = (root / 'src/ov010/koopa_troopa.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
@@ -109,16 +110,22 @@ parts.append('s32 drainTime(s32 &gTimeRemaining) {\n' + drain + '\nreturn bonusS
 parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
 parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
 player_header = (root / 'include/ov010/slot_player.h').read_text()
-for name in ['SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
+jump_scale = select(player, r'void SlotPlayer::RefreshJumpVelocityY\(\) \{.*?MUL_FIXED12_ROUNDED\(jumpSpeed, (0x[0-9a-f]+)\);')
+parts.append(f'constexpr int tripleJumpScale = {jump_scale};')
+for name in ['SLOT_PLAYER_JUMP_CHAIN_FRAMES', 'SLOT_PLAYER_JUMP_STAGE_THIRD', 'SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
              'SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT', 'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
-             'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER']:
+             'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER', 'SLOT_PLAYER_POWER_LOSS_INVULNERABLE']:
     parts.append(select(player_header, rf'^#define {name} \w+$'))
+content = (root / 'src/ov010/content_object.cpp').read_text()
+coin_ticks = select(content, r'BOOL ContentObject::AdvanceRiseAndAddCoin\(\) \{.*?mStepTimer = (\d+);')
+parts.append(f'constexpr unsigned coinRiseTimer = {coin_ticks};')
 items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE']:
     parts.append(select(items, rf'^#define {name} \w+$'))
 for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
-                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1']),
+                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing']),
+                      (koopa, ['gGroundVelocityXByDirection']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide']),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
@@ -137,8 +144,11 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
 parts.append(select(star, r'^#define STAR_COIN_HOLD_FRAMES \w+'))
 stomp = select(goomba, r's32 stompJumpSpeed = (0x[0-9a-f]+);')
 parts.append(f'constexpr s32 stompJumpAdd = {stomp};')
+rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
+parts.append(f'constexpr unsigned shellDuration = {rest};')
 for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
+                      (koopa, ['gKoopaTroopaColliderParams']),
                       (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
     for name in names:
         fields = select(source, rf'^(?:extern "C" )?const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
@@ -192,3 +202,27 @@ for i in directions:
     parts.append(f'{{{pairs[i+1]}, {pairs[i]}}},')
 parts.append('};')
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
+
+# Compile slot 17's OBJ records to a resident pose table. Offsets are in
+# 128-byte character units. Two poses reuse a previous tile with a flip.
+oam = (root / 'src/ov011/file_table_slot_oam_entries.cpp').read_text()
+file_id = select(oam, r'^FileTableEntry gFileTableSlot17Table\[2\] = \{\{(0x\w+),')
+parts = [f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
+         'constexpr struct { unsigned offset, height; int left; bool flip; } koopaFrames[] = {']
+for i in range(23):
+    row = select(oam, rf'^OamSourceEntry gFileTableSlot17Tables0Entry{i} = \{{([^}}]+)\}};')
+    attr, tile = (int(v, 16) for v in row.split(','))
+    height = 256 - (attr & 255)
+    left = ((attr >> 16) & 511) - 512
+    if height not in (16, 32) or not attr & 0x2000:
+        raise SystemExit('Unexpected Koopa OBJ bounds or color depth')
+    parts.append(f'    {{{(tile & 1023) * 128}, {height}, {left}, {(attr >> 28) & 1}}},')
+parts.append('};')
+for i, name in enumerate(('koopaWalk', 'koopaSpin', 'koopaTurn')):
+    count, rows = select(oam, rf'^EntryTableRow gKoopaEntryTables{i}Rows\[(\d+)\] = \{{(.*?)\}};')
+    sequence = re.findall(r'&gFileTableSlot17Tables0Entry(\d+), (\d+), 0', rows)
+    if len(sequence) != int(count) or any(int(frame) >= 23 for frame, _ in sequence):
+        raise SystemExit('Invalid Koopa animation')
+    indices = ', '.join(frame for frame, length in sequence for _ in range(int(length)))
+    parts.append(f'constexpr unsigned char {name}[] = {{{indices}}};')
+Path(sys.argv[1]).with_name('koopa.inc').write_text('\n'.join(parts) + '\n')

@@ -127,6 +127,7 @@ Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
 }
 Stage::Stage(Course &room) : home(room), course(&room) {
     enemies.reserve(course->walkers.size());
+    koopas.reserve(course->koopas.size());
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
@@ -157,7 +158,7 @@ void Stage::respawn() {
     coinBlocks.clear();
     remaining = home.startTime * unit;
     stomps = ticks = transfers = starCoinMask = 0;
-    transform = protection = star = 0;
+    recovery = transform = protection = star = 0;
     requested = form = previous = Form::Small;
     place(home.find(home.spawnId));
 }
@@ -167,12 +168,15 @@ void Stage::place(const Course::Entrance *entry) {
     player = {at.x * unit, at.y * unit};
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
-    held = runHeld = startFall = false;
+    held = runHeld = startFall = jumping = false;
+    jumpStage = jumpChain = 0;
     landing = -1;
     fireDelay = horizontalFrames = 0;
     floorShape = flat;
     stride = groundTimer = deathTicks = exitProtection = 0;
     enemies.clear();
+    koopas.clear();
+    nextKoopa = recovery = 0;
     bumps.clear();
     items.clear();
     shots.clear();
@@ -304,12 +308,23 @@ g3::Camera Stage::camera(bool collision) const {
     return view;
 }
 void Stage::spawn() {
+    if (next == course->walkers.size() && nextKoopa == course->koopas.size()) {
+        return;
+    }
     auto view = camera();
     while (next < course->walkers.size() && course->walkers[next].x < int(view.x) + 256 + 64) {
         auto p = course->walkers[next++];
         if (p.x >= course->left && p.x >= int(view.x) - 64 && p.x < course->left + course->width &&
             p.y >= course->top && p.y <= course->top + course->height) {
             enemies.push_back({p.x * unit, p.y * unit, -unit / 2});
+        }
+    }
+    // Activate when the inner edge of the spawn reaches the view margin.
+    while (nextKoopa < course->koopas.size() && course->koopas[nextKoopa].x - 4 <= int(view.x) + 256 + 64) {
+        auto p = course->koopas[nextKoopa++];
+        if (p.x >= int(view.x) - 64) {
+            bool left = player.x < p.x * unit;
+            koopas.push_back({{p.x * unit, p.y * unit, gGroundVelocityXByDirection[left]}, p.red, left ? -1 : 1});
         }
     }
 }
@@ -336,8 +351,8 @@ void Stage::replace(int x, int y, std::uint16_t value) {
 
 // Axis-separated tile probes. Normal speeds are below one tile per tick.
 // Side sensors leave room for the feet to clear a step during a jump.
-void Stage::move(Body &b, bool controlled) {
-    const int side = 7 * unit, foot = 5 * unit;
+void Stage::move(Body &b, bool controlled, bool centerFoot) {
+    const int side = (centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
     int upper = controlled && form != Form::Small ? 19 * unit : 11 * unit;
     int dx = b.vx < 0 ? -1 : 1;
@@ -357,6 +372,13 @@ void Stage::move(Body &b, bool controlled) {
     bool wall = ((flags(edge, y - 4 * unit) | flags(edge, y - upper)) & solid) != 0;
     // A vertical dive can cross the four-pixel side probe before the foot
     // probe lands. Only horizontal movement needs a sideways correction.
+    // When the leading edge is already under an overhang, an upward
+    // step can enter it with both the side and head sensors. Resolve
+    // the underside without snapping the player back out of the column.
+    if (wall && controlled && b.vy < 0 && ((b.x + dx * side - (dx < 0)) & -tileSize) == (edge & -tileSize) &&
+        (flags(x, y - height) & solid) && ((y - upper) & -tileSize) == ((y - height) & -tileSize)) {
+        wall = false;
+    }
     if (wall && b.vx) {
         x = (edge & -tileSize) + (dx < 0 ? tileSize + side : -side - 1);
         b.vx = controlled ? 0 : -b.vx;
@@ -396,7 +418,8 @@ void Stage::move(Body &b, bool controlled) {
                 b.grounded = true;
                 b.vy = 0;
             }
-        } else if (((flags(x - foot, y) | flags(x + 4 * unit, y)) & solid) && (y & -tileSize) >= b.y - 4 * unit) {
+        } else if (((centerFoot ? flags(x, y) : (flags(x - foot, y) | flags(x + 4 * unit, y))) & solid) &&
+                   (y & -tileSize) >= b.y - 4 * unit) {
             y &= -tileSize;
             b.vy = controlled ? 0x2000 : 0;
             b.grounded = true;
@@ -405,7 +428,8 @@ void Stage::move(Body &b, bool controlled) {
         int top = y - height;
         for (int probe : {x, x - 2 * unit, x + unit}) {
             auto info = flags(probe, top);
-            if (!(info & solid)) {
+            // TileContact allows hidden blocks only on the upward pass.
+            if (!(info & solid) && !(controlled && (info & 0x20040000u) == 0x20040000u)) {
                 continue;
             }
             y = (top & -tileSize) + tileSize + height;
@@ -496,7 +520,6 @@ void Stage::strike(int x, int y, unsigned info) {
         }
         case CONTENT_COIN:
             reward = Reward::Coin;
-            addCoin();
             items.push_back({{column + tileSize / 2, row, 0, -0x3000}, reward, 0});
             break;
         default:
@@ -507,12 +530,110 @@ void Stage::strike(int x, int y, unsigned info) {
     bumps.push_back({{column + tileSize / 2, row + tileSize, 0, -0x2000}, row + tileSize, reward, result, isBrick});
 }
 
+// Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
+// AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
+// shell keeps its position until kicked or its wake-up timer expires.
+void Stage::updateKoopas(int viewX) {
+    using Phase = Koopa::Phase;
+    const auto box = gKoopaTroopaColliderParams;
+    auto &p = player;
+    std::erase_if(koopas, [&](Koopa &k) {
+        auto &b = k.body;
+        if (k.grace) {
+            --k.grace;
+        }
+        auto set = [&](Phase phase, int speed) {
+            k.phase = phase;
+            k.age = 0;
+            b.vx = speed;
+        };
+        auto walk = [&] { set(Phase::Walk, gGroundVelocityXByDirection[k.direction < 0]); };
+        auto old = b;
+        ++k.age;
+        b.vy = std::min(4 * unit, b.vy + 0x300);
+        move(b, false, true);
+        if (b.row() > course->top + course->height + 24 || b.column() < viewX - 64 || b.column() > viewX + 256 + 80) {
+            return true;
+        }
+        if (k.phase == Phase::Walk) {
+            bool ledge = k.red && old.grounded && !b.grounded;
+            if (ledge || b.vx != old.vx) {
+                if (ledge) {
+                    b = old;
+                }
+                k.direction = -k.direction;
+                set(Phase::Turn, 0);
+            }
+        } else if (k.phase == Phase::Turn) {
+            if (k.age == 9) {
+                walk();
+            }
+        } else if (k.phase == Phase::Rest) {
+            if (k.age == shellDuration) {
+                k.direction = p.x < b.x ? -1 : 1;
+                walk();
+            }
+        } else {
+            k.direction = b.vx < 0 ? -1 : 1;
+            std::erase_if(enemies, [&](const Body &enemy) {
+                return std::abs(b.x - enemy.x) < 15 * unit && std::abs(b.y - enemy.y) < 16 * unit;
+            });
+        }
+
+        int top = b.y - box.y - box.halfHeight;
+        if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + 6 * unit ||
+            p.y <= top || p.y - b.y >= height() - unit) {
+            return false;
+        }
+        if (star) {
+            return true;
+        }
+        if (protection || exitProtection) {
+            return false;
+        }
+        bool dive = pound.phase == GroundPound::Phase::Dive;
+        if (k.phase == Phase::Rest) {
+            // ReactiveObject::StartSlideFromStriker transfers half the
+            // player's speed only when moving in the kick direction.
+            k.direction = p.x <= b.x ? 1 : -1;
+            int speed = gSlideVelocityXLowByFacing[k.direction < 0];
+            if (p.vx * k.direction > 0) {
+                speed += p.vx >> 1;
+            }
+            set(Phase::Slide, speed);
+            k.grace = 16;
+        } else if (dive || (!p.grounded && p.vy > 0 && p.y - p.vy <= top + unit)) {
+            ++stomps;
+            set(Phase::Rest, 0);
+            k.grace = 5;
+            if (!dive) {
+                jumping = false;
+                startFall = false;
+                groundTimer = 0;
+                p.vy = -(stats.mJumpSpeed + stompJumpAdd);
+            }
+        } else if (form == Form::Small) {
+            die();
+        } else {
+            pound = {};
+            changeForm(Form::Small);
+            protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+            // The walking contact fires before the player's movement.
+            // The model change ends two ticks before motion resumes.
+            recovery = 2;
+        }
+        return false;
+    });
+}
+
 void Stage::changeForm(Form target) {
     if (target == form) {
         return;
     }
     previous = form;
     requested = form = target;
+    jumping = false;
+    jumpChain = 0;
     transform = SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES;
     fireDelay = 0;
 }
@@ -543,7 +664,12 @@ void Stage::updateRewards() {
         if (item.kind == Reward::Coin) {
             b.vy += 0x300;
             b.y += b.vy;
-            return item.age >= 28;
+            // AdvanceRiseAndAddCoin awards on the update after zero.
+            if (item.age <= coinRiseTimer) {
+                return false;
+            }
+            addCoin();
+            return true;
         }
         if (item.rise) {
             int step = std::min(item.rise, riseSpeed);
@@ -637,10 +763,17 @@ void Stage::updateShots(bool fire) {
             auto hit = std::find_if(enemies.begin(), enemies.end(), [&](auto &e) {
                 return std::abs(e.x - b.x) < 11 * unit && std::abs(e.y - b.y - 4 * unit) < 12 * unit;
             });
-            if (hit == enemies.end()) {
+            if (hit != enemies.end()) {
+                enemies.erase(hit);
+                return true;
+            }
+            auto koopa = std::find_if(koopas.begin(), koopas.end(), [&](const Koopa &k) {
+                return std::abs(k.body.x - b.x) < 12 * unit && std::abs(k.body.y - b.y - 4 * unit) < 12 * unit;
+            });
+            if (koopa == koopas.end()) {
                 return false;
             }
-            enemies.erase(hit);
+            koopas.erase(koopa);
             return true;
         });
     }
@@ -901,7 +1034,7 @@ void Stage::die() {
     requested = form;
     transit = {};
     pound = {};
-    transform = protection = star = 0;
+    recovery = transform = protection = star = 0;
     ++deaths;
     deathTicks = 1;
     player.y -= 2 * unit;
@@ -932,6 +1065,14 @@ void Stage::step(Controls input) {
     }
     if (transform) {
         --transform;
+        return;
+    }
+    if (recovery) {
+        // Input still advances during the power-down pause. A jump
+        // pressed during the pause is no longer a fresh press on exit.
+        held = input.jump;
+        runHeld = input.run;
+        --recovery;
         return;
     }
     ++ticks;
@@ -973,8 +1114,19 @@ void Stage::step(Controls input) {
     if (star) {
         --star;
     }
+    auto old = camera();
+    if (!koopas.empty()) {
+        updateKoopas(int(old.x));
+        if (deathTicks || transform) {
+            return;
+        }
+    }
     updateRewards();
     bool pounding = advancePound(input);
+    if (pounding) {
+        jumpChain = 0;
+        jumping = false;
+    }
     if (!pounding) {
         if (input.direction) {
             facing = input.direction;
@@ -992,7 +1144,16 @@ void Stage::step(Controls input) {
         }
         if ((p.grounded || groundTimer) && input.jump && !held) {
             landing = -1;
-            p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(std::abs(p.vx) >> 11) & 15]);
+            // RefreshJumpChain and RefreshJumpVelocityY. Only a full-speed
+            // takeoff inside the landing window advances the chain.
+            int speed = std::abs(p.vx);
+            jumpStage =
+                jumpChain && speed >= stats.mRunSpeed && jumpStage < SLOT_PLAYER_JUMP_STAGE_THIRD ? jumpStage + 1 : 0;
+            jumpChain = 0;
+            jumping = true;
+            int launch =
+                stats.mJumpSpeed + (speed >= stats.mRunSpeed ? 0x480 : gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
+            p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
         }
         p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat);
         if (startFall) {
@@ -1007,6 +1168,13 @@ void Stage::step(Controls input) {
     int oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
+    if (jumpChain) {
+        --jumpChain;
+    }
+    if (jumping && p.grounded) {
+        jumpChain = SLOT_PLAYER_JUMP_CHAIN_FRAMES;
+        jumping = false;
+    }
     if (diving && p.grounded) {
         landPound();
     }
@@ -1036,7 +1204,6 @@ void Stage::step(Controls input) {
         collect(dx, bounds[2].mFirst);
         collect(dx, bounds[2].mSecond);
     }
-    auto old = camera();
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
     cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
     spawn();
@@ -1061,7 +1228,7 @@ void Stage::step(Controls input) {
         if (star) {
             return true;
         }
-        if (protection || exitProtection || transform) {
+        if (exitProtection || transform) {
             return false;
         }
         if (diving) {
@@ -1072,11 +1239,15 @@ void Stage::step(Controls input) {
             ++stomps;
             startFall = false;
             groundTimer = 0;
+            jumping = false;
             // Goomba::StartPlayerStompJump sets the launch velocity.
             // Holding jump changes gravity on the following ticks.
             p.vy = -(stats.mJumpSpeed + stompJumpAdd);
             p.grounded = false;
             return true;
+        }
+        if (protection) {
+            return false;
         }
         pound = {};
         if (form != Form::Small) {

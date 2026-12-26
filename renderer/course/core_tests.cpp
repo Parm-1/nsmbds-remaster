@@ -71,6 +71,75 @@ struct Resources final : g3::ActorUpload {
     }
 };
 
+static void shells() {
+    using Phase = Koopa::Phase;
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    room->terrain.cells[9][9] = 1;
+    room->koopas.push_back({80, 160, false});
+    Stage stage(*room);
+    auto step = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            stage.step({});
+        }
+    };
+    CHECK(stage.koopas.size() == 1);
+    stage.player = {80 * u, 143 * u, 0, 3 * u};
+    step(2);
+    CHECK(stage.stomps == 1 && stage.player.vy < 0 && stage.koopas.at(0).phase == Phase::Rest);
+    stage.player = {40 * u, 160 * u, 0, 0, true};
+    step(6);
+    stage.player.x = 68 * u;
+    step(1);
+    auto &shell = stage.koopas.at(0);
+    CHECK(shell.phase == Phase::Slide && shell.body.vx == 0x2800);
+    stage.enemies.push_back({109 * u, 160 * u});
+    step(25);
+    CHECK(stage.enemies.empty() && shell.body.vx == -0x2800 && shell.direction == -1);
+    stage.player = {shell.body.x, 146 * u, 0, 3 * u};
+    step(1);
+    CHECK(shell.phase == Phase::Rest && !shell.body.vx && stage.stomps == 2);
+    stage.player = {40 * u, 160 * u, 0, 0, true};
+    step(510);
+    CHECK(shell.phase == Phase::Rest);
+    step(1);
+    CHECK(shell.phase == Phase::Walk && shell.body.vx == -u / 2);
+    stage.restart();
+    stage.shots.push_back({80 * u, 156 * u});
+    step(1);
+    CHECK(stage.koopas.empty() && stage.shots.empty());
+    stage.restart();
+    stage.star = 20;
+    stage.player.x = 80 * u;
+    step(1);
+    CHECK(stage.koopas.empty() && !stage.deaths);
+    stage.restart();
+    stage.player.x = 80 * u;
+    step(1);
+    CHECK(stage.dying() && stage.deaths == 1);
+    // At the same edge the green one walks off and the red one turns.
+    room->terrain.cells[10][4] = 0;
+    for (bool red : {false, true}) {
+        room->koopas[0] = {81, 160, red};
+        stage.restart();
+        step(3);
+        auto &k = stage.koopas.at(0);
+        if (red) {
+            CHECK(k.phase == Phase::Turn && k.body.x == 80 * u && !k.body.vx);
+            step(9);
+            CHECK(k.phase == Phase::Walk && k.body.vx == u / 2);
+        } else {
+            CHECK(!k.body.grounded && k.body.y > 160 * u && k.phase == Phase::Walk);
+        }
+    }
+}
+
 static void groundPound() {
     using Phase = GroundPound::Phase;
     auto room = std::make_unique<Course>();
@@ -314,6 +383,44 @@ static void slopeRoutes(const Cartridge &cart) {
     }
 }
 
+static void damageRoute(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    Stage s(level);
+    std::uint32_t hash = 2166136261u;
+    for (unsigned t = 0; t < Controls::contactTicks; ++t) {
+        s.step(Controls::damageRoute(t));
+        hash = (playerHash(hash, s) ^ s.starCoinMask) * 16777619u;
+        if (t + 1 == Controls::hillTicks) {
+            CHECK(hash == 0x0f4bc63au);
+        }
+        if (t == 1017) {
+            CHECK(s.koopas.size() == 2 && s.form == Form::Small && s.transform == 40 && s.protection == 127);
+            CHECK(s.koopas[0].body.x == 2059 * Body::unit && s.koopas[1].body.x == 2227 * Body::unit);
+        }
+        if (t >= 1017 && t < 1060) {
+            CHECK(s.player.x == 8388431 && s.player.y == 480 * Body::unit);
+        }
+        if (t >= 1066 && t < 1075) {
+            auto &red = s.koopas.at(1);
+            CHECK(red.red && red.body.x == 2224 * Body::unit && red.phase == Koopa::Phase::Turn);
+        }
+        if (t == 1076) {
+            CHECK(s.koopas.at(1).body.x == 2224 * Body::unit + Body::unit / 2);
+        }
+        if (t == 1097) {
+            CHECK(s.stomps == 2 && s.player.vy == -16128);
+        }
+        if (t == 1104) {
+            CHECK(!s.bumps.empty() && s.bumps[0].reward == Reward::Coin);
+        }
+        if (t >= 1104 && t <= 1133) {
+            CHECK(s.coins == (t < 1133 ? 16u : 17u));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x15870318u && s.pipe() == Pipe::Up && !s.transfers && !s.deaths);
+}
+
 static void route(const Cartridge &cart, bool stars) {
     Level level(cart, {1, 1, 1});
     Stage stage(level);
@@ -327,9 +434,11 @@ static void route(const Cartridge &cart, bool stars) {
     for (unsigned tick = 0; tick < length; ++tick) {
         CHECK(!stage.cleared());
         stage.step(stars ? Controls::starRoute(tick) : Controls::finishRoute(tick));
-        // Frames 4200..5216 match the USA game through the hill,
-        // first stomp and first Star Coin. Damage diverges at tick 1017.
-        if (tick < Controls::hillTicks) {
+        // Frames 4200..5492 in the USA game, ending at the pipe transfer.
+        if (tick == 1012) {
+            CHECK(stage.player.vy == -16691);
+        }
+        if (tick < Controls::contactTicks) {
             reference = (playerHash(reference, stage) ^ stage.starCoinMask) * 16777619u;
         }
         poundPhases |= 1u << unsigned(stage.pound.phase);
@@ -356,13 +465,13 @@ static void route(const Cartridge &cart, bool stars) {
         }
         if (!stars && tick + 1 == Controls::pipeTicks) {
             CHECK(stage.seconds() == 364);
-            CHECK(hash == 0x67b35f85u && stage.coins == 24 && stage.transfers == 2);
+            CHECK(hash == 0x924a6934u && stage.coins == 24 && stage.transfers == 2);
         }
         stage.dirty.clear();
     }
-    CHECK(reference == 0xf4bc63au);
+    CHECK(reference == 0x68d5fc6cu);
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0x33515cf7u : 0x94f1d03du));
+    CHECK(hash == (stars ? 0xcfc7b20au : 0xd5d116c1u));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
     CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17450u : 17850u));
@@ -384,6 +493,7 @@ static void route(const Cartridge &cart, bool stars) {
 
 int main(int argc, char **argv) {
     coverage();
+    shells();
     groundPound();
     counters();
     coinContacts();
@@ -392,6 +502,7 @@ int main(int argc, char **argv) {
     if (argc == 2) {
         Cartridge cart(argv[1]);
         slopeRoutes(cart);
+        damageRoute(cart);
         route(cart, false);
         route(cart, true);
     }
