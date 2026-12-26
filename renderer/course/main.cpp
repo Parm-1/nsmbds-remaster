@@ -14,6 +14,7 @@
 namespace {
 struct Options {
     const char *rom = nullptr, *dump = nullptr;
+    std::string_view route;
     native::Address address{1, 1, 1};
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
@@ -30,6 +31,11 @@ struct Options {
                 rom = value();
             } else if (key == "--course") {
                 address = native::Address::parse(value());
+            } else if (key == "--route") {
+                route = value();
+                if (route != "run" && route != "mushroom") {
+                    throw std::invalid_argument("Expected --route run or mushroom");
+                }
             } else if (key == "--play") {
                 play = true;
             } else if (key == "--dump") {
@@ -55,9 +61,10 @@ struct Options {
                     throw std::invalid_argument("Invalid frame count");
                 }
             } else if (key == "--help") {
-                std::cout << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] "
-                             "[--fullscreen] [--collision]\n"
-                             "          [--headless] [--frames N] [--timestamps] [--dump NEW.ppm]\n";
+                std::cout
+                    << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] "
+                       "[--fullscreen] [--collision]\n"
+                       "          [--headless] [--route run|mushroom] [--frames N] [--timestamps] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
                 throw std::invalid_argument("Unknown option " + std::string(key));
@@ -65,6 +72,9 @@ struct Options {
         }
         if (!rom || (headless && fullscreen)) {
             throw std::invalid_argument("Supply --rom GAME.nds and choose one display mode");
+        }
+        if (!route.empty() && (!play || !headless)) {
+            throw std::invalid_argument("--route requires --play --headless");
         }
         if (headless && !frames) {
             frames = play ? 450 : 600;
@@ -136,9 +146,10 @@ int main(int argc, char **argv) try {
     auto start = Clock::now(), deadline = start;
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
+    bool mushroom = opt.route == "mushroom";
     unsigned frames = 0;
     while (!opt.frames || frames < opt.frames) {
-        auto input = native::Controls::benchmark(frames);
+        auto input = mushroom ? native::Controls::mushroom(frames) : native::Controls::benchmark(frames);
         if (window) {
             SDL_Event e;
             bool quit = false;
@@ -209,8 +220,12 @@ int main(int argc, char **argv) try {
         std::cout << "frames=" << frames << " main_cpu_us=" << cpu / frames << " process_cpu_us=" << process / frames
                   << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed;
         if (stage) {
+            auto form = stage->form == native::Form::Fire    ? "fire"
+                        : stage->form == native::Form::Super ? "super"
+                                                             : "small";
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins
-                      << " stomps=" << stage->stomps << " deaths=" << stage->deaths;
+                      << " stomps=" << stage->stomps << " deaths=" << stage->deaths << " form=" << form
+                      << " bonus_lives=" << stage->extraLives;
         }
         if (opt.timestamps) {
             std::cout << " device_us=" << device;

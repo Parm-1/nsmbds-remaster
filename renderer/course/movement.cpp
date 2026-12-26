@@ -9,7 +9,7 @@ using s32 = std::int32_t;
 
 constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
-constexpr unsigned solid = 0x110000, coin = 0x20000, block = 0x40000, brick = 0x100000;
+constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 
 // SlotPlayer::UpdateAccelerationBySpeed, for normal dry ground.
@@ -47,10 +47,17 @@ int gravity(int vy, bool held) {
 } // namespace
 Stage::Stage(Course &level) : course(level) {
     enemies.reserve(course.walkers.size());
+    shots.reserve(2);
+    items.reserve(8);
+    bumps.reserve(2);
+    changes.reserve(64);
+    dirty.reserve(8);
     restart();
 }
 void Stage::restart() {
-    for (auto c : changes) {
+    // A bump can write the same cell twice. Undo the writes in reverse.
+    for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
+        auto c = *it;
         course.terrain.cells[c.y][c.x] = c.original;
         dirty.push_back({c.x, c.y});
     }
@@ -63,6 +70,14 @@ void Stage::restart() {
     groundTimer = deathTicks = 0;
     stride = coins = stomps = ticks = 0;
     enemies.clear();
+    bumps.clear();
+    items.clear();
+    coinBlocks.clear();
+    shots.clear();
+    transform = protection = star = extraLives = 0;
+    requested = form = previous = Form::Small;
+    runHeld = false;
+    fireDelay = 0;
     next = 0;
     cameraX = course.spawnX - 32;
     cameraY = course.spawnY - 160;
@@ -97,10 +112,12 @@ void Stage::replace(int x, int y, std::uint16_t value) {
 // Axis-separated tile probes. Normal speeds are below one tile per tick.
 // Side sensors leave room for the feet to clear a step during a jump.
 void Stage::move(Body &b, bool controlled) {
-    const int side = 7 * unit, foot = 5 * unit, height = 16 * unit;
+    const int side = 7 * unit, foot = 5 * unit;
+    int height = controlled ? this->height() : 16 * unit;
+    int upper = controlled && form != Form::Small ? 19 * unit : 11 * unit;
     int dx = b.vx < 0 ? -1 : 1;
     int x = b.x + b.vx, edge = x + dx * side - (dx < 0);
-    bool wall = ((flags(edge, b.y + b.vy - 4 * unit) | flags(edge, b.y + b.vy - 12 * unit)) & solid) != 0;
+    bool wall = ((flags(edge, b.y + b.vy - 4 * unit) | flags(edge, b.y + b.vy - upper)) & solid) != 0;
     if (wall) {
         x = (edge & -tileSize) + (dx < 0 ? tileSize + side : -side - 1);
         b.vx = controlled ? 0 : -b.vx;
@@ -152,10 +169,7 @@ void Stage::move(Body &b, bool controlled) {
             y = (top & -tileSize) + tileSize + height;
             b.vy = 0;
             if (controlled && (info & (block | brick))) {
-                replace(probe, top, 0x28);
-                if ((info & 15) == 7) {
-                    ++coins;
-                }
+                strike(probe, top, info);
             }
             break;
         }
@@ -165,7 +179,7 @@ void Stage::move(Body &b, bool controlled) {
         // RefreshContactFlags resets horizontal speed within the side probe
         // even when no position correction is required.
         int sensor = x + dx * 8 * unit;
-        if (b.vx && ((flags(sensor, y - 4 * unit) | flags(sensor, y - 11 * unit)) & solid)) {
+        if (b.vx && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             b.vx = 0;
         }
         if (wall || b.vy < 0) {
@@ -182,7 +196,220 @@ void Stage::move(Body &b, bool controlled) {
     }
 }
 
+// ResolveTileStrike uses separate content tables for question blocks and
+// bricks. Preserve unsupported contents instead of silently consuming them.
+void Stage::strike(int x, int y, unsigned info) {
+    int column = x & -tileSize, row = y & -tileSize;
+    bool isBrick = info & brick;
+    unsigned index = info & 63;
+    auto table =
+        isBrick ? std::span<const int>(gStrikeObjectCodesKind1) : std::span<const int>(gStrikeObjectCodesKind0);
+    if (index >= table.size()) {
+        return;
+    }
+    Reward reward;
+    std::uint16_t result = 0x18; // gTileValueTable[1], spent block
+    switch (table[index]) {
+        case CONTENT_NONE:
+            if (!isBrick) {
+                return;
+            }
+            if (form != Form::Small) {
+                replace(x, y, 0);
+                return;
+            }
+            reward = Reward::None;
+            result = course.terrain.cells[y >> 16][x >> 16];
+            break;
+        case CONTENT_MUSHROOM:
+            reward = form == Form::Small ? Reward::Mushroom : Reward::Flower;
+            break;
+        case CONTENT_PROJECTILE:
+            reward = Reward::Flower;
+            break;
+        case CONTENT_INVINCIBLE:
+            reward = Reward::Star;
+            break;
+        case CONTENT_EMITTER_TIMER:
+            reward = Reward::Life;
+            break;
+        case CONTENT_COIN_PER_HIT: {
+            auto it =
+                std::find_if(coinBlocks.begin(), coinBlocks.end(), [&](auto c) { return c.x == column && c.y == row; });
+            if (it == coinBlocks.end()) {
+                coinBlocks.push_back({column, row, 0});
+                it = coinBlocks.end() - 1;
+            }
+            if (++it->hits < 10) {
+                result = course.terrain.cells[y >> 16][x >> 16];
+            }
+            [[fallthrough]];
+        }
+        case CONTENT_COIN:
+            reward = Reward::Coin;
+            ++coins;
+            items.push_back({{column + tileSize / 2, row, 0, -0x3000}, reward, 0});
+            break;
+        default:
+            return;
+    }
+    // Keep a solid, invisible cell while the animated block is drawn.
+    replace(x, y, 8);
+    bumps.push_back({{column + tileSize / 2, row + tileSize, 0, -0x2000}, row + tileSize, reward, result, isBrick});
+}
+
+void Stage::changeForm(Form target) {
+    if (target == form) {
+        return;
+    }
+    previous = form;
+    requested = form = target;
+    transform = SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES;
+    fireDelay = 0;
+}
+
+float Stage::verticalScale() const {
+    if (!transform) {
+        return 1;
+    }
+    unsigned kind = form == Form::Small ? 1 : previous == Form::Small ? 0 : 6;
+    int step = 6 - transform / 6;
+    return float(gPowerChangeScaleRows[kind][step]) / (form == Form::Small ? 0x1000 : 0x2000);
+}
+
+bool Stage::firePalette() const {
+    return (transform && (transform / 6 & 1) ? previous : form) == Form::Fire;
+}
+
+void Stage::updateRewards() {
+    if (items.empty() && bumps.empty()) {
+        return;
+    }
+    constexpr int riseSpeed = 0x500;
+    constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
+    auto &p = player;
+    std::erase_if(items, [&](Item &item) {
+        auto &b = item.body;
+        ++item.age;
+        if (item.kind == Reward::Coin) {
+            b.vy += 0x300;
+            b.y += b.vy;
+            return item.age >= 28;
+        }
+        if (item.rise) {
+            int step = std::min(item.rise, riseSpeed);
+            item.rise -= step;
+            b.y -= step;
+            if (!item.rise) {
+                if (item.kind != Reward::Flower) {
+                    b.vx = gContentVelocityXBySide[0];
+                }
+                if (item.kind == Reward::Star) {
+                    b.vy = -0x4000;
+                }
+            }
+        } else if (item.age > riseFrames + 1) {
+            // AdvanceRun enters its first step without moving the object.
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            move(b, false);
+            if (item.kind == Reward::Star && b.grounded) {
+                b.vy = -0x4000;
+            }
+        }
+        if (b.row() > course.top + course.height + 24 || b.column() < course.left - 32 ||
+            b.column() > course.left + course.width + 32) {
+            return true;
+        }
+        if (item.rise > 8 * unit || transform || std::abs(b.x - p.x) >= 13 * unit || p.y - b.y >= height() ||
+            b.y - p.y >= 16 * unit) {
+            return false;
+        }
+        switch (item.kind) {
+            case Reward::Mushroom:
+                if (form == Form::Small) {
+                    requested = Form::Super;
+                }
+                break;
+            case Reward::Flower:
+                requested = Form::Fire;
+                break;
+            case Reward::Star:
+                star = 600;
+                break;
+            case Reward::Life:
+                ++extraLives;
+                break;
+            default:
+                break;
+        }
+        return true;
+    });
+    std::erase_if(bumps, [&](Bump &bump) {
+        if (bump.entering) {
+            bump.entering = false;
+            return false;
+        }
+        auto &b = bump.body;
+        b.vy = std::min(0x2000, b.vy + 0x480);
+        b.y += b.vy;
+        if (b.y < bump.homeY) {
+            return false;
+        }
+        replace(b.x, bump.homeY - tileSize, bump.result);
+        if (bump.reward != Reward::None && bump.reward != Reward::Coin) {
+            items.push_back({{b.x, bump.homeY}, bump.reward, tileSize});
+        }
+        return true;
+    });
+}
+
+void Stage::updateShots(bool fire) {
+    if (fire && form == Form::Fire && shots.size() < 2 && !fireDelay) {
+        fireDelay = 4;
+        fireDirection = facing;
+    }
+    if (!shots.empty()) {
+        auto view = camera();
+        std::erase_if(shots, [&](Body &b) {
+            b.x += b.vx;
+            b.y += b.vy;
+            b.vy = std::min(b.vy + 0x700, 4 * unit);
+            int x = b.column() - int(view.x), y = b.row() - int(view.y);
+            if (x < -8 || x > 264 || y < -8 || y > 200) {
+                return true;
+            }
+            if (flags(b.x + (b.vx < 0 ? -4 : 4) * unit, b.y - 4 * unit) & solid) {
+                return true;
+            }
+            if (b.vy >= 0 && (flags(b.x, b.y) & solid)) {
+                b.y &= -tileSize;
+                b.vy = -gSlopeVelocityYs[0][0];
+            }
+            auto hit = std::find_if(enemies.begin(), enemies.end(), [&](auto &e) {
+                return std::abs(e.x - b.x) < 11 * unit && std::abs(e.y - b.y - 4 * unit) < 12 * unit;
+            });
+            if (hit == enemies.end()) {
+                return false;
+            }
+            enemies.erase(hit);
+            return true;
+        });
+    }
+    if (fireDelay && !--fireDelay) {
+        shots.push_back({player.x + fireDirection * 8 * unit, player.y - 12 * unit,
+                         gSlotKindVelocityXs[fireDirection < 0], 0x3000});
+    }
+}
+
 void Stage::step(Controls input) {
+    if (requested != form) {
+        changeForm(requested);
+        return;
+    }
+    if (transform) {
+        --transform;
+        return;
+    }
     ++ticks;
     auto &p = player;
     if (deathTicks) {
@@ -201,6 +428,13 @@ void Stage::step(Controls input) {
         }
         return;
     }
+    if (protection) {
+        --protection;
+    }
+    if (star) {
+        --star;
+    }
+    updateRewards();
     if (input.direction) {
         facing = input.direction;
     }
@@ -226,6 +460,8 @@ void Stage::step(Controls input) {
         startFall = false;
     }
     p.vy = gravity(p.vy, held);
+    updateShots(input.run && !runHeld);
+    runHeld = input.run;
     int oldY = p.y;
     move(p, true);
     if (p.grounded && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
@@ -233,7 +469,7 @@ void Stage::step(Controls input) {
     }
     stride += std::abs(p.vx);
     for (int x : {p.x - 5 * unit, p.x + 5 * unit}) {
-        for (int y : {p.y - unit, p.y - 15 * unit}) {
+        for (int y : {p.y - unit, p.y - height() + unit}) {
             if ((flags(x, y) & 0xffff0000) == coin) {
                 replace(x, y, 0);
                 ++coins;
@@ -257,7 +493,13 @@ void Stage::step(Controls input) {
         if (e.y > bottom || e.column() < int(old.x) - 64) {
             return true;
         }
-        if (std::abs(e.x - p.x) >= 13 * unit || std::abs(e.y - p.y) >= 15 * unit) {
+        if (std::abs(e.x - p.x) >= 13 * unit || e.y - p.y >= 15 * unit || p.y - e.y >= height() - unit) {
+            return false;
+        }
+        if (star) {
+            return true;
+        }
+        if (protection || transform) {
             return false;
         }
         if (p.vy > 0 && !p.grounded && oldY <= e.y - 15 * unit) {
@@ -268,10 +510,16 @@ void Stage::step(Controls input) {
             p.grounded = false;
             return true;
         }
+        if (form != Form::Small) {
+            changeForm(Form::Small);
+            protection = 60;
+            return false;
+        }
         died = true;
         return false;
     });
     if (died) {
+        requested = form;
         ++deaths;
         deathTicks = 1;
         p.y -= 2 * unit;

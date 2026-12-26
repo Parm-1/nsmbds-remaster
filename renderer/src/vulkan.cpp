@@ -218,7 +218,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window)
     setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
     vk::DescriptorPoolSize poolSize(ssbo, slots * 2);
     descriptorPool = device->createDescriptorPoolUnique({{}, slots, poolSize});
-    vk::PushConstantRange anchor(Shader::eVertex, 0, sizeof(Vec));
+    static_assert(sizeof(Actor) - offsetof(Actor, anchor) == Actor::pushSize);
+    vk::PushConstantRange anchor(Shader::eVertex, 0, Actor::pushSize);
     layout = device->createPipelineLayoutUnique({{}, *setLayout, anchor});
     vs = device->createShaderModuleUnique({{}, sizeof(vertex), vertex});
     packedVs = device->createShaderModuleUnique({{}, sizeof(polygonVertex), polygonVertex});
@@ -765,7 +766,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors) {
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     for (auto &a : actors) {
-        cmd.pushConstants(*layout, Shader::eVertex, 0, sizeof(a.anchor), &a.anchor);
+        cmd.pushConstants(*layout, Shader::eVertex, 0, Actor::pushSize, &a.anchor);
         cmd.drawIndexed(a.count, 1, a.first, 0, 0);
     }
     cmd.endRenderPass();

@@ -93,8 +93,18 @@ parts.append(select(bounds, r'^struct UndersideSlopeProfile \{.*?^\};'))
 parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
 parts.append(select((root / 'include/ov010/slot_player.h').read_text(),
                     r'^#define SLOT_PLAYER_GROUND_CONTACT_FRAMES \d+$'))
-for source, names in [(stats, ['gPowerRecordRow0', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
-                      (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables']),
+items = (root / 'include/ov010/content_object.h').read_text()
+for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
+             'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE']:
+    parts.append(select(items, rf'^#define {name} \w+$'))
+parts.append(select((root / 'include/ov010/slot_player.h').read_text(),
+                    r'^#define SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES \d+$'))
+for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
+                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1']),
+                      ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide']),
+                      ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
+                      (stats, ['gPowerRecordRow0', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
+                      (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       (contact, ['gTopSlopeProfiles'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))

@@ -2,7 +2,9 @@
 
 `g3_course --play` starts at a course entrance and runs the simulation as x86-64 code. Vulkan renders the character models and terrain, composites the scene and presents one 4:3 view. The executable has no melonDS, ARM interpreter, JIT, firmware or trace dependency.
 
-**Playtest scope** — Start with World 1-1. Walk, run, jump, collect coins, hit blocks and stomp walking Goombas. Falling or taking damage restarts the attempt. This is an early gameplay port. Most enemies and objects, power-ups, pipes, goals, progression, HUD, audio, saving and the second screen still require the [full playable runtime](../play/README.md). The camera, actor activation, animation selection and some contacts are approximate. Backtracking can miss an enemy that should reappear.
+**Playtest scope** — Start with World 1-1. Walk, run, jump, stomp Goombas and hit blocks. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
+
+Most enemies and objects, Mini and Mega forms, shells, reserve items, pipes, goals, progression, HUD, audio, saving and the second screen still require the [full playable runtime](../play/README.md). Bonus lives count only for the current attempt. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ## Build and run
 
@@ -21,7 +23,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Control | Action |
 | --- | --- |
 | Left and Right | Move |
-| Hold X or left Shift | Run |
+| X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
 | Home | Restart at the entrance |
 | C | Tint terrain with the base solid flag (`0x10000`) |
@@ -36,20 +38,21 @@ Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan f
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 1-1 --headless --frames 450
+build/linux/course/g3_course --rom "$rom" --play --course 1-1 --headless --route mushroom --frames 450
 build/linux/course/g3_course --rom "$rom" --course 1-1 --headless --frames 3000 --timestamps
 build/linux/course/g3_course_tests "$rom"
 ```
 
-The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
+The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second uses a shorter run and a late jump to collect the mushroom. Both routes start from the entrance. Use `--route run` (the default) or `--route mushroom` with `--play --headless`. The third command sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
 The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
 
-The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. These tests check movement only. Normal CTest runs use synthetic resources without a ROM.
+The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. The checksums do not cover visual parity. Normal CTest runs use synthetic resources without a ROM.
 
 ## CPU and GPU work
 
-At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters and slope profiles. Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
+At build time, [port.py](port.py) selects the original course index functions, object row and slope writers, tile and palette tables, scroll rules, frame cycles, movement parameters, block contents, projectile velocities, transformation scales and slope profiles. Native stores replace the original fixed-address page allocator. The matching project remains untouched. The loader follows the cartridge FAT and decompresses LZ10 resources into a [resident map](../include/g3/terrain.hpp).
 
 [The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results.
 
-[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. A frame supplies 16 bytes of camera state plus a draw range and 16 bytes of position, facing and depth per visible actor. [The vertex shader](../shaders/actor.vert) places the cached geometry. The Vulkan graphics pass writes color and depth, then [the compute shader](../shaders/terrain.comp) combines the actors with animated terrain and parallax layers. Presentation stays on the graphics device.
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. A frame supplies 16 bytes of camera state plus a draw range and 24 bytes of position, scale, facing, depth and palette information per visible actor. [The vertex shader](../shaders/actor.vert) places the cached geometry. The Vulkan graphics pass writes color and depth, then [the compute shader](../shaders/terrain.comp) combines the actors with animated terrain and parallax layers. Presentation stays on the graphics device.

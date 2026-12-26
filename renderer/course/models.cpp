@@ -157,7 +157,7 @@ struct Pose {
 
 struct Model {
     Resource mdl, tex;
-    unsigned base, palette;
+    unsigned base, packedBase, palette;
     Model(g3::Vulkan &gpu, Bytes bytes, unsigned index, unsigned bank) {
         Resource file{bytes};
         mdl = file.at(file.word(16)).item(index);
@@ -171,8 +171,10 @@ struct Model {
         };
         upload(base, tex.word(20), tex.u16(12) * 8);
         unsigned packed = tex.u16(28) * 8;
-        upload(base, tex.word(36), packed);
-        upload(0x20000 + base / 2, tex.word(40), packed / 2);
+        // TEX0 stores separate offsets for standard and 4x4 textures.
+        packedBase = base + tex.u16(12) * 8;
+        upload(packedBase, tex.word(36), packed);
+        upload(0x20000 + packedBase / 2, tex.word(40), packed / 2);
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
     }
 
@@ -183,7 +185,8 @@ struct Model {
         }
         unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
         unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
-        p.send(0x2a, (attr + base / 8) | 0x30000);
+        unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
+        p.send(0x2a, (attr + start / 8) | 0x30000);
         p.send(0x2b, (palette + offset) / 16);
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
         auto commands = mesh.range(mesh.word(8), mesh.word(12));
@@ -196,6 +199,45 @@ struct Model {
 struct Cache {
     std::vector<g3::Vertex> vertices;
     std::vector<g3::Index> indices;
+
+    // OBJ characters use 8x8 tiles. Convert each source region to a
+    // row-major indexed texture once. Palette index zero is transparent.
+    unsigned spriteBase = 0x18000;
+    static constexpr unsigned paletteBase = 0x6000;
+    Word sprite(g3::Vulkan &gpu, Bytes source, unsigned offset, bool padded = false) {
+        std::array<std::uint8_t, 256> texels{};
+        auto tiles = Resource{source}.range(offset, padded ? 1024 : 256);
+        for (unsigned y = 0; y < 16; ++y) {
+            for (unsigned x = 0; x < 16; ++x) {
+                unsigned tile = (y / 8 + padded) * (padded ? 4 : 2) + x / 8 + padded;
+                texels[y * 16 + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
+            }
+        }
+        if (spriteBase + texels.size() > 0x20000) {
+            throw std::length_error("Item texture bank full");
+        }
+        gpu.writeTexture(spriteBase, std::as_bytes(std::span(texels)));
+        auto attr = (spriteBase / 8) | (1u << 20) | (1u << 23) | (4u << 26) | (1u << 29);
+        spriteBase += texels.size();
+        return attr;
+    }
+
+    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16) {
+        if (vertices.size() + 4 > g3::Geometry::maxVertices) {
+            throw std::length_error("Actor pose cache full");
+        }
+        g3::Actor a{unsigned(indices.size()), 6, {}};
+        for (auto offset : {0, 1, 2, 2, 1, 3}) {
+            indices.push_back(vertices.size() + offset);
+        }
+        for (float v : {0.f, float(rows)}) {
+            for (float u : {0.f, 16.f}) {
+                vertices.push_back(
+                    {{u - 8, 16 - v, 0, 1}, u, v, 0xffffffffu, texture, paletteBase / 16 + palette * 32});
+            }
+        }
+        return a;
+    }
 
     g3::Actor append(Pose &pose, float scale) {
         auto f = pose.geometry.frame();
@@ -218,7 +260,7 @@ struct Cache {
 } // namespace
 
 Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
-    visible.reserve(course.walkers.size() + 1);
+    visible.reserve(course.walkers.size() + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
     auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
@@ -226,21 +268,30 @@ Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
     Model body(gpu, bodyData, 1, 0), head(gpu, headData, 1, 1);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 2);
     Cache cache;
-    auto player = [&](Bytes data, unsigned clip, unsigned tick) {
-        Pose p;
-        constexpr unsigned parent[] = {0, 0, 1, 2, 3, 1, 5, 6, 1, 8, 9, 10, 8, 12, 13, 8};
-        p.animate(Resource{data}.at(20).item(clip), tick, parent);
-        body.shape(p, 4, 0, 0);
-        head.shape(p, 15, 0, 0);
-        head.shape(p, 15, 1, 4);
-        return cache.append(p, 1.125f);
+    // The two models share their TEX0 banks. Only the larger body
+    // uses joint 8 as the initial matrix for its display list.
+    auto poses = [&](Character &character, bool big) {
+        body.mdl = Resource{bodyData}.at(Resource{bodyData}.word(16)).item(!big);
+        head.mdl = Resource{headData}.at(Resource{headData}.word(16)).item(!big);
+        auto player = [&](Bytes data, unsigned clip, unsigned tick) {
+            Pose p;
+            constexpr unsigned parent[] = {0, 0, 1, 2, 3, 1, 5, 6, 1, 8, 9, 10, 8, 12, 13, 8};
+            p.animate(Resource{data}.at(20).item(clip), tick, parent);
+            body.shape(p, big ? 8 : 4, 0, 0);
+            // The large mesh stores the eye shape second.
+            head.shape(p, 15, big, 0);
+            head.shape(p, 15, !big, 4);
+            return cache.append(p, big ? 2.f : 1.125f);
+        };
+        character.idle = big ? player(running, 1, 0) : player(motion, 35, 0);
+        character.jump = player(motion, big ? 11 : 36, 0);
+        character.fall = player(motion, big ? 11 : 36, 8);
+        for (unsigned i = 0; i < character.run.size(); ++i) {
+            character.run[i] = player(running, 0, 5 * i);
+        }
     };
-    idle = player(motion, 35, 0);
-    jump = player(motion, 36, 0);
-    fall = player(motion, 36, 8);
-    for (unsigned i = 0; i < run.size(); ++i) {
-        run[i] = player(running, 0, 5 * i);
-    }
+    poses(small, false);
+    poses(large, true);
     auto walking = Resource{cart.file(FILE_ENEMY_KURIBO_NSBCA)}.at(20).item(0);
     for (unsigned i = 0; i < walk.size(); ++i) {
         Pose p(true);
@@ -250,22 +301,71 @@ Models::Models(const Cartridge &cart, g3::Vulkan &gpu, const Course &course) {
         enemy.shape(p, 5, 1, 1);
         walk[i] = cache.append(p, 1.f);
     }
+    // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
+    auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
+    auto enemyPalette = unpack(cart.file(0x69f));
+    gpu.writePalette(Cache::paletteBase, std::as_bytes(std::span(course.terrain.palette + 8192, 512)));
+    gpu.writePalette(Cache::paletteBase + 1024, std::as_bytes(std::span(enemyPalette).first(512)));
+    Word cap = cache.sprite(gpu, contents, 0, true);
+    auto rising = [&](Rising &out, Word tex, unsigned palette) {
+        // Clip the emerging sprite to the top of the block in geometry.
+        for (unsigned i = 0; i < 16; ++i) {
+            out[i] = cache.quad(tex, palette, i + 1);
+        }
+    };
+    rising(mushroom, cap, 0);
+    rising(life, cap, 1);
+    rising(flower, cache.sprite(gpu, contents, 10 * 128), 1);
+    rising(star, cache.sprite(gpu, contents, 8 * 128), 1);
+    for (unsigned i = 0; i < 4; ++i) {
+        coin[i] = cache.quad(cache.sprite(gpu, blocks, (21 + i) * 256), 0);
+        shot[i] = cache.quad(cache.sprite(gpu, fire, i * 256), 2);
+        question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
+    }
+    brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
     gpu.loadActors(cache.vertices, cache.indices);
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
     auto add = [&](g3::Actor pose, const Body &b, int sign, float depth) {
         float x = float(b.x) / Body::unit - view.x, y = float(b.y) / Body::unit - view.y;
-        if (x >= -20 && x <= 276 && y >= -8 && y <= 224) {
+        if (x >= -20 && x <= 276 && y >= -8 && y <= 240) {
             pose.anchor = {x, y, float(sign), depth};
             visible.push_back(pose);
         }
     };
     auto &p = stage.player;
-    auto pose = stage.dying() ? idle
-                : p.grounded  ? (p.vx ? run[stage.stride / (3 * Body::unit) % run.size()] : idle)
-                              : (p.vy < 0 ? jump : fall);
-    add(pose, p, stage.facing, 0.25f);
+    const auto &character = stage.form == Form::Small ? small : large;
+    auto pose = stage.dying() ? character.idle
+                : p.grounded
+                    ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
+                    : (p.vy < 0 ? character.jump : character.fall);
+    pose.scaleY = stage.verticalScale();
+    pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
+    if (!stage.protection || stage.transform || (stage.protection & 4) == 0) {
+        add(pose, p, stage.facing, 0.25f);
+    }
+    for (auto &b : stage.bumps) {
+        add(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
+    }
+    for (auto &item : stage.items) {
+        if (item.kind == Reward::Coin) {
+            add(coin[(item.age / 3) % 4], item.body, 1, 0.38f);
+            continue;
+        }
+        int rows = (16 * Body::unit - item.rise) >> 12;
+        if (!rows) {
+            continue;
+        }
+        const auto &sequence = item.kind == Reward::Mushroom ? mushroom
+                               : item.kind == Reward::Flower ? flower
+                               : item.kind == Reward::Star   ? star
+                                                             : life;
+        add(sequence[rows - 1], item.body, 1, 0.5f);
+    }
+    for (auto &b : stage.shots) {
+        add(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
+    }
     for (auto &e : stage.enemies) {
         add(walk[stage.ticks / 5 % walk.size()], e, e.vx < 0 ? -1 : 1, 0.75f);
     }

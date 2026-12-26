@@ -12,7 +12,10 @@ struct Terrain;
 struct Camera;
 struct Actor {
     unsigned first, count;
-    Vec anchor; // screen x, feet y, horizontal sign, depth
+    Vec anchor; // screen x, feet y, signed horizontal scale, depth
+    float scaleY = 1;
+    Word paletteShift = 0; // 16-byte units for indexed character textures
+    static constexpr unsigned pushSize = sizeof(Vec) + sizeof(float) + sizeof(Word);
 };
 
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to

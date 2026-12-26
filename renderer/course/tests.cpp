@@ -39,6 +39,8 @@ static void movement() {
     t.flags[1] = 0x10000;
     t.flags[2] = 0x20000;
     t.flags[3] = 0x50007;
+    t.flags[8] = 0x10000;
+    t.flags[0x18] = 0x80000;
     for (int i = 0; i < 32; ++i) {
         t.cells[10][i] = 1;
     }
@@ -64,7 +66,7 @@ static void movement() {
     for (int i = 0; i < 30; ++i) {
         s.step({0, false, true});
     }
-    CHECK(s.coins == 2 && t.cells[6][2] == 0x28);
+    CHECK(s.coins == 2 && t.cells[6][2] == 0x18);
     s.restart();
     CHECK(t.cells[9][2] == 2 && t.cells[6][2] == 3);
     t.cells[9][2] = t.cells[6][2] = 0;
@@ -93,6 +95,99 @@ static void movement() {
     s.player.y = 220 * Body::unit;
     s.step({});
     CHECK(s.deaths == 2 && s.player.row() == 160);
+}
+
+static void rewards() {
+    auto area = std::make_unique<Course>();
+    area->width = 512;
+    area->height = 192;
+    area->spawnX = 32;
+    area->spawnY = 144;
+    auto &t = area->terrain;
+    t.flags[1] = t.flags[8] = 0x10000;
+    t.flags[0x18] = 0x80000;
+    t.flags[2] = 0x50000;
+    t.flags[3] = 0x110000;
+    t.flags[4] = 0x110005;
+    for (int i = 0; i < 32; ++i) {
+        t.cells[10][i] = 1;
+    }
+    Stage s(*area);
+    auto wait = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            s.step({});
+        }
+    };
+    auto &cell = t.cells[6][2];
+    auto jump = [&] {
+        CHECK(s.player.grounded);
+        for (int i = 0; i < 12; ++i) {
+            s.step({0, false, true});
+        }
+        wait(32);
+    };
+    cell = 3;
+    jump();
+    CHECK(cell == 3 && s.bumps.empty());
+    s.restart();
+    cell = 4;
+    for (int hits = 1; hits <= 10; ++hits) {
+        jump();
+        CHECK(s.coins == unsigned(hits) && cell == (hits == 10 ? 0x18 : 4));
+    }
+    s.restart();
+    CHECK(cell == 4 && !s.coins && s.items.empty());
+    cell = 2;
+    jump();
+    CHECK(cell == 0x18 && s.items.size() == 1 && s.items[0].kind == Reward::Mushroom && s.items[0].rise);
+    wait(52);
+    CHECK(s.items.size() == 1 && !s.items[0].rise && s.items[0].body.vx > 0);
+    // Bring the item to the player. The ROM test covers a moving pickup.
+    auto collect = [&](Reward kind) {
+        s.items.clear();
+        s.items.push_back({s.player, kind, 0});
+        s.step({});
+        CHECK(s.items.empty());
+    };
+    collect(Reward::Mushroom);
+    s.step({});
+    CHECK(s.form == Form::Super && s.transform == 40);
+    wait(40);
+    CHECK(!s.transform && s.verticalScale() == 1);
+    cell = 3;
+    jump();
+    CHECK(cell == 0);
+    wait(35);
+    cell = 2;
+    jump();
+    CHECK(s.items.size() == 1 && s.items[0].kind == Reward::Flower);
+    collect(Reward::Flower);
+    wait(41);
+    CHECK(s.form == Form::Fire && s.firePalette());
+    auto shoot = [&] {
+        s.step({0, true, false});
+        wait(3);
+    };
+    shoot();
+    CHECK(s.shots.size() == 1);
+    shoot();
+    CHECK(s.shots.size() == 2 && s.shots.front().vy < 0);
+    shoot();
+    CHECK(s.shots.size() == 2);
+    s.enemies.push_back(s.shots.front());
+    s.step({});
+    CHECK(s.enemies.empty() && s.shots.size() == 1);
+    s.enemies.push_back(s.player);
+    s.step({});
+    CHECK(!s.dying() && s.form == Form::Small && s.protection);
+    wait(42);
+    CHECK(!s.dying() && !s.transform && s.protection);
+    collect(Reward::Star);
+    CHECK(s.star && s.enemies.empty());
+    collect(Reward::Life);
+    CHECK(s.extraLives == 1);
+    s.restart();
+    CHECK(!s.extraLives && !s.star && !s.protection && cell == 2 && s.shots.empty());
 }
 
 static void pixels() {
@@ -168,6 +263,7 @@ static void pixels() {
 int main(int argc, char **argv) {
     parser();
     movement();
+    rewards();
     pixels();
     if (argc == 2) {
         Cartridge rom(argv[1]);
@@ -228,6 +324,28 @@ int main(int argc, char **argv) {
                             }
                         }
                         CHECK(hash == 0xd3a40f6au);
+                        stage.restart();
+                        // The USA mushroom route covers the bump, rise, pickup,
+                        // 40-tick power change and return to normal movement.
+                        hash = 2166136261u;
+                        for (unsigned tick = 0; tick < 450; ++tick) {
+                            stage.step(Controls::mushroom(tick));
+                            for (int v : {stage.player.x, stage.player.y, int(stage.form), int(stage.transform)}) {
+                                hash = (hash ^ std::uint32_t(v)) * 16777619u;
+                            }
+                            for (auto cell : stage.dirty) {
+                                gpu.updateCell(cell.x, cell.y, area->terrain.cells[cell.y][cell.x]);
+                            }
+                            stage.dirty.clear();
+                            if (tick == 129 || tick == 170 || tick == 291 || tick == 335) {
+                                auto view = stage.camera();
+                                auto actors = models.draw(stage, view);
+                                CHECK(!actors.empty());
+                                gpu.submitTerrain(view, true, actors);
+                                CHECK(!gpu.pixels().empty());
+                            }
+                        }
+                        CHECK(hash == 0x7f9d851cu && stage.form == Form::Super && !stage.transform);
                         stage.restart();
                         CHECK(area->terrain.flags[area->terrain.cells[30][5]] & 0x10000);
                     }
