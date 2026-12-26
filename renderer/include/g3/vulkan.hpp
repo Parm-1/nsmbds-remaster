@@ -2,14 +2,13 @@
 
 #include "actors.hpp"
 #include "display.hpp"
+#include "terrain.hpp"
 #include <bitset>
 #include <memory>
 #include <string_view>
 
 namespace g3 {
 struct Surface;
-struct Terrain;
-struct Camera;
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
 // Display::bgA, covering both BG and both OBJ banks in layout order.
 constexpr unsigned tilePageSize = 4096;
@@ -47,10 +46,14 @@ public:
     // A draw may still cover several poses.
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
                     std::span<const unsigned> poseEnds = {}) override;
-    void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
+    // Scenery changes are relative to the previous submission. Omit the
+    // mask for a full redraw. Actor damage is computed independently.
+    void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {},
+                       const TerrainDamage &scenery = TerrainDamage::full());
+    void presentTerrain(const Camera &camera, std::span<const Actor> actors, const TerrainDamage &scenery);
     // Submit the terrain and the window pass together. No readback.
     // Rows at and below changedRows must match the previous window image.
-    // A smaller sceneryRows excludes actor changes on the layered path.
+    // A smaller sceneryRows excludes actor changes on either path.
     // Zero scenery rows means only actors changed. Both bounds default to
     // a full refresh. At 1x the actors share the same image as the terrain.
     void presentTerrain(const Camera &camera, std::span<const Actor> actors = {}, unsigned changedRows = 192,

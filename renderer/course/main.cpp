@@ -1,5 +1,6 @@
 #include "models.hpp"
 #include "frame_changes.hpp"
+#include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
 #include <algorithm>
@@ -39,7 +40,7 @@ struct Options {
     const char *rom = nullptr, *dump = nullptr;
     const Route *route = nullptr;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
-    bool realtime = false, printInputs = false;
+    bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
     std::optional<unsigned> entrance;
@@ -83,6 +84,8 @@ struct Options {
                 } else {
                     throw std::invalid_argument("Expected --gpu low-power or performance");
                 }
+            } else if (key == "--full-redraw") {
+                fullRedraw = true;
             } else if (key == "--realtime") {
                 realtime = true;
             } else if (key == "--play") {
@@ -117,7 +120,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--headless] [--realtime] [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars]\n"
-                       "          [--frames N] [--timestamps] [--dump NEW.ppm]\n"
+                       "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
             } else {
@@ -230,12 +233,12 @@ int main(int argc, char **argv) try {
     std::cout << std::endl;
     using Clock = std::chrono::steady_clock;
     auto warmup = renderer.terrainStats();
-    auto start = Clock::now(), deadline = start;
+    auto start = Clock::now();
+    native::FrameClock schedule(start);
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
     bool paused = false;
     unsigned frames = 0, rendered = 0;
-    constexpr auto period = std::chrono::nanoseconds(16666667);
     while (!opt.frames || frames < opt.frames) {
         auto input = opt.route               ? opt.route->read(frames)
                      : opt.headless && stage ? Controls::benchmark(frames)
@@ -253,7 +256,7 @@ int main(int argc, char **argv) try {
                 if (!SDL_WaitEvent(&e)) {
                     throw std::runtime_error(SDL_GetError());
                 }
-                deadline = Clock::now();
+                schedule = native::FrameClock(Clock::now());
             }
             while (waiting || SDL_PollEvent(&e)) {
                 waiting = false;
@@ -342,21 +345,20 @@ int main(int argc, char **argv) try {
         y = camera.y;
         // Throughput benchmarks always submit. During play, preserve the
         // current swapchain image while simulation and input continue at 60 Hz.
-        bool changed = !opt.realtime || changes->update(camera, actors, dirty);
-        if (changed) {
+        bool changed = changes->update(camera, opt.realtime ? actors : std::span<const g3::Actor>{}, dirty);
+        if (changed || !opt.realtime) {
+            auto damage = repaint || opt.fullRedraw ? g3::TerrainDamage::full() : changes->sceneryDamage();
             if (window) {
-                renderer.presentTerrain(camera, actors, repaint ? 192 : changes->changedRows(),
-                                        repaint ? 192 : changes->sceneryRows());
+                renderer.presentTerrain(camera, actors, damage);
             } else {
-                renderer.submitTerrain(camera, false, actors);
+                renderer.submitTerrain(camera, false, actors, damage);
             }
             ++rendered;
         } else if (window && repaint) {
             renderer.present(false, false);
         }
         if (opt.realtime) {
-            deadline = std::max(Clock::now(), deadline + period);
-            std::this_thread::sleep_until(deadline);
+            std::this_thread::sleep_until(schedule.advance(Clock::now()));
         }
         ++frames;
     }

@@ -1,5 +1,7 @@
 #pragma once
+#include <array>
 #include <cstdint>
+#include <algorithm>
 
 namespace g3 {
 // Packed little-endian resident course, shared with terrain.comp. Each 16x16
@@ -27,6 +29,35 @@ struct Terrain {
     std::uint8_t wipe[32][16];
 };
 static_assert(sizeof(Terrain) == 0x6b380);
+// Native 8x8 tiles. A bit marks a tile whose old pixels cannot be reused.
+// Keep this independent of internal actor scale and of the graphics API.
+struct TerrainDamage {
+    std::array<std::uint32_t, 24> tiles{};
+    static TerrainDamage full() {
+        TerrainDamage result;
+        result.tiles.fill(~0u);
+        return result;
+    }
+    void include(const TerrainDamage &other) {
+        for (unsigned y = 0; y < tiles.size(); ++y) {
+            tiles[y] |= other.tiles[y];
+        }
+    }
+    // Half-open rectangle in native pixels, clipped before rounding out.
+    void add(int left, int top, int right, int bottom) {
+        left = std::max(0, left);
+        top = std::max(0, top);
+        right = std::min(256, right);
+        bottom = std::min(192, bottom);
+        if (left >= right || top >= bottom) {
+            return;
+        }
+        auto mask = (~0u << (left / 8)) & (~0u >> ((256 - right) / 8));
+        for (int y = top / 8; y <= (bottom - 1) / 8; ++y) {
+            tiles[y] |= mask;
+        }
+    }
+};
 struct Camera {
     std::uint32_t x, y;
     std::uint32_t frame, options; // tint, three animation indices, then five decimal digits

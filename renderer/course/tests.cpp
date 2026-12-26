@@ -215,6 +215,7 @@ static void changes() {
     CHECK(!check.update({0, 0, 2, 0}, {}, false));
     CHECK(check.update({0, 0, 3, 0}, {}, false)); // line one updates a tick earlier
     CHECK(check.changedRows() == 2);
+    CHECK(check.sceneryDamage().tiles[0] == ~0u && !check.sceneryDamage().tiles[1]);
     CHECK(check.update({0, 0, 4, 0}, {}, false)); // line zero also moves
     CHECK(check.changedRows() == 1);
     g3::Camera hud{0, 0, 4, 0};
@@ -228,6 +229,8 @@ static void changes() {
     CHECK(check.update(hud, {}, false) && check.changedRows() == 192);
     hud.setWipe(false, 13);
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
+    CHECK(!check.sceneryDamage().tiles[6] && check.sceneryDamage().tiles[7] == ~0u);
+    CHECK(check.sceneryDamage().tiles[12] == ~0u && !check.sceneryDamage().tiles[13]);
     hud.setWipe(false, 12);
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 104);
     CHECK(!check.update(hud, {}, false));
@@ -235,6 +238,8 @@ static void changes() {
     CHECK(check.update(hud, {}, false) && check.changedRows() == 192);
     hud.setWipe(true, 13);
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 192);
+    CHECK(!check.sceneryDamage().tiles[10] && check.sceneryDamage().tiles[11] == ~0u);
+    CHECK(check.sceneryDamage().tiles[16] == ~0u && !check.sceneryDamage().tiles[17]);
     hud.setCounters(9, 99);
     CHECK(!hud.wipePhase() && check.update(hud, {}, false) && check.changedRows() == 192);
     CHECK(check.update({0, 0, 4, 0}, {}, false));
@@ -286,6 +291,7 @@ static void changes() {
     CHECK(stable.update({0, 0, 10, 0}, {}, false));
     CHECK(stable.update({0, 0, 11, 0}, {}, false));
     CHECK(stable.changedRows() == 40);
+    CHECK(stable.sceneryDamage().tiles[4] == 1 && !stable.sceneryDamage().tiles[3]);
     CHECK(!stable.update({0, 0, 50, 0}, {}, false));
     CHECK(!stable.update({0, 0, 51, 2}, {}, false)); // only offscreen coins
     CHECK(stable.update({0, 0, 52, 8}, {}, false) && stable.changedRows() == 112);
@@ -294,6 +300,8 @@ static void changes() {
     CHECK(stable.update({0, 0, 54, 10}, {}, false) && stable.changedRows() == 24);
     CHECK(stable.update({8187, 4092, 55, 10}, {}, false));
     CHECK(stable.update({8187, 4092, 56, 8}, {}, false) && stable.changedRows() == 28);
+    // After wrapping, the upper-right coin spans x=29..36 and y=20..27.
+    CHECK(stable.sceneryDamage().tiles[2] == 0x18 && stable.sceneryDamage().tiles[3] == 0x18);
 }
 
 static void pixels() {
@@ -388,6 +396,37 @@ static void pixels() {
         CHECK(rgb(x * 2) == 0x123456 && rgb(x == 4 ? 30 : 8) != 0x123456);
     }
     CHECK(gpu.terrainStats().reusedCommands >= initial + 6);
+    // Reuse a complete output for each of three interleaved targets.
+    // Moving and then removing an actor must restore the previous location
+    // even when no scenery changed. The last group exercises tile ID 767.
+    g3::TerrainDamage none;
+    g3::Actor corner[] = {{0, 3, {256, 192, -1, 0.5f}, -1}};
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, draws, none);
+        CHECK(rgb(30) == 0x123456);
+    }
+    auto groups = gpu.terrainStats().terrainGroups;
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, corner, none);
+        CHECK(rgb(30) != 0x123456 && rgb(512 * 384 - 1) == 0x123456);
+    }
+    // Two tiles under the old actor, one under the new actor.
+    CHECK(gpu.terrainStats().terrainGroups - groups == 9);
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, {}, none);
+        CHECK(rgb(512 * 384 - 1) != 0x123456);
+    }
+    CHECK(gpu.terrainStats().terrainGroups - groups == 12);
+    // A change on a single tick must reach two more slots. Once all
+    // three agree even captured submissions can skip every group.
+    g3::TerrainDamage glyph;
+    glyph.add(0, 0, 8, 16);
+    hud.setCounters(27, 400);
+    for (int i = 0; i < 6; ++i) {
+        gpu.submitTerrain(hud, true, {}, i == 0 ? glyph : none);
+        CHECK(rgb(0) == (251 << 8));
+    }
+    CHECK(gpu.terrainStats().terrainGroups - groups == 18);
     auto reused = gpu.terrainStats().reusedCommands;
     // A changed cell forces a one-shot transfer. The transfer must not replay
     // once the ring wraps, even when the draw list and camera are identical.
@@ -753,7 +792,63 @@ static void pipeRoute(const Cartridge &rom) {
     restart();
 }
 
+// Optional integration test with a cartridge. Validate every retained
+// pixel, including ticks skipped by the interactive path. Readbacks and
+// the second Vulkan device belong only to this test.
+static void verifyTiles(const char *path) {
+    Cartridge cart(path);
+    Level level(cart, {1, 1, 1});
+    Stage stage(level);
+    auto *room = &stage.room();
+    g3::Vulkan sparse, full;
+    Models models(cart, sparse, *room), reference(cart, full, *room);
+    std::optional<FrameChanges> changes;
+    unsigned skipped = 0;
+    for (unsigned i = 0; i < Controls::starTicks; ++i) {
+        stage.step(Controls::starRoute(i));
+        if (!changes || room != &stage.room()) {
+            room = &stage.room();
+            changes.emplace(room->terrain);
+            full.loadTerrain(room->terrain);
+            sparse.loadTerrain(room->terrain);
+        }
+        for (auto p : stage.dirty) {
+            auto id = room->terrain.cells[p.y][p.x];
+            full.updateCell(p.x, p.y, id);
+            sparse.updateCell(p.x, p.y, id);
+        }
+        auto view = stage.camera();
+        auto actors = models.draw(stage, view);
+        bool changed = changes->update(view, actors, !stage.dirty.empty());
+        stage.dirty.clear();
+        if (changed) {
+            sparse.submitTerrain(view, true, actors, changes->sceneryDamage());
+        } else {
+            ++skipped;
+        }
+        full.submitTerrain(view, true, reference.draw(stage, view));
+        auto got = sparse.pixels(), expected = full.pixels();
+        auto mismatch = std::mismatch(got.begin(), got.end(), expected.begin(), expected.end());
+        if (mismatch.first != got.end() || mismatch.second != expected.end()) {
+            auto pixel = (mismatch.first - got.begin()) / 4;
+            throw std::runtime_error("Redraw differs at tick " + std::to_string(i) + " and pixel " +
+                                     std::to_string(pixel % 256) + "," + std::to_string(pixel / 256));
+        }
+    }
+    auto groups = sparse.terrainStats().terrainGroups;
+    CHECK(stage.cleared() && stage.starCoinMask == 7 && skipped && groups < (Controls::starTicks - skipped) * 768u);
+    std::cout << "verified_frames=" << Controls::starTicks << " skipped=" << skipped << " terrain_groups=" << groups
+              << " full_groups=" << full.terrainStats().terrainGroups << '\n';
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-tiles") {
+        verifyTiles(argv[2]);
+        return 0;
+    }
+    if (argc > 2) {
+        throw std::invalid_argument("Expected [ROM] or --verify-tiles ROM");
+    }
     parser();
     movement();
     rewards();

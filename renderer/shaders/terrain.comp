@@ -5,6 +5,7 @@ layout(local_size_x=8, local_size_y=8) in;
 layout(constant_id=0) const uint scale=1u;
 // Specialize away the mask and all blending during ordinary play.
 layout(constant_id=1) const bool wiping=false;
+layout(constant_id=2) const bool sparse=false;
 struct Layer { ivec4 params; ivec2 rates[512]; };
 layout(std430,binding=0) readonly buffer Terrain {
     uint characters[24576], palette[8192], distantMap[2048], nearMap[2048];
@@ -44,9 +45,8 @@ void storePixel(uvec2 at, uint color) {
 layout(std140,binding=4) uniform Camera {
     uvec2 origin;
     uint frame, options;
-#ifdef ACTORS
     uvec4 rows[6];
-#endif
+    uvec4 tileIds[192];
 } view;
 
 #endif
@@ -149,7 +149,15 @@ uint transmission(uvec2 p) {
 }
 
 void main() {
+    // One workgroup per damaged tile. Ordinary camera motion uses the
+    // direct grid specialization, with no tile list or lookup.
+    uvec2 tile=gl_WorkGroupID.xy;
     uvec2 p=gl_GlobalInvocationID.xy;
+    if (sparse) {
+        uint id=view.tileIds[tile.x>>2][tile.x&3u];
+        tile=uvec2(id&31u,id>>5);
+        p=tile*8u+gl_LocalInvocationID.xy;
+    }
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -189,7 +197,7 @@ void main() {
 #ifdef ACTORS
     // A workgroup shares one occupancy bit, even at high output scales.
     // Unmarked groups never sample the uncleared part of the attachment.
-    if ((view.rows[gl_WorkGroupID.y>>2][gl_WorkGroupID.y&3u] & (1u<<gl_WorkGroupID.x)) != 0u) {
+    if ((view.rows[tile.y>>2][tile.y&3u] & (1u<<tile.x)) != 0u) {
         for(uint dy=0;dy<scale;++dy)
             for(uint dx=0;dx<scale;++dx) {
                 vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));

@@ -1,9 +1,29 @@
 #include "models.hpp"
+#include "frame_clock.hpp"
 #include "../tests/check.hpp"
 #include <bit>
 #include <iostream>
 
 using namespace native;
+
+static void pacing() {
+    using Time = std::chrono::steady_clock::time_point;
+    constexpr auto tick = FrameClock::period;
+    auto origin = Time{} + 10 * tick;
+    FrameClock clock(origin);
+    CHECK(clock.advance(origin) == origin + tick);
+    // A late presentation leaves the next deadline on its original schedule.
+    auto late = origin + 2 * tick + tick / 2;
+    CHECK(clock.advance(late) == origin + 2 * tick);
+    CHECK(clock.advance(late) == origin + 3 * tick);
+    auto stall = origin + 60 * tick;
+    CHECK(clock.advance(stall) == stall - 2 * tick);
+    CHECK(clock.advance(stall) == stall - tick);
+    CHECK(clock.advance(stall) == stall);
+    CHECK(clock.advance(stall) == stall + tick);
+    clock = FrameClock(stall);
+    CHECK(clock.advance(stall) == stall + tick);
+}
 
 static void coverage() {
     // Two disjoint meshes, including a much larger shape in the same bank.
@@ -533,6 +553,7 @@ static void route(const Cartridge &cart, bool stars) {
 }
 
 int main(int argc, char **argv) {
+    pacing();
     coverage();
     shells();
     starContacts();

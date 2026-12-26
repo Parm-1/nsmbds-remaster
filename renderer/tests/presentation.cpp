@@ -1,4 +1,5 @@
 #include "../src/sdl_window.hpp"
+#include "../src/window_damage.hpp"
 #include "g3/vulkan.hpp"
 #include "g3/terrain.hpp"
 #include "check.hpp"
@@ -57,6 +58,49 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
         }
     }
     CHECK(scale > 1 || seen.all());
+}
+
+// Scissors must cover the entire footprint of every damaged tile. The
+// two panels need not touch, even at odd or fractional window sizes.
+void checkDamage() {
+    g3::TerrainDamage damage;
+    damage.add(-10, -10, 8, 8);
+    damage.add(248, 184, 280, 240);
+    damage.add(1, 2, 0, 4);
+    damage.add(256, 0, 300, 192);
+    CHECK(damage.tiles.front() == 1 && damage.tiles.back() == 0x80000000u);
+    for (auto r : {g3::firstLCD(871, 799, 1), g3::firstLCD(1280, 720, 1), g3::firstLCD(3840, 2160, 1)}) {
+        auto contains = [](g3::LCDRect a, g3::LCDRect b) {
+            return a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
+        };
+        auto test = [&](const g3::TerrainDamage &mask, unsigned count) {
+            g3::WindowDamage plan(mask, r);
+            CHECK(count == plan.count && contains(r, plan.area));
+            for (unsigned i = 0; i < count; ++i) {
+                CHECK(contains(plan.area, plan.clips[i]));
+            }
+            for (int y = 0; y < 24; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    if (!(mask.tiles[y] & (1u << x))) {
+                        continue;
+                    }
+                    int left = x * r.w / 32, top = y * r.h / 24;
+                    g3::LCDRect tile{r.x + left, r.y + top, ((x + 1) * r.w + 31) / 32 - left,
+                                     ((y + 1) * r.h + 23) / 24 - top};
+                    CHECK(contains(plan.clips[0], tile) || (count == 2 && contains(plan.clips[1], tile)));
+                }
+            }
+        };
+        test(damage, 2);
+        test(g3::TerrainDamage::full(), 1);
+        g3::TerrainDamage bands;
+        bands.add(0, 0, 256, 8);
+        test(bands, 1);
+        bands.add(0, 184, 256, 192);
+        test(bands, 2);
+        bands.add(9, 151, 99, 166);
+        test(bands, 2);
+    }
 }
 
 // Simulate a minimized window without depending on a window manager.
@@ -157,6 +201,14 @@ void checkSwapchain() {
             layered(0, 24);
         }
         layered(0, 0);
+        // Leave a gap between two bands. Exercise LOAD and re-recording
+        // with a moving scissor while the actor overlay stays resident.
+        for (int i = 0; i < 12; ++i) {
+            g3::TerrainDamage bands;
+            bands.add(0, 0, 256, 8);
+            bands.add(210 - 3 * i, 179, 232 - 3 * i, 190);
+            gpu.presentTerrain({}, actor, bands);
+        }
         gpu.wait();
         for (int i = 0; i < 6; ++i) {
             gpu.submitScreens({}, *screen, true);
@@ -171,6 +223,7 @@ void checkSwapchain() {
 } // namespace
 
 int main() {
+    checkDamage();
     auto driver = std::getenv("G3_TEST_WSI");
     if (driver) {
         CHECK(SDL_setenv("SDL_VIDEODRIVER", driver, 1) == 0);

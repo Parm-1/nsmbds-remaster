@@ -1,6 +1,7 @@
 #pragma once
 #include "g3/surface.hpp"
 #include "g3/layout.hpp"
+#include "window_damage.hpp"
 #include <vulkan/vulkan.hpp>
 #include <array>
 #include <algorithm>
@@ -28,6 +29,7 @@ template <unsigned Slots> class Swapchain {
     struct Recording {
         vk::UniqueCommandBuffer cmd;
         unsigned key = ~0u;
+        std::array<vk::Rect2D, 2> clips{};
     };
     struct Image {
         vk::UniqueImageView view;
@@ -36,7 +38,7 @@ template <unsigned Slots> class Swapchain {
         // Acquired images and producer slots advance independently.
         // One command per area variant, populated only on demand.
         std::array<std::array<Recording, 4>, Slots> recordings;
-        unsigned changedRows = 192;
+        TerrainDamage damage;
         bool terrainReady = false;
     };
     struct Layout {
@@ -50,7 +52,7 @@ template <unsigned Slots> class Swapchain {
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptors;
     vk::UniquePipelineLayout layout;
-    vk::UniqueRenderPass pass, retain;
+    vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
     uint64_t pixels = 0;
@@ -89,13 +91,18 @@ template <unsigned Slots> class Swapchain {
         // The first layout transition must wait on the acquire semaphore.
         auto output = vk::PipelineStageFlagBits::eColorAttachmentOutput;
         vk::SubpassDependency acquired(VK_SUBPASS_EXTERNAL, 0, output, output, {},
-                                       vk::AccessFlagBits::eColorAttachmentWrite);
+                                       vk::AccessFlagBits::eColorAttachmentRead |
+                                           vk::AccessFlagBits::eColorAttachmentWrite);
         pass = device.createRenderPassUnique({{}, target, subpass, acquired});
         // Once initialized, the opaque screen triangle replaces every pixel
         // inside the render area. Preserve the bars and unchanged rows outside.
         target.initialLayout = vk::ImageLayout::ePresentSrcKHR;
         target.loadOp = Load::eDontCare;
         retain = device.createRenderPassUnique({{}, target, subpass, acquired});
+        // Two scissors can leave a hole inside the render area. Those
+        // pixels must survive even though neither draw touches them.
+        target.loadOp = Load::eLoad;
+        split = device.createRenderPassUnique({{}, target, subpass, acquired});
         auto vs = device.createShaderModuleUnique({{}, sizeof(presentVertex), presentVertex});
         auto fs = device.createShaderModuleUnique({{}, sizeof(presentFragment), presentFragment});
         vk::PipelineShaderStageCreateInfo stages[] = {{{}, Stage::eVertex, *vs, "main"},
@@ -236,13 +243,13 @@ public:
     // An optional render command runs before the window pass. Return
     // false before submission if the surface cannot accept an image.
     bool draw(unsigned slot, Scanout source, bool dual, bool bottom, vk::CommandBuffer render = {},
-              unsigned changedRows = 192) {
+              const TerrainDamage &damage = TerrainDamage::full()) {
         bool terrain = source == Scanout::Terrain || source == Scanout::Layers;
         // Acquired images need not follow presentation order. Each must
         // catch up with all changes since its own previous presentation,
         // including an update skipped while the surface was unavailable.
         for (auto &image : images) {
-            image.changedRows = std::max(image.changedRows, changedRows);
+            image.damage.include(damage);
             if (!terrain) {
                 image.terrainReady = false;
             }
@@ -273,21 +280,25 @@ public:
         int count = dual ? 2 : 1;
         auto r = firstLCD(extent.width, extent.height, count);
         vk::Rect2D area({0, 0}, extent);
-        unsigned variant = 0;
+        unsigned variant = 0, draws = 1;
         partialFrame = false;
+        pixels = uint64_t(extent.width) * extent.height;
+        std::array<vk::Rect2D, 2> clips{};
+        auto rect = [](LCDRect b) { return vk::Rect2D({b.x, b.y}, {unsigned(b.w), unsigned(b.h)}); };
         if (image.terrainReady && r.w) {
-            // Keep command buffers reusable across different scroll rates.
-            // Round outwards with one pixel of guard at fractional scales.
-            variant = image.changedRows <= 24 ? 1 : image.changedRows <= 96 ? 2 : 3;
-            unsigned h = r.h;
-            if (variant != 3) {
-                unsigned rows = variant == 1 ? 24 : 96;
-                h = std::min(h, (h * rows + 191) / 192 + 1);
-                partialFrame = h < unsigned(r.h);
+            WindowDamage plan(image.damage, r);
+            area = rect(plan.area);
+            draws = plan.count;
+            pixels = 0;
+            for (unsigned i = 0; i < draws; ++i) {
+                clips[i] = rect(plan.clips[i]);
+                pixels += uint64_t(clips[i].extent.width) * clips[i].extent.height;
             }
-            area = vk::Rect2D({r.x, r.y}, {unsigned(r.w), h});
+            partialFrame = pixels < uint64_t(r.w) * r.h;
+            variant = draws == 2 ? 2 : partialFrame ? 1 : 3;
+        } else {
+            clips[0] = rect({r.x, r.y, r.w, r.h * count});
         }
-        pixels = uint64_t(area.extent.width) * area.extent.height;
         auto &rec = image.recordings[slot][variant];
         unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
         if (!rec.cmd) {
@@ -295,7 +306,7 @@ public:
                 std::move(device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1}).front());
         }
         auto cmd = *rec.cmd;
-        if (rec.key != key) {
+        if (rec.key != key || rec.clips != clips) {
             cmd.begin(vk::CommandBufferBeginInfo{});
             if (!software) {
                 vk::MemoryBarrier readable(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead);
@@ -303,27 +314,37 @@ public:
                                     vk::PipelineStageFlagBits::eFragmentShader, {}, readable, {}, {});
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
-            cmd.beginRenderPass({variant ? *retain : *pass, *image.fb, area, black}, vk::SubpassContents::eInline);
+            cmd.beginRenderPass({draws == 2 ? *split
+                                 : variant  ? *retain
+                                            : *pass,
+                                 *image.fb, area, black},
+                                vk::SubpassContents::eInline);
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, software ? *softwarePipeline : *pipeline);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, f.set, {});
             if (r.w) {
                 int h = r.h * count;
                 cmd.setViewport(0, vk::Viewport(float(r.x), float(r.y), float(r.w), float(h), 0, 1));
-                cmd.setScissor(0, variant ? area : vk::Rect2D({r.x, r.y}, {unsigned(r.w), unsigned(h)}));
                 Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f};
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
-                cmd.draw(3, 1, 0, 0);
+                for (unsigned i = 0; i < draws; ++i) {
+                    cmd.setScissor(0, clips[i]);
+                    cmd.draw(3, 1, 0, 0);
+                }
                 if (source == Scanout::Layers) {
                     // Both the count and tile IDs can change without
                     // invalidating the swapchain image's command buffer.
                     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *tilePipeline);
                     cmd.bindVertexBuffers(0, f.upload, f.tiles + sizeof(vk::DrawIndirectCommand));
-                    cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
+                    for (unsigned i = 0; i < draws; ++i) {
+                        cmd.setScissor(0, clips[i]);
+                        cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
+                    }
                 }
             }
             cmd.endRenderPass();
             cmd.end();
             rec.key = key;
+            rec.clips = clips;
         }
         vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
         device.resetFences(*f.done);
@@ -338,14 +359,17 @@ public:
         }
         f.pending = true;
         vk::PresentInfoKHR present(*image.rendered, *chain, index);
-        vk::RectLayerKHR rect(area.offset, area.extent, 0);
-        vk::PresentRegionKHR region(rect);
+        vk::RectLayerKHR regionsDrawn[2];
+        for (unsigned i = 0; i < draws; ++i) {
+            regionsDrawn[i] = vk::RectLayerKHR(clips[i].offset, clips[i].extent, 0);
+        }
+        vk::PresentRegionKHR region(draws, regionsDrawn);
         vk::PresentRegionsKHR regions(region);
         if (incremental && variant) {
             present.pNext = &regions;
         }
         auto result = queue.presentKHR(&present);
-        image.changedRows = 0;
+        image.damage = {};
         image.terrainReady = terrain;
         if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
             rebuild = true;

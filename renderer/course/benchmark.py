@@ -12,10 +12,10 @@ ROUTE_TICKS = {
 }
 
 
-def measure(executable, args, route):
+def measure(executable, args, route, full_redraw=False):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
-    options = []
+    options = ['--full-redraw'] if full_redraw else []
     if args.window_height:
         options.extend(['--window-height', str(args.window_height)])
     elif args.fullscreen:
@@ -86,11 +86,15 @@ def compare(args, route):
     targets = {'current': args.player.resolve()}
     if args.previous:
         targets = {'previous': args.previous.resolve(), **targets}
+    elif args.compare_redraw:
+        targets = {'full': args.player.resolve(), **targets}
     samples = {name: [] for name in targets}
     expected = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
-            result, fields = measure(targets[name], args, route)
+            result, fields = measure(targets[name], args, route, full_redraw=name == 'full')
+            if name == 'full' and int(fields['terrain_groups']) != 768 * int(fields['rendered_frames']):
+                raise SystemExit('Full redraw did not dispatch every terrain tile')
             if expected is None:
                 expected = result
                 print(result[0])
@@ -102,10 +106,10 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds', 'terrain_groups',
                 'batched_presents', 'partial_presents', 'window_pixels', 'overlay_frames', 'overlay_tiles'):
-        group = samples['current']
-        if key in group[0]:
-            n = statistics.median(int(row[key]) for row in group)
-            print(f'{route} current median {key}  {n:g} in {group[0]["frames"]} ticks')
+        for name, group in samples.items():
+            if key in group[0]:
+                n = statistics.median(int(row[key]) for row in group)
+                print(f'{route} {name} median {key}  {n:.0f} in {group[0]["frames"]} ticks')
     metrics = ['main_cpu_us', 'process_cpu_us', 'mean_us', 'fps']
     if args.realtime:
         metrics += ['main_core_pct', 'process_core_pct']
@@ -121,7 +125,10 @@ def compare(args, route):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', type=Path, default=Path('build/linux/course/g3_course'))
-    parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--previous', type=Path, help='optional previous g3_course executable')
+    comparison.add_argument('--compare-redraw', action='store_true',
+                            help='alternate full redraws and incremental rendering in the same build')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),
