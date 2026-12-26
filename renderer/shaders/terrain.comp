@@ -1,0 +1,80 @@
+#version 450
+// Resolve foreground first, then sample only the background layers still visible.
+// Course geometry lives in world coordinates, independent of the DS VRAM ring.
+layout(local_size_x=8, local_size_y=8) in;
+layout(constant_id=0) const uint scale=1u;
+struct Layer { ivec4 params; ivec2 rates[512]; };
+layout(std430,binding=0) readonly buffer Terrain {
+    uint characters[24576], palette[8192], distantMap[2048], nearMap[2048];
+    uint panels[3072], cells[65536], flags[1536];
+    Layer layers[2];
+};
+layout(std430,binding=2) writeonly buffer OutputPixels { uint rgba[]; };
+layout(push_constant) uniform Camera {
+    uvec2 origin;
+    uint frame, options;
+} view;
+
+uint halfAt(uint packed, uint index) {
+    return (packed >> ((index & 1u) * 16u)) & 65535u;
+}
+uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
+    uvec2 p = (pos & 7u) ^ uvec2((tile & 1024u)!=0 ? 7 : 0, (tile & 2048u)!=0 ? 7 : 0);
+    uint character = tile & 1023u;
+    // The course's shared animation atlas starts at byte 0x16000.
+    // Each frame holds two adjacent tiles, with its lower row eight tiles later.
+    if(base==0u && character<38u) {
+        uint pair = character>>1;
+        uint column = character&1u;
+        if(pair==7u || pair==8u) {
+            character=1408u+(pair-7u)*8u+(view.options&6u)+column;
+        } else if(pair==3u || pair==4u || pair==17u || pair==18u) {
+            character=1424u+((pair+1u)&1u)*8u+((view.options>>2)&6u)+column;
+        } else if((pair==1u || pair==2u) && view.frame>=11u) {
+            // The original shared tiles remain until the first quarter tick.
+            character=1440u+(pair-1u)*8u+((view.options>>4)&6u)+column;
+        }
+    }
+    uint addr = base + character*64u + p.y*8u + p.x;
+    uint idx = (characters[addr>>2] >> ((addr&3u)*8u)) & 255u;
+    if (idx==0) return 0;
+    uint entry = slot + (tile>>12)*256u + idx;
+    uint c = halfAt(palette[entry>>1],entry);
+    uvec3 rgb = ((uvec3(c)>>uvec3(0,5,10))&31u)<<1;
+    rgb = (rgb<<2) | (rgb>>4);
+    return 0xff000000u | rgb.r | (rgb.g<<8) | (rgb.b<<16);
+}
+uvec2 scroll(uint layer, uvec2 p) {
+    ivec4 a = layers[layer].params;
+    int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
+    uint line = (p.y+uint(v))&511u;
+    // A horizontal-blank update takes effect on the following scanline.
+    ivec2 rate = layers[layer].rates[(line-uint(p.y!=0u))&511u];
+    uint tick = view.frame+uint(p.y!=0u);
+    uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
+    return uvec2((p.x+(dx>>12))&511u,line);
+}
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy;
+    uvec2 world=(view.origin+p)&uvec2(8191,4095);
+    uint index=(world.y>>4)*512u+(world.x>>4);
+    uint id=halfAt(cells[index>>1],index);
+    uint row=min(id,1535u)*2u+((world.y>>3)&1u);
+    uint color=sampleTile(halfAt(panels[row],world.x>>3),world,0,8192);
+    if(color==0) {
+        uvec2 n=scroll(1,p);
+        uint i=(n.y>>3)*64u+(n.x>>3);
+        color=sampleTile(halfAt(nearMap[i>>1],i),n,32768,12288);
+    }
+    if(color==0) {
+        uvec2 d=scroll(0,p);
+        uint i=(d.y>>3)*64u+(d.x>>3);
+        color=sampleTile(halfAt(distantMap[i>>1],i),d,32768,12288);
+    }
+    if((view.options&1u)!=0 && (flags[min(id,1535u)]&0x10000u)!=0)
+        color=((color&0xfefefeu)>>1)+0x204080u;
+    uint dst=(p.y*256u*scale+p.x)*scale;
+    for(uint dy=0;dy<scale;++dy)
+        for(uint dx=0;dx<scale;++dx)
+            rgba[dst+dy*256u*scale+dx]=color | 0xff000000u;
+}

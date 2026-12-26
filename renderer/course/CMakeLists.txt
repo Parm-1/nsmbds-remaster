@@ -1,0 +1,24 @@
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
+file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
+add_custom_command(OUTPUT matching.inc
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
+    DEPENDS port.py "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
+        "${root}/src/ov000/tile_map_view_display_layers.cpp" "${root}/include/ov000/tile_map_view_ov000.h"
+    VERBATIM)
+add_library(g3_course_data STATIC course.cpp matching.inc)
+target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
+target_link_libraries(g3_course_data PUBLIC g3_vulkan PRIVATE OpenSSL::Crypto)
+add_executable(g3_course main.cpp)
+target_include_directories(g3_course PRIVATE ../src)
+target_compile_options(g3_course PRIVATE -Wall -Wextra)
+target_compile_definitions(g3_course PRIVATE SDL_MAIN_HANDLED)
+target_link_libraries(g3_course PRIVATE g3_course_data SDL2::SDL2)
+
+if(BUILD_TESTING)
+    add_executable(g3_course_tests tests.cpp)
+    target_link_libraries(g3_course_tests PRIVATE g3_course_data)
+    add_test(NAME course_native COMMAND g3_course_tests)
+endif()
