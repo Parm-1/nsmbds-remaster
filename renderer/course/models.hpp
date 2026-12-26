@@ -21,13 +21,14 @@ class Models {
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
+    std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 8> walk{};
     std::array<g3::Actor, 23> koopa{};
     std::vector<g3::Actor> visible;
 
 public:
-    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course);
+    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level);
     std::span<const g3::Actor> draw(const Stage &stage, g3::Camera camera);
 };
 } // namespace native

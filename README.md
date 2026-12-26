@@ -21,10 +21,10 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A partial standalone port. Finish World 1-1, press Enter and play World 1-2 through its normal exit. The world map, later progression, many enemies, audio and saving remain unfinished. |
+| [g3_course](renderer/course/README.md) | A partial standalone port. Play Worlds 1-1 through 1-3 using the normal exits. Press Enter after each of the first two castles. The world map, later progression, many enemies, audio and saving remain unfinished. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [two-course benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays 6,072 gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route relay` for the three Star Coins in World 1-1 and both seesaws in World 1-2. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
+The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [three-course benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays 7,873 gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route canopy` for the three Star Coins in World 1-1, both seesaws in World 1-2 and the moving mushrooms in World 1-3. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
 
 ## Progress
 

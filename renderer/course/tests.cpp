@@ -660,6 +660,30 @@ static void koopaPixels(Stage &s, Models &models, g3::Vulkan &gpu) {
     CHECK(hash(125, 144) == 0xb30b3146u && hash(187, 80) == 0x180b5e7fu);
 }
 
+static void mushroomPixels(const Cartridge &rom) {
+    Level level(rom, {1, 3, 1});
+    Stage stage(level);
+    g3::Vulkan gpu;
+    Models models(rom, gpu, level);
+    auto actors = models.draw(stage, stage.camera());
+    auto found = std::ranges::find(actors, true, &g3::Actor::curved);
+    CHECK(found != actors.end());
+    auto draw = *found;
+    draw.anchor = {128, 164, 1, 0.68f};
+    draw.turn = {4096, 0};
+    draw.scaleY = 100;
+    gpu.loadTerrain(*std::make_unique<g3::Terrain>());
+    gpu.submitTerrain({}, true, {&draw, 1});
+    auto pixels = gpu.pixels();
+    // CurveBand clamps the last column after the first 32 texels.
+    // Repeating the texture casts a dark stripe every 32 pixels.
+    auto row = [&](int y) { return pixels.data() + (256 * y + 112) * 4; };
+    CHECK(std::to_integer<unsigned>(row(100)[16 * 4]) > 100);
+    for (int y = 101; y < 163; ++y) {
+        CHECK(std::memcmp(row(100), row(y), 32 * 4) == 0);
+    }
+}
+
 static void pipeRoute(const Cartridge &rom) {
     expectError<std::runtime_error>([&] { Level missing(rom, {1, 1, 1}, 255); });
     Level level(rom, {1, 1, 1});
@@ -670,7 +694,7 @@ static void pipeRoute(const Cartridge &rom) {
     auto originalCave = std::make_unique<g3::Terrain>(cave->terrain);
     Stage s(level);
     g3::Vulkan gpu;
-    Models models(rom, gpu, surface);
+    Models models(rom, gpu, level);
     auto *room = &surface;
     gpu.loadTerrain(room->terrain);
     for (unsigned tick = 0; tick < Controls::pipeTicks; ++tick) {
@@ -806,22 +830,23 @@ static void pipeRoute(const Cartridge &rom) {
 // Optional integration test with a cartridge. Validate every retained
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
-static void verifyTiles(const char *path) {
+static void verifyTiles(const char *path, bool canopy) {
     Cartridge cart(path);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart);
+    level.preloadNext(cart, canopy ? 2 : 1);
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse, full;
-    Models models(cart, sparse, *room), reference(cart, full, *room);
+    Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    for (unsigned i = 0; i < Controls::relayTicks; ++i) {
-        if (i == Controls::starTicks) {
-            CHECK(stage.cleared() && stage.starCoinMask == 7);
+    auto ticks = canopy ? Controls::canopyTicks : Controls::relayTicks;
+    for (unsigned i = 0; i < ticks; ++i) {
+        if (i == Controls::starTicks || i == Controls::relayTicks) {
+            CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::starTicks ? 7u : 1u));
             CHECK(stage.advance());
         }
-        stage.step(Controls::relay(i));
+        stage.step(Controls::canopy(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -852,19 +877,20 @@ static void verifyTiles(const char *path) {
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
-    CHECK(stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 3 && skipped &&
-          groups < (Controls::relayTicks - skipped) * 768u);
-    std::cout << "verified_frames=" << Controls::relayTicks << " skipped=" << skipped << " terrain_groups=" << groups
+    CHECK(stage.cleared() && !stage.deaths && stage.starCoinMask == (canopy ? 0u : 1u) &&
+          stage.completedStars == (canopy ? 4u : 3u) && skipped && groups < (ticks - skipped) * 768u);
+    std::cout << "verified_frames=" << ticks << " skipped=" << skipped << " terrain_groups=" << groups
               << " full_groups=" << full.terrainStats().terrainGroups << '\n';
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && std::string_view(argv[1]) == "--verify-tiles") {
-        verifyTiles(argv[2]);
+    if (argc == 3 &&
+        (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy")) {
+        verifyTiles(argv[2], std::string_view(argv[1]) == "--verify-canopy");
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM] or --verify-tiles ROM");
+        throw std::invalid_argument("Expected [ROM], --verify-tiles ROM or --verify-canopy ROM");
     }
     parser();
     movement();
@@ -875,6 +901,7 @@ int main(int argc, char **argv) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);
         pipeRoute(rom);
+        mushroomPixels(rom);
         unsigned entrances = 0, links = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {
@@ -913,7 +940,8 @@ int main(int argc, char **argv) {
                               area->koopas[3].red);
                         Stage stage(*area);
                         g3::Vulkan gpu;
-                        Models models(rom, gpu, *area);
+                        Level level(rom, at);
+                        Models models(rom, gpu, level);
                         koopaPixels(stage, models, gpu);
                         stage.restart();
                         gpu.loadTerrain(area->terrain);

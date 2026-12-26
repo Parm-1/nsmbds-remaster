@@ -102,13 +102,22 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 The relay compares 6,072 gameplay inputs. The DS movie includes 990 extra ticks of course transitions and map navigation between levels. The harness starts a clean replay for each DS measurement, timing 3,116 frames from frame 4,200 and 2,956 from frame 8,306. It weights the two means by frame count before computing medians. The second seek replays the entire first course and the map to preserve progress. The native program runs continuously with an automatic course change. Its timing includes the World 1-2 terrain upload.
 
+Use the canopy preset to add the moving platforms in World 1-3.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route canopy --runs 3
+```
+
+The third segment starts at DS frame 12,251 and runs for 1,801 ticks. It carries the first two clears through another 989 map ticks. The comparison weights all 7,873 gameplay inputs by tick count and excludes the 1,979 map ticks. The native run includes both course changes. Replaying the DS prefix from a fresh save for each segment takes extra time outside the measured intervals.
+
 This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per World 1-1 transfer. The `stars` test also checks for 32 regular coins, three Star Coins and a 17,600-point time bonus.
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 
 ### Compare the two players in a window
 
-To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for the two courses.
+To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` for three.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \

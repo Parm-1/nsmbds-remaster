@@ -209,11 +209,21 @@ parts.append('void advanceBoard(int &angle, int &mAnglePerCall, int &mAngleAccel
 parts.append('constexpr int ANGLE_EIGHTH_TURN = 0x2000;')
 parts.append(step.replace('mRotation.mAngleZ', 'angle').replace('TrySetAngleAccelerationFromRiders()', 'torque'))
 parts.append('if (torque) mAngleAcceleration = torque; }')
-# AngleLine uses twelve angle bits. The seesaw is limited to +/- 45 degrees.
-parts.append('constexpr std::array<s16, 2> boardTurns[] = {')
-for i in range(-1024, 1025, 2):
+# Curved platforms need the full wave as well as the surface angle.
+# Use one table for all rotating lines, indexed in native angle units.
+parts.append('constexpr std::array<s16, 2> lineTurns[] = {')
+for i in range(0, len(pairs), 2):
     parts.append(f'{{{pairs[i + 1]}, {pairs[i]}}},')
 parts.append('};')
+mushroom = (root / 'src/ov090/rocking_mushroom.cpp').read_text()
+parts.append('constexpr ' + select(mushroom, r'^const (u32 gMinHeights\[\] = \{[^}]+\};)'))
+init = select(mushroom, r'^s32 RockingMushroom::TryInitOnCreate\(\).*?^\}')
+parts.append('struct CapSettings { unsigned amplitude, width, extra, minimum, oscillating, texture; };')
+parts.append('constexpr CapSettings decodeCap(u32 creationValue) { return {')
+for field in ('mAngleAmplitude', 'widthBits', 'extraHeight', 'minHeight', 'isHeightOscillating', 'mTextureTableIndex'):
+    value = select(init, rf'\b{field} = ([^;]+);')
+    parts.append(value + ',')
+parts.append('}; }')
 
 # AdvancePosAlongAngle indexes the original sine table with the upper
 # twelve angle bits. Resolve only the ground shapes used by TileContact.

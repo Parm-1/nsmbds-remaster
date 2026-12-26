@@ -1022,7 +1022,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 const auto &a = actors[i];
                 // Share the palette attribute so in-plane rotation needs
                 // no extra instance bytes or separate graphics pipeline.
-                Word appearance = a.paletteShift | (Word(a.rotateZ) << 31);
+                Word appearance = a.paletteShift | (Word(a.curved) << 30) | (Word(a.rotateZ) << 31);
                 ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, appearance, a.turn};
                 std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
             }

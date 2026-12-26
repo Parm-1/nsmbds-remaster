@@ -2,6 +2,7 @@
 #include "types.h"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 
 namespace native {
@@ -66,6 +67,9 @@ constexpr auto stats = gPowerRecordRow0;
 
 static_assert(std::size(slopeSteps) == std::size(gTopSlopeProfiles));
 constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
+constexpr auto turnAt(int angle) {
+    return lineTurns[std::uint16_t(angle) >> 4];
+}
 constexpr int scaled(int value, int scale) {
     return int((std::int64_t(value) * scale + 0x800) >> 12);
 }
@@ -80,9 +84,9 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape) {
     if (!ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
         return speed;
     }
-    // UpdateTargetSpeed drops excess downhill speed once the player
-    // returns to flat ground.
-    if (ground && shape == flat) {
+    // UpdateTargetSpeed drops excess downhill speed when the player
+    // leaves the slope, including a jump off a moving platform.
+    if (!ground || shape == flat) {
         speed = std::clamp(speed, -stats.mRunSpeed, stats.mRunSpeed);
     }
     int v = std::abs(speed);
@@ -217,6 +221,18 @@ void Stage::place(const Course::Entrance *entry) {
     seesaws.reserve(course->seesaws.size());
     for (auto pivot : course->seesaws) {
         seesaws.push_back({pivot});
+    }
+    mushrooms.clear();
+    mushrooms.reserve(course->mushrooms.size());
+    int viewX = std::clamp(at.x - 40, course->left, course->left + std::max(0, course->width - 256));
+    for (auto spawn : course->mushrooms) {
+        auto &m = mushrooms.emplace_back(spawn);
+        // During the entrance the visible mushrooms advance once
+        // before the first player-controlled frame.
+        if (m.inRange(viewX)) {
+            m.active = true;
+            m.advance();
+        }
     }
     starCoins.clear();
     for (auto coin : course->starCoins) {
@@ -460,7 +476,7 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
         if (riding && b.grounded) {
             // AdvancePosAlongAngle uses the previous contact, even
             // on takeoff or a nearly horizontal moving line.
-            auto [cosine, sine] = boardTurns[(boardAngle + 0x2000) >> 4];
+            auto [cosine, sine] = turnAt(boardAngle);
             x = b.x + scaled(b.vx, cosine);
             y -= scaled(b.vx, sine);
         } else if (onSlope) {
@@ -583,7 +599,7 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
 
 void Seesaw::advance(int riderSide) {
     advanceBoard(angle, speed, acceleration, -2 * riderSide);
-    turn = boardTurns[(angle + 0x2000) >> 4];
+    turn = turnAt(angle);
 }
 
 namespace {
@@ -597,28 +613,146 @@ int boardTop(const Seesaw &s) {
     return s.pivot.y * unit + boardHalf * s.turn[1] - 8 * s.turn[0];
 }
 
+struct Line {
+    int left, top, dx, dy, angle;
+};
+
 // LineAttachment::TrySnapToRotatedLine, for ordinary single-player
 // boards. Angle truncation must follow negation for the inverse turn.
-int snap(const Seesaw &s, const Body &p, int oldX, int oldY) {
-    auto [c, sn] = boardTurns[(0x2000 - s.angle) >> 4];
-    int left = boardLeft(s), top = boardTop(s);
+int snap(const Line &line, const Body &p, int oldX, int oldY) {
+    auto [left, top, dx, dy, angle] = line;
+    auto [c, sn] = turnAt(-angle);
     int x = p.x - left, y = top - p.y;
     int d = scaled(x, c) - scaled(y, sn);
     int depth = scaled(x, sn) + scaled(y, c);
     if (d < 0 || depth > unit || depth < -8 * unit || (p.grounded && depth >= 0)) {
         return -1;
     }
-    int span = scaled(2 * boardHalf * s.turn[0], c) - scaled(2 * boardHalf * s.turn[1], sn);
+    int span = scaled(dx, c) - scaled(dy, sn);
     if (d >= span || scaled(oldX - left, sn) + scaled(top - oldY, c) <= -unit) {
         return -1;
     }
     return d;
 }
+
+// LineAttachment::TrySnapToSlopedLine projects vertically, then holds
+// the distance along the segment through the next rotation. Preserve the
+// fixed12 intermediate rounding, even for nearly horizontal platforms.
+int snapSloped(const Line &line, const Body &p) {
+    int x = p.x - line.left;
+    if (x < 0 || x >= line.dx) {
+        return -1;
+    }
+    std::int64_t numerator = std::int64_t(scaled(x, line.dy)) << 32;
+    int rise = int(((numerator / line.dx) + (1 << 19)) >> 20);
+    int depth = p.y - (line.top - rise);
+    if (depth < -unit || depth > 8 * unit || (p.grounded && depth <= 0)) {
+        return -1;
+    }
+    return int(std::sqrt(double(x) * x + double(rise) * rise) + 0.5);
+}
 } // namespace
+
+RockingMushroom::RockingMushroom(Course::Mushroom spawn) {
+    auto settings = decodeCap(spawn.settings);
+    x = spawn.x * unit;
+    minimum = settings.oscillating ? settings.minimum : gMinHeights[0] + settings.extra;
+    base = (spawn.y + 12) * unit + minimum + (settings.oscillating ? settings.extra : 0);
+    halfWidth = (16 * settings.width + 14) * unit;
+    width = settings.width;
+    texture = settings.texture;
+    heightAmplitude = settings.oscillating ? settings.extra / 2 : 0;
+    angleAmplitude = settings.amplitude;
+    // Signed six-bit rate multiplied by 64 in DS angle units.
+    waveStep = (int((spawn.settings & 63) ^ 32) - 32) * 64;
+    waitForRider = spawn.settings & 0x80000;
+    reset();
+}
+
+void RockingMushroom::reset() {
+    phase = angle = 0;
+    height = minimum;
+    turn = turnAt(0);
+    active = false;
+    rocking = !waitForRider;
+}
+
+void RockingMushroom::advance(bool occupied) {
+    if (!rocking) {
+        rocking = occupied;
+        return;
+    }
+    phase += waveStep;
+    if (heightAmplitude) {
+        height = minimum + heightAmplitude + scaled(heightAmplitude, turnAt(phase * 2 + 0x8000)[0]);
+    }
+    angle = (angleAmplitude * turnAt(phase)[1]) >> 12;
+    turn = turnAt(angle);
+}
+
+namespace {
+// RockingMushroom::RefreshLines constructs a flat crown and two
+// descending lips. Coordinates are fixed12 with positive Y down in the
+// course. The stored line displacement uses the original upward Y axis.
+Line capLine(const RockingMushroom &m, int side) {
+    auto [c, sn] = m.turn;
+    int half = m.height / 2, rise = half + 12 * unit;
+    int x = m.x - scaled(rise, sn);
+    int y = m.base - half - scaled(rise, c);
+    int dx = scaled(m.halfWidth, c), dy = scaled(m.halfWidth, sn);
+    if (!side) {
+        return {x - dx, y + dy, 2 * dx, 2 * dy, m.angle};
+    }
+    int angle = m.angle - side * 0x12e4;
+    auto [ec, es] = turnAt(angle);
+    int ex = scaled(0x14330, ec), ey = scaled(0x14330, es);
+    return {x + side * dx - (side < 0 ? ex : 0), y - side * dy + (side < 0 ? ey : 0), ex, ey, angle};
+}
+} // namespace
+
+void Stage::advanceMushrooms(int viewX) {
+    auto &p = player;
+    for (auto &m : mushrooms) {
+        if (!m.inRange(viewX)) {
+            if (m.active) {
+                m.reset();
+            }
+            continue;
+        }
+        if (!m.active) {
+            m.active = true;
+            continue;
+        }
+        int distance = -1, side = 0;
+        if (!riding && p.vy >= 0 && std::abs(p.x - m.x) <= m.halfWidth + m.height / 2 + 32 * unit) {
+            for (int test : {0, 1, -1}) {
+                auto line = capLine(m, test);
+                distance = snapSloped(line, p);
+                if (distance >= 0) {
+                    side = test;
+                    boardAngle = line.angle;
+                    break;
+                }
+            }
+        }
+        m.advance(distance >= 0);
+        if (distance >= 0) {
+            // Keep the distance along the old segment as the mushroom
+            // changes height and rotates underneath its rider.
+            auto line = capLine(m, side);
+            auto [c, sn] = turnAt(line.angle);
+            p.x = line.left + scaled(distance, c);
+            p.y = line.top - scaled(distance, sn);
+            riding = p.grounded = true;
+            floorShape = boardShape(boardAngle);
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = 0;
+        }
+    }
+}
 
 void Stage::advanceBoards(int viewX, int oldX, int oldY) {
     auto &p = player;
-    riding = false;
     for (auto &s : seesaws) {
         if (s.pivot.x + 192 < viewX || s.pivot.x - 192 >= viewX + 256) {
             if (s.active) {
@@ -632,7 +766,8 @@ void Stage::advanceBoards(int viewX, int oldX, int oldY) {
         }
         int distance = -1;
         if (!riding && p.vy >= 0 && std::abs(p.column() - s.pivot.x) <= boardHalf + 8) {
-            distance = snap(s, p, oldX, oldY);
+            distance = snap({boardLeft(s), boardTop(s), 2 * boardHalf * s.turn[0], 2 * boardHalf * s.turn[1], s.angle},
+                            p, oldX, oldY);
         }
         if (distance < 0) {
             s.advance(0);
@@ -1129,8 +1264,9 @@ bool Stage::tryGoal() {
     }
     // Convert the two DS colliders from positive Y up to course space.
     int y = (pole.y + 16) * unit - player.y;
+    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     auto touches = [&](ContactBox c) {
-        return std::abs(x - c.x) <= c.halfWidth + 6 * unit && y + height() >= c.y - c.halfHeight &&
+        return std::abs(x - c.x) <= c.halfWidth + body.halfWidth && y + height() >= c.y - c.halfHeight &&
                y <= c.y + c.halfHeight;
     };
     bool previousTop = goal.topContact;
@@ -1437,9 +1573,15 @@ void Stage::step(Controls input) {
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
-    if (!seesaws.empty()) {
+    if (!seesaws.empty() || !mushrooms.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
-        advanceBoards(int(old.x), oldX, oldY);
+        riding = false;
+        if (!seesaws.empty()) {
+            advanceBoards(int(old.x), oldX, oldY);
+        }
+        if (!mushrooms.empty()) {
+            advanceMushrooms(int(old.x));
+        }
         if (steppedOff && !riding) {
             startFall = true;
         }

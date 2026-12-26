@@ -15,7 +15,9 @@ import benchmark
 class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None, window=None):
         ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
-                 'relay': 6072}.get(route, 450)
+                 'relay': 6072, 'canopy': 7873}.get(route, 450)
+        stages = [(4200, 3116), (8306, 2956), (12251, 1801)]
+        segments = stages if route == 'canopy' else stages[:2] if route == 'relay' else [(4200, ticks)]
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
                                native_route=route, native_gpu=gpu, runs=2, timestamps=False, window_height=window)
@@ -25,8 +27,8 @@ class CourseBenchmark(unittest.TestCase):
             calls.append(course)
             length = ticks
             skip = 4200
-            if route == 'relay' and not course:
-                skip, length = [(4200, 3116), (8306, 2956)][(calls.count(False) - 1) % 2]
+            if not course:
+                skip, length = segments[(calls.count(False) - 1) % len(segments)]
             self.assertEqual(command[command.index('--frames') + 1], str(length))
             if window:
                 self.assertNotIn('--headless', command)
@@ -61,17 +63,20 @@ class CourseBenchmark(unittest.TestCase):
                         'finish': ('4248,480', 29, 'super', 2, 1, 2, 18050),
                         'stars': ('4248,480', 32, 'super', 5, 7, 2, 17600),
                         'relay': ('744,240', 54, 'small', 0, 1, 1, 17450),
+                        'canopy': ('4200,992', 64, 'small', 1, 0, 0, 18500),
                     }[route]
                     coins += int(fault == 'state')
                     if fault == 'star':
                         mask = 0
                     if fault == 'goal':
                         bonus = 0
-                    one_up = int(route != 'relay' or fault == 'one_up')
+                    one_up = int(route not in ('relay', 'canopy') or fault == 'one_up')
+                    end = ('final_course=1-3 final_area=1 goal_points=400' if route == 'canopy' else
+                           'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
                             f'cleared=1 goal_one_up={one_up} seconds=0 time_bonus={bonus} '
-                            'final_course=1-2 final_area=2 total_star_coins=4 bonus_lives=1 goal_points=200\n')
+                            f'{end} total_star_coins=4 bonus_lives=1\n')
                 coins = 8 if fault == 'state' else 9
                 return f'{info}\n{metrics} player=958,467 coins={coins} deaths=1 form=small\n'
             self.assertEqual(command[command.index('--skip') + 1], str(skip))
@@ -93,9 +98,9 @@ class CourseBenchmark(unittest.TestCase):
 
         with TemporaryDirectory() as folder, patch('subprocess.check_output', run), redirect_stdout(StringIO()) as log:
             benchmark.compare_course(args, Path('ds'), Path(folder) / 'inputs')
-        ds = [False, False] if route == 'relay' else [False]
+        ds = [False] * len(segments)
         self.assertEqual(calls, ds + [True, True] + ds)
-        cpu = (3116 * 90 + 2956 * 180) / 6072 if route == 'relay' else 90
+        cpu = sum((180 if skip == 8306 else 90) * n for skip, n in segments) / ticks
         self.assertIn(f'Median process_cpu_us per tick  melonDS {cpu:.2f}  g3_course 90.00', log.getvalue())
         if window:
             self.assertIn('Median paced_us per tick  melonDS 20000.00  g3_course 100.00', log.getvalue())
@@ -109,6 +114,7 @@ class CourseBenchmark(unittest.TestCase):
     def test_window(self):
         self.compare(window=720)
         self.compare(route='relay', window=720)
+        self.compare(route='canopy', window=1080)
         for fault in ('size', 'segment', 'missed', 'pacing', 'ram', 'pixels'):
             with self.subTest(fault=fault), self.assertRaises(SystemExit):
                 self.compare(fault, 'relay', window=720)
@@ -123,14 +129,14 @@ class CourseBenchmark(unittest.TestCase):
             self.compare('star', 'hill')
 
     def test_contact(self):
-        for route in ('damage', 'triple', 'pipe', 'finish', 'stars', 'relay'):
+        for route in ('damage', 'triple', 'pipe', 'finish', 'stars', 'relay', 'canopy'):
             with self.subTest(route=route):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
                     self.compare('state', route)
 
     def test_castle_bonus(self):
-        for route in ('finish', 'stars', 'relay'):
+        for route in ('finish', 'stars', 'relay', 'canopy'):
             with self.subTest(route=route), self.assertRaises(SystemExit):
                 self.compare('goal', route)
         with self.assertRaises(SystemExit):
@@ -145,6 +151,11 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(movie[3620:3720], [4095 ^ 16] * 100)
         self.assertEqual(movie[3776:3782], [4095 ^ 1] * 6)
         self.assertEqual(movie[4102:4106], [4095] * 4)
+        third = [2030] * 1801
+        extended = benchmark.relay_movie(keys + third)
+        self.assertEqual(extended[:7062], movie)
+        self.assertEqual(extended[7062:8051], movie[3116:4105])
+        self.assertEqual(extended[8051:], third)
 
     def test_controller_sequence(self):
         keys = [2031, 2030, 4095] * 339

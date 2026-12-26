@@ -22,6 +22,9 @@ struct Actor {
     // mapping. Pre-lit platforms rotate about Z with authored UVs.
     std::array<std::int16_t, 2> turn{};
     bool rotateZ = false;
+    // Curved platforms use scaleY for stalk length in native pixels.
+    // The anchor is its base and turn is the cap rotation.
+    bool curved = false;
     bool operator==(const Actor &) const = default;
 };
 
@@ -119,8 +122,9 @@ public:
         auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {
             x0 = a.anchor[0] + x0 * a.anchor[2];
             x1 = a.anchor[0] + x1 * a.anchor[2];
-            y0 = a.anchor[1] - y0 * a.scaleY;
-            y1 = a.anchor[1] - y1 * a.scaleY;
+            float scale = a.curved ? 1.f : a.scaleY;
+            y0 = a.anchor[1] - y0 * scale;
+            y1 = a.anchor[1] - y1 * scale;
             // Round outwards, allowing a native pixel for subpixel snapping.
             auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
             auto c = a.clip;
@@ -148,7 +152,8 @@ public:
                 // would cause hundreds of empty tiles to be shaded.
                 // Cover it in short strips using the shader's XY rotation.
                 float c = a.turn[0] / 4096.f, s = a.turn[1] / 4096.f;
-                float y = (box.top + box.bottom) * .5f;
+                float pivot = a.curved ? a.scaleY * .5f : 0;
+                float y = (box.top + box.bottom) * .5f + pivot;
                 float dy = (box.bottom - box.top) * .5f;
                 int strips = std::clamp(int(std::min(16.f, std::abs(s) * (x1 - x0) / 8.f)), 1, 16);
                 float dx = (x1 - x0) / (2 * strips);
@@ -156,8 +161,18 @@ public:
                 float ry = std::abs(s) * dx + std::abs(c) * dy;
                 for (int i = 0; i < strips; ++i) {
                     float x = x0 + (2 * i + 1) * dx;
-                    float u = c * x - s * y, v = s * x + c * y;
+                    float u = c * x - s * y, v = s * x + c * y + pivot;
                     cover(a, u - rx, u + rx, v - ry, v + ry);
+                }
+                if (a.curved) {
+                    // The quadratic stem is monotone on both axes for
+                    // the full range of cap angles. Bound each half by
+                    // its endpoints plus the ribbon's 16-pixel radius.
+                    float tip = -s * pivot, mid = tip * .25f;
+                    float tipY = pivot * (1 + c);
+                    float midY = pivot + (tipY - 2 * pivot - 1) * .25f;
+                    cover(a, std::min(0.f, mid) - 16, std::max(0.f, mid) + 16, -17, midY + 16);
+                    cover(a, std::min(mid, tip) - 16, std::max(mid, tip) + 16, midY - 16, tipY + 16);
                 }
                 continue;
             }

@@ -230,6 +230,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.objects = actors.size() / 12;
     c.walkers.clear();
     c.seesaws.clear();
+    c.mushrooms.clear();
     c.koopas.clear();
     c.goal.reset();
     c.starCoins.clear();
@@ -246,6 +247,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // pivot eight tiles to the right. Flag-gated boards start hidden.
         if (word(entry, 0) == 0x4b && !(dword(entry, 8) & 0x10000000)) {
             c.seesaws.push_back({x + 128, y});
+        }
+        // Kind 0xa2 maps to RockingMushroom. The spawn offset is
+        // (16,12) and the walkable edge is twelve pixels above it.
+        if (word(entry, 0) == 0xa2) {
+            c.mushrooms.push_back({x + 16, y, dword(entry, 8)});
+        }
+        // Plain, grid-aligned placed coins can share the animated
+        // panel and the tile pickup/restore path. A later terrain
+        // rectangle takes precedence over the seeded cell.
+        if (word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8) && x < 8192 && y < 4096) {
+            static_assert(gTileFlagsBelow100[0x22] == 0x20000);
+            t.cells[y / 16][x / 16] = 0x22;
         }
         // Plain green and red ground walkers. Other creation parameters
         // select special states, such as a shell already at rest.
@@ -402,11 +415,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
 }
 
-void Level::preloadNext(const Cartridge &cart) {
+void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
-    if (!following && address.world == 1 && address.course == 1) {
-        following = std::make_unique<Level>(cart, Address{1, 2, 1});
+    if (!count || address.world != 1 || address.course >= 3) {
+        return;
     }
+    if (!following) {
+        following = std::make_unique<Level>(cart, Address{1, address.course + 1, 1});
+    }
+    following->preloadNext(cart, count - 1);
 }
 
 Course *Level::destination(unsigned area, unsigned id) const {

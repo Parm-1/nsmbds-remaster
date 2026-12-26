@@ -10,8 +10,9 @@ import subprocess
 import tempfile
 
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
-                'relay': 6072}
-MAP_TICKS = 990
+                'relay': 6072, 'canopy': 7873}
+# Native tick and number of intervening DS world-map ticks at each castle.
+HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989))
 
 
 def course_inputs(course, route):
@@ -27,16 +28,30 @@ def course_inputs(course, route):
 
 
 def relay_movie(inputs):
-    # The native handoff skips the DS map. Keep the two control
-    # sequences intact and add the map navigation only to the DS movie.
-    first = COURSE_TICKS['stars']
-    bridge = [4095] * MAP_TICKS
-    for i in range(504, 604):
-        bridge[i] ^= 16  # Right
-    for start in range(660, MAP_TICKS, 64):
-        for i in range(start, start + 6):
-            bridge[i] ^= 1  # A
-    return inputs[:first] + bridge + inputs[first:]
+    # Insert map controls back to front so offsets stay in native ticks.
+    movie = inputs.copy()
+    for tick, length in reversed(HANDOFFS):
+        if len(inputs) <= tick:
+            continue
+        bridge = [4095] * length
+        for i in range(504, 604):
+            bridge[i] ^= 16  # Right
+        for start in range(660, length, 64):
+            for i in range(start, min(length, start + 6)):
+                bridge[i] ^= 1  # A
+        movie[tick:tick] = bridge
+    return movie
+
+
+def gameplay_segments(route):
+    skip, start = 4200, 0
+    for tick, length in HANDOFFS:
+        if tick >= COURSE_TICKS[route]:
+            break
+        yield skip, tick - start
+        skip += tick - start + length
+        start = tick
+    yield skip, COURSE_TICKS[route] - start
 
 
 def world_one(player, rom, path, inputs=None):
@@ -102,17 +117,12 @@ def drawable(output):
 
 
 def measure_ds(player, movie, common, route, window):
-    # Each DS measurement boots the same clean movie. The second seek
-    # includes the first course and map so it inherits the actual state.
-    first = COURSE_TICKS['stars']
-    segments = [(4200, COURSE_TICKS[route])]
-    if route == 'relay':
-        segments = [(4200, first), (4200 + first + MAP_TICKS, COURSE_TICKS[route] - first)]
+    # Each seek replays all earlier courses and maps from the clean save.
     signatures = []
     size = None
     options = ['--mode', 'main', '--mute', '--fast-seek'] if window else []
     totals = dict.fromkeys(('main_cpu_us', 'process_cpu_us', 'mean_us'), 0.)
-    for skip, length in segments:
+    for skip, length in gameplay_segments(route):
         output = subprocess.check_output([player, '--renderer', 'software', '--replay-input', movie,
                                           '--skip', str(skip), '--frames', str(length), *options, *common], text=True)
         print(output, end='', flush=True)
@@ -145,12 +155,13 @@ def compare_course(args, player, movie):
     """Report separate end-to-end costs over the same fixed input ticks."""
     route = args.native_route or 'run'
     ticks = str(COURSE_TICKS[route])
-    levels = 'World 1-1 and 1-2' if route == 'relay' else 'World 1-1'
+    levels = {'relay': 'World 1-1 and 1-2', 'canopy': 'World 1-1 through 1-3'}.get(route, 'World 1-1')
     window = args.window_height
     mode = f'paced {window}p window' if window else 'headless'
     print(f'{levels} {route}, {mode}, same {ticks} inputs. Workloads differ.')
-    if route == 'relay':
-        print(f'DS timings weight the two gameplay segments by length and exclude {MAP_TICKS} map ticks.')
+    excluded = sum(length for tick, length in HANDOFFS if tick < int(ticks))
+    if excluded:
+        print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
     if window:
@@ -201,17 +212,22 @@ def compare_course(args, player, movie):
                     'finish': ('4248,480', '29', '0', 'super', '2', '1', '2'),
                     'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
                     'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
+                    'canopy': ('4200,992', '64', '0', 'small', '1', '0', '0'),
                 }[route]
                 if route in ('finish', 'stars'):
                     bonus = '17600' if route == 'stars' else '18050'
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
-                if route == 'relay':
+                if route in ('relay', 'canopy'):
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
-                    if goal != ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'):
-                        raise SystemExit('Unexpected standalone World 1-2 result')
+                    castle = {
+                        'relay': ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'),
+                        'canopy': ('1', '1-3', '1', '4', '1', '18500', '400', '0', '0'),
+                    }[route]
+                    if goal != castle:
+                        raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
                 pixels = image.read_bytes()
@@ -243,7 +259,7 @@ def main():
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
-                        help='replay a verified route starting in World 1-1, up to 6072 ticks through World 1-2')
+                        help='replay a verified route starting in World 1-1, up to 7873 ticks through World 1-3')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
@@ -284,7 +300,7 @@ def main():
             movie = Path(temp) / 'world.g3input'
             # Keep the original 450-tick preset compatible with earlier binaries.
             inputs = course_inputs(args.native_course, args.native_route) if args.native_route else None
-            if args.native_route == 'relay':
+            if args.native_route in ('relay', 'canopy'):
                 inputs = relay_movie(inputs)
             world_one(player, args.rom, movie, inputs)
             if args.native_course:

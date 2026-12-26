@@ -8,7 +8,7 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116, 'relay': 6072,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116, 'relay': 6072, 'canopy': 7873,
 }
 
 
@@ -87,15 +87,19 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
-    if route == 'relay':
+    if route in ('relay', 'canopy'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
-        if state != ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'):
-            raise SystemExit('Unexpected relay result at the World 1-2 castle')
+        target = {
+            'relay': ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'),
+            'canopy': ('4200,992', '64', '1', '0', 'small', '1', '1', '1-3', '1', '0', '4', '0', '400', '0'),
+        }[route]
+        if state != target:
+            raise SystemExit(f'Unexpected {route} result at the World {target[7]} castle')
     if 'seconds' in fields:
         state += (fields['seconds'], fields['time_bonus'])
-        if route in ('finish', 'stars', 'relay'):
-            expected = {'stars': '17600', 'finish': '18050', 'relay': '17450'}[route]
+        if route in ('finish', 'stars', 'relay', 'canopy'):
+            expected = {'stars': '17600', 'finish': '18050', 'relay': '17450', 'canopy': '18500'}[route]
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
     return (info, state, pixels), fields

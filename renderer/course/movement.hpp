@@ -98,6 +98,26 @@ struct Controls {
         bool neutral = t < 110 || (t >= 1553 && t < 1563);
         return {neutral ? 0 : t >= 641 && t < 711 ? -1 : 1, true, jump};
     }
+    // Carry through both normal exits, then follow the rocking
+    // platforms to the World 1-3 castle with the same run button held.
+    static constexpr unsigned canopyTicks = relayTicks + 1801;
+    static Controls canopy(unsigned tick) {
+        if (tick < relayTicks) {
+            return relay(tick);
+        }
+        unsigned t = tick - relayTicks;
+        static constexpr struct {
+            unsigned start, end;
+        } jumps[] = {{42, 60},     {106, 134},   {155, 183},   {235, 272},   {285, 330},  {437, 473}, {486, 521},
+                     {548, 584},   {642, 680},   {696, 726},   {777, 813},   {847, 869},  {906, 941}, {969, 1001},
+                     {1052, 1087}, {1115, 1133}, {1171, 1203}, {1233, 1264}, {1286, 1321}};
+        for (auto interval : jumps) {
+            if (t < interval.end) {
+                return {1, true, t >= interval.start};
+            }
+        }
+        return {1, true};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -127,6 +147,26 @@ struct Seesaw {
     std::array<std::int16_t, 2> turn{4096, 0};
     bool active = false;
     void advance(int riderSide);
+};
+
+struct RockingMushroom {
+    explicit RockingMushroom(Course::Mushroom spawn);
+    int x, base, height, halfWidth; // fixed12
+    unsigned width, texture;
+    std::array<std::int16_t, 2> turn{4096, 0};
+    int angle = 0;
+    bool active = false;
+    bool inRange(int viewX) const {
+        int offset = (x >> 12) - viewX;
+        return offset >= -320 && offset <= 256 + 320;
+    }
+    void advance(bool occupied = false);
+    void reset();
+
+private:
+    int waveStep, angleAmplitude, heightAmplitude, minimum;
+    std::uint16_t phase = 0;
+    bool waitForRider, rocking;
 };
 
 struct Item {
@@ -218,6 +258,7 @@ class Stage {
     bool riding = false;
     int boardAngle = 0;
     void advanceBoards(int viewX, int oldX, int oldY);
+    void advanceMushrooms(int viewX);
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -275,6 +316,7 @@ public:
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;
     std::vector<Seesaw> seesaws;
+    std::vector<RockingMushroom> mushrooms;
     unsigned starCoinMask = 0;
     Form form = Form::Small;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;

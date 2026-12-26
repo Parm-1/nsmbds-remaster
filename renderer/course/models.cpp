@@ -278,6 +278,57 @@ struct Cache {
         return a;
     }
 
+    // Reuse the same material and geometry for all instances of a
+    // given cap width. The shader bends the ribbon from the base up.
+    struct Material {
+        Word texture = 0, palette = 0;
+    };
+    static Material platformTexture(Bytes bytes, g3::ActorUpload &gpu, unsigned kind) {
+        Resource root{bytes};
+        auto tex = root.at(root.word(16));
+        unsigned dst = 0x40000 + kind * 0x800, pal = 0x7000 + kind * 64;
+        gpu.writeTexture(dst, std::as_bytes(tex.range(tex.word(20), tex.u16(12) * 8)));
+        gpu.writePalette(pal, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
+        auto attr = tex.at(tex.u16(14)).entry(0).word(0);
+        // AngledCapDrawer mirrors the final cap section. CurveBand
+        // clamps the stem so its shadow appears only under the cap.
+        return {attr | dst / 8 | (kind == 2 ? 0u : 0x50000u), pal / 16};
+    }
+
+    g3::Actor platform(unsigned width, Material cap, Material stem) {
+        if (vertices.size() + 4 * (width + 2) + 18 > g3::Geometry::maxVertices) {
+            throw std::length_error("Actor pose cache full");
+        }
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.rotateZ = a.curved = true;
+        auto quadIndices = [&] {
+            for (auto offset : {0, 1, 2, 2, 1, 3}) {
+                indices.push_back(g3::Index(vertices.size() + offset));
+            }
+        };
+        for (unsigned i = 0; i < width + 2; ++i) {
+            quadIndices();
+            float left = 32.f * i - (32.f + 16.f * width);
+            float start = i == 0 ? 0.f : i == width + 1 ? 96.f : 32.f;
+            for (float v : {0.f, 24.f}) {
+                for (float u : {0.f, 32.f}) {
+                    vertices.push_back({{left + u, 12 - v, 0, 1}, start + u, v, 0xffffffffu, cap.texture, cap.palette});
+                }
+            }
+        }
+        for (int i = 0; i <= 8; ++i) {
+            if (i < 8) {
+                quadIndices();
+            }
+            for (float x : {-16.f, 16.f}) {
+                vertices.push_back({{x, 0, -1, i / 8.f}, 0, 16 - x, 0xffffffffu, stem.texture, stem.palette});
+            }
+        }
+        poseEnds.push_back(unsigned(indices.size()));
+        a.count = poseEnds.back() - a.first;
+        return a;
+    }
+
     g3::Actor append(Pose &pose, float scale) {
         auto f = pose.geometry.frame();
         // DS strips often repeat vertices at seams. Reuse only identical
@@ -336,7 +387,8 @@ void Cartridge::readWipe() {
     });
 }
 
-Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course) {
+Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
+    const auto &course = level.start();
     visible.reserve(course.walkers.size() + course.koopas.size() + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
@@ -467,6 +519,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Course &course
             first == koopaFrames + i ? cache.sprite(gpu, tiles, offset, height) : textures[first - koopaFrames];
         koopa[i] = cache.quad(textures[i], 2, height, left, flip);
     }
+    // Only load variants used in the selected rooms and normal exits.
+    Cache::Material caps[2]{}, stem{};
+    constexpr unsigned capFiles[] = {FILE_ENEMY_I_KINOKO_ASHIBA_NSBTX, FILE_ENEMY_I_KINOKO_ASHIBA2_NSBTX};
+    for (auto *at = &level; at; at = at->nextCourse()) {
+        for (auto &room : at->areas()) {
+            for (auto spawn : room->mushrooms) {
+                RockingMushroom m(spawn);
+                auto &pose = platforms[m.texture][m.width];
+                if (pose.count) {
+                    continue;
+                }
+                if (!stem.texture) {
+                    stem = Cache::platformTexture(cart.file(0x53b), gpu, 2);
+                }
+                auto &surface = caps[m.texture];
+                if (!surface.texture) {
+                    surface = Cache::platformTexture(cart.file(capFiles[m.texture]), gpu, m.texture);
+                }
+                pose = cache.platform(m.width, surface, stem);
+            }
+        }
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poseEnds);
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
@@ -567,6 +641,23 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.turn = s.turn;
             visible.push_back(draw);
         }
+    }
+    for (auto &m : stage.mushrooms) {
+        if (!m.active) {
+            continue;
+        }
+        float x = m.x / float(Body::unit) - view.x, y = m.base / float(Body::unit) - view.y;
+        float h = m.height / float(Body::unit);
+        float tip = x - m.turn[1] * h / 8192.f, radius = 34.f + m.width * 16;
+        if (std::max(x + 16, tip + radius) < 0 || std::min(x - 16, tip - radius) > 256 || y < -radius ||
+            y - h - radius > 192) {
+            continue;
+        }
+        auto draw = platforms[m.texture][m.width];
+        draw.anchor = {x, y, 1, 0.68f};
+        draw.turn = m.turn;
+        draw.scaleY = h;
+        visible.push_back(draw);
     }
     for (auto &coin : stage.starCoins) {
         static constexpr std::array<std::int16_t, 2> turns[] = {

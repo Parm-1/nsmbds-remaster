@@ -14,11 +14,31 @@ layout(location=6) in uint appearance;
 layout(location=7) in ivec2 turn;
 void main() {
     vec3 local = position.xyz;
+    float vertical = scaleY;
     uv = coord;
     color = rgba;
     if ((appearance & 0x80000000u) != 0u) {
         vec2 cs = vec2(turn) / 4096.0;
-        local.xy = mat2(cs.x,cs.y,-cs.y,cs.x) * local.xy;
+        mat2 rotation = mat2(cs.x,cs.y,-cs.y,cs.x);
+        if ((appearance & 0x40000000u) != 0u) {
+            // The cap and its flexible stem share one instance. Bend
+            // the resident ribbon using the three StalkBand points.
+            vertical = 1.0;
+            vec2 pivot = vec2(0.0,0.5*scaleY);
+            if (position.z < 0.0) {
+                float t = position.w;
+                vec2 tip = rotation * pivot;
+                vec2 base = vec2(0.0,-pivot.y-1.0);
+                vec2 tangent = t*base - (1.0-t)*tip;
+                vec2 normal = normalize(vec2(-tangent.y,tangent.x));
+                local.xy = pivot + (1.0-t)*(1.0-t)*tip + t*t*base + position.x*normal;
+                uv.x = t*scaleY;
+            } else {
+                local.xy = pivot + rotation*(local.xy+pivot);
+            }
+        } else {
+            local.xy = rotation * local.xy;
+        }
     } else if (any(notEqual(turn,ivec2(0)))) {
         // Rigid rotation and normal-based UVs for the 16x16 coin material.
         // Each model shares one resident vertex buffer across all angles.
@@ -32,10 +52,10 @@ void main() {
         float light = min(1.0,16.0/31.0 + diffuse);
         color = vec4(vec3(floor(light*255.0+0.5)*(1.0/255.0)),1.0);
     }
-    vec2 p = anchor.xy + local.xy * vec2(anchor.z,-scaleY);
+    vec2 p = anchor.xy + local.xy * vec2(anchor.z,-vertical);
     gl_Position = vec4(p / vec2(128,96) - 1.0, anchor.w - local.z/128.0, 1);
     material = params;
     // The eyes have their own compressed texture. Only 8-bit indexed
     // materials switch palette for power changes and enemy variants.
-    if (((params.x>>26)&7u)==4u) material.y += appearance & 0x7fffffffu;
+    if (((params.x>>26)&7u)==4u) material.y += appearance & 0x3fffffffu;
 }

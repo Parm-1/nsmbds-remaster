@@ -22,7 +22,8 @@ struct Route {
     std::string_view name;
     Controls (*read)(unsigned);
     unsigned ticks;
-    bool worldOne = false, advance = false;
+    bool worldOne = false;
+    unsigned exits = 0;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
@@ -34,7 +35,8 @@ constexpr Route routes[] = {
     {"pipe", Controls::pipeRoute, Controls::pipeTicks, true},
     {"finish", Controls::finishRoute, Controls::finishTicks, true},
     {"stars", Controls::starRoute, Controls::starTicks, true},
-    {"relay", Controls::relay, Controls::relayTicks, true, true},
+    {"relay", Controls::relay, Controls::relayTicks, true, 1},
+    {"canopy", Controls::canopy, Controls::canopyTicks, true, 2},
 };
 
 struct Options {
@@ -72,8 +74,8 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument(
-                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, finish, stars or relay");
+                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                                                "finish, stars, relay or canopy");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -132,7 +134,7 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
-                       "\n          [--route run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay]\n"
+                       "\n          [--route run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -203,8 +205,8 @@ int main(int argc, char **argv) try {
     }
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
-    if (opt.play && (opt.route ? opt.route->advance : !opt.headless)) {
-        level.preloadNext(*cart);
+    if (opt.play) {
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 2);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;
@@ -226,7 +228,7 @@ int main(int argc, char **argv) try {
     std::unique_ptr<native::Models> models;
     if (opt.play) {
         stage = std::make_unique<native::Stage>(level);
-        models = std::make_unique<native::Models>(*cart, renderer, *course);
+        models = std::make_unique<native::Models>(*cart, renderer, level);
     }
     cart.reset();
     int x = course->spawnX - 32, y = course->spawnY - 160;
@@ -347,15 +349,16 @@ int main(int argc, char **argv) try {
         }
         bool dirty = false;
         if (stage) {
-            if (opt.route && opt.route->advance && stage->cleared()) {
+            if (opt.route && opt.route->exits && stage->cleared()) {
                 stage->advance();
             }
             bool wasClear = stage->cleared();
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {
-                SDL_SetWindowTitle(window->handle(), stage->canAdvance()
-                                                         ? "Course clear! Press Enter for World 1-2 or Home to replay"
-                                                         : "Course clear! Press Home to replay");
+                SDL_SetWindowTitle(window->handle(),
+                                   stage->canAdvance()
+                                       ? "Course clear! Press Enter for the next course or Home to replay"
+                                       : "Course clear! Press Home to replay");
             }
             if (course != &stage->room()) {
                 course = &stage->room();

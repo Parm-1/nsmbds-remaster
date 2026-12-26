@@ -97,6 +97,73 @@ static void boardCoverage() {
     }
 }
 
+static void curvedCoverage() {
+    g3::Vertex mesh[] = {{{-80, -12}}, {{80, -12}}, {{-80, 12}}, {{80, 12}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    g3::Actor draw{0, 6, {128, 180, 1, 0.5f}};
+    draw.rotateZ = draw.curved = true;
+    for (int sign : {-1, 1}) {
+        for (float h : {52.f, 81.75f, 132.f}) {
+            draw.turn = {2896, std::int16_t(sign * 2896)};
+            draw.scaleY = h;
+            std::uint32_t rows[24]{};
+            auto box = bounds.mask(rows, {&draw, 1});
+            auto check = [&](float x, float y) {
+                int u = int(128 + x), v = int(180 - y);
+                if (u >= 0 && u < 256 && v >= 0 && v < 192) {
+                    CHECK(u >= box.left && u < box.right && v >= box.top && v < box.bottom);
+                    CHECK(rows[v / 8] & (1u << (u / 8)));
+                }
+            };
+            float c = draw.turn[0] / 4096.f, s = draw.turn[1] / 4096.f;
+            float dx = -s * h / 2, dy = (1 + c) * h / 2;
+            for (int i = -80; i <= 80; ++i) {
+                for (int edge : {-12, 12}) {
+                    check(dx + c * i - s * edge, dy + s * i + c * edge);
+                }
+            }
+            // Sample both ribbon edges along the quadratic centreline.
+            for (int i = 0; i <= 64; ++i) {
+                float t = i / 64.f, a = 1 - t;
+                float x = a * a * dx, y = a * a * dy + a * t * h - t * t;
+                float vx = -a * dx, vy = a * (h / 2 - dy) - t * (h / 2 + 1);
+                for (int side : {-16, 16}) {
+                    float k = side / std::hypot(vx, vy);
+                    check(x - k * vy, y + k * vx);
+                }
+            }
+        }
+    }
+}
+
+static void mushrooms() {
+    constexpr int unit = Body::unit;
+    RockingMushroom m({400, 912, 0x1203});
+    CHECK(m.x == 400 * unit && m.base == 976 * unit && m.height == 52 * unit && m.halfWidth == 30 * unit);
+    m.advance();
+    m.advance();
+    CHECK(m.angle == 151 && m.turn[0] == 4096 && m.turn[1] > 0);
+    m.reset();
+    CHECK(!m.active && !m.angle && !m.turn[1]);
+    RockingMushroom reverse({400, 912, 0x123d});
+    reverse.advance();
+    reverse.advance();
+    CHECK(reverse.angle == -151);
+    RockingMushroom spring({256, 128, 0x2f7110});
+    CHECK(spring.width == 7 && spring.height == 84 * unit && spring.base == 272 * unit);
+    spring.advance();
+    CHECK(!spring.angle);
+    spring.advance(true);
+    for (int i = 0; i < 16; ++i) {
+        spring.advance();
+    }
+    CHECK(spring.angle == 2048 && spring.height == 132 * unit);
+    spring.reset();
+    spring.advance();
+    CHECK(spring.height == 84 * unit && !spring.angle);
+}
+
 static void boards() {
     constexpr int unit = Body::unit;
     auto room = std::make_unique<Course>();
@@ -532,7 +599,7 @@ static void route(const Cartridge &cart, bool stars) {
     Stage stage(level);
     CHECK(stage.seconds() == 400);
     Resources resources;
-    Models models(cart, resources, level.start());
+    Models models(cart, resources, level);
     std::uint32_t hash = 2166136261u, reference = 2166136261u;
     unsigned tiles = 0, phases = 0;
     std::uint32_t castle = 2166136261u;
@@ -629,7 +696,7 @@ static void relay(const Cartridge &cart) {
     CHECK(cave.seesaws.size() == 2 && cave.seesaws[0].x == 2272 && cave.seesaws[1].x == 3792);
     Stage stage(level);
     Resources gpu;
-    Models models(cart, gpu, stage.room());
+    Models models(cart, gpu, level);
     CHECK(!stage.canAdvance() && !stage.advance());
     for (unsigned i = 0; i < Controls::starTicks; ++i) {
         stage.step(Controls::relay(i));
@@ -675,10 +742,55 @@ static void relay(const Cartridge &cart) {
               << " riding=" << riding << '\n';
 }
 
+static void canopy(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 2);
+    auto third = level.nextCourse()->nextCourse();
+    CHECK(third && !third->nextCourse() && third->start().mushrooms.size() == 17);
+    Stage stage(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned riding = 0;
+    std::uint32_t hash = 2166136261u;
+    for (unsigned i = 0; i < Controls::canopyTicks; ++i) {
+        if (i == Controls::starTicks || i == Controls::relayTicks) {
+            CHECK(stage.advance());
+        }
+        CHECK(!stage.cleared());
+        stage.step(Controls::canopy(i));
+        stage.dirty.clear();
+        if (i < Controls::relayTicks) {
+            continue;
+        }
+        auto actors = models.draw(stage, stage.camera());
+        if (stage.onBoard()) {
+            ++riding;
+            CHECK(
+                std::ranges::any_of(actors, [](auto &a) { return a.curved && a.rotateZ && a.count && a.scaleY > 0; }));
+        }
+        // A2DE, fresh save, frames 12251..14051. Every tick contributes
+        // fixed-point position, form, coins, star count, velocity and timer.
+        hash = playerHash(hash, stage);
+        for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+            hash = (hash ^ std::uint32_t(v)) * 16777619u;
+        }
+    }
+    CHECK(hash == 0xcb8b7e12u && riding == 99 && stage.cleared() && !stage.canAdvance());
+    CHECK(stage.coins == 64 && !stage.deaths && stage.completedStars == 4 && stage.stomps == 1);
+    CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 18500 && stage.extraLives == 1);
+    stage.restart();
+    CHECK(&stage.room() == &third->start() && stage.coins == 54 && stage.form == Form::Small);
+    CHECK(stage.room().terrain.cells[54][44] == 0x22 && !stage.onBoard());
+    std::cout << "canopy_frames=" << Controls::canopyTicks << " third_course_hash=" << std::hex << hash << std::dec
+              << " riding=" << riding << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
+}
+
 int main(int argc, char **argv) {
     pacing();
     coverage();
     boardCoverage();
+    curvedCoverage();
+    mushrooms();
     boards();
     shells();
     starContacts();
@@ -694,5 +806,6 @@ int main(int argc, char **argv) {
         route(cart, false);
         route(cart, true);
         relay(cart);
+        canopy(cart);
     }
 }

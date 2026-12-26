@@ -28,6 +28,8 @@ pipe = route('pipe')
 finish = route('finish')
 stars = route('stars')
 relay = route('relay')
+canopy = route('canopy')
+assert len(canopy) == 7873 and canopy[:len(relay)] == relay
 assert len(relay) == 6072 and relay[:len(stars)] == stars
 assert len(pipe) == 1932 and len(finish) == 2725 and len(stars) == 3116
 assert triple == pipe[:1293] == stars[:1293]
@@ -35,7 +37,8 @@ assert pipe == finish[:len(pipe)]
 assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(damage)]
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
-                       (pipe, 0xb19166b4), (finish, 0x1287d6eb), (stars, 0xc5ddbf76), (relay, 0x3be86af4)):
+                       (pipe, 0xb19166b4), (finish, 0x1287d6eb), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
+                       (canopy, 0x547c28e8)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

@@ -39,6 +39,11 @@ struct Course {
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
     std::vector<Spawn> walkers, seesaws;
+    struct Mushroom {
+        int x, y; // centre and top of the level cap in course pixels
+        unsigned settings;
+    };
+    std::vector<Mushroom> mushrooms;
     struct KoopaSpawn {
         int x, y;
         bool red;
@@ -80,9 +85,11 @@ class Level {
 
 public:
     Level(const Cartridge &cart, Address address, std::optional<unsigned> entrance = {}, bool followPipes = true);
-    // Preload only the supported normal exit, while the ROM is
-    // resident. Other courses and single-course benchmarks pay no cost.
-    void preloadNext(const Cartridge &cart);
+    // Follow supported normal exits while the ROM is resident.
+    void preloadNext(const Cartridge &cart, unsigned count = 1);
+    auto areas() const {
+        return std::span(rooms);
+    }
     const Level *nextCourse() const {
         return following.get();
     }
