@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the high Star Coin beyond the first tower checkpoint after three castles. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and can follow either the high Star Coin route or the side room route. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -134,6 +134,15 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 ```
 
 The fourth segment starts at DS frame 15,657. Its 2,781 ticks include moving walls, a Dry Bones stomp, the checkpoint and two tower Star Coins. The comparison weights the four segments by gameplay length and excludes 3,012 map and entry ticks from the DS measurement. The native run skips the map and finishes the 11,226 inputs with 99 regular coins and nine Star Coins. Use `--native-route tower` to stop after the first 1,731 tower ticks with 96 regular coins and eight Star Coins. See the [state checks](../course/README.md#compare-with-the-original-game) for the one-sample cold-boot discrepancy.
+
+For the alternate tower path through the launch pipe and the two side room doors, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route vault --runs 3
+```
+
+This route measures 11,566 gameplay ticks. Its 3,121 tower ticks run from DS frame 15,657 through 18,777. The standalone check requires two doors, the checkpoint, two bonus lives, seven regular coins, nine Star Coins and a return to the main tower room with 437 seconds left. The same 3,012 map and entry ticks stay outside the measurement.
 
 To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` or `--native-route summit` for three.
 

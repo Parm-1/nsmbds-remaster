@@ -12,7 +12,7 @@ layout(std430,binding=0) readonly buffer Terrain {
     uint panels[3072], cells[65536], flags[1536];
     Layer layers[2];
     uint counterChars[416], counterPalette[56], counterColumns[128];
-    uint wipe[128];
+    uint wipe[128], iris[4096];
 };
 // RGBA8 panels and the two unscrolled 512x512 maps. The only dynamic
 // foreground entries are tagged references to the shared animation tiles.
@@ -137,6 +137,17 @@ uint scroll(uint layer, uvec2 p) {
 // The DS moves the edge by eight pixels a tick and mirrors the texture
 // every 36 pixels. Only the narrow leading band needs a texture fetch.
 uint transmission(uvec2 p) {
+    if ((view.options&0x30000000u)==0x30000000u) {
+        // Door iris. Project the destination pixel center into the
+        // resident 128x128 texture, with opaque black outside the quad.
+        uint phase=(view.options>>8)&255u;
+        if (phase>=29u) return 0u;
+        float radius=6.0*float(30u-phase);
+        vec2 uv=(vec2(p)-vec2(127.5,95.5))*(64.0/radius)+64.0;
+        if (any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(128)))) return 0u;
+        uvec2 q=uvec2(uv);
+        return (iris[q.y*32u+(q.x>>2)]>>((q.x&3u)*8u))&255u;
+    }
     bool bottom=(view.options&0x20000000u)!=0u;
     int y=bottom ? 191-int(p.y) : int(p.y);
     int dy=y-8*int((view.options>>8)&255u)+(bottom ? 38 : 37);

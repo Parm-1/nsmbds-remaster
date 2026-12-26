@@ -29,6 +29,8 @@ struct TileContact {
     const Course::Entrance *source = nullptr;
     static constexpr int mOwnerSlot = 0;
     static constexpr bool tiny = false;
+    bool door = false;
+    u32 ProbeDoorEntrance(Vector *);
     u32 ProbePipeEntranceAbove(Vector *);
     u32 ProbePipeEntranceBelow(Vector *);
     u32 ProbePipeEntranceSide(Vector *, s32);
@@ -42,7 +44,7 @@ struct TileContact {
     u32 ResolveEntryAtPositionForSlot(s32 x, s32 y, s32) {
         int px = x >> 12, py = (-y) >> 12;
         for (const auto &e : room.entrances) {
-            if (e.view != room.viewId || !e.targetArea || e.pipe() == Pipe::None) {
+            if (e.view != room.viewId || !e.targetArea || (door ? !e.door() : e.pipe() == Pipe::None)) {
                 continue;
             }
             bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
@@ -190,6 +192,7 @@ void Stage::respawn(Form initial) {
     }
     course = start;
     changes.clear();
+    outlines.clear();
     coinBlocks.clear();
     remaining = home->startTime * unit;
     // The reference World 1-1 start is four idle ticks into the
@@ -198,7 +201,7 @@ void Stage::respawn(Form initial) {
         !home->spawnId && remaining) {
         remaining -= 4 * timerStep;
     }
-    stomps = ticks = transfers = 0;
+    stomps = ticks = transfers = doors = 0;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
@@ -208,6 +211,12 @@ void Stage::respawn(Form initial) {
 void Stage::place(const Course::Entrance *entry) {
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
+    door = {};
+    cannon = {};
+    slideSide = 0;
+    wallGrace = wallCooldown = doorFall = 0;
+    wallLaunch = wallRising = false;
+    wasGrounded = false;
     flag = {};
     initialSide = course->checkpoint && checkpointSide();
     player.grounded = (flags(player.x, player.y) & solid) != 0;
@@ -274,7 +283,7 @@ void Stage::place(const Course::Entrance *entry) {
     if (!stones.empty()) {
         cameraY = at.y - 128;
         auto view = camera();
-        advanceStones(view.x, view.y, player.x, player.y);
+        advanceStones(view.x, view.y, player.x, player.y, true);
     }
     if (!dryBones.empty()) {
         advanceBones(camera().y, false);
@@ -324,7 +333,7 @@ void Stage::place(const Course::Entrance *entry) {
     spawn();
 }
 
-bool Stage::enterPipe(Controls input) {
+bool Stage::enterPassage(Controls input) {
     if (!level) {
         return false;
     }
@@ -351,11 +360,17 @@ bool Stage::enterPipe(Controls input) {
         mouth = Pipe::Down;
     } else if (side && contact.ProbePipeEntranceSide(&target, dx < 0)) {
         mouth = dx < 0 ? Pipe::Right : Pipe::Left;
+    } else if (input.vertical < 0 && !dx && wasGrounded && player.grounded && !(player.y & 0xf000)) {
+        contact.door = true;
+        if (!contact.ProbeDoorEntrance(&target)) {
+            return false;
+        }
+        mouth = Pipe::None;
     } else {
         return false;
     }
     auto &source = *contact.source;
-    auto destination = level->destination(source.targetArea, source.targetId);
+    auto destination = level->destination(source.targetArea, source.targetId, contact.door);
     if (!destination) {
         return false;
     }
@@ -366,10 +381,120 @@ bool Stage::enterPipe(Controls input) {
     transit.exit = destination->find(source.targetId);
     transit.targetX = target.x;
     transit.targetY = -target.y;
+    if (contact.door) {
+        door.entering = true;
+        door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
+    }
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
     transit.edge = source.edge(mouth);
     player.vx = player.vy = 0;
     return true;
+}
+
+// SegmentChain uses a solid 32x64 body. Only the vertical launch
+// setting has no moving side wall. The rim can be reached from a jump.
+void Stage::touchCannon(int oldX, int oldY) {
+    auto &p = player;
+    for (auto rim : course->cannons) {
+        int top = rim.y * unit, x = rim.x * unit;
+        if (p.y < top || p.y - height() >= top + 64 * unit || std::abs(p.x - x) > 25 * unit) {
+            continue;
+        }
+        if (p.vy >= 0 && oldY <= top && p.x + 4 * unit >= x - tileSize && p.x - 5 * unit <= x + tileSize) {
+            p.y = top;
+            p.vy = 2 * unit;
+            p.grounded = true;
+        } else if (p.y >= top + 4 * unit) {
+            p.x = x + (oldX < x ? -25 : 25) * unit;
+            p.vx = 0;
+        }
+    }
+}
+
+bool Stage::operateCannon(Controls input) {
+    auto &p = player;
+    if (cannon.phase == Cannon::Free) {
+        if (input.vertical <= 0 || !p.grounded || pound.phase != GroundPound::Phase::None) {
+            return false;
+        }
+        for (auto &rim : course->cannons) {
+            int dx = p.x - rim.x * unit;
+            if (p.y == rim.y * unit && dx - 5 * unit > -tileSize && dx + 4 * unit < tileSize) {
+                cannon = {Cannon::Align, &rim};
+                p.vx = p.vy = 0;
+                p.grounded = false;
+                groundTimer = jumpChain = turnTicks = 0;
+                jumping = false;
+                return true;
+            }
+        }
+        return false;
+    }
+    int x = cannon.pipe->x * unit, top = cannon.pipe->y * unit;
+    SlotPlayer motion{{p.x, -p.y, 0}, {x, -top, 0}};
+    switch (cannon.phase) {
+        case Cannon::Align:
+            if (motion.ApproachTargetPosX(unit / 2)) {
+                cannon.phase = Cannon::Sink;
+            }
+            p.x = motion.mPos.x;
+            break;
+        case Cannon::Sink:
+            if (motion.ApproachTargetPosYWithOffset(unit / 2, -32 * unit)) {
+                cannon.phase = Cannon::Carry;
+            }
+            p.y = -motion.mPos.y;
+            break;
+        case Cannon::Carry:
+            // 16 steps to hold, one to settle the angle, 30 for the
+            // camera and eight for the squash before the shot.
+            ++cannon.frame;
+            p.x = x + (cannon.frame <= 47 ? 8 * unit : 0);
+            p.y = top + 26 * unit;
+            if (cannon.frame == 55) {
+                cannon.phase = Cannon::Launch;
+                cannon.frame = 0;
+                p.vy = -launchSpeed;
+            }
+            break;
+        case Cannon::Launch:
+            if (++cannon.frame >= launchHold) {
+                p.vy -= gVerticalAccelerationTables[0][2];
+            }
+            if (p.vy >= 0) {
+                cannon = {};
+            }
+            break;
+        case Cannon::Free:
+            break;
+    }
+    return true;
+}
+
+void Stage::advanceDoor() {
+    if (door.exitWait) {
+        if (!--door.exitWait) {
+            player.grounded = (flags(player.x, player.y) & solid) != 0;
+            player.vy = player.grounded ? 2 * unit : 0;
+            doorFall = player.grounded ? 0 : 4;
+            exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+        }
+        return;
+    }
+    // The room clock stops one step before the moving blocks.
+    if (!door.age) {
+        ++ticks;
+        auto view = camera();
+        advanceStones(view.x, view.y, player.x, player.y);
+    }
+    if (++door.age == door.transferAt()) {
+        transfer();
+        door.exitWait = Door::reveal;
+        cameraX = player.column() - 128;
+        cameraY = player.row() - 128;
+    } else if (door.age > Door::opening && door.age <= door.closing()) {
+        player.x += std::clamp(transit.targetX - player.x, -unit, unit);
+    }
 }
 
 // World 1-1 swaps screens. World 1-2 keeps the same display during
@@ -420,10 +545,18 @@ void Stage::transfer() {
     }
     bool changeRoom = course != transit.destination;
     if (changeRoom) {
+        for (auto cell : outlines) {
+            replace(cell.x, cell.y, 0x22);
+        }
+        outlines.clear();
         dirty.clear();
     }
     course = transit.destination;
-    ++transfers;
+    if (door.entering) {
+        ++doors;
+    } else {
+        ++transfers;
+    }
     bool swap = transit.swapScreens, bottom = transit.fromBottom;
     place(transit.exit);
     if ((swap || changeRoom) && transit.mouth != Pipe::None) {
@@ -434,6 +567,15 @@ void Stage::transfer() {
 }
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
+    if (door.entering && door.transferAt() - door.age <= 33) {
+        unsigned left = door.transferAt() - door.age;
+        view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
+        return view;
+    }
+    if (door.exitWait) {
+        view.setIris(std::min(door.exitWait, g3::Camera::blackPhase));
+        return view;
+    }
     if (transit.wait) {
         bool closing = transit.destination != nullptr;
         int phase = closing ? int(transit.closeTicks() - transit.wait) : int(transit.wait) - 35;
@@ -548,6 +690,17 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
         }
         x = std::clamp(x, left, right);
     }
+    // A sideways step just after the apex can bring the head probe
+    // under a lip without touching either side probe. Move down to
+    // the last solid pixel and preserve the existing fall velocity.
+    if (controlled && !b.grounded && b.vy > 0 && b.vx && !wall) {
+        int tip = b.vx < 0 ? -2 * unit : unit;
+        int head = y - height;
+        if (((x + tip) & -tileSize) != ((b.x + tip) & -tileSize) &&
+            (head & (tileSize - 1)) >= tileSize - (height - upper) && (flags(x + tip, head) & solid)) {
+            y = std::max(y, (head & -tileSize) + tileSize - unit + height);
+        }
+    }
     b.x = x;
     bool grounded = b.grounded;
     b.grounded = false;
@@ -614,7 +767,7 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
     if (controlled) {
         // RefreshContactFlags resets horizontal speed within the side probe
         // even when no position correction is required.
-        int sensor = x + dx * 8 * unit;
+        int sensor = x + (dx < 0 ? -9 : 8) * unit;
         if (b.vx && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             b.vx = 0;
         }
@@ -702,7 +855,7 @@ void MovingStone::advance(const Course::Stone &s, unsigned tick) {
     }
 }
 
-bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY) {
+bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entrancePass) {
     // Every swept rectangle ends on a tile boundary. Rounding the
     // window out to whole tiles preserves the half-open intersection
     // test. Reuse the list for walking enemies and draw submission.
@@ -728,7 +881,7 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY) {
         int prevY = m.phase < 0 ? s.y * unit : m.y;
         // The entrance pass runs before scene tick zero. Actors created
         // by scrolling start at the current scene tick instead.
-        m.advance(s, ticks ? ticks - 1 : 0);
+        m.advance(s, ticks && !entrancePass ? ticks - 1 : ticks);
         m.shift = m.x - prevX;
         int x0 = m.x + unit, x1 = m.x + (s.width - 2) * unit;
         int top = m.y, base = m.y + (s.height - 1) * unit;
@@ -1863,6 +2016,9 @@ void Stage::advanceCheckpoint() {
 }
 
 void Stage::die() {
+    cannon = {};
+    slideSide = wallGrace = wallCooldown = 0;
+    wallLaunch = wallRising = false;
     flag = {};
     requested = form;
     transit = {};
@@ -1881,6 +2037,12 @@ void Stage::step(Controls input) {
             ++ticks;
             advanceGoal();
         }
+        return;
+    }
+    if (door.entering || door.exitWait) {
+        held = input.jump;
+        runHeld = input.run;
+        advanceDoor();
         return;
     }
     // Pipe travel blocks the level clock and world animations. The
@@ -1939,9 +2101,10 @@ void Stage::step(Controls input) {
     if (!starCoins.empty()) {
         updateStarCoins();
     }
-    if (pound.phase == GroundPound::Phase::None && enterPipe(input)) {
+    if (cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None && enterPassage(input)) {
         return;
     }
+    wasGrounded = p.grounded;
     if (protection) {
         --protection;
     }
@@ -1960,15 +2123,42 @@ void Stage::step(Controls input) {
     }
     updateRewards();
     bool pressed = input.jump && !held;
+    bool guided = !course->cannons.empty() && operateCannon(input);
     bool spinning = spin.active || (spin.driven && p.grounded && pressed);
-    bool pounding = !spinning && advancePound(input);
+    bool pounding = !guided && !spinning && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
     }
+    if (wallCooldown) {
+        --wallCooldown;
+    }
+    // AdvanceWallJump turns the player around for one step. The
+    // takeoff speed then stays fixed until the last part of the rise.
+    if (wallRising && p.vy > -0xc00) {
+        wallRising = false;
+    }
+    if (spinning || guided || pounding) {
+        wallLaunch = wallRising = false;
+    }
     if (spinning) {
         advanceSpin(input);
-    } else if (!pounding) {
+    } else if (slideSide && pressed && !pounding && !guided) {
+        facing = -slideSide;
+        wallLaunch = true;
+        p.vx = accelerate(0, input, false, flat, 0);
+        p.vy = 0;
+        jumpChain = groundTimer = 0;
+    } else if (wallLaunch || wallRising) {
+        if (wallLaunch) {
+            wallLaunch = false;
+            wallRising = true;
+            wallCooldown = SLOT_PLAYER_WALL_JUMP_REPEAT_FRAMES;
+            p.vx = facing * stats.mWallJumpMoveSpeed;
+            p.vy = -0x3800;
+        }
+        p.vy = gravity(p.vy, input.jump);
+    } else if (!pounding && !guided) {
         if (input.direction) {
             // AdvanceFacingReversal holds the target speed at zero
             // while a stationary player turns on the ground.
@@ -2015,18 +2205,55 @@ void Stage::step(Controls input) {
             p.vy = 0;
             startFall = false;
         }
-        if (forcedRise) {
+        if (slideSide && wallGrace && !p.grounded) {
+            int target = -gVerticalTargetTables[0][2];
+            int delta = -gVerticalAccelerationTables[0][0];
+            p.vy += std::clamp(target - p.vy, -delta, delta);
+        } else if (forcedRise) {
             --forcedRise;
         } else {
             p.vy = gravity(p.vy, input.jump);
         }
     }
     held = input.jump;
-    updateShots(!pounding && input.run && !runHeld);
+    updateShots(!pounding && !guided && input.run && !runHeld);
     runHeld = input.run;
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
-    move(p, true);
+    if (!guided || (cannon.phase == Cannon::Launch && cannon.frame)) {
+        move(p, true);
+        if (doorFall && !p.grounded) {
+            // A free door exit takes four startup steps. Vertical speed
+            // becomes visible to the motion handler on the third step.
+            p.y = oldY - gVerticalAccelerationTables[0][0];
+            p.vy = doorFall > 2 ? 0 : -gVerticalAccelerationTables[0][0];
+            --doorFall;
+        } else {
+            doorFall = 0;
+        }
+        if (!course->cannons.empty() && !guided) {
+            touchCannon(oldX, oldY);
+        }
+    }
+    if (p.grounded || p.vy <= 0 || spinning || pounding || guided) {
+        slideSide = wallGrace = 0;
+    } else {
+        if (wallGrace && !--wallGrace) {
+            slideSide = 0;
+        }
+        // The wall contact sensor reaches a pixel beyond the correction
+        // probe. Slide speed stays active briefly when steering away.
+        // Ignore isolated ledges and the short drop next to a pipe.
+        if (!wallCooldown && input.direction && p.vy >= -gVerticalTargetTables[0][2] &&
+            !((flags(p.x, p.y + tileSize) | flags(p.x, p.y + 2 * tileSize)) & solid)) {
+            int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
+            if ((flags(probe, p.y - 4 * unit) & flags(probe, p.y - height())) & solid) {
+                p.vx = 0;
+                wallGrace = SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
+                slideSide = input.direction;
+            }
+        }
+    }
     // Tile pickups precede the platform pass. A horizontal lift can
     // move the rider out of the coin column on the same tick.
     int tileX = p.x;
@@ -2090,12 +2317,29 @@ void Stage::step(Controls input) {
     stride += std::abs(p.vx);
     // The foot, head and side probes have different spans. The left
     // side is mirrored around the pixel boundary as in RefreshPlayerSideContacts.
+    // A dotted coin arms on contact. Its delay lets a fast player
+    // pass through the outline before it becomes a normal coin.
+    if (!outlines.empty() && outlines.front().ready <= ticks) {
+        auto first = outlines.begin();
+        while (first != outlines.end() && first->ready <= ticks) {
+            replace(first->x, first->y, 0x22);
+            ++first;
+        }
+        outlines.erase(outlines.begin(), first);
+    }
     auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
     auto collect = [&](int dx, int dy) {
         int x = (stones.empty() ? p.x : tileX) + dx, y = p.y - dy;
         if ((flags(x, y) & 0xffff0000) == coin) {
             replace(x, y, 0);
             addCoin();
+        } else if (unsigned(x) < 512 * tileSize && unsigned(y) < 256 * tileSize &&
+                   course->terrain.cells[y >> 16][x >> 16] == 0x20) {
+            x &= -tileSize;
+            y &= -tileSize;
+            if (std::none_of(outlines.begin(), outlines.end(), [=](auto &c) { return c.x == x && c.y == y; })) {
+                outlines.push_back({x, y, ticks + 30});
+            }
         }
     };
     for (unsigned i = 0; i < 2; ++i) {

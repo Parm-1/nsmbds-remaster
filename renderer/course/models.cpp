@@ -195,9 +195,9 @@ struct TextureBank {
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
     }
 
-    Material material(unsigned texture, Word wrap = 0x30000) const {
+    Material material(unsigned texture, Word wrap = 0x30000, unsigned paletteIndex = ~0u) const {
         unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
-        unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
+        unsigned offset = tex.at(tex.word(52)).entry(paletteIndex == ~0u ? texture : paletteIndex).u16(0) * 8;
         unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
         return {(attr + start / 8) | wrap, (palette + offset) / 16};
     }
@@ -346,6 +346,31 @@ struct Cache {
         return {attr | dst / 8 | (kind >= 2 ? 0u : 0x50000u), pal / 16};
     }
 
+    void rectangle(unsigned base, Material m, int l, int t, int r, int b, int v = 0) {
+        for (auto offset : {0, 1, 2, 2, 1, 3}) {
+            indices.push_back(g3::Index(vertices.size() - base + offset));
+        }
+        for (int x : {l, r}) {
+            for (int y : {t, b}) {
+                vertices.push_back(
+                    {{float(x), float(-y), 0, 1}, float(x - l), float(y - t + v), 0xffffffffu, m.texture, m.palette});
+            }
+        }
+    }
+
+    g3::Actor pipe(const TextureBank &bank) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        // IDokan shares a single palette. Repeat each half of the
+        // shaft below its rim without generating one mesh per segment.
+        for (int side : {0, 1}) {
+            int l = side * 16 - 16;
+            rectangle(base, bank.material(19 + 2 * side, 0, 0), l, 0, l + 16, 16);
+            rectangle(base, bank.material(18 + 2 * side, 0x20000, 0), l, 16, l + 16, 48);
+        }
+        return finish(a, base);
+    }
+
     // NinePartQuad repeats texels over the centre and edges. Even a
     // room-wide wall needs at most nine quads plus two spike strips.
     g3::Actor stone(const Course::Stone &s, const std::array<Material, 13> &materials) {
@@ -355,20 +380,7 @@ struct Cache {
             if (l >= r || t >= b) {
                 return;
             }
-            auto m = materials[part];
-            for (auto offset : {0, 1, 2, 2, 1, 3}) {
-                indices.push_back(g3::Index(vertices.size() - base + offset));
-            }
-            for (int x : {l, r}) {
-                for (int y : {t, b}) {
-                    vertices.push_back({{float(x), float(-y), 0, 1},
-                                        float(x - l),
-                                        float(y - t + (part < 3 ? 8 : 0)),
-                                        0xffffffffu,
-                                        m.texture,
-                                        m.palette});
-                }
-            }
+            rectangle(base, materials[part], l, t, r, b, part < 3 ? 8 : 0);
         };
         using S = Course::Stone;
         int l = (s.spikes & S::Left) ? 16 : 0, r = s.width - ((s.spikes & S::Right) ? 16 : 0);
@@ -490,31 +502,39 @@ struct Cache {
 };
 } // namespace
 
-// ScreenTransitionShapeModel uses texture 8 of the shared wipe model.
-// Decode its three-bit alpha once, keeping the sampled mask resident.
+// Decode the A3I5 transition masks once. The shader samples transmission
+// directly, with no cartridge decoding or image upload during a transition.
 void Cartridge::readWipe() {
     auto data = unpack(file(0x614));
     Resource model{data};
     auto texture = model.at(model.word(20));
-    auto param = texture.at(texture.u16(14)).entry(8).word(0);
-    if (((param >> 20) & 511u) != 0x51u) {
-        throw std::runtime_error("Expected a 16x32 A3I5 wipe");
-    }
-    auto pixels = texture.range(texture.word(20) + 8u * (param & 65535u), wipe.size());
-    std::transform(pixels.begin(), pixels.end(), wipe.begin(), [](unsigned pixel) {
-        unsigned a = pixel >> 5;
-        unsigned alpha = (a << 2) | (a >> 1);
-        return std::uint8_t(((31u - alpha) * 255u + 15u) / 31u);
-    });
+    auto decode = [&](unsigned index, unsigned format, std::span<std::uint8_t> destination) {
+        auto param = texture.at(texture.u16(14)).entry(index).word(0);
+        if (((param >> 20) & 511u) != format) {
+            throw std::runtime_error("Unexpected transition texture format");
+        }
+        auto pixels = texture.range(texture.word(20) + 8u * (param & 65535u), destination.size());
+        std::transform(pixels.begin(), pixels.end(), destination.begin(), [](unsigned pixel) {
+            unsigned a = pixel >> 5;
+            unsigned alpha = (a << 2) | (a >> 1);
+            return std::uint8_t(((31u - alpha) * 255u + 15u) / 31u);
+        });
+    };
+    decode(8, 0x51, wipe);
+    decode(3, 0x64, iris);
 }
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool launches = false, bones = false, checkpoints = false;
+    bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
+            cannons |= !room->cannons.empty();
+            doors |= std::ranges::any_of(room->entrances, [&](auto &e) {
+                return e.door() && e.view == room->viewId && e.targetArea == room->address.area;
+            });
             bones |= !room->dryBones.empty();
             checkpoints |= room->checkpoint.has_value();
             if (!(palettes & (1u << room->paletteIndex))) {
@@ -523,7 +543,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
                                               room->launchers.size() + room->springs.size() + room->seesaws.size() +
-                                              room->stones.size() + room->dryBones.size());
+                                              room->stones.size() + room->dryBones.size() + room->cannons.size());
         }
     }
     visible.reserve(capacity + 16);
@@ -553,6 +573,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.idle = big ? player(running, 1, 0) : player(motion, 35, 0);
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
+        character.wall = player(motion, 26, 0);
+        if (cannons) {
+            character.shoot = player(motion, 34, 0, Pose::View::Front);
+        }
         if (launches) {
             character.spin = player(motion, 29, 0, Pose::View::Front);
             character.spin.yaw = true;
@@ -621,6 +645,32 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             p.animate(wave, 4 * i, parent);
             banner.shape(p, 1, 0, 0, 0);
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
+        }
+    }
+    if (cannons) {
+        Resource root{cart.file(0x6f9)};
+        TextureBank bank(gpu, root.at(root.word(16)), 0x4d000, 0xc000);
+        cannon = cache.pipe(bank);
+    }
+    if (doors) {
+        auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_NSBMD).subspan(4));
+        Model panel(gpu, data, 0, 0x4c000, 0x7e00);
+        auto motionData = unpack(cart.file(0x600).subspan(4));
+        auto animation = Resource{motionData}.at(20);
+        for (unsigned j : {0, 1}) {
+            auto clip = animation.item(j);
+            auto &frames = j ? doorClose : doorOpen;
+            for (unsigned i = 0; i < frames.size(); ++i) {
+                Pose p(Pose::View::Front);
+                constexpr unsigned parent[] = {0, 0, 1};
+                p.animate(clip, i, parent);
+                // The jamb uses the root. The display list restores
+                // matrix 1 for the panel, animated by joint 2.
+                p.send(0x14, 2);
+                p.send(0x13, 1);
+                panel.shape(p, 0, 0, 0, 0xf0000);
+                frames[i] = cache.append(p, 1.f);
+            }
         }
     }
     if (checkpoints) {
@@ -851,6 +901,34 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         pose = character.spin;
         pose.turn = fixedTurn(stage.spin.angle);
     }
+    if (stage.sliding()) {
+        pose = character.wall;
+    }
+    if (stage.cannon.phase == Stage::Cannon::Launch) {
+        pose = character.shoot;
+    }
+    if (stage.cannon.phase != Stage::Cannon::Free) {
+        pose.clip.bottom = std::clamp(stage.cannon.pipe->y - int(view.y), 0, 192);
+    }
+    for (auto rim : stage.room().cannons) {
+        int x = rim.x - int(view.x), y = rim.y - int(view.y);
+        if (x > -16 && x < 272 && y > -48 && y < 192) {
+            auto draw = cannon;
+            draw.anchor = {float(x), float(y), 1.f, 0.4f};
+            visible.push_back(draw);
+        }
+    }
+    auto &door = stage.door;
+    bool hidden = stage.cannon.phase == Stage::Cannon::Carry;
+    if (door.entering) {
+        Body origin{stage.doorCenter() * Body::unit, p.y};
+        bool closing = door.age >= door.closing();
+        unsigned frame = closing ? door.age - door.closing() : std::min(door.age, door.opening - 1);
+        if (frame < door.opening) {
+            add(closing ? doorClose[frame] : doorOpen[frame], origin, 1, 0.52f, 48);
+        }
+        hidden = closing;
+    }
     pose.scaleY = stage.verticalScale();
     pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
     int edge = stage.pipeEdge();
@@ -870,7 +948,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         case Pipe::None:
             break;
     }
-    if (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0) {
+    if (!hidden &&
+        (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0)) {
         add(pose, p, pose.yaw ? 1 : stage.facing, 0.25f);
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {

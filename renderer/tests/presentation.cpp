@@ -241,19 +241,20 @@ void checkSwapchain() {
         auto layered = [&](unsigned rows, unsigned groups) {
             auto start = gpu.terrainStats();
             gpu.presentTerrain({}, actor, 192, rows);
-            CHECK(gpu.terrainStats().terrainGroups - start.terrainGroups == 32 * groups);
+            CHECK(gpu.terrainStats().terrainGroups - start.terrainGroups == groups);
         };
         for (int i = 0; i < 3; ++i) {
-            layered(0, 24);
+            layered(0, 32 * 24);
         }
         layered(0, 0);
-        layered(17, 3);
-        layered(0, 3);
-        layered(0, 3);
+        layered(17, 32 * 3);
+        layered(0, 32 * 3);
+        layered(0, 32 * 3);
         layered(0, 0);
+        // The aligned cell touches just four 8x8 groups per LCD.
         gpu.updateCell(0, 10, 1);
         for (int i = 0; i < 3; ++i) {
-            layered(0, 24);
+            layered(0, 4);
         }
         layered(0, 0);
         // Leave a gap between two bands. Exercise LOAD and re-recording

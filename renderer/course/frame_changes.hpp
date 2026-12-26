@@ -140,6 +140,14 @@ public:
         return damage;
     }
 
+    // The renderer already knows which cells were written. Invalidate
+    // the cached animation lookup and submit those edits even if the
+    // remaining scenery and all actors are unchanged.
+    bool updateScene(g3::Camera next, std::span<const g3::Actor> actors, bool cellsChanged) {
+        haveAnimation &= !cellsChanged;
+        return update(next, actors, false) || cellsChanged;
+    }
+
     bool update(g3::Camera next, std::span<const g3::Actor> actors, bool dirty) {
         bool stationary = valid && !dirty && next.x == last.x && next.y == last.y;
         haveAnimation &= stationary;
@@ -150,7 +158,12 @@ public:
             scenery = std::max(scenery, animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
                 unsigned bottom = 16;
-                if (next.options & g3::Camera::wipeMask) {
+                if (next.iris()) {
+                    // Outside both projected quads the screen stays black.
+                    int r = std::max(last.irisRadius(), next.irisRadius());
+                    damage.add(128 - r, 96 - r, 128 + r, 96 + r);
+                    bottom = std::min(192, 96 + r);
+                } else if (next.options & g3::Camera::wipeMask) {
                     // transmission() changes only across the moving edge.
                     // Include both its old and new extent, in either direction.
                     int first = 8 * int(std::min(next.wipePhase(), last.wipePhase())) - 38;

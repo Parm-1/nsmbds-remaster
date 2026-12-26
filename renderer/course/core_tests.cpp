@@ -348,6 +348,24 @@ struct Resources final : g3::ActorUpload {
     }
 };
 
+static void overhang() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 192;
+    room->spawnX = room->spawnY = 16;
+    room->terrain.flags[1] = 0x10000;
+    room->terrain.cells[6][2] = 1;
+    Stage s(*room);
+    // The head crosses x=32 as the jump turns downward. Only position
+    // is corrected. The second step must retain the fall acceleration.
+    s.player = {31 * u - 1136, 124 * u + 2432, 1152, -384};
+    s.step({});
+    CHECK(s.player.x == 31 * u + 16 && s.player.y == 127 * u && s.player.vy == 1024);
+    s.step({});
+    CHECK(s.player.y == 127 * u + 2048 && s.player.vy == 2048);
+}
+
 static void shells() {
     using Phase = Koopa::Phase;
     constexpr int u = Body::unit;
@@ -963,6 +981,97 @@ static void stairContacts(const Cartridge &cart) {
     CHECK(s.player.grounded && s.player.x == 1923328 && !s.player.vx);
 }
 
+static std::uint32_t towerSample(std::uint32_t hash, const Stage &stage) {
+    hash = playerHash(hash, stage);
+    for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+        hash = (hash ^ std::uint32_t(v)) * 16777619u;
+    }
+    return hash;
+}
+
+static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
+    auto *main = &s.room();
+    auto deaths = s.deaths;
+    CHECK(!main->cannons.empty() && main->terrain.cells[56][17] == 0x20);
+    constexpr auto length = Controls::vaultTicks - Controls::summitTicks;
+    std::uint32_t hash = 2166136261u;
+    for (unsigned t = 0; t < length; ++t) {
+        s.step(Controls::vault(Controls::summitTicks + t));
+        s.dirty.clear();
+        CHECK(s.deaths == deaths && !s.dying() && !s.cleared() && !s.transfers);
+        CHECK(s.atCheckpoint() == (t >= 2486));
+        CHECK(s.room().viewId == unsigned(t >= 2774 && t < 3047));
+        CHECK(s.doors == unsigned(t >= 2774) + unsigned(t >= 3047));
+        hash = towerSample(hash, s);
+        if (t < 2194) {
+            continue;
+        }
+        auto view = s.camera();
+        auto actors = models.draw(s, view);
+        for (auto &actor : actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (view.wipePhase() == g3::Camera::blackPhase) {
+            CHECK(view.iris() && actors.empty());
+        }
+        if (t == 2475) {
+            CHECK(s.cannon.phase == Stage::Cannon::Launch && s.player.vy == -8 * Body::unit);
+        } else if (t == 2577) {
+            CHECK(s.sliding() == -1 && s.coins == 96 && main->terrain.cells[56][17] == 0x22);
+        } else if (t == 2578) {
+            CHECK(s.coins == 97 && !main->terrain.cells[56][17]);
+        } else if (t == 2650) {
+            CHECK(s.door.entering && s.coins == 7 && s.extraLives == 2);
+        } else if (t == 2765) {
+            CHECK(view.iris() && view.irisRadius() == 60);
+        } else if (t == 2898) {
+            CHECK(s.starCoinMask == 3 && s.room().viewId == 1);
+        }
+    }
+    // A2DE replay from tower entry, including the two frozen transitions.
+    CHECK(hash == 0x52a50deeu && s.player.column() == 472 && s.player.row() == 1344);
+    CHECK(&s.room() == main && s.seconds() == 437 && s.starCoinMask == 3 && s.stomps == 1);
+    std::cout << "vault_frames=" << Controls::vaultTicks << " vault_hash=" << std::hex << hash << std::dec << '\n';
+
+    // Continue from the return door to the high Star Coin on the
+    // moving staircase. Check all three coins in the same attempt.
+    constexpr Controls::Run high[] = {{28, -1},      {6, -1, true}, {26, 1, true},  {12, 1},       {12, 1, true},
+                                      {20, 0, true}, {20, 0},       {6, 1, true},   {26, 0, true}, {13, 0},
+                                      {6, 1, true},  {26, 0, true}, {36, 0},        {4, 1, true},  {28, 0, true},
+                                      {7, 0},        {7, -1},       {22, -1, true}, {10, 1, true}, {7, 1}};
+    for (unsigned t = 0; t < 322; ++t) {
+        s.step(Controls::sprint(t, high));
+        hash = towerSample(hash, s);
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x9748d9b8u && s.starCoinMask == 7 && s.coins == 11 && s.deaths == deaths);
+
+    // A fall from the side room returns to the checkpoint in the main
+    // view. Both a collected coin and its original outline are undone.
+    s.restart();
+    for (unsigned t = 0; t <= 2898; ++t) {
+        s.step(Controls::vault(Controls::summitTicks + t));
+        s.dirty.clear();
+    }
+    CHECK(s.room().viewId == 1 && s.starCoinMask == 3);
+    s.player.y = (s.room().top + s.room().height + 100) * Body::unit;
+    s.step({});
+    CHECK(s.atCheckpoint() && &s.room() == main && s.deaths == deaths + 1 && !s.doors && s.starCoinMask == 1);
+    CHECK(main->terrain.cells[56][17] == 0x20 && s.coins == 7 && s.extraLives == 2);
+
+    // A second controller trace jumps away from the wall instead.
+    s.restart();
+    hash = 2166136261u;
+    for (unsigned t = 0; t < 2635; ++t) {
+        s.step(t < 2580 ? Controls::vault(Controls::summitTicks + t) : Controls{1, true, t < 2615});
+        if (t >= 2580) {
+            hash = towerSample(hash, s);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xd6ecbee7u && s.player.grounded && s.coins == 97);
+}
+
 static void tower(const Cartridge &cart) {
     stairContacts(cart);
     Level level(cart, {1, 1, 1});
@@ -1010,10 +1119,7 @@ static void tower(const Cartridge &cart) {
         }
         // A2DE tower-entry replay. Include all lift waits, the stomp
         // and the Star Coin, independent of the graphics backend.
-        hash = playerHash(hash, stage);
-        for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
-            hash = (hash ^ std::uint32_t(v)) * 16777619u;
-        }
+        hash = towerSample(hash, stage);
         if (i + 1 == Controls::towerTicks) {
             CHECK(hash == 0x57b152c0u && stage.stomps == 1 && stage.coins == 96 && stage.starCoinMask == 1);
         }
@@ -1043,6 +1149,7 @@ static void tower(const Cartridge &cart) {
     CHECK(!stage.atCheckpoint() && stage.coins == 78 && !stage.starCoinMask && stage.seconds() == 500 &&
           stage.player.grounded);
     CHECK(stage.completedStars == 7 && !stage.stomps && stage.extraLives == 1);
+    sideRoom(stage, models, gpu);
     std::cout << "ascent_frames=" << Controls::ascentTicks << " ascent_hash=" << std::hex << hash << std::dec
               << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
 }
@@ -1056,6 +1163,7 @@ int main(int argc, char **argv) {
     launchers();
     movingStones();
     boards();
+    overhang();
     shells();
     starContacts();
     groundPound();

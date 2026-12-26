@@ -32,6 +32,8 @@ canopy = route('canopy')
 summit = route('summit')
 tower = route('tower')
 ascent = route('ascent')
+vault = route('vault')
+assert len(vault) == 11566 and vault[:10639] == ascent[:10639]
 assert len(ascent) == 11226 and ascent[:len(tower)] == tower
 assert len(tower) == 10176 and tower[:len(summit)] == summit
 assert len(summit) == 8445 and summit[:len(relay)] == relay
@@ -44,7 +46,8 @@ assert triple == [key & ~1 if 1012 <= i < 1028 else key for i, key in enumerate(
 # Active-low masks from the input movies used to verify fixed-point player state.
 for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea2ea5),
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
-                       (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc)):
+                       (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
+                       (vault, 0x8b7debf2)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

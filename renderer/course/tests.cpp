@@ -240,6 +240,13 @@ static void changes() {
     CHECK(check.update(hud, {}, false) && check.sceneryRows() == 192);
     CHECK(!check.sceneryDamage().tiles[10] && check.sceneryDamage().tiles[11] == ~0u);
     CHECK(check.sceneryDamage().tiles[16] == ~0u && !check.sceneryDamage().tiles[17]);
+    hud.setIris(28);
+    CHECK(check.update(hud, {}, false) && check.changedRows() == 192);
+    hud.setIris(29);
+    CHECK(check.update(hud, {}, false) && check.sceneryRows() == 108);
+    CHECK(!check.sceneryDamage().tiles[9] && check.sceneryDamage().tiles[10] == 0x3c000);
+    CHECK(check.sceneryDamage().tiles[13] == 0x3c000 && !check.sceneryDamage().tiles[14]);
+    CHECK(!check.update(hud, {}, false));
     hud.setCounters(9, 99);
     CHECK(!hud.wipePhase() && check.update(hud, {}, false) && check.changedRows() == 192);
     CHECK(check.update({0, 0, 4, 0}, {}, false));
@@ -430,6 +437,32 @@ static void pixels() {
         CHECK(rgb(0) == (251 << 8));
     }
     CHECK(gpu.terrainStats().terrainGroups - groups == 18);
+    // A foreground change with a stationary camera covers four 8x8
+    // groups per buffered target. Duplicate and offscreen writes add none.
+    auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {
+        for (int i = 0; i < 3; ++i) {
+            gpu.submitTerrain(camera, true, {}, i ? none : g3::TerrainDamage::full());
+            CHECK(rgb(sample) == 0);
+        }
+        auto before = gpu.terrainStats().terrainGroups;
+        gpu.updateCell(1, 1, 2);
+        gpu.updateCell(1, 1, 2);
+        gpu.updateCell(250, 130, 2);
+        for (int i = 0; i < 4; ++i) {
+            gpu.submitTerrain(camera, true, {}, none);
+            CHECK(rgb(sample) == 251);
+        }
+        CHECK(gpu.terrainStats().terrainGroups - before == count * 3);
+        gpu.updateCell(1, 1, 0);
+        gpu.updateCell(250, 130, 0);
+        for (int i = 0; i < 3; ++i) {
+            gpu.submitTerrain(camera, true, {}, none);
+            CHECK(rgb(sample) == 0);
+        }
+        CHECK(gpu.terrainStats().terrainGroups - before == count * 6);
+    };
+    checkCell({16, 16}, 0, 4);
+    checkCell({8191, 4095}, (17 * 512 + 17) * 2, 9);
     auto reused = gpu.terrainStats().reusedCommands;
     // A changed cell forces a one-shot transfer. The transfer must not replay
     // once the ring wraps, even when the draw list and camera are identical.
@@ -855,7 +888,8 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode) {
-    bool ascent = mode == "--verify-ascent";
+    bool vault = mode == "--verify-vault";
+    bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
     bool third = mode != "--verify-tiles";
@@ -868,7 +902,8 @@ static void verifyTiles(const char *path, std::string_view mode) {
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = ascent   ? Controls::ascentTicks
+    auto ticks = vault    ? Controls::vaultTicks
+                 : ascent ? Controls::ascentTicks
                  : tower  ? Controls::towerTicks
                  : summit ? Controls::summitTicks
                  : third  ? Controls::canopyTicks
@@ -878,7 +913,7 @@ static void verifyTiles(const char *path, std::string_view mode) {
             CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::relayTicks ? 1u : 7u));
             CHECK(stage.advance());
         }
-        stage.step(summit ? Controls::ascent(i) : Controls::canopy(i));
+        stage.step(vault ? Controls::vault(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -892,7 +927,7 @@ static void verifyTiles(const char *path, std::string_view mode) {
         }
         auto view = stage.camera();
         auto actors = models.draw(stage, view);
-        bool changed = changes->update(view, actors, !stage.dirty.empty());
+        bool changed = changes->updateScene(view, actors, !stage.dirty.empty());
         stage.dirty.clear();
         if (changed) {
             sparse.submitTerrain(view, true, actors, changes->sceneryDamage());
@@ -910,7 +945,10 @@ static void verifyTiles(const char *path, std::string_view mode) {
     }
     auto groups = sparse.terrainStats().terrainGroups;
     CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
-    if (ascent) {
+    if (vault) {
+        CHECK(!stage.cleared() && stage.starCoinMask == 3 && stage.completedStars == 7 && stage.coins == 7 &&
+              stage.atCheckpoint() && stage.doors == 2 && stage.room().viewId == 0);
+    } else if (ascent) {
         CHECK(!stage.cleared() && stage.starCoinMask == 5 && stage.completedStars == 7 && stage.coins == 99 &&
               stage.atCheckpoint());
     } else if (tower) {
@@ -927,14 +965,15 @@ static void verifyTiles(const char *path, std::string_view mode) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
-                      std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower" ||
-                      std::string_view(argv[1]) == "--verify-ascent")) {
+    if (argc == 3 &&
+        (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
+         std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower" ||
+         std::string_view(argv[1]) == "--verify-ascent" || std::string_view(argv[1]) == "--verify-vault")) {
         verifyTiles(argv[2], argv[1]);
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent} ROM");
+        throw std::invalid_argument("Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault} ROM");
     }
     parser();
     movement();

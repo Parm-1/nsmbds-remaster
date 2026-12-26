@@ -39,6 +39,7 @@ constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = tilePag
 // The std430 uvec4 sprite mask starts at a 16-byte boundary after the
 // scalar screen selector. The on-disk Display layout is unchanged.
 constexpr unsigned coverageOffset = (sizeof(Display) + 15u) & ~15u;
+static_assert(sizeof(Terrain) <= coverageOffset);
 static_assert(sizeof(Coverage) == (256 + 192) * 16 && sizeof(SpriteDamage) == 16);
 constexpr unsigned vramSize =
     (textureRegion + coverageOffset + 2 * sizeof(Coverage) + pageSize - 1) / pageSize * pageSize;
@@ -183,6 +184,12 @@ struct Vulkan::Impl {
     void makeReadable(Slot &);
     std::array<std::byte, vramSize> shadow{};
     std::bitset<vramSize / pageSize> dirty;
+    unsigned firstPage = 0, endPage = vramSize / pageSize;
+    // Small foreground edits share the page upload with ordinary VRAM
+    // writes, but invalidate just the edited cells in each retained image.
+    std::array<std::uint32_t, 32> changedCells{};
+    unsigned cellCount = 0;
+    bool resetTerrain = true;
     vk::UniqueQueryPool queries;
     std::uint64_t timestampMask = 0;
     double totalUs = 0;
@@ -225,7 +232,7 @@ struct Vulkan::Impl {
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect, vk::Extent2D size);
     vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false);
-    bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
+    bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell = false);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const Camera *camera = nullptr,
                 std::span<const Actor> actors = {}, bool present = false, const TerrainDamage *scenery = nullptr);
@@ -551,7 +558,7 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
     return *p;
 }
 
-bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base) {
+bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell) {
     if (offset > size || bytes.size() > size - offset) {
         throw std::out_of_range("G3 VRAM write");
     }
@@ -561,7 +568,11 @@ bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, uns
         unsigned n = std::min<unsigned>(pageSize - offset % pageSize, bytes.size());
         if (std::memcmp(shadow.data() + offset, bytes.data(), n)) {
             std::memcpy(shadow.data() + offset, bytes.data(), n);
-            dirty.set(offset / pageSize);
+            unsigned page = offset / pageSize;
+            dirty.set(page);
+            firstPage = std::min(firstPage, page);
+            endPage = std::max(endPage, page + 1);
+            resetTerrain |= !cell;
             changed = true;
         }
         bytes = bytes.subspan(n);
@@ -572,7 +583,7 @@ bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, uns
 
 // One shared device-local copy. Synchronize it only when texture or palette data changes.
 void Vulkan::Impl::uploadVram(Slot &slot) {
-    if (dirty.none()) {
+    if (!endPage) {
         return;
     }
     auto cmd = *slot.cmd;
@@ -582,13 +593,13 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
                         barrier, {});
     std::array<vk::BufferCopy, vramSize / pageSize> copies;
     unsigned count = 0;
-    for (unsigned i = 0; i < dirty.size();) {
+    for (unsigned i = firstPage; i < endPage;) {
         if (!dirty[i]) {
             ++i;
             continue;
         }
         unsigned offset = i * pageSize;
-        while (i < dirty.size() && dirty[i]) {
+        while (i < endPage && dirty[i]) {
             ++i;
         }
         unsigned bytes = i * pageSize - offset;
@@ -839,7 +850,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
     bool direct = (dual || camera) && slot.output.mapped;
     auto cmd = *slot.cmd;
     bool firstUse = swapchain && (camera || dual) && !slot.lcdReady;
-    slot.reusable = !firstUse && camera && dirty.none() && !atlasDirty && actors.size() <= indirectLimit;
+    slot.reusable = !firstUse && camera && !endPage && !atlasDirty && actors.size() <= indirectLimit;
     cmd.begin({slot.reusable ? vk::CommandBufferUsageFlags{} : vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
     if (queries) {
         cmd.resetQueryPool(*queries, slot.query, 2);
@@ -978,8 +989,18 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     if (camera) {
         // Each slot can be several ticks behind. Propagate only changes
         // to scenery. Old actor positions belong to the slot itself.
-        bool reset = dirty.any() || atlasDirty || (swapchain && !present);
+        bool reset = resetTerrain || atlasDirty || (swapchain && !present);
         windowDamage = reset ? TerrainDamage::full() : *scenery;
+        if (!reset) {
+            for (unsigned i = 0; i < cellCount; ++i) {
+                // Match the wrapped 512x256 cell map in terrain.comp.
+                // Include the partially visible cell at either leading edge.
+                unsigned cell = changedCells[i];
+                int x = int(((cell % 512) * 16 + 15 - camera->x) & 8191) - 15;
+                int y = int(((cell / 512) * 16 + 15 - camera->y) & 4095) - 15;
+                windowDamage.add(x, y, x + 16, y + 16);
+            }
+        }
         for (auto &target : ring) {
             target.pendingScenery.include(windowDamage);
         }
@@ -1056,7 +1077,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         }
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
-        reuse = slot.reusable && slot.grid == grid && slot.wiping == wiping && dirty.none() && !atlasDirty &&
+        reuse = slot.reusable && slot.grid == grid && slot.wiping == wiping && !endPage && !atlasDirty &&
                 slot.captured == capture && slot.keepActors == keep &&
                 (keep || (slot.lastActors.size() == actors.size() && covers(slot.area, required, area) &&
                           std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
@@ -1104,6 +1125,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         slot.pending = true;
     }
     dirty.reset();
+    firstPage = dirty.size();
+    endPage = cellCount = 0;
+    resetTerrain = false;
     if (camera) {
         atlasDirty = false;
     } else if (terrainLoaded || dual) {
@@ -1167,8 +1191,17 @@ void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
     if (!impl->terrainLoaded || column >= 512 || row >= 256) {
         throw std::out_of_range("invalid terrain update");
     }
-    auto offset = offsetof(Terrain, cells) + (row * 512 + column) * sizeof(value);
-    impl->update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion);
+    auto cell = row * 512 + column;
+    auto offset = offsetof(Terrain, cells) + cell * sizeof(value);
+    auto &v = *impl;
+    if (v.update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion, true) &&
+        !v.resetTerrain) {
+        if (v.cellCount == v.changedCells.size()) {
+            v.resetTerrain = true;
+        } else {
+            v.changedCells[v.cellCount++] = cell;
+        }
+    }
 }
 
 void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,

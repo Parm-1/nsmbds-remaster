@@ -27,8 +27,9 @@ struct Terrain {
     } counters;
     // Transmission of the 16x32 A3I5 vertical screen transition.
     std::uint8_t wipe[32][16];
+    std::uint8_t iris[128][128];
 };
-static_assert(sizeof(Terrain) == 0x6b380);
+static_assert(sizeof(Terrain) == 0x6f380);
 // Native 8x8 tiles. A bit marks a tile whose old pixels cannot be reused.
 // Keep this independent of internal actor scale and of the graphics API.
 struct TerrainDamage {
@@ -71,6 +72,17 @@ struct Camera {
     }
     void setWipe(bool bottom, unsigned phase) {
         options = (options & ~(counterMask | wipeMask)) | (bottom ? bottomWipe : topWipe) | (phase << 8);
+    }
+    // Both direction bits select a centered door transition. Its
+    // projected side length changes by twelve native pixels per step.
+    void setIris(unsigned phase) {
+        options = (options & ~counterMask) | wipeMask | (phase << 8);
+    }
+    bool iris() const {
+        return (options & wipeMask) == wipeMask;
+    }
+    int irisRadius() const {
+        return wipePhase() >= blackPhase ? 0 : 6 * int(blackPhase + 1 - wipePhase());
     }
     void setCounters(unsigned coins, unsigned seconds) {
         auto pair = [](unsigned n) { return n % 10 | (n / 10) << 4; };

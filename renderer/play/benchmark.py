@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
-                'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226}
+                'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566}
 # Native tick and number of intervening DS world-map ticks at each castle.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989), (COURSE_TICKS['summit'], 1033))
 
@@ -157,6 +157,7 @@ def compare_course(args, player, movie):
     ticks = str(COURSE_TICKS[route])
     levels = {'relay': 'World 1-1 and 1-2', 'canopy': 'World 1-1 through 1-3',
               'summit': 'World 1-1 through 1-3 (high route)', 'tower': 'World 1-1 to the first tower Star Coin',
+              'vault': 'World 1-1 through both tower doors',
               'ascent': 'World 1-1 past the tower checkpoint'}.get(route, 'World 1-1')
     window = args.window_height
     mode = f'paced {window}p window' if window else 'headless'
@@ -215,6 +216,7 @@ def compare_course(args, player, movie):
                     'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
                     'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
                     'canopy': ('4200,992', '64', '0', 'small', '1', '0', '0'),
+                    'vault': ('472,1344', '7', '0', 'small', '1', '3', '0'),
                     'ascent': ('430,1040', '99', '0', 'small', '1', '5', '0'),
                     'tower': ('488,1632', '96', '0', 'small', '1', '1', '0'),
                     'summit': ('4200,992', '78', '0', 'small', '0', '7', '0'),
@@ -224,12 +226,13 @@ def compare_course(args, player, movie):
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
-                if route in ('relay', 'canopy', 'summit', 'tower', 'ascent'):
+                if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault'):
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
                     castle = {
                         'relay': ('1', '1-2', '2', '4', '1', '17450', '200', '0', '0'),
                         'canopy': ('1', '1-3', '1', '4', '1', '18500', '400', '0', '0'),
+                        'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
                         'ascent': ('0', '1-7', '1', '9', '1', '0', '0', '0', '438'),
                         'tower': ('0', '1-7', '1', '8', '1', '0', '0', '0', '462'),
                         'summit': ('1', '1-3', '1', '7', '1', '17900', '4000', '0', '0'),
@@ -238,8 +241,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route == 'ascent' and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing tower checkpoint')
+                if route == 'vault' and (fields.get('doors'), fields.get('final_view')) != ('2', '0'):
+                    raise SystemExit('Incomplete tower door round trip')
                 pixels = image.read_bytes()
                 header = f'P6\n{256 * args.scale} {192 * args.scale}\n255\n'.encode()
                 if not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * args.scale**2:
@@ -269,7 +274,7 @@ def main():
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
-                        help='replay a route from World 1-1, up to 11226 ticks beyond the tower checkpoint')
+                        help=f'replay up to {max(COURSE_TICKS.values())} ticks from World 1-1 through the tower side room')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
@@ -310,7 +315,7 @@ def main():
             movie = Path(temp) / 'world.g3input'
             # Keep the original 450-tick preset compatible with earlier binaries.
             inputs = course_inputs(args.native_course, args.native_route) if args.native_route else None
-            if args.native_route in ('relay', 'canopy', 'summit', 'tower', 'ascent'):
+            if args.native_route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault'):
                 inputs = relay_movie(inputs)
             world_one(player, args.rom, movie, inputs)
             if args.native_course:

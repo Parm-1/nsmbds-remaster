@@ -7,7 +7,7 @@ namespace native {
 // storage reserved at stage load.
 class Models {
     struct Character {
-        g3::Actor idle{}, jump{}, fall{}, spin{};
+        g3::Actor idle{}, jump{}, fall{}, spin{}, wall{}, shoot{};
         std::array<g3::Actor, 12> run{};
         std::array<g3::Actor, 10> flip{};
         std::array<g3::Actor, 4> dive{};
@@ -21,7 +21,8 @@ class Models {
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
-    g3::Actor launcher{};
+    g3::Actor launcher{}, cannon{};
+    std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
     std::array<g3::Actor, 8> springs{};
     struct StoneSet {
         const Course *room;

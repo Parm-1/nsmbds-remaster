@@ -144,11 +144,12 @@ struct Controls {
         unsigned length;
         int direction;
         bool jump = false;
+        int vertical = 0;
     };
     static Controls sprint(unsigned tick, std::span<const Run> inputs) {
         for (auto part : inputs) {
             if (tick < part.length) {
-                return {part.direction, true, part.jump};
+                return {part.direction, true, part.jump, part.vertical};
             }
             tick -= part.length;
         }
@@ -188,6 +189,29 @@ struct Controls {
             {32, 0, true}, {7, 0},         {20, 1},       {32, 0, true},  {11, 0},        {32, 0, true}, {27, 0},
             {4, 1, true},  {28, 0, true},  {7, 0},        {7, -1},        {26, -1, true}, {6, 1, true},  {7, 1}};
         return sprint(tick - towerTicks, inputs);
+    }
+    // Branch before the moving staircase. Shoot up the shaft, slide
+    // down the left wall and return through both doors with Star Coin 2.
+    static constexpr unsigned vaultTicks = summitTicks + 3121;
+    static Controls vault(unsigned tick) {
+        constexpr unsigned branch = summitTicks + 2194;
+        if (tick < branch) {
+            return ascent(tick);
+        }
+        static constexpr Run inputs[] = {{12, 0},
+                                         {64, -1},
+                                         {26, -1, true},
+                                         {44, 0},
+                                         {214, 0, false, 1},
+                                         {66, -1},
+                                         {22, 1},
+                                         {201, 0, false, -1},
+                                         {26, 1},
+                                         {32, 1, true},
+                                         {28, 0},
+                                         {172, 0, false, -1},
+                                         {20, 0}};
+        return sprint(tick - branch, inputs);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -347,7 +371,15 @@ class Stage {
     } transit;
     int horizontalFrames = 0;
     unsigned turnTicks = 0;
-    bool enterPipe(Controls);
+    bool wasGrounded = false;
+    bool enterPassage(Controls);
+    void advanceDoor();
+    unsigned doorFall = 0;
+    void touchCannon(int oldX, int oldY);
+    bool operateCannon(Controls);
+    unsigned wallGrace = 0, wallCooldown = 0;
+    bool wallLaunch = false, wallRising = false;
+    int slideSide = 0;
     void advancePipe();
     void transfer();
     bool advancePound(Controls);
@@ -372,7 +404,7 @@ class Stage {
     void advanceMushrooms(int viewX, int viewY);
     void advanceLaunchers(int oldX, int oldY);
     void advanceSprings(int oldY, bool pressed);
-    bool advanceStones(int viewX, int viewY, int oldX, int oldY);
+    bool advanceStones(int viewX, int viewY, int oldX, int oldY, bool entrancePass = false);
     std::array<int, 4> stoneWindow{};
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
@@ -386,6 +418,11 @@ class Stage {
         std::uint16_t original;
     };
     std::vector<Change> changes;
+    struct Outline {
+        int x, y;
+        unsigned ready;
+    };
+    std::vector<Outline> outlines;
     size_t firstWalker = 0, next = 0, nextKoopa = 0;
     bool held = false, startFall = false;
     int landing = -1;
@@ -463,6 +500,31 @@ public:
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0;
+    unsigned doors = 0;
+    struct Door {
+        // Walk one pixel per tick after the opening clip, then fade
+        // inside the final four pixels. The exit is a free drop.
+        static constexpr unsigned opening = 30, fade = 16, reveal = 35;
+        bool entering = false;
+        unsigned age = 0, approach = 0, exitWait = 0;
+        unsigned closing() const {
+            return opening + approach + fade;
+        }
+        unsigned transferAt() const {
+            return closing() + 66;
+        }
+    } door;
+    struct Cannon {
+        enum Phase { Free, Align, Sink, Carry, Launch } phase = Free;
+        const Course::Spawn *pipe = nullptr;
+        unsigned frame = 0;
+    } cannon;
+    int sliding() const {
+        return slideSide;
+    }
+    int doorCenter() const {
+        return transit.targetX / Body::unit;
+    }
     explicit Stage(Course &room);
     explicit Stage(const Level &rooms);
     unsigned completedStars = 0;

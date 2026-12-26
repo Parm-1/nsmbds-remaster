@@ -29,6 +29,9 @@ struct Course {
         int x, y;
         unsigned id, view, type, flags, targetArea, targetId;
         Pipe pipe() const;
+        bool door() const {
+            return type == 2;
+        }
         int edge(Pipe mouth) const {
             if (mouth == Pipe::Up || mouth == Pipe::Down) {
                 return y + (mouth == Pipe::Down ? 16 : 0);
@@ -47,6 +50,7 @@ struct Course {
     };
     std::optional<Checkpoint> checkpoint;
     std::vector<Spawn> walkers, seesaws, launchers, dryBones;
+    std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
         unsigned settings;
@@ -87,6 +91,7 @@ class Cartridge {
     std::vector<std::uint8_t> rom;
     Bytes file(unsigned id) const;
     std::array<std::uint8_t, 512> wipe;
+    std::array<std::uint8_t, 128 * 128> iris;
     void readWipe();
 
 public:
@@ -113,7 +118,7 @@ public:
     Course &start() const {
         return *rooms.front();
     }
-    Course *destination(unsigned area, unsigned id) const;
+    Course *destination(unsigned area, unsigned id, bool door = false) const;
     size_t size() const {
         return rooms.size();
     }

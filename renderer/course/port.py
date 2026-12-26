@@ -180,12 +180,27 @@ for name in ['gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
         fields, third = row.rsplit(',', 1)
         parts.append('{' + fields + ', {' + third + '}},')
     parts.append('};')
-for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntranceSide']:
+parts.append('constexpr ' + select(contact, r'^extern "C" const (s32 gOffsetXByTileValue\[6\] = .*?;)$'))
+parts.append('constexpr ' + select((root / 'src/ov000/tile_contact_tile_pairs.cpp').read_text(),
+                                  r'^s32 gDoorEntranceResultByTileValue\[6\] = .*?;$'))
+parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_REPEAT_FRAMES \w+$'))
+parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_FRAMES \w+$'))
+chain = (root / 'src/ov010/slot_shakes.cpp').read_text()
+speed, hold = re.search(r'gDefaultChainParams\[2\] = \{\{(\w+), 0x4000, 0x4000, (\w+),', chain).groups()
+parts.append(f'constexpr int launchSpeed = {speed}, launchHold = {hold};')
+for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntranceSide', 'ProbeDoorEntrance']:
     method = select(contact, rf'^u32 TileContact::{name}\(.*?^\}}')
     method = method.replace('((u32(*)(u16, u16)) GetTileValueAt)', 'GetTileValueAt')
     method = method.replace('GetObjectBySlot(mOwnerSlot)->mPower == SLOT_PLAYER_STATE_POWER_TINY', 'tiny')
     # Resolving records the native destination. The DS slot globals are unused.
     method = method.replace('SetSlotEntryById(gEntryId, mOwnerSlot);', '')
+    if name == 'ProbeDoorEntrance':
+        # Only the ordinary double tile door is supported. Check the
+        # tile variant before indexing either of the matching tables.
+        start = method.index('if (tileValue == 0x01000002)')
+        end = method.index('position->x = x &', start)
+        method = method[:start] + 'if ((tileValue & 255) > 1) return 0;\n        ' + method[end:]
+        method = method.replace('Vector *contactPos', 'const Vector *contactPos')
     parts.append(method)
 for name in ['ApproachTargetPosX', 'ApproachTargetPosXWithinRange', 'ApproachTargetPosYWithOffset']:
     parts.append(select(player, rf'^BOOL SlotPlayer::{name}\(.*?^\}}'))

@@ -40,6 +40,7 @@ constexpr Route routes[] = {
     {"summit", Controls::summit, Controls::summitTicks, true, 2},
     {"tower", Controls::tower, Controls::towerTicks, true, 3},
     {"ascent", Controls::ascent, Controls::ascentTicks, true, 3},
+    {"vault", Controls::vault, Controls::vaultTicks, true, 3},
 };
 
 struct Options {
@@ -78,7 +79,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower or ascent");
+                                                "finish, stars, relay, canopy, summit, tower, ascent or vault");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -138,7 +139,8 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent]\n"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault]"
+                       "\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -383,7 +385,7 @@ int main(int argc, char **argv) try {
         y = camera.y;
         // Throughput benchmarks always submit. During play, preserve the
         // current swapchain image while simulation and input continue at 60 Hz.
-        bool changed = changes->update(camera, opt.realtime ? actors : std::span<const g3::Actor>{}, dirty);
+        bool changed = changes->updateScene(camera, opt.realtime ? actors : std::span<const g3::Actor>{}, dirty);
         if (changed || !opt.realtime) {
             auto damage = repaint || opt.fullRedraw ? g3::TerrainDamage::full() : changes->sceneryDamage();
             if (window) {
@@ -435,11 +437,12 @@ int main(int argc, char **argv) try {
                       << " checkpoint=" << stage->atCheckpoint() << " seconds=" << stage->seconds()
                       << " time_bonus=" << stage->goal.timeBonus << " stomps=" << stage->stomps
                       << " deaths=" << stage->deaths << " form=" << form << " bonus_lives=" << stage->extraLives
-                      << " pipes=" << stage->transfers << " final_area=" << course->address.area
-                      << " final_view=" << course->viewId << " cleared=" << stage->cleared()
-                      << " goal_points=" << stage->goal.points << " goal_one_up=" << stage->goal.oneUp
-                      << " star_coins=" << std::popcount(stage->starCoinMask) << " star_mask=" << stage->starCoinMask
-                      << " final_course=" << course->address.world << '-' << course->address.course
+                      << " pipes=" << stage->transfers << " doors=" << stage->doors
+                      << " final_area=" << course->address.area << " final_view=" << course->viewId
+                      << " cleared=" << stage->cleared() << " goal_points=" << stage->goal.points
+                      << " goal_one_up=" << stage->goal.oneUp << " star_coins=" << std::popcount(stage->starCoinMask)
+                      << " star_mask=" << stage->starCoinMask << " final_course=" << course->address.world << '-'
+                      << course->address.course
                       << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
         }
         if (opt.timestamps) {

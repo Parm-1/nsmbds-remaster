@@ -192,6 +192,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto &t = c.terrain;
     std::memset(&t, 0, sizeof(t));
     std::memcpy(t.wipe, wipe.data(), sizeof(t.wipe));
+    std::memcpy(t.iris, iris.data(), sizeof(t.iris));
     auto view = block(7);
     auto entries = block(5);
     require(view.size() >= 16 && entries.size() >= 20, "Area lacks a view or entrance");
@@ -235,6 +236,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.springs.clear();
     c.stones.clear();
     c.dryBones.clear();
+    c.cannons.clear();
     c.koopas.clear();
     c.goal.reset();
     c.checkpoint.reset();
@@ -258,6 +260,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        if (kind == 0xbd && !word(entry, 6) && dword(entry, 8) == 4) {
+            c.cannons.push_back({x + 16, y - 48});
+        }
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
             auto retry = c.find(settings[1]);
             if (retry && retry->view == c.viewId && retry->type == 0) {
@@ -465,11 +470,11 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     following->preloadNext(cart, count - 1);
 }
 
-Course *Level::destination(unsigned area, unsigned id) const {
+Course *Level::destination(unsigned area, unsigned id, bool door) const {
     for (auto &room : rooms) {
         if (room->address.area == area) {
             auto entry = room->find(id);
-            if (entry && entry->view == room->viewId && entry->pipe() != Pipe::None) {
+            if (entry && entry->view == room->viewId && (door ? entry->type == 0 : entry->pipe() != Pipe::None)) {
                 return room.get();
             }
         }
@@ -486,14 +491,23 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
         for (auto &e : room.entrances) {
-            if (e.view != room.viewId || !e.targetArea || e.pipe() == Pipe::None ||
-                destination(e.targetArea, e.targetId)) {
+            // Ordinary doors can connect two views of the same area.
+            // Boss and inter-area doors have separate scene handlers.
+            bool door = e.door() && e.targetArea == room.address.area;
+            if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
+                destination(e.targetArea, e.targetId, door)) {
                 continue;
+            }
+            if (door) {
+                auto exit = room.find(e.targetId);
+                if (!exit || exit->type != 0) {
+                    continue;
+                }
             }
             auto target = std::make_unique<Course>();
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
-            if (exit && exit->view == target->viewId && exit->pipe() != Pipe::None) {
+            if (exit && exit->view == target->viewId && (door || exit->pipe() != Pipe::None)) {
                 rooms.push_back(std::move(target));
             }
         }
