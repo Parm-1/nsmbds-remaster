@@ -8,7 +8,8 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116, 'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+    'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985,
 }
 
 
@@ -48,12 +49,16 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
             raise SystemExit('Disabled window comparison still dispatched')
         if window_tiles == 'on' and not compared:
             raise SystemExit('No eligible window frames. Try --window-height 1080 --route run.')
-        if args.timestamps:
-            skipped = int(fields['skipped_window_pixels'])
-            available = int(fields['window_pixels'])
-            if skipped < 0 or skipped > available or (not compared and skipped):
-                raise SystemExit('Inconsistent window pixel count')
-            fields['background_pixels'] = str(available - skipped)
+    if args.timestamps and 'window_pixels' in fields:
+        skipped = int(fields['skipped_window_pixels'])
+        available = int(fields['window_pixels'])
+        if skipped < 0 or skipped > available or (not int(fields['compared_windows']) and skipped):
+            raise SystemExit('Inconsistent window pixel count')
+        if 'background_tiles' in fields:
+            tiles, runs = int(fields['background_tiles']), int(fields['background_runs'])
+            if not 0 <= runs <= tiles <= 8 * runs:
+                raise SystemExit('Inconsistent window tile or run count')
+        fields['background_pixels'] = str(available - skipped)
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
@@ -87,22 +92,25 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
-    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault'):
+    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
             'relay': ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'),
             'canopy': ('4200,992', '64', '1', '0', 'small', '1', '1', '1-3', '1', '0', '4', '0', '400', '0'),
             'summit': ('4200,992', '78', '0', '0', 'small', '1', '1', '1-3', '1', '0', '7', '7', '4000', '0'),
+            'spire': ('327,224', '17', '1', '0', 'small', '2', '0', '1-7', '1', '0', '10', '7', '0', '0'),
             'vault': ('472,1344', '7', '1', '0', 'small', '2', '0', '1-7', '1', '0', '9', '3', '0', '0'),
             'ascent': ('430,1040', '99', '1', '0', 'small', '1', '0', '1-7', '1', '0', '9', '5', '0', '0'),
             'tower': ('488,1632', '96', '1', '0', 'small', '1', '0', '1-7', '1', '0', '8', '1', '0', '0'),
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
-    if route == 'vault' and (fields.get('checkpoint'), fields.get('seconds'), fields.get('time_bonus'),
-                             fields.get('doors'), fields.get('final_view')) != ('1', '437', '0', '2', '0'):
-        raise SystemExit('Unexpected side room return or clock')
+    if route in ('vault', 'spire'):
+        clock = '437' if route == 'vault' else '406'
+        status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
+        if status != ('1', clock, '0', '2', '0'):
+            raise SystemExit('Unexpected side room return or clock')
     if route == 'ascent' and (fields.get('checkpoint'), fields.get('seconds'), fields.get('time_bonus')) != ('1', '438', '0'):
         raise SystemExit('Unexpected tower checkpoint or clock')
     if 'seconds' in fields:
@@ -143,7 +151,7 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds', 'terrain_groups',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
-                'background_pixels', 'overlay_frames', 'overlay_tiles'):
+                'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles'):
         for name, group in samples.items():
             if key in group[0]:
                 n = statistics.median(int(row[key]) for row in group)

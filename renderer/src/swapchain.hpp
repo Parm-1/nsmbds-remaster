@@ -27,6 +27,7 @@ template <unsigned Slots> class Swapchain {
         vk::DescriptorSet set;
         vk::Buffer upload;
         vk::DeviceSize tiles = 0;
+        std::byte *damage = nullptr;
         const std::byte *counter = nullptr;
         vk::DeviceSize counterOffset = 0;
         uint32_t tilePixels = 0;
@@ -62,7 +63,7 @@ template <unsigned Slots> class Swapchain {
     WindowHistory history;
     WindowTileMode tileMode;
     bool tiled = false;
-    uint64_t skipped = 0;
+    uint64_t skipped = 0, tiles = 0, runs = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -232,21 +233,25 @@ public:
             throw std::runtime_error("Vulkan present fence failed");
         }
         if (f.tilePixels) {
-            uint32_t count;
-            std::memcpy(&count, f.counter + f.counterOffset, sizeof(count));
-            if (count > 768) {
+            WindowHistory::Batch batch;
+            std::memcpy(&batch, f.counter + f.counterOffset, sizeof(batch));
+            if (batch.tiles > 768 || batch.draw.instanceCount > batch.tiles ||
+                batch.tiles > 8 * batch.draw.instanceCount) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
-            skipped += uint64_t(768 - count) * f.tilePixels;
+            skipped += uint64_t(768 - batch.tiles) * f.tilePixels;
+            tiles += batch.tiles;
+            runs += batch.draw.instanceCount;
             f.tilePixels = 0;
         }
         f.pending = false;
     }
     void attach(unsigned slot, vk::ImageView color, const vk::DescriptorBufferInfo &camera, vk::DeviceSize tileOffset,
-                vk::DeviceSize counterOffset, const std::byte *counter) {
+                vk::DeviceSize counterOffset, std::byte *mapped, bool timestamps) {
         auto &frame = frames[slot];
         frame.upload = camera.buffer;
-        frame.counter = counter;
+        frame.damage = mapped + camera.offset + camera.range - sizeof(TerrainDamage);
+        frame.counter = timestamps ? mapped : nullptr;
         frame.counterOffset = counterOffset;
         frame.tiles = tileOffset;
         auto set = frame.set;
@@ -272,8 +277,10 @@ public:
     bool compared() const {
         return tiled;
     }
-    uint64_t skippedPixels() const {
-        return skipped;
+    void windowStats(TerrainStats &stats) const {
+        stats.skippedWindowPixels = skipped;
+        stats.backgroundTiles = tiles;
+        stats.backgroundRuns = runs;
     }
     bool partial() const {
         return partialFrame;
@@ -340,19 +347,23 @@ public:
         } else {
             clips[0] = rect({r.x, r.y, r.w, r.h * count});
         }
-        // Compare only large redraws at integral tile boundaries. Smaller
-        // changes already have tight scissors. Captures, resizes and the
-        // dual LCD path use the ordinary full-size presentation shader.
+        // Compare only at integral tile boundaries. Captures, resizes
+        // and the dual LCD path use the ordinary presentation shader.
         bool eligible = terrain && render && compareWindowTiles(r, tileMode);
         if (eligible) {
             // Prepare on the initial presentation, before timed gameplay.
             history.prepare(device, gpu, *descriptors, *setLayout, images.size());
         }
-        tiled = eligible && variant == 3;
+        tiled = eligible && image.terrainReady;
         if (tiled) {
-            // A partial update can invalidate the snapshot. Seed it from
-            // the next complete native frame before comparing again.
+            // The slot fence has retired. Supply exactly the tiles this
+            // image missed, independent of acquisition order. Keep the
+            // partial present hints for the compositor. Only the GPU
+            // selects quads, so the recorded command is reusable.
+            std::memcpy(f.damage, &image.damage, sizeof(image.damage));
             variant = image.cached ? 4 : 5;
+            area = rect(r);
+            pixels = uint64_t(r.w) * r.h;
             if (f.counter) {
                 f.tilePixels = (r.w / 32) * (r.h / 24);
             }
@@ -364,7 +375,7 @@ public:
                 std::move(device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1}).front());
         }
         auto cmd = *rec.cmd;
-        if (rec.key != key || rec.clips != clips) {
+        if (rec.key != key || (!tiled && rec.clips != clips)) {
             cmd.begin(vk::CommandBufferBeginInfo{});
             if (!software) {
                 vk::MemoryBarrier readable(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead);
@@ -398,7 +409,7 @@ public:
                 Layout params{dual || terrain ? 1.f : .5f, !dual && bottom ? .5f : 0.f, bias};
                 cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(params), &params);
                 if (tiled) {
-                    cmd.setScissor(0, clips[0]);
+                    cmd.setScissor(0, area);
                     history.draw(cmd, index);
                 } else {
                     for (unsigned i = 0; i < draws; ++i) {
@@ -411,8 +422,8 @@ public:
                     // invalidating the swapchain image's command buffer.
                     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *tilePipeline);
                     cmd.bindVertexBuffers(0, f.upload, f.tiles + sizeof(vk::DrawIndirectCommand));
-                    for (unsigned i = 0; i < draws; ++i) {
-                        cmd.setScissor(0, clips[i]);
+                    for (unsigned i = 0; i < (tiled ? 1u : draws); ++i) {
+                        cmd.setScissor(0, tiled ? area : clips[i]);
                         cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
                     }
                 }

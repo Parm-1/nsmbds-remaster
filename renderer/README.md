@@ -4,9 +4,9 @@ The Linux x86-64 executable supports a dual-screen native layout and a full-scre
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. For a single view that follows the 3D scene across screen changes, use `--mode main`. The complete campaign has yet to be tested.
 
-The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Use `--play` to start World 1-1. Press Enter at each of the first three castles to continue. Use `--route summit` to replay the normal exits through World 1-3 with seven Star Coins. The third course includes two spinning launchers and a spring mushroom. Choose `--route canopy` to take the lower path with four Star Coins across the three courses. Use `--play --course 1-7` to start at the tower lift. The `tower` replay reaches the first tower Star Coin in 10,176 ticks. The `ascent` replay passes the checkpoint and reaches the high Star Coin in 11,226 ticks. The `vault` replay takes the launch pipe, slides down the shaft and returns from the side room with the second tower Star Coin in 11,566 ticks. The tower boss, menus, map navigation, some enemies and many other systems remain unfinished.
+The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Use `--play` to start World 1-1. Press Enter at each of the first three castles to continue. Use `--route summit` to replay the normal exits through World 1-3 with seven Star Coins. The third course includes two spinning launchers and a spring mushroom. Choose `--route canopy` to take the lower path with four Star Coins across the three courses. Use `--play --course 1-7` to start at the tower lift. The `tower` replay reaches the first tower Star Coin in 10,176 ticks. The `ascent` replay passes the checkpoint and reaches the high Star Coin in 11,226 ticks. The `vault` replay takes the launch pipe, slides down the shaft and returns from the side room with the second tower Star Coin in 11,566 ticks. The `spire` replay continues to the boss door with ten Star Coins across the four courses in 12,985 ticks. The tower boss, menus, map navigation, some enemies and many other systems remain unfinished.
 
-Vulkan shades changed 8 × 8 tiles, rotates platforms and bends their stems in the vertex shader and composites the original coin and clock graphics over scrolling terrain. For large windows Vulkan [checks which native pixels changed](course/README.md#reduce-window-shading-during-camera-movement) before scaling the view. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws, including all 11,566 ticks of the `vault` route. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core, either headless or [in matching windows](play/README.md#compare-the-two-players-in-a-window). The [portable core](course/README.md#portable-core) also builds without Vulkan or SDL.
+Vulkan shades changed 8 × 8 tiles, rotates platforms and bends their stems in the vertex shader and composites the original coin and clock graphics over scrolling terrain. For large windows Vulkan [checks which native pixels changed](course/README.md#reduce-window-shading-during-camera-movement) before scaling the view. A compute shader joins adjacent changed tiles into horizontal strips and draws them in one indirect call. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws, including all 12,985 ticks of the `spire` route. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core, either headless or [in matching windows](play/README.md#compare-the-two-players-in-a-window). The [portable core](course/README.md#portable-core) also builds without Vulkan or SDL.
 
 The separate `g3_linux` sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The sample also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
@@ -36,6 +36,19 @@ ctest --test-dir build/renderer -V
 ```
 
 Set `G3_TEST_WSI=x11` or `G3_TEST_WSI=wayland` on a Vulkan-capable display to extend `presentation_pixels` with live swapchain tests. This covers transitions between software frames, layered native gameplay, scaled readback, dual LCDs and individual screens. On devices with timestamp queries, also set `G3_TEST_TIMESTAMPS=1` to test the GPU window tile count across moving and disappearing actors.
+
+### Check shader portability for iPad
+
+On a Linux build machine with the Vulkan dependencies above, install `spirv-tools` and `spirv-cross` for this optional target. From the repository root, run
+
+```sh
+cmake -S renderer -B build/shaders -G Ninja -DG3_IOS_SHADERS=ON
+cmake --build build/shaders --target g3_ios_shaders
+```
+
+The target uses the same GLSL files and preprocessor definitions as the Vulkan library. It validates each SPIR-V module for Vulkan 1.1 and translates it into Metal Shading Language 2.3 for iOS. Look in `build/shaders/ios-shaders/` for the paired `.spv` and `.metal` files. Each entry point has a unique name such as `g3_changes` or `g3_changedVertex`.
+
+This checks source translation. A native Metal backend still needs Apple SDK compilation, resource bindings, pipeline setup, presentation and on-device image and energy measurements.
 
 ## Display modes
 

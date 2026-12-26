@@ -7,13 +7,17 @@ layout(location=1) flat out ivec3 tile;
 #endif
 layout(location=0) in uint id;
 void main() {
-    // One quad per changed background tile or occupied overlay tile.
-    uvec2 cell=uvec2(id&31u,id>>5);
+    // The background draw joins adjacent tiles. The overlay needs
+    // individual tile bounds to keep samples inside initialized data.
+    uvec2 cell=uvec2(id&31u,(id>>5)&31u);
 #ifdef ACTORS
     // The indirect draw selects vertices 4..7 during a screen wipe.
     tile=ivec3(cell,gl_VertexIndex>>2);
 #endif
     vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
+#ifdef CHANGED
+    corner.x*=float(1u+(id>>10));
+#endif
     uv=(vec2(cell)+corner)/vec2(32,24);
     gl_Position=vec4(2*uv-1,0,1);
     uv+=lcd.bias;

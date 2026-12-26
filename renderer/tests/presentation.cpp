@@ -221,6 +221,31 @@ void checkSwapchain() {
                 saved = flat.skippedWindowPixels - end.skippedWindowPixels;
                 CHECK(saved > 0 && saved < compared * 768 * tileArea);
                 CHECK(saved % (768 * tileArea) == 0);
+                auto tiles = flat.backgroundTiles - end.backgroundTiles;
+                CHECK(tiles + saved / tileArea == compared * 768);
+                CHECK(tiles == 8 * (flat.backgroundRuns - end.backgroundRuns));
+
+                // Change one digit, hold it, then restore it. Partial
+                // frames must keep each acquired image's history valid.
+                // A full comparison after the holds must also see the
+                // restored digit. A late first acquisition can add a
+                // whole snapshot, never a partial set of extra tiles.
+                g3::TerrainDamage digit;
+                digit.add(0, 0, 8, 8);
+                auto one = hud;
+                one.setCounters(1, 400);
+                for (int i = 0; i < 24; ++i) {
+                    gpu.presentTerrain(i < 12 ? one : hud, {}, digit);
+                }
+                gpu.presentTerrain(hud);
+                gpu.wait();
+                auto restored = gpu.terrainStats();
+                tiles = restored.backgroundTiles - flat.backgroundTiles;
+                compared = restored.comparedWindows - flat.comparedWindows;
+                saved = restored.skippedWindowPixels - flat.skippedWindowPixels;
+                CHECK(compared >= 24 && tiles + saved / tileArea == compared * 768);
+                CHECK(tiles % 768 > 0 && tiles % 768 <= 25);
+                CHECK(restored.backgroundRuns - flat.backgroundRuns == (tiles / 768) * 96 + tiles % 768);
             }
         }
         // Three slots, first at native scenery size and then with an

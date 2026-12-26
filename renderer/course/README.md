@@ -22,7 +22,9 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 **Climbing the tower** — The cartridge assigns the tower to slot 1-7. Start directly with `--play --course 1-7` or use `--route ascent` to watch the climb from World 1-1. Ride the stone lift, jump up through the one-way ledges and let the sliding walls open before jumping between them. Cross the corridor under the retracting blocks, then climb the left ledges. The route bounces off Dry Bones and jumps to the first Star Coin on the right. The shorter `tower` replay stops here. The `ascent` replay continues up the moving steps, crosses the checkpoint and collects the high Star Coin. It skips the second Star Coin behind a door. The boss, flying question block and exit to the next course are unfinished. The walking and collapse animations use sampled poses. The detached skull has no separate physics yet.
 
-**Tower side room** — After the first Star Coin, head left to the green launch pipe. Stand near the middle and hold Down. Steer left near the top of the launch and hold toward the wall to slide. Jump to kick away or slide down to collect the coins that appeared after the launch. Stand in front of the door and hold Up without moving sideways. Jump across the moving blocks to the second Star Coin, then use the door on the right to return. The `vault` replay stops on your return. In manual play, climb the moving steps to the right of the launch pipe to collect the third Star Coin in the same attempt. Only ordinary doors connecting views in the same area are supported.
+**Tower side room** — After the first Star Coin, head left to the green launch pipe. Stand near the middle and hold Down. Steer left near the top of the launch and hold toward the wall to slide. Jump to kick away or slide down to collect the coins that appeared after the launch. Stand in front of the door and hold Up without moving sideways. Jump across the moving blocks to the second Star Coin, then use the door on the right to return. The `vault` replay stops on your return. Only ordinary doors connecting views in the same area are supported.
+
+**Upper tower** — The `spire` replay continues from the return door. Climb the moving steps to the right of the first launch pipe for the third Star Coin. Wait for the blocks overhead to open, then jump through the gap. Jump again as each pair closes beneath you. Climb the ledges on the right, jump onto the second green pipe and press Down. The launch takes you to the boss door. The standalone route ends here. Use the ROM player for the fight.
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
@@ -78,7 +80,7 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks all three tower routes, a separate wall jump, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks all four tower routes, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -109,9 +111,11 @@ Each distinct block size and spike pattern has one resident mesh. The [nine-part
 
 A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, the centered 4:3 view has 1,555,200 pixels. Vulkan can compare 49,152 source pixels before scaling. Each 8 × 8 source tile it keeps saves shading a 45 × 45 window region. At 4K the same tile covers 90 × 90 window pixels.
 
-With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full window updates when the game view is at least 1,080 pixels high and each native tile has integer output dimensions. At 720p the default uses the original rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
+With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full and partial updates when the game view is at least 1,080 pixels high and each native tile has integer output dimensions. At 720p the default uses the original rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
 
-The [compute shader](../shaders/changes.comp) compares all four channels without a hash. It appends changed tile IDs to a GPU buffer. One indirect draw scales those tiles. Each swapchain image has its own [snapshot and draw list](../src/window_history.hpp), about 198 KiB per image. A partial update invalidates that image’s snapshot. Its next full update restores the snapshot before further comparisons. High-resolution actor quads already draw the scenery behind their transparent pixels. The shader skips the corresponding background quads and restores them as actors move away.
+Each swapchain image keeps its own [snapshot and draw list](../src/window_history.hpp), about 198 KiB per image. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Once Vulkan acquires the image, the host writes its mask into the current frame slot. Partial updates preserve the snapshot. Recreating the swapchain or switching from software output requires a new snapshot.
+
+The [compute shader](../shaders/changes.comp) checks each group of eight adjacent tiles. If the mask is empty for that group, it skips all pixel reads. For the selected tiles it compares all four channels directly, writes changed pixels to the snapshot and joins neighboring tiles into runs up to eight tiles wide. One indirect draw scales the runs. The detailed actor layer supplies its own background behind transparent texels, so the shader omits those tiles and restores them when the actor moves away. Interactive play needs no readback.
 
 To measure both paths on the same GPU, alternate run order with
 
@@ -123,9 +127,10 @@ Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `-
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
+build/linux/course/g3_course_tests --verify-spire "$rom"
 build/linux/course/g3_course_tests --verify-vault "$rom"
 build/linux/course/g3_course_tests --verify-ascent "$rom"
 build/linux/course/g3_course_tests --verify-tower "$rom"
@@ -136,7 +141,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canop
 
 The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent` or `vault`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault` or `spire`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -219,6 +224,15 @@ python3 renderer/course/benchmark.py --rom "$rom" --route vault --compare-redraw
 
 The 11,566-tick `vault` route follows `ascent` for 10,639 inputs. It takes a different path to the checkpoint and visits the side room. Collecting 11 coins in the shaft earns a second bonus life. The player returns to the main view at (472, 1344) with seven regular coins, nine Star Coins across the four courses, no deaths and 437 seconds remaining. The tower Star Coin mask is 3 for this path and 5 for `ascent`.
 
+To watch the climb through the upper shaft or measure window shading on your GPU, run
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route spire --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route spire --window-height 1080 --compare-window-tiles --runs 3 --timestamps
+```
+
+The 12,985-tick `spire` route adds 1,419 inputs to `vault`. It finishes at (327, 224) with 406 seconds left, 17 regular coins, ten Star Coins across the four courses, two bonus lives and zero deaths. The player is standing still in front of the red door. The tower has not been cleared.
+
 ### Compare with the original game
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
@@ -249,7 +263,9 @@ The `tower` route adds a 1,033-tick map transition and measures DS frames 15,657
 
 The `ascent` route extends the same DS segment through frame 18,437 inclusive. Its input checksum is `e71b99fc`. All 2,781 tower ticks match the tower-entry replay with state checksum `d205cfb3`. The clean boot differs on the same single sample, giving `297d7013`. After removing the map transitions, the DS and native checkpoints activate on zero-based ticks 4,538, 7,274 and 10,987 in World 1-2, World 1-3 and the tower. The underground detour bypasses the World 1-1 flag.
 
-The `vault` route measures DS frames 15,657 through 18,777 for the tower. The input checksum is `8b7debf2`. The tower-entry replay and native run agree on all 3,121 player samples, including the two door transitions, with state checksum `52a50dee`. The clean boot differs at tower tick 384 as above and gives `7a5fc94e`. A separate test jumps from the wall at tower tick 2,580 and checks the next 55 samples through landing against `d6ecbee7`. A 322-tick continuation in the portable test climbs to the high Star Coin after the return door. All 3,443 tower samples match the tower-entry replay with checksum `9748d9b8`. This leaves the player with all three tower Star Coins and 11 regular coins. The continuation stays outside the timed benchmark. These checks cover player state. The pixel tests compare the two native rendering paths.
+The `vault` route measures DS frames 15,657 through 18,777 for the tower. The input checksum is `8b7debf2`. The tower-entry replay and native run agree on all 3,121 player samples, including the two door transitions, with state checksum `52a50dee`. The clean boot differs at tower tick 384 as above and gives `7a5fc94e`. A separate test jumps from the wall at tower tick 2,580 and checks the next 55 samples through landing against `d6ecbee7`. A 322-tick continuation in the portable test climbs to the high Star Coin after the return door. All 3,443 tower samples match the tower-entry replay with checksum `9748d9b8`. This leaves the player with all three tower Star Coins and 11 regular coins. The `spire` benchmark includes that continuation.
+
+The `spire` route measures DS frames 15,657 through 20,196 inclusive for the tower. The input checksum is `a5bcf7fd`. The tower-entry replay and native run agree on all 4,540 player samples with state checksum `c69d9ed0`. The clean boot repeats the previous position and velocity at tower ticks 384 and 4,121 while advancing the clock. The next sample matches again in each case. Its checksum is `92d17000`. A second test holds Down through landing, then turns left. Its 4,551 samples give `707d2c60`.
 
 These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
 
@@ -263,11 +279,13 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | Frames and tile instances for high-resolution actors. At 1× both layers share one compute pass |
-| `partial_presents` | Window submissions with smaller display rectangles |
-| `window_pixels` | Sum of the display rectangles in physical pixels, including the initial clear. Excludes overlay overdraw |
+| `partial_presents` | Window submissions with damage confined to smaller rectangles. The compositor can use these hints when incremental presentation is available |
+| `window_pixels` | Potential background pixels before tile comparison. Counts the whole 4:3 view for a tiled draw, scissor rectangles for a direct draw and the entire window for initialization |
 | `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
-| `skipped_window_pixels` | With `--timestamps`, background pixels saved within the rectangles, including regions covered by the detailed actor overlay |
-| `background_pixels` | Reported by the timed window comparison as `window_pixels` minus `skipped_window_pixels`. Includes clears and excludes any separate actor draw |
+| `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including regions covered by the detailed actor overlay |
+| `background_pixels` | With `--timestamps`, the benchmark subtracts `skipped_window_pixels` from `window_pixels`. Includes clears and excludes the separate actor draw |
+| `background_tiles` | With `--timestamps`, number of native background tiles drawn through the indirect path |
+| `background_runs` | With `--timestamps`, quads drawn for those tiles. One quad covers one to eight consecutive tiles |
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
@@ -327,6 +345,6 @@ The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 
 
 On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
-Each frame slot reserves 112 bytes for camera and actor coverage, 3 KiB for changed tile IDs and 48 bytes per actor for its draw command and transform. The host writes tile IDs only for scattered updates. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 3 KiB for changed tile IDs and 48 bytes per actor for its draw command and transform. The host writes tile IDs only for scattered updates. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
 After the slot fence signals, the host can reuse its command buffer when the actor count, scissors, actor pass, terrain dispatch type and capture mode match and the previous render area still covers the actors. For actors within a 64-pixel horizontal span, a new recording includes 16 pixels of travel room before alignment. Sampling still uses the current coverage mask. If keeping the previous area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.

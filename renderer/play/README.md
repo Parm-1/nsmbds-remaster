@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and can follow either the high Star Coin route or the side room route. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and can follow the climb to the boss door with all three tower Star Coins. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -143,6 +143,15 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 ```
 
 This route measures 11,566 gameplay ticks. Its 3,121 tower ticks run from DS frame 15,657 through 18,777. The standalone check requires two doors, the checkpoint, two bonus lives, seven regular coins, nine Star Coins and a return to the main tower room with 437 seconds left. The same 3,012 map and entry ticks stay outside the measurement.
+
+To continue from the return door through the second launch pipe to the boss door, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route spire --runs 3
+```
+
+This measures 12,985 gameplay ticks, including 4,540 tower ticks on DS frames 15,657 through 20,196. The port must finish with ten Star Coins, two bonus lives, 17 regular coins, zero deaths and 406 seconds on the clock. The fight is outside this comparison. See the [player state checks](../course/README.md#compare-with-the-original-game) for two samples that differed on a clean boot.
 
 To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` or `--native-route summit` for three.
 

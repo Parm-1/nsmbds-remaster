@@ -213,6 +213,7 @@ void Stage::place(const Course::Entrance *entry) {
     player = {at.x * unit, at.y * unit};
     door = {};
     cannon = {};
+    downHeld = false;
     slideSide = 0;
     wallGrace = wallCooldown = doorFall = 0;
     wallLaunch = wallRising = false;
@@ -393,9 +394,9 @@ bool Stage::enterPassage(Controls input) {
 
 // SegmentChain uses a solid 32x64 body. Only the vertical launch
 // setting has no moving side wall. The rim can be reached from a jump.
-void Stage::touchCannon(int oldX, int oldY) {
+int Stage::touchCannon(int oldX, int oldY, Controls input) {
     auto &p = player;
-    for (auto rim : course->cannons) {
+    for (const auto &rim : course->cannons) {
         int top = rim.y * unit, x = rim.x * unit;
         if (p.y < top || p.y - height() >= top + 64 * unit || std::abs(p.x - x) > 25 * unit) {
             continue;
@@ -404,32 +405,28 @@ void Stage::touchCannon(int oldX, int oldY) {
             p.y = top;
             p.vy = 2 * unit;
             p.grounded = true;
-        } else if (p.y >= top + 4 * unit) {
-            p.x = x + (oldX < x ? -25 : 25) * unit;
-            p.vx = 0;
-        }
-    }
-}
-
-bool Stage::operateCannon(Controls input) {
-    auto &p = player;
-    if (cannon.phase == Cannon::Free) {
-        if (input.vertical <= 0 || !p.grounded || pound.phase != GroundPound::Phase::None) {
-            return false;
-        }
-        for (auto &rim : course->cannons) {
-            int dx = p.x - rim.x * unit;
-            if (p.y == rim.y * unit && dx - 5 * unit > -tileSize && dx + 4 * unit < tileSize) {
+            // The pipe tests the feet after this tick's horizontal
+            // motion, including the final step of a running approach.
+            if (input.vertical > 0 && pound.phase == GroundPound::Phase::None && p.x - 5 * unit > x - tileSize &&
+                p.x + 4 * unit < x + tileSize) {
                 cannon = {Cannon::Align, &rim};
                 p.vx = p.vy = 0;
                 p.grounded = false;
                 groundTimer = jumpChain = turnTicks = 0;
                 jumping = false;
-                return true;
             }
+        } else if (p.y >= top + 4 * unit) {
+            int side = oldX < x ? 1 : -1;
+            p.x = x - side * 25 * unit;
+            p.vx = 0;
+            return side;
         }
-        return false;
     }
+    return 0;
+}
+
+void Stage::advanceCannon() {
+    auto &p = player;
     int x = cannon.pipe->x * unit, top = cannon.pipe->y * unit;
     SlotPlayer motion{{p.x, -p.y, 0}, {x, -top, 0}};
     switch (cannon.phase) {
@@ -454,6 +451,7 @@ bool Stage::operateCannon(Controls input) {
             if (cannon.frame == 55) {
                 cannon.phase = Cannon::Launch;
                 cannon.frame = 0;
+                facing = 1;
                 p.vy = -launchSpeed;
             }
             break;
@@ -468,7 +466,6 @@ bool Stage::operateCannon(Controls input) {
         case Cannon::Free:
             break;
     }
-    return true;
 }
 
 void Stage::advanceDoor() {
@@ -1734,7 +1731,9 @@ bool Stage::advancePound(Controls input) {
     auto &p = player;
     switch (pound.phase) {
         case Phase::None:
-            if (p.grounded || input.direction || input.vertical <= 0) {
+            // mDownPressInFallLatch requires a new Down press while
+            // falling. Holding the pipe input through a shot cannot dive.
+            if (p.grounded || input.direction || input.vertical <= 0 || (downHeld && !pound.down)) {
                 pound.down = 0;
                 return false;
             }
@@ -2123,7 +2122,10 @@ void Stage::step(Controls input) {
     }
     updateRewards();
     bool pressed = input.jump && !held;
-    bool guided = !course->cannons.empty() && operateCannon(input);
+    bool guided = cannon.phase != Cannon::Free;
+    if (guided) {
+        advanceCannon();
+    }
     bool spinning = spin.active || (spin.driven && p.grounded && pressed);
     bool pounding = !guided && !spinning && advancePound(input);
     if (pounding) {
@@ -2163,7 +2165,8 @@ void Stage::step(Controls input) {
             // AdvanceFacingReversal holds the target speed at zero
             // while a stationary player turns on the ground.
             if (input.direction != facing && p.grounded && std::abs(p.vx) < 0x2800 && input.direction * p.vx <= 0) {
-                turnTicks = 3;
+                // AdvanceSquat starts turning on the release step.
+                turnTicks = downHeld && !p.vx ? 2 : 3;
             }
             facing = input.direction;
         }
@@ -2216,10 +2219,12 @@ void Stage::step(Controls input) {
         }
     }
     held = input.jump;
+    downHeld = !input.direction && input.vertical > 0;
     updateShots(!pounding && !guided && input.run && !runHeld);
     runHeld = input.run;
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
+    int pipeSide = 0;
     if (!guided || (cannon.phase == Cannon::Launch && cannon.frame)) {
         move(p, true);
         if (doorFall && !p.grounded) {
@@ -2232,7 +2237,7 @@ void Stage::step(Controls input) {
             doorFall = 0;
         }
         if (!course->cannons.empty() && !guided) {
-            touchCannon(oldX, oldY);
+            pipeSide = touchCannon(oldX, oldY, input);
         }
     }
     if (p.grounded || p.vy <= 0 || spinning || pounding || guided) {
@@ -2240,6 +2245,12 @@ void Stage::step(Controls input) {
     } else {
         if (wallGrace && !--wallGrace) {
             slideSide = 0;
+        }
+        // A pipe side is a live collider. It slows the fall only
+        // while in contact, until the last tile above the floor.
+        if (pipeSide && pipeSide == input.direction && !wallCooldown && !(flags(p.x, p.y + tileSize) & solid)) {
+            slideSide = pipeSide;
+            wallGrace = 1;
         }
         // The wall contact sensor reaches a pixel beyond the correction
         // probe. Slide speed stays active briefly when steering away.

@@ -6,11 +6,19 @@
 #include <stdexcept>
 
 namespace g3 {
-// One indirect draw, its tile IDs, the last overlay mask and a 256x192
+// One indirect draw, its tile runs, the last overlay mask and a 256x192
 // RGBA8 image per swapchain entry. A dynamic offset selects the image
 // independently of the producer slot. Vulkan 1.1 permits 256-byte alignment.
 class WindowHistory {
-    static constexpr uint32_t bytes = sizeof(vk::DrawIndirectCommand) + (768 * 2 + 256 * 192) * sizeof(uint32_t);
+public:
+    struct Batch {
+        vk::DrawIndirectCommand draw{4, 0, 0, 0};
+        uint32_t tiles = 0;
+    };
+    static_assert(sizeof(Batch) == 20);
+
+private:
+    static constexpr uint32_t bytes = sizeof(Batch) + (768 * 2 + 256 * 192) * sizeof(uint32_t);
     static constexpr uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
@@ -39,7 +47,7 @@ public:
             historyLayout = device.createDescriptorSetLayoutUnique({{}, state});
             set = device.allocateDescriptorSets({pool, *historyLayout}).front();
             vk::DescriptorSetLayout sets[] = {frameLayout, *historyLayout};
-            vk::PushConstantRange mode(stage, 0, 8);
+            vk::PushConstantRange mode(stage, 0, 12);
             layout = device.createPipelineLayoutUnique({{}, sets, mode});
             auto module = device.createShaderModuleUnique({{}, sizeof(changes), changes});
             pipeline = device.createComputePipelineUnique({}, {{}, {{}, stage, *module, "main"}, *layout}).value;
@@ -80,14 +88,14 @@ public:
                                       Access::eTransferWrite | Access::eShaderRead | Access::eShaderWrite,
                                       VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *buffer, offset, bytes);
         cmd.pipelineBarrier(draw | compute | transfer, compute | transfer, {}, {}, reuse, {});
-        vk::DrawIndirectCommand init{4, 0, 0, 0};
+        Batch init;
         cmd.updateBuffer(*buffer, offset, sizeof(init), &init);
         vk::MemoryBarrier ready(Access::eTransferWrite, Access::eShaderRead | Access::eShaderWrite);
         cmd.pipelineBarrier(transfer, compute, {}, ready, {}, {});
         cmd.bindPipeline(Point::eCompute, *pipeline);
         vk::DescriptorSet sets[] = {frame, set};
         cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
-        uint32_t mode[] = {reset, layered};
+        uint32_t mode[] = {reset, layered, bool(counter)};
         cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
         cmd.dispatch(4, 24, 1);
         vk::MemoryBarrier indirect(Access::eShaderWrite | Access::eTransferWrite,
@@ -98,16 +106,14 @@ public:
         }
         cmd.pipelineBarrier(transfer | compute, draw, {}, indirect, {}, {});
         if (counter) {
-            // Timed runs read one word only after the usual slot fence.
-            cmd.copyBuffer(
-                *buffer, counter,
-                vk::BufferCopy(offset + offsetof(vk::DrawIndirectCommand, instanceCount), at, sizeof(uint32_t)));
+            // Timed runs read the two counts after the usual slot fence.
+            cmd.copyBuffer(*buffer, counter, vk::BufferCopy(offset, at, sizeof(Batch)));
         }
     }
 
     void draw(vk::CommandBuffer cmd, unsigned index) {
         vk::DeviceSize offset = index * stride;
-        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(vk::DrawIndirectCommand));
+        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(Batch));
         cmd.drawIndirect(*buffer, offset, 1, sizeof(vk::DrawIndirectCommand));
     }
 };

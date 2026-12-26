@@ -41,6 +41,7 @@ constexpr Route routes[] = {
     {"tower", Controls::tower, Controls::towerTicks, true, 3},
     {"ascent", Controls::ascent, Controls::ascentTicks, true, 3},
     {"vault", Controls::vault, Controls::vaultTicks, true, 3},
+    {"spire", Controls::spire, Controls::spireTicks, true, 3},
 };
 
 struct Options {
@@ -79,7 +80,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower, ascent or vault");
+                                                "finish, stars, relay, canopy, summit, tower, ascent, vault or spire");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -139,7 +140,8 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault]"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
+                       "spire]"
                        "\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
@@ -423,7 +425,9 @@ int main(int argc, char **argv) try {
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
             if (opt.timestamps) {
-                std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels;
+                std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels
+                          << " background_tiles=" << stats.backgroundTiles - warmup.backgroundTiles
+                          << " background_runs=" << stats.backgroundRuns - warmup.backgroundRuns;
             }
         }
         if (opt.realtime) {

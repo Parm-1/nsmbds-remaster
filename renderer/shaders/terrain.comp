@@ -46,6 +46,7 @@ layout(std140,binding=4) uniform Camera {
     uvec2 origin;
     uint frame, options;
     uvec4 rows[6];
+    uvec4 windowDamage[6];
     uvec4 tileIds[192];
 } view;
 

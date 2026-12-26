@@ -6,42 +6,62 @@ layout(binding=0) uniform sampler2D lcd;
 layout(std140,binding=3) uniform Camera {
     uvec4 view;
     uvec4 rows[6];
+    uvec4 damage[6];
 } camera;
 layout(std430,set=1,binding=0) buffer History {
-    uint vertices, count, first, instance;
-    uint tiles[768];
+    uint vertices, count, first, instance, drawn;
+    uint runs[768];
     uint overlaid[768];
     uint pixels[49152];
 } prev;
-layout(push_constant) uniform Mode { uint reset, layered; } mode;
+layout(push_constant) uniform Mode { uint reset, layered, measure; } mode;
 shared uint changes[64];
+shared uint dirty[8];
 
 void main() {
     uint x=gl_GlobalInvocationID.x;
     uint row=gl_WorkGroupID.y;
+    // Eight tiles share a workgroup. Only a uniform branch may skip
+    // the barrier. A new snapshot must initialize the whole LCD.
+    uint bits=mode.reset!=0u ? ~0u : camera.damage[row>>2][row&3u];
+    uint first=gl_WorkGroupID.x*8u;
+    if (((bits>>first)&255u)==0u) return;
     uint y=row*8u;
     uint delta=0u;
-    for (uint i=0u;i<8u;i++) {
-        uint index=(y+i)*256u+x;
-        uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
-        if (mode.reset==0u) delta|=rgba^prev.pixels[index];
-        prev.pixels[index]=rgba;
+    if ((bits & (1u<<(x>>3)))!=0u) {
+        for (uint i=0u;i<8u;i++) {
+            uint index=(y+i)*256u+x;
+            uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
+            if (mode.reset!=0u || rgba!=prev.pixels[index]) {
+                delta=1u;
+                prev.pixels[index]=rgba;
+            }
+        }
     }
     uint lane=gl_LocalInvocationIndex;
     changes[lane]=delta;
     barrier();
     if (lane<8u) {
-        uint column=gl_WorkGroupID.x*8u+lane;
-        uint id=row*32u+column;
-        uint changed=mode.reset!=0u ? 1u : prev.overlaid[id];
-        for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
-        // Each overlay quad also supplies the background behind transparent
-        // texels. Restore the entire tile on the first frame after it moves.
-        uint covered=mode.layered & (camera.rows[row>>2][row&3u]>>column);
-        prev.overlaid[id]=covered;
-        if (covered==0u && changed!=0u) {
-            uint at=atomicAdd(prev.count,1u);
-            prev.tiles[at]=id;
+        uint column=first+lane;
+        dirty[lane]=0u;
+        if ((bits & (1u<<column))!=0u) {
+            uint id=row*32u+column;
+            uint changed=mode.reset!=0u ? 1u : prev.overlaid[id];
+            for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
+            // Restore the background on the first frame after the
+            // actor leaves. While covered, the overlay supplies it.
+            uint covered=mode.layered & (camera.rows[row>>2][row&3u]>>column);
+            prev.overlaid[id]=covered;
+            if (covered==0u) dirty[lane]=changed;
         }
     }
+    barrier();
+    // Each contiguous run has exactly one writer. The low ten bits
+    // select the first tile, the next three encode 1..8 tiles.
+    if (lane>=8u || dirty[lane]==0u || (lane>0u && dirty[lane-1u]!=0u)) return;
+    uint end=lane+1u;
+    while (end<8u && dirty[end]!=0u) ++end;
+    uint at=atomicAdd(prev.count,1u);
+    prev.runs[at]=(row*32u+first+lane)|((end-lane-1u)<<10);
+    if (mode.measure!=0u) atomicAdd(prev.drawn,end-lane);
 }

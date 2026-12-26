@@ -25,6 +25,7 @@ struct TerrainStats {
     // Pixels are measured before overlay. The optional skipped count
     // becomes available after a drain when timestamps are requested.
     std::uint64_t comparedWindows = 0, skippedWindowPixels = 0;
+    std::uint64_t backgroundTiles = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
 };
 

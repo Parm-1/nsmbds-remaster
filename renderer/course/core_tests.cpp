@@ -1035,16 +1035,50 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
 
     // Continue from the return door to the high Star Coin on the
     // moving staircase. Check all three coins in the same attempt.
-    constexpr Controls::Run high[] = {{28, -1},      {6, -1, true}, {26, 1, true},  {12, 1},       {12, 1, true},
-                                      {20, 0, true}, {20, 0},       {6, 1, true},   {26, 0, true}, {13, 0},
-                                      {6, 1, true},  {26, 0, true}, {36, 0},        {4, 1, true},  {28, 0, true},
-                                      {7, 0},        {7, -1},       {22, -1, true}, {10, 1, true}, {7, 1}};
     for (unsigned t = 0; t < 322; ++t) {
-        s.step(Controls::sprint(t, high));
+        s.step(Controls::spire(Controls::vaultTicks + t));
         hash = towerSample(hash, s);
         s.dirty.clear();
     }
     CHECK(hash == 0x9748d9b8u && s.starCoinMask == 7 && s.coins == 11 && s.deaths == deaths);
+
+    // The upper shaft closes one pair of stones at a time. The
+    // second launch starts with horizontal speed still on the rim.
+    constexpr auto climb = Controls::spireTicks - Controls::summitTicks;
+    for (unsigned t = length + 322; t < climb; ++t) {
+        s.step(Controls::spire(Controls::summitTicks + t));
+        hash = towerSample(hash, s);
+        CHECK(s.pound.phase == GroundPound::Phase::None && !s.dying() && s.deaths == deaths);
+        if (t == 4192) {
+            CHECK(s.sliding() == -1 && s.player.vy == 13568);
+        } else if (t == 4241) {
+            CHECK(s.cannon.phase == Stage::Cannon::Align && s.player.x == 1588000);
+        } else if (t == 4368) {
+            CHECK(s.cannon.phase == Stage::Cannon::Launch && s.player.vy == -8 * Body::unit);
+        }
+        for (const auto &a : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(a));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xc69d9ed0u && s.player.column() == 327 && s.player.row() == 224);
+    CHECK(s.player.grounded && !s.player.vx && s.coins == 17 && s.starCoinMask == 7 && s.seconds() == 406);
+    CHECK(&s.room() == main && s.doors == 2 && s.atCheckpoint() && !s.cleared());
+    std::cout << "spire_frames=" << Controls::spireTicks << " spire_hash=" << std::hex << hash << std::dec << '\n';
+
+    // Hold Down through the apex and landing instead of releasing it
+    // mid-shot. The player can turn out of the crouch without diving.
+    s.restart();
+    hash = 2166136261u;
+    for (unsigned t = 0; t < 4551; ++t) {
+        auto input = t < 4436   ? Controls::spire(Controls::summitTicks + t)
+                     : t < 4486 ? Controls{0, true, false, 1}
+                                : Controls{-1, true};
+        s.step(input);
+        hash = towerSample(hash, s);
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x707d2c60u && s.player.grounded && !s.dying() && s.deaths == deaths);
 
     // A fall from the side room returns to the checkpoint in the main
     // view. Both a collected coin and its original outline are undone.

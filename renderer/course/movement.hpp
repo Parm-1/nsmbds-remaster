@@ -213,6 +213,25 @@ struct Controls {
                                          {20, 0}};
         return sprint(tick - branch, inputs);
     }
+    // Return to the moving staircase for the third Star Coin, climb
+    // the closing stones and ride the second launch to the boss door.
+    static constexpr unsigned spireTicks = summitTicks + 4540;
+    static Controls spire(unsigned tick) {
+        if (tick < vaultTicks) {
+            return vault(tick);
+        }
+        static constexpr Run inputs[] = {
+            {28, -1},       {6, -1, true},  {26, 1, true}, {12, 1},        {12, 1, true},  {20, 0, true},
+            {20, 0},        {6, 1, true},   {26, 0, true}, {13, 0},        {6, 1, true},   {26, 0, true},
+            {36, 0},        {4, 1, true},   {28, 0, true}, {7, 0},         {7, -1},        {22, -1, true},
+            {10, 1, true},  {7, 1},         {180, 0},      {32, 0, true},  {82, 0},        {32, 0, true},
+            {48, 0},        {32, 0, true},  {48, 0},       {32, 0, true},  {16, 0},        {3, -1},
+            {32, 0, true},  {7, 0},         {28, 1},       {14, 1, true},  {18, -1, true}, {22, -1},
+            {24, -1, true}, {8, 1, true},   {7, 1},        {3, 0},         {28, 1, true},  {4, -1, true},
+            {7, -1},        {32, -1, true}, {20, -1},      {32, -1, true}, {7, -1},        {195, 0, false, 1},
+            {44, 0},        {44, -1},       {12, 1},       {4, 0}};
+        return sprint(tick - vaultTicks, inputs);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -375,13 +394,14 @@ class Stage {
     bool enterPassage(Controls);
     void advanceDoor();
     unsigned doorFall = 0;
-    void touchCannon(int oldX, int oldY);
-    bool operateCannon(Controls);
+    int touchCannon(int oldX, int oldY, Controls);
+    void advanceCannon();
     unsigned wallGrace = 0, wallCooldown = 0;
     bool wallLaunch = false, wallRising = false;
     int slideSide = 0;
     void advancePipe();
     void transfer();
+    bool downHeld = false;
     bool advancePound(Controls);
     void landPound();
     bool tryGoal();

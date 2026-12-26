@@ -14,12 +14,26 @@ import benchmark
 
 class CourseBenchmark(unittest.TestCase):
     def compare(self, fault=None, route=None, gpu=None, window=None):
-        ticks = {'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
-                 'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566}.get(route, 450)
-        stages = [(4200, 3116), (8306, 2956), (12251, 2373 if route in ('summit', 'tower', 'ascent', 'vault') else 1801)]
-        if route in ('tower', 'ascent', 'vault'):
-            stages.append((15657, 3121 if route == 'vault' else 2781 if route == 'ascent' else 1731))
-        segments = stages if route in ('canopy', 'summit', 'tower', 'ascent', 'vault') else stages[:2] if route == 'relay' else [(4200, ticks)]
+        ticks = {
+            'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
+            'relay': 6072, 'canopy': 7873, 'summit': 8445,
+            'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985,
+        }.get(route, 450)
+        # Seconds left, Star Coins, bonus lives, doors reached.
+        tower_results = {
+            'tower': (462, 8, 1, 0),
+            'ascent': (438, 9, 1, 0),
+            'vault': (437, 9, 2, 2),
+            'spire': (406, 10, 2, 2),
+        }
+        tower = route in tower_results
+        segments = [(4200, ticks)]
+        if tower or route in ('relay', 'canopy', 'summit'):
+            segments = [(4200, 3116), (8306, 2956)]
+            if route != 'relay':
+                segments.append((12251, 1801 if route == 'canopy' else 2373))
+            if tower:
+                segments.append((15657, ticks - 8445))
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
                                native_route=route, native_gpu=gpu, runs=2, timestamps=False, window_height=window)
@@ -66,6 +80,7 @@ class CourseBenchmark(unittest.TestCase):
                         'stars': ('4248,480', 32, 'super', 5, 7, 2, 17600),
                         'relay': ('744,240', 54, 'small', 0, 1, 1, 17450),
                         'canopy': ('4200,992', 64, 'small', 1, 0, 0, 18500),
+                        'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
                         'ascent': ('430,1040', 99, 'small', 1, 5, 0, 0),
                         'tower': ('488,1632', 96, 'small', 1, 1, 0, 0),
@@ -76,20 +91,21 @@ class CourseBenchmark(unittest.TestCase):
                         mask = 0
                     if fault == 'goal':
                         bonus = 0
-                    one_up = int(route not in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault') or fault == 'one_up')
-                    vault = route == 'vault'
-                    ascent = vault or route == 'ascent'
-                    tower = ascent or route == 'tower'
+                    one_up = int(len(segments) == 1 or fault == 'one_up')
+                    checkpoint = tower and route != 'tower' and fault != 'checkpoint'
+                    seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
+                    if fault == 'doors':
+                        doors = 0
                     end = ('final_course=1-7 final_area=1 goal_points=0' if tower else
                            'final_course=1-3 final_area=1 goal_points=4000' if route == 'summit' else
                            'final_course=1-3 final_area=1 goal_points=400' if route == 'canopy' else
                            'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared={int(not tower)} goal_one_up={one_up} checkpoint={int(ascent and fault != "checkpoint")} '
-                            f'seconds={437 if vault else 438 if ascent else 462 if tower else 0} time_bonus={bonus} '
-                            f'{end} total_star_coins={9 if ascent else 8 if tower else 7 if route == "summit" else 4} bonus_lives={2 if vault else 1} '
-                            f'final_view={int(fault == "view")} doors={2 if vault and fault != "doors" else 0}\n')
+                            f'cleared={int(not tower)} goal_one_up={one_up} checkpoint={int(checkpoint)} '
+                            f'seconds={seconds} time_bonus={bonus} '
+                            f'{end} total_star_coins={stars} bonus_lives={lives} '
+                            f'final_view={int(fault == "view")} doors={doors}\n')
                 coins = 8 if fault == 'state' else 9
                 return f'{info}\n{metrics} player=958,467 coins={coins} deaths=1 form=small\n'
             self.assertEqual(command[command.index('--skip') + 1], str(skip))
@@ -129,6 +145,10 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='relay', window=720)
         self.compare(route='canopy', window=1080)
         self.compare(route='summit', window=2160)
+        self.compare(route='spire')
+        self.compare(route='spire', window=1080)
+        with self.assertRaisesRegex(SystemExit, 'door'):
+            self.compare('doors', 'spire')
         self.compare(route='vault')
         self.compare(route='vault', window=720)
         for fault in ('doors', 'view'):
@@ -190,6 +210,7 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(tower[10424:11414], movie[3116:4106])
         self.assertEqual(tower[11457:], [2047] * 1731)
         self.assertEqual(list(benchmark.gameplay_segments('tower'))[-1], (15657, 1731))
+        self.assertEqual(list(benchmark.gameplay_segments('spire'))[-1], (15657, 4540))
         self.assertEqual(list(benchmark.gameplay_segments('vault'))[-1], (15657, 3121))
         self.assertEqual(list(benchmark.gameplay_segments('ascent'))[-1], (15657, 2781))
 

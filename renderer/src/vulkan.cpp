@@ -68,10 +68,12 @@ struct ActorCommand {
     Word paletteShift;
     std::array<std::int16_t, 2> turn;
 };
-// A compact list follows TerrainView only on sparse updates. Keep the
-// actor stream at a fixed offset so recorded commands remain reusable.
+// The window mask belongs to the acquired image. Keep it separate
+// from the slot's actor mask and compact list of scenery updates.
 using TileList = std::array<uint32_t, 32 * 24>;
-constexpr unsigned cameraBytes = sizeof(TerrainView) + sizeof(TileList);
+constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(TerrainDamage);
+static_assert(windowBytes == 208);
+constexpr unsigned cameraBytes = windowBytes + sizeof(TileList);
 constexpr unsigned actorOffset = vramSize + cameraBytes;
 constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof(ActorCommand);
 
@@ -363,9 +365,9 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         initSlot(ring[i]);
         if (swapchain) {
             auto &slot = ring[i];
-            vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, sizeof(TerrainView));
-            swapchain->attach(i, *slot.color.view, camera, tileOffset, uploadBytes(scale > 1),
-                              timestamps ? slot.upload.mapped : nullptr);
+            vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, windowBytes);
+            swapchain->attach(i, *slot.color.view, camera, tileOffset, uploadBytes(scale > 1), slot.upload.mapped,
+                              timestamps);
         }
     }
 }
@@ -477,10 +479,10 @@ void Vulkan::Impl::initSlot(Slot &slot) {
         target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth, extent);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
-    // A timed window copies one counter to the end of the staging slot.
+    // A timed window copies the draw counts to the end of the staging slot.
     // Interactive play needs neither the copy nor a GPU-to-host transfer.
     auto measure = swapchain && queries;
-    slot.upload = buffer(uploadBytes(swapchain && scale > 1) + (measure ? sizeof(uint32_t) : 0),
+    slot.upload = buffer(uploadBytes(swapchain && scale > 1) + (measure ? sizeof(WindowHistory::Batch) : 0),
                          (measure ? vk::BufferUsageFlags(Usage::eTransferDst) : vk::BufferUsageFlags{}) |
                              Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
                              Usage::eUniformBuffer | Usage::eIndirectBuffer,
@@ -946,7 +948,7 @@ Slot::Grid Vulkan::Impl::prepareTiles(Slot &slot) {
     if (sparse) {
         TileList ids;
         unsigned n = ActorCoverage::listTiles(rows, ids);
-        std::memcpy(slot.upload.mapped + vramSize + sizeof(TerrainView), ids.data(), n * sizeof(uint32_t));
+        std::memcpy(slot.upload.mapped + vramSize + windowBytes, ids.data(), n * sizeof(uint32_t));
         dispatch = vk::DispatchIndirectCommand{n, 1, 1};
     }
     std::memcpy(slot.upload.mapped + dispatchOffset, &dispatch, sizeof(dispatch));
@@ -1297,7 +1299,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
 TerrainStats Vulkan::terrainStats() const {
     auto stats = impl->stats;
     if (impl->swapchain) {
-        stats.skippedWindowPixels = impl->swapchain->skippedPixels();
+        impl->swapchain->windowStats(stats);
     }
     return stats;
 }

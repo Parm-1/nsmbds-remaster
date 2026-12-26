@@ -2,10 +2,36 @@ function(add_g3_vulkan)
     set(renderer_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     find_package(Vulkan REQUIRED)
     find_program(glslang glslangValidator HINTS "$ENV{VULKAN_SDK}/bin" REQUIRED)
+    option(G3_IOS_SHADERS "Enable the optional iOS Metal shader translation target" OFF)
+    if(G3_IOS_SHADERS)
+        find_program(spirv_val spirv-val HINTS "$ENV{VULKAN_SDK}/bin" REQUIRED)
+        find_program(spirv_cross spirv-cross HINTS "$ENV{VULKAN_SDK}/bin" REQUIRED)
+        set(ios_dir "${CMAKE_CURRENT_BINARY_DIR}/ios-shaders")
+    endif()
+    set(headers "")
+    set(metal_sources "")
     function(shader name source)
+        set(glsl "${renderer_dir}/shaders/${source}")
         add_custom_command(OUTPUT ${name}.h
-            COMMAND "${glslang}" ${ARGN} -V --vn ${name} -o ${name}.h "${renderer_dir}/shaders/${source}"
-            DEPENDS "${renderer_dir}/shaders/${source}" VERBATIM)
+            COMMAND "${glslang}" ${ARGN} -V --vn ${name} -o ${name}.h "${glsl}"
+            DEPENDS "${glsl}" VERBATIM)
+        set(headers ${headers} ${name}.h PARENT_SCOPE)
+        # Use the same source and defines as the embedded Vulkan variant.
+        # The translation target runs independently of the Linux player.
+        if(G3_IOS_SHADERS)
+            set(spv "${ios_dir}/${name}.spv")
+            set(msl "${ios_dir}/${name}.metal")
+            get_filename_component(ext "${source}" LAST_EXT)
+            string(SUBSTRING "${ext}" 1 -1 stage)
+            add_custom_command(OUTPUT "${msl}" BYPRODUCTS "${spv}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${ios_dir}"
+                COMMAND "${glslang}" ${ARGN} -V -o "${spv}" "${glsl}"
+                COMMAND "${spirv_val}" --target-env vulkan1.1 "${spv}"
+                COMMAND "${spirv_cross}" "${spv}" --msl --msl-ios --msl-version 23000
+                        --rename-entry-point main "g3_${name}" "${stage}" --output "${msl}"
+                DEPENDS "${glsl}" "${glslang}" "${spirv_val}" "${spirv_cross}" VERBATIM)
+            set(metal_sources ${metal_sources} "${msl}" PARENT_SCOPE)
+        endif()
     endfunction()
     shader(vertex g3.vert)
     shader(actorVertex actor.vert)
@@ -25,8 +51,10 @@ function(add_g3_vulkan)
     shader(windowTerrain terrain.comp -DWINDOW)
     shader(windowActors terrain.comp -DWINDOW -DACTORS)
     shader(windowScreens compose.comp -DWINDOW)
-    add_library(g3_vulkan STATIC "${renderer_dir}/src/vulkan.cpp" vertex.h actorVertex.h actorTerrain.h polygonVertex.h fragment.h compositor.h terrainShader.h terrainAtlas.h presentVertex.h presentFragment.h
-        presentSoftware.h changes.h changedVertex.h tileVertex.h tileFragment.h windowTerrain.h windowActors.h windowScreens.h)
+    if(G3_IOS_SHADERS)
+        add_custom_target(g3_ios_shaders DEPENDS ${metal_sources})
+    endif()
+    add_library(g3_vulkan STATIC "${renderer_dir}/src/vulkan.cpp" ${headers})
     target_include_directories(g3_vulkan PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_compile_features(g3_vulkan PUBLIC cxx_std_20)
     target_include_directories(g3_vulkan PUBLIC "${renderer_dir}/include")
