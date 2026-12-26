@@ -151,7 +151,8 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
     restart();
 }
 bool Stage::canAdvance() const {
-    return cleared() && level && level->nextCourse() && course->goal && !course->goal->secret;
+    return cleared() && level && level->nextCourse() &&
+           (boss.phase == TowerBoss::Gone || (course->goal && !course->goal->secret));
 }
 
 bool Stage::advance() {
@@ -211,6 +212,13 @@ void Stage::respawn(Form initial) {
 void Stage::place(const Course::Entrance *entry) {
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
+    boss = {};
+    if (auto spawn = course->towerBoss) {
+        boss.start(TowerBoss::Intro);
+        boss.floor = spawn->y * unit;
+        boss.body = {spawn->x * unit, boss.floor};
+        player.vy = 1;
+    }
     door = {};
     cannon = {};
     downHeld = false;
@@ -384,6 +392,7 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
+        door.arena = destination->towerBoss.has_value();
         door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
     }
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
@@ -471,6 +480,12 @@ void Stage::advanceCannon() {
 void Stage::advanceDoor() {
     if (door.exitWait) {
         if (!--door.exitWait) {
+            if (door.arena) {
+                // The first drop step precedes the world clock.
+                player.vy = gravity(0, false);
+                player.y += player.vy;
+                return;
+            }
             player.grounded = (flags(player.x, player.y) & solid) != 0;
             player.vy = player.grounded ? 2 * unit : 0;
             doorFall = player.grounded ? 0 : 4;
@@ -486,7 +501,8 @@ void Stage::advanceDoor() {
     }
     if (++door.age == door.transferAt()) {
         transfer();
-        door.exitWait = Door::reveal;
+        door.arena = course->towerBoss.has_value();
+        door.exitWait = door.arena ? 77 : Door::reveal;
         cameraX = player.column() - 128;
         cameraY = player.row() - 128;
     } else if (door.age > Door::opening && door.age <= door.closing()) {
@@ -564,13 +580,18 @@ void Stage::transfer() {
 }
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
+    if (door.arena && door.entering && door.age >= door.closing() + 43) {
+        view.setIris(std::min(door.age - door.closing() - 37, g3::Camera::blackPhase));
+        return view;
+    }
     if (door.entering && door.transferAt() - door.age <= 33) {
         unsigned left = door.transferAt() - door.age;
         view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
         return view;
     }
-    if (door.exitWait) {
-        view.setIris(std::min(door.exitWait, g3::Camera::blackPhase));
+    auto wait = door.arena ? (door.exitWait > 44 ? door.exitWait - 44 : 0) : door.exitWait;
+    if (wait) {
+        view.setIris(std::min(wait, g3::Camera::blackPhase));
         return view;
     }
     if (transit.wait) {
@@ -2030,6 +2051,229 @@ void Stage::die() {
     player.grounded = false;
 }
 
+// Single-player kind 2 in the flat first-tower arena. Keep the boss in
+// course coordinates, including during the out-of-view escape jump.
+void Stage::advanceBoss(int oldX, int oldY, bool diving) {
+    using B = TowerBoss;
+    auto &b = boss;
+    auto &a = b.body;
+    auto &p = player;
+    auto fall = [&] {
+        a.vy = std::min(a.vy + 0x300, 4 * unit);
+        a.y += a.vy;
+        if (a.y >= b.floor) {
+            a.y = b.floor;
+            a.vy = 0;
+            return true;
+        }
+        return false;
+    };
+    auto run = [&] {
+        b.start(B::Run);
+        // Use a repeatable local draw in the original [192,319] range.
+        b.runTimer = 0xc0 + (((ticks * 1664525u + 1013904223u) >> 16) & 127);
+    };
+    unsigned level = std::min(b.damage / 0x30, 2u);
+    int toward = p.x < a.x ? -1 : 1;
+    ++b.frame;
+    switch (b.phase) {
+        case B::Ready:
+            if (b.turning || b.facing != toward) {
+                b.facing = toward;
+                b.turning = false;
+            } else if (b.leap) {
+                b.start(B::Leap);
+                a.vy = -0x3000;
+                b.leap = false;
+            } else {
+                run();
+            }
+            break;
+        case B::Leap:
+            if (fall()) {
+                run();
+            }
+            break;
+        case B::Run:
+        case B::Brake: {
+            bool running = b.phase == B::Run;
+            int target = 0;
+            if (running) {
+                b.turning = toward != b.facing;
+                b.facing = toward;
+                target = (level == 2 ? gKoopaJrRunVelocityXOtherMid : gKoopaJrRunVelocityXOtherLow)[toward < 0];
+            }
+            int step = running ? gKoopaJrRunSpeedPerCallOther[level] : gKoopaJrSlowSpeedPerCallOther[level];
+            a.vx += std::clamp(target - a.vx, -step, step);
+            a.x += a.vx;
+            int left = (course->left + 22) * unit, right = (course->left + course->width - 22) * unit;
+            if (a.x < left || a.x > right) {
+                a.x = std::clamp(a.x, left, right);
+                a.vx = 0;
+                b.turning = true;
+            }
+            if (running && (b.turning || !--b.runTimer)) {
+                b.start(B::Brake);
+            } else if (!running && !a.vx) {
+                b.start(B::Ready);
+                b.turning = false;
+            }
+            break;
+        }
+        case B::Hurt:
+            fall();
+            if (b.frame == 1) {
+                p.x += p.vx;
+                p.y += gravity(p.vy, held);
+                p.vx = p.vy = 0;
+            } else if (b.frame == KOOPA_JR_PLAYER_RELEASE_FRAMES - 1) {
+                // AdvanceHurtAfterStomp releases the player over the shell.
+                p.y = a.y - 0xea00;
+                p.vy = -(stats.mJumpSpeed + 0x580);
+                p.vx = std::abs(b.rebound) < unit ? (p.x < a.x ? -unit : unit) : b.rebound;
+            } else if (b.frame == 65) {
+                b.guardTicks = KOOPA_JR_GUARD_FRAMES;
+                b.start(B::Guard);
+            }
+            return;
+        case B::Guard:
+            if (b.frame >= b.guardTicks) {
+                b.start(B::Rise);
+            }
+            break;
+        case B::Rise:
+            if (std::abs(oldX - a.x) <= 24 * unit && !p.grounded) {
+                // The attack table advances after recovery. A renewed
+                // guard uses the longer delay of the preceding attack.
+                b.guardTicks = gKoopaJrGuardTimerStarts[level ? level - 1 : 0];
+                b.start(B::Guard);
+            } else if (b.frame == 16) {
+                b.start(B::Ready);
+                b.leap = true;
+            }
+            break;
+        case B::Defeat:
+            if (fall()) {
+                static constexpr int rebound[] = {-0x3000, -0x1000, -0x800};
+                if (b.contacts < std::size(rebound)) {
+                    a.vy = rebound[b.contacts++];
+                } else if (p.grounded) {
+                    b.start(B::Rest);
+                }
+            }
+            return;
+        default:
+            return;
+    }
+
+    // The guard retracts the contact rectangle. Only an exposed head
+    // accepts a descending stomp. Fireballs deal one third of a stomp.
+    auto hit = [&](int x, int y, int w, int h) {
+        int center = a.x + (b.shielded() ? 0 : b.facing * unit);
+        int half = b.shielded() ? 0x7500 : 0xd000;
+        return std::abs(x - center) < 0xb600 + w && std::abs(y - a.y + half) < half + h;
+    };
+    auto defeat = [&] {
+        b.start(B::Defeat);
+        a.vx = 0;
+        a.vy = -0x6000;
+    };
+    std::erase_if(shots, [&](auto &shot) {
+        if (!hit(shot.x, shot.y - 4 * unit, 4 * unit, 4 * unit)) {
+            return false;
+        }
+        if (!b.shielded() && b.phase != B::Defeat) {
+            b.damage += 0x10;
+            if (b.damage >= 0x90) {
+                defeat();
+            }
+        }
+        return true;
+    });
+    auto rect = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (b.phase == B::Defeat || !hit(p.x, p.y - rect.y, rect.halfWidth, rect.halfHeight)) {
+        return;
+    }
+    if (!b.shielded() && p.vy >= 0 && oldY <= a.y - 20 * unit && !p.grounded) {
+        ++stomps;
+        pound = {};
+        jumping = false;
+        groundTimer = jumpChain = 0;
+        p.vy = -(stats.mJumpSpeed + 0x580);
+        a.vx = 0;
+        // Mixing a stomp and a ground pound is enough in either order.
+        b.pounded |= diving;
+        b.stomped |= !diving;
+        b.damage = b.pounded && b.stomped ? 0x90 : b.damage + (diving ? 0x48 : 0x30);
+        if (b.damage >= 0x90) {
+            defeat();
+        } else {
+            b.rebound = p.vx >> 2;
+            b.start(B::Hurt);
+        }
+    } else if (!protection && !star) {
+        if (form == Form::Small) {
+            die();
+        } else {
+            pound = {};
+            changeForm(Form::Small);
+            protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+        }
+    }
+}
+
+void Stage::finishTower() {
+    using B = TowerBoss;
+    auto &b = boss;
+    auto &a = b.body;
+    ++b.frame;
+    // The victory pose holds the scene for three ticks before
+    // CourseScene drains the remaining clock into the score.
+    if (b.phase != B::Rest || b.frame < 8 || b.frame > 10) {
+        ++ticks;
+    }
+    switch (b.phase) {
+        case B::Rest:
+            player.vx = player.vy = 0;
+            if (b.frame > 110) {
+                if (remaining) {
+                    goal.timeBonus += drainTime(remaining);
+                } else if (++b.wait == 31) {
+                    b.start(B::Recover);
+                }
+            }
+            break;
+        case B::Recover:
+            if (b.frame == KOOPA_JR_AFTER_SIGNAL_WAIT_FRAMES + 109) {
+                b.facing = 1;
+                b.start(B::Exit);
+            }
+            break;
+        case B::Exit:
+            if (b.frame == 40) {
+                a.vx = 4 * unit;
+                a.vy = -7 * unit;
+                b.start(B::Flight);
+            }
+            break;
+        case B::Flight:
+            a.x += a.vx;
+            a.vy = std::min(a.vy + 0x300, 4 * unit);
+            a.y += a.vy;
+            if (a.x > (course->left + course->width + 16) * unit) {
+                b.start(B::Gone);
+            }
+            break;
+        case B::Gone:
+            if (b.frame == 16) {
+                goal.phase = Finish::Clear;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 void Stage::step(Controls input) {
     if (goal.phase != Finish::Playing) {
         if (!cleared()) {
@@ -2054,7 +2298,11 @@ void Stage::step(Controls input) {
     }
     // CourseScene runs its clock during a model change, even while the
     // player and world animations are held. Zero at entry means untimed.
-    if (!deathTicks && remaining) {
+    if (boss.phase >= TowerBoss::Rest) {
+        finishTower();
+        return;
+    }
+    if (!deathTicks && remaining && !boss.holdsClock() && !(boss.phase == TowerBoss::Intro && player.grounded)) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
             die();
@@ -2094,6 +2342,29 @@ void Stage::step(Controls input) {
             }
         }
         return;
+    }
+    if (boss.phase == TowerBoss::Intro) {
+        // Input is locked for the 61-frame ready animation at half speed.
+        // Only the grounded part stops the level clock.
+        if (!p.grounded) {
+            p.vy = gravity(p.vy, false);
+            move(p, true);
+        } else {
+            p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
+        }
+        if (++boss.frame >= 122 && p.grounded) {
+            boss.start(TowerBoss::Ready);
+        }
+        return;
+    }
+    if (boss.phase == TowerBoss::Hurt && boss.frame < KOOPA_JR_PLAYER_RELEASE_FRAMES - 1) {
+        held = input.jump;
+        runHeld = input.run;
+        advanceBoss(p.x, p.y, false);
+        return;
+    }
+    if (boss.phase == TowerBoss::Defeat) {
+        input = {};
     }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.
     // Use the position before this tick's movement, even on pipe entry.
@@ -2321,6 +2592,12 @@ void Stage::step(Controls input) {
     }
     if (course->goal && tryGoal()) {
         return;
+    }
+    if (boss.phase != TowerBoss::Absent) {
+        advanceBoss(oldX, oldY, diving);
+        if (deathTicks || transform) {
+            return;
+        }
     }
     if (p.grounded && !lifted && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;

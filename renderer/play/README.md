@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and can follow the climb to the boss door with all three tower Star Coins. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and covers the climb, three tower Star Coins and first boss fight. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -152,6 +152,15 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 ```
 
 This measures 12,985 gameplay ticks, including 4,540 tower ticks on DS frames 15,657 through 20,196. The port must finish with ten Star Coins, two bonus lives, 17 regular coins, zero deaths and 406 seconds on the clock. The fight is outside this comparison. See the [player state checks](../course/README.md#compare-with-the-original-game) for two samples that differed on a clean boot.
+
+To include the first tower fight and clear, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route duel --runs 3
+```
+
+This compares 14,517 gameplay ticks. The last 6,072 cover the tower from DS frame 15,657 through 21,728. As with `spire`, the benchmark excludes 3,012 ticks of map and entry transitions between courses. The native run must clear the tower with three door transfers, ten Star Coins, 17 regular coins, two bonus lives, no deaths and a time bonus of 19,600. The DS player runs the full simulation and both displays. The standalone player runs the supported gameplay systems and renders one view.
 
 To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` or `--native-route summit` for three.
 

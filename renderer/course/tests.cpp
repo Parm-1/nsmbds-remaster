@@ -437,6 +437,27 @@ static void pixels() {
         CHECK(rgb(0) == (251 << 8));
     }
     CHECK(gpu.terrainStats().terrainGroups - groups == 18);
+    // Insert and remove a draw on either side of a stationary actor.
+    // Only the lower-right tile changes on each of the three targets.
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, draws, i ? none : g3::TerrainDamage::full());
+    }
+    auto stable = gpu.terrainStats().terrainGroups;
+    for (bool prefix : {true, false}) {
+        g3::Actor edit[] = {draws[0], corner[0]};
+        if (!prefix) {
+            std::swap(edit[0], edit[1]);
+        }
+        for (int i = 0; i < 3; ++i) {
+            gpu.submitTerrain({}, true, edit, none);
+            CHECK(rgb(30) == 0x123456 && rgb(512 * 384 - 1) == 0x123456);
+        }
+        for (int i = 0; i < 3; ++i) {
+            gpu.submitTerrain({}, true, draws, none);
+            CHECK(rgb(30) == 0x123456 && rgb(512 * 384 - 1) != 0x123456);
+        }
+    }
+    CHECK(gpu.terrainStats().terrainGroups - stable == 12);
     // A foreground change with a stationary camera covers four 8x8
     // groups per buffered target. Duplicate and offscreen writes add none.
     auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {
@@ -888,7 +909,8 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode) {
-    bool spire = mode == "--verify-spire";
+    bool duel = mode == "--verify-duel";
+    bool spire = duel || mode == "--verify-spire";
     bool vault = spire || mode == "--verify-vault";
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
@@ -903,7 +925,8 @@ static void verifyTiles(const char *path, std::string_view mode) {
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = spire    ? Controls::spireTicks
+    auto ticks = duel     ? Controls::duelTicks
+                 : spire  ? Controls::spireTicks
                  : vault  ? Controls::vaultTicks
                  : ascent ? Controls::ascentTicks
                  : tower  ? Controls::towerTicks
@@ -915,7 +938,7 @@ static void verifyTiles(const char *path, std::string_view mode) {
             CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::relayTicks ? 1u : 7u));
             CHECK(stage.advance());
         }
-        stage.step(vault ? Controls::spire(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
+        stage.step(vault ? Controls::duel(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -947,7 +970,11 @@ static void verifyTiles(const char *path, std::string_view mode) {
     }
     auto groups = sparse.terrainStats().terrainGroups;
     CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
-    if (spire) {
+    if (duel) {
+        CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
+              stage.doors == 3 && stage.room().address.area == 2 && stage.boss.phase == TowerBoss::Gone &&
+              stage.stomps == 4 && stage.goal.timeBonus == 19600);
+    } else if (spire) {
         CHECK(!stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
               stage.atCheckpoint() && stage.doors == 2 && stage.player.column() == 327 && stage.player.row() == 224);
     } else if (vault) {
@@ -973,12 +1000,13 @@ int main(int argc, char **argv) {
     if (argc == 3 && (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
                       std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower" ||
                       std::string_view(argv[1]) == "--verify-ascent" || std::string_view(argv[1]) == "--verify-vault" ||
-                      std::string_view(argv[1]) == "--verify-spire")) {
+                      std::string_view(argv[1]) == "--verify-spire" || std::string_view(argv[1]) == "--verify-duel")) {
         verifyTiles(argv[2], argv[1]);
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire} ROM");
+        throw std::invalid_argument(
+            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel} ROM");
     }
     parser();
     movement();

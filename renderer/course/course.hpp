@@ -49,6 +49,7 @@ struct Course {
         bool vertical;
     };
     std::optional<Checkpoint> checkpoint;
+    std::optional<Spawn> towerBoss;
     std::vector<Spawn> walkers, seesaws, launchers, dryBones;
     std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
     struct Mushroom {

@@ -147,6 +147,36 @@ struct Slot {
     unsigned query = 0;
 };
 
+// An edit affects the old and new footprints of the changed draws, even
+// when they overlap an unchanged actor. Keep the full mask for rendering
+// the actor attachment. Only the subsequent composite can skip those tiles.
+void includeActorChanges(TerrainDamage &damage, const ActorCoverage &bounds, const Slot &old,
+                         std::span<const Actor> next, const TerrainDamage &covered) {
+    if (damage.tiles == TerrainDamage::full().tiles) {
+        return;
+    }
+    std::span<const Actor> before = old.lastActors;
+    if (!before.empty() && !next.empty()) {
+        auto shared = std::min(before.size(), next.size());
+        size_t first = 0, tail = 0;
+        while (first < shared && before[first] == next[first]) {
+            ++first;
+        }
+        while (tail < shared - first && before[before.size() - 1 - tail] == next[next.size() - 1 - tail]) {
+            ++tail;
+        }
+        if (first || tail) {
+            bounds.mask(damage.tiles, before.subspan(first, before.size() - first - tail));
+            bounds.mask(damage.tiles, next.subspan(first, next.size() - first - tail));
+            return;
+        }
+    }
+    // Invalidating the mesh bank drops the draw list. Its previous
+    // footprint still needs to be erased from every buffered image.
+    damage.include(old.covered);
+    damage.include(covered);
+}
+
 unsigned pipelineKey(const Batch &b) {
     return b.faces | (b.blend << 2) | (b.writeDepth << 3) | (b.equalDepth << 4) | (b.format << 5);
 }
@@ -1027,8 +1057,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         } else {
             auto region = bounds.mask(view.coverage.tiles, actors);
             if (!layered) {
-                slot.pendingScenery.include(slot.covered);
-                slot.pendingScenery.include(view.coverage);
+                includeActorChanges(slot.pendingScenery, bounds, slot, actors, view.coverage);
             }
             slot.covered = view.coverage;
             required = renderArea(region, scale);
@@ -1056,9 +1085,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             const auto &last = ring[current];
             if (!windowTracked) {
                 windowDamage = TerrainDamage::full();
-            } else if (!std::equal(actors.begin(), actors.end(), last.lastActors.begin(), last.lastActors.end())) {
-                windowDamage.include(last.covered);
-                windowDamage.include(slot.covered);
+            } else {
+                includeActorChanges(windowDamage, bounds, last, actors, slot.covered);
             }
         }
         if (layered && !actors.empty()) {

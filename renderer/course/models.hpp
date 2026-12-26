@@ -23,6 +23,18 @@ class Models {
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{};
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
+    struct Arena {
+        std::array<g3::Actor, Stage::Door::opening> open{}, close{};
+        std::array<g3::Actor, 9> intro{};
+        std::array<g3::Actor, 10> run{}, recover{};
+        std::array<g3::Actor, 7> hurt{};
+        std::array<g3::Actor, 8> guard{};
+        std::array<g3::Actor, 6> defeat{};
+        std::array<g3::Actor, 4> launch{};
+        g3::Actor flight{};
+        g3::Actor pose(const TowerBoss &) const;
+    };
+    std::unique_ptr<Arena> arena;
     std::array<g3::Actor, 8> springs{};
     struct StoneSet {
         const Course *room;

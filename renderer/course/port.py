@@ -99,6 +99,7 @@ goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
 goomba = (root / 'src/ov010/goomba.cpp').read_text()
 koopa = (root / 'src/ov010/koopa_troopa.cpp').read_text()
+junior = (root / 'src/ov028/koopa_jr.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
@@ -125,10 +126,15 @@ items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE']:
     parts.append(select(items, rf'^#define {name} \w+$'))
+for name in ['KOOPA_JR_GUARD_FRAMES', 'KOOPA_JR_PLAYER_RELEASE_FRAMES', 'KOOPA_JR_AFTER_SIGNAL_WAIT_FRAMES']:
+    parts.append(select(junior, rf'^#define {name} \w+$'))
 for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),
+                      (junior, ['gKoopaJrRunSpeedPerCallOther', 'gKoopaJrSlowSpeedPerCallOther',
+                                'gKoopaJrRunVelocityXOtherLow', 'gKoopaJrRunVelocityXOtherMid',
+                                'gKoopaJrGuardTimerStarts']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide']),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
@@ -195,11 +201,11 @@ for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntra
     # Resolving records the native destination. The DS slot globals are unused.
     method = method.replace('SetSlotEntryById(gEntryId, mOwnerSlot);', '')
     if name == 'ProbeDoorEntrance':
-        # Only the ordinary double tile door is supported. Check the
-        # tile variant before indexing either of the matching tables.
+        # The two normal and three large door tiles share the offset
+        # tables. Skip tiny-only doors and unknown variants.
         start = method.index('if (tileValue == 0x01000002)')
         end = method.index('position->x = x &', start)
-        method = method[:start] + 'if ((tileValue & 255) > 1) return 0;\n        ' + method[end:]
+        method = method[:start] + 'if ((tileValue & 255) == 2 || (tileValue & 255) > 5) return 0;\n        ' + method[end:]
         method = method.replace('Vector *contactPos', 'const Vector *contactPos')
     parts.append(method)
 for name in ['ApproachTargetPosX', 'ApproachTargetPosXWithinRange', 'ApproachTargetPosYWithOffset']:

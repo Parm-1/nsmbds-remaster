@@ -526,12 +526,13 @@ void Cartridge::readWipe() {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false;
+    bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
+            fight |= room->towerBoss.has_value();
             doors |= std::ranges::any_of(room->entrances, [&](auto &e) {
                 return e.door() && e.view == room->viewId && e.targetArea == room->address.area;
             });
@@ -672,6 +673,57 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 frames[i] = cache.append(p, 1.f);
             }
         }
+    }
+    if (fight) {
+        arena = std::make_unique<Arena>();
+        auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
+        Model panel(gpu, data, 0, 0x50000, 0xd000);
+        auto motionData = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBCA).subspan(4));
+        for (unsigned j : {0, 1}) {
+            auto clip = Resource{motionData}.at(20).item(j);
+            auto &frames = j ? arena->close : arena->open;
+            for (unsigned i = 0; i < frames.size(); ++i) {
+                Pose p(Pose::View::Front);
+                constexpr unsigned parent[] = {0, 0, 1, 2, 1, 4};
+                p.animate(clip, i, parent);
+                // The jamb restores joint 1 via slot 0. The leaves
+                // start on joint 5 and restore joint 3 via slot 1.
+                p.send(0x14, 1);
+                p.send(0x13, 0);
+                p.send(0x14, 3);
+                p.send(0x13, 1);
+                panel.shape(p, 5, 0, 0, 0xf0000);
+                frames[i] = cache.append(p, 1.f);
+            }
+        }
+        Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
+        auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
+        auto sample = [&](unsigned clip, unsigned key) {
+            Pose p(Pose::View::Walker);
+            constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 7, 0, 10, 11, 0, 13, 14, 0, 0};
+            p.animate(clips.item(clip), key, parent, true);
+            rival.shape(p, 12, 0, 0);
+            // The unmasked visibility track selects joint 17. The
+            // bib disappears after the sixth frame of the guard clip.
+            if (clip != 19 || key < 6) {
+                rival.shape(p, 17, 2, 0);
+            }
+            return cache.append(p, 1.f);
+        };
+        auto bake = [&](auto &frames, unsigned clip) {
+            unsigned last = clips.item(clip).u16(4) - 1;
+            for (unsigned i = 0; i < frames.size(); ++i) {
+                frames[i] = sample(clip, (i * last + (frames.size() - 1) / 2) / (frames.size() - 1));
+            }
+        };
+        bake(arena->intro, 14);
+        bake(arena->run, 7);
+        bake(arena->hurt, 8);
+        bake(arena->guard, 19);
+        bake(arena->defeat, 12);
+        bake(arena->recover, 13);
+        bake(arena->launch, 15);
+        arena->flight = sample(16, 12);
     }
     if (checkpoints) {
         Model marker(gpu, cart.file(FILE_ENEMY_S_FLAG_NSBMD), 0, 0x4a000, 0x7c00);
@@ -837,6 +889,43 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
+g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
+    using B = TowerBoss;
+    unsigned t = boss.frame;
+    switch (boss.phase) {
+        case B::Intro:
+            return intro[std::min(8u, t / 15)];
+        case B::Leap:
+        case B::Run:
+        case B::Brake:
+            return run[(boss.phase == B::Leap && boss.damage >= 0x60 ? t : t / 2) % run.size()];
+        case B::Hurt:
+            return hurt[std::min(6u, t / 4)];
+        case B::Guard:
+            return guard[std::min(7u, t / 4)];
+        case B::Rise:
+            return guard[7 - t / 2];
+        case B::Defeat: {
+            auto draw = defeat[t <= 16 ? 0 : std::min(5u, (t - 16) / 8)];
+            if (t < 16) {
+                draw.rotateZ = true;
+                draw.turn = fixedTurn(t * 0x1000);
+            }
+            return draw;
+        }
+        case B::Rest:
+            return defeat.back();
+        case B::Recover:
+            return recover[std::min(9u, t / 12)];
+        case B::Exit:
+            return launch[t / 10];
+        case B::Flight:
+            return flight;
+        default:
+            return intro.back();
+    }
+}
+
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
     if (view.wipePhase() == g3::Camera::blackPhase) {
@@ -925,9 +1014,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         bool closing = door.age >= door.closing();
         unsigned frame = closing ? door.age - door.closing() : std::min(door.age, door.opening - 1);
         if (frame < door.opening) {
-            add(closing ? doorClose[frame] : doorOpen[frame], origin, 1, 0.52f, 48);
+            auto &panels = door.arena ? (closing ? arena->close : arena->open) : (closing ? doorClose : doorOpen);
+            add(panels[frame], origin, 1, 0.52f, 48);
         }
         hidden = closing;
+    }
+    if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
+        add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
+        if (boss.phase == TowerBoss::Rest) {
+            pose = character.celebrate[std::min(4u, boss.frame / 30)];
+        }
     }
     pose.scaleY = stage.verticalScale();
     pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);

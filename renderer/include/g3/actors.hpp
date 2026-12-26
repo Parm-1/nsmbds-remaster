@@ -129,8 +129,8 @@ public:
         return count;
     }
 
-    // The caller supplies a zeroed output mask and validated draw ranges
-    // and scissors. The transforms can mirror either axis.
+    // Add to the caller's mask. The returned rectangle covers only this
+    // span of validated draws. The transforms can mirror either axis.
     Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors) const {
         int left = 256, top = 192, right = 0, bottom = 0;
         auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {

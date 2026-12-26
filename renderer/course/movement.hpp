@@ -232,6 +232,15 @@ struct Controls {
             {44, 0},        {44, -1},       {12, 1},       {4, 0}};
         return sprint(tick - vaultTicks, inputs);
     }
+    static constexpr unsigned duelTicks = spireTicks + 1532;
+    static Controls duel(unsigned tick) {
+        if (tick < spireTicks) {
+            return spire(tick);
+        }
+        static constexpr Run inputs[] = {{12, 0, false, -1}, {456, 0}, {32, 0, true}, {180, 0}, {13, 1, true},
+                                         {19, 0, true},      {174, 0}, {32, 0, true}, {614, 0}};
+        return sprint(tick - spireTicks, inputs);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -368,6 +377,27 @@ struct GoalState {
     int drop = 0; // fixed12 distance traveled by the flag
 };
 
+struct TowerBoss {
+    enum Phase { Absent, Intro, Ready, Leap, Run, Brake, Hurt, Guard, Rise, Defeat, Rest, Recover, Exit, Flight, Gone };
+    Phase phase = Absent;
+    Body body;
+    unsigned frame = 0, damage = 0, contacts = 0, runTimer = 0;
+    unsigned guardTicks = 0, wait = 0;
+    int facing = -1, floor = 0, rebound = 0;
+    bool turning = false, leap = true;
+    bool stomped = false, pounded = false;
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    bool shielded() const {
+        return phase == Guard || phase == Rise;
+    }
+    bool holdsClock() const {
+        return (phase == Hurt && (frame == 1 || frame == 2)) || (phase == Defeat && frame);
+    }
+};
+
 class Stage {
     Course *home;
     Course *course;
@@ -393,6 +423,8 @@ class Stage {
     bool wasGrounded = false;
     bool enterPassage(Controls);
     void advanceDoor();
+    void advanceBoss(int oldX, int oldY, bool diving);
+    void finishTower();
     unsigned doorFall = 0;
     int touchCannon(int oldX, int oldY, Controls);
     void advanceCannon();
@@ -475,6 +507,7 @@ class Stage {
 
 public:
     Body player;
+    TowerBoss boss;
     GoalState goal;
     GroundPound pound;
     int remainingFixed() const {
@@ -525,13 +558,13 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false;
+        bool entering = false, arena = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            return closing() + 66;
+            return closing() + (arena ? 120 : 66);
         }
     } door;
     struct Cannon {

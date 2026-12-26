@@ -9,7 +9,7 @@ import tempfile
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
     'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
-    'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985,
+    'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
 }
 
 
@@ -92,13 +92,14 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
-    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire'):
+    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'duel'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
             'relay': ('744,240', '54', '0', '0', 'small', '1', '1', '1-2', '2', '1', '4', '1', '200', '0'),
             'canopy': ('4200,992', '64', '1', '0', 'small', '1', '1', '1-3', '1', '0', '4', '0', '400', '0'),
             'summit': ('4200,992', '78', '0', '0', 'small', '1', '1', '1-3', '1', '0', '7', '7', '4000', '0'),
+            'duel': ('353,496', '17', '4', '0', 'small', '2', '1', '1-7', '2', '0', '10', '7', '0', '0'),
             'spire': ('327,224', '17', '1', '0', 'small', '2', '0', '1-7', '1', '0', '10', '7', '0', '0'),
             'vault': ('472,1344', '7', '1', '0', 'small', '2', '0', '1-7', '1', '0', '9', '3', '0', '0'),
             'ascent': ('430,1040', '99', '1', '0', 'small', '1', '0', '1-7', '1', '0', '9', '5', '0', '0'),
@@ -106,6 +107,10 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
+    if route == 'duel':
+        status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
+        if status != ('1', '0', '19600', '3', '0'):
+            raise SystemExit('Unexpected first tower clear or time bonus')
     if route in ('vault', 'spire'):
         clock = '437' if route == 'vault' else '406'
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))

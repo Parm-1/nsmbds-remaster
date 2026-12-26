@@ -989,6 +989,93 @@ static std::uint32_t towerSample(std::uint32_t hash, const Stage &stage) {
     return hash;
 }
 
+static void bossContacts(Course &room) {
+    using B = TowerBoss;
+    Stage stage(room);
+    auto &b = stage.boss;
+    auto &p = stage.player;
+    auto shot = [&] {
+        stage.shots.push_back({b.body.x, b.body.y - 8 * Body::unit});
+        stage.step({});
+        CHECK(stage.shots.empty());
+    };
+    for (int i = 0; i < 122; ++i) {
+        stage.step({1, true, true});
+    }
+    CHECK(b.phase == B::Ready && !stage.dying() && p.column() == 312 && p.grounded);
+    for (int i = 1; i <= 9; ++i) {
+        shot();
+        CHECK(b.damage == unsigned(i * 16) && (b.phase == B::Defeat) == (i == 9));
+    }
+    CHECK(!stage.stomps && !stage.cleared());
+    stage.restart();
+    CHECK(b.phase == B::Intro && !b.damage);
+    b.start(B::Guard);
+    b.guardTicks = 2;
+    p = {b.body.x, b.body.y - 60 * Body::unit};
+    shot();
+    CHECK(!b.damage);
+    stage.step({});
+    CHECK(b.phase == B::Rise);
+    stage.step({});
+    CHECK(b.phase == B::Guard && b.guardTicks == 128);
+    p = {b.body.x, b.body.y - 15 * Body::unit, 0, 2 * Body::unit};
+    stage.step({});
+    CHECK(stage.dying() && !b.damage);
+}
+
+static void bossRoom(Stage &s, Models &models, const Resources &gpu, std::uint32_t hash) {
+    using B = TowerBoss;
+    auto deaths = s.deaths;
+    std::uint32_t fight = 2166136261u, positions = fight;
+    unsigned held = 0;
+    for (unsigned i = Controls::spireTicks; i < Controls::duelTicks; ++i) {
+        unsigned t = i - Controls::summitTicks;
+        s.step(Controls::duel(i));
+        s.dirty.clear();
+        hash = towerSample(hash, s);
+        // The cartridge has no readable player while changing areas.
+        if (t != 4705) {
+            fight = towerSample(fight, s);
+        }
+        CHECK(s.room().address.area == (t < 4706 ? 1u : 2u));
+        CHECK(s.atCheckpoint() && s.deaths == deaths && !s.dying());
+        CHECK(s.cleared() == (i + 1 == Controls::duelTicks));
+        auto &b = s.boss;
+        if (t >= 4707) {
+            for (auto value : {b.body.x, b.body.y}) {
+                positions = (positions ^ std::uint32_t(value)) * 16777619u;
+            }
+        }
+        if (t == 4783 || t == 4833 || t == 4905) {
+            CHECK(s.player.x == 312 * Body::unit && b.damage == 0);
+            CHECK(s.player.grounded == (t >= 4833) && s.player.vy == (t == 4783 ? 1408 : t == 4833 ? 8192 : 9600));
+        }
+        if (t == 5053 || t == 5264 || t == 5470) {
+            CHECK(b.damage == (t == 5053 ? 48u : t == 5264 ? 96u : 144u));
+            CHECK(s.player.vy == -0x4000 && b.phase == (t == 5470 ? B::Defeat : B::Hurt));
+        }
+        auto view = s.camera();
+        auto actors = models.draw(s, view);
+        if (view.wipePhase() == g3::Camera::blackPhase) {
+            CHECK(actors.empty());
+            ++held;
+        }
+        for (auto &actor : actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (t == 4905 || t == 5150 || t == 5690) {
+            CHECK(actors.size() == 2 && actors.front().anchor[3] == 0.46f);
+        }
+    }
+    CHECK(fight == 0x45d93894u && positions == 0x83d3bcedu && hash == 0xfe7fd3b1u);
+    CHECK(held && s.boss.phase == B::Gone && s.canAdvance() && s.stomps == 4 && s.goal.timeBonus == 19600);
+    CHECK(s.starCoinMask == 7 && s.doors == 3 && s.ticks == 5517 && !s.seconds());
+    bossContacts(s.room());
+    std::cout << "duel_frames=" << Controls::duelTicks << " duel_hash=" << std::hex << hash
+              << " boss_positions=" << positions << std::dec << '\n';
+}
+
 static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     auto *main = &s.room();
     auto deaths = s.deaths;
@@ -1065,6 +1152,22 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.player.grounded && !s.player.vx && s.coins == 17 && s.starCoinMask == 7 && s.seconds() == 406);
     CHECK(&s.room() == main && s.doors == 2 && s.atCheckpoint() && !s.cleared());
     std::cout << "spire_frames=" << Controls::spireTicks << " spire_hash=" << std::hex << hash << std::dec << '\n';
+    bossRoom(s, models, gpu, hash);
+
+    // Let the boss reach the player. A death in the arena restores
+    // the tower checkpoint, even though the view IDs are identical.
+    s.restart();
+    for (unsigned i = Controls::summitTicks; i < Controls::summitTicks + 5100 && !s.dying(); ++i) {
+        s.step(i < Controls::spireTicks + 12 ? Controls::duel(i) : Controls{});
+        s.dirty.clear();
+    }
+    CHECK(s.dying() && s.room().towerBoss && !s.cleared() && !s.boss.damage);
+    for (int i = 0; i < 256 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(&s.room() == main && s.starCoinMask == 1 && s.atCheckpoint() && s.boss.phase == TowerBoss::Absent);
+    ++deaths;
+    CHECK(s.player.column() == 344 && s.player.row() == 1344 && s.deaths == deaths);
 
     // Hold Down through the apex and landing instead of releasing it
     // mid-shot. The player can turn out of the crouch without diving.
@@ -1104,16 +1207,33 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
         s.dirty.clear();
     }
     CHECK(hash == 0xd6ecbee7u && s.player.grounded && s.coins == 97);
+    s.restart();
+    for (unsigned i = Controls::summitTicks; i < Controls::duelTicks; ++i) {
+        s.step(Controls::duel(i));
+        s.dirty.clear();
+    }
+    CHECK(s.advance());
+    CHECK(s.room().address.course == 4 && s.room().address.area == 1 && s.completedStars == 10 && !s.atCheckpoint() &&
+          s.boss.phase == TowerBoss::Absent && !s.starCoinMask && s.coins == 17 && s.form == Form::Small &&
+          s.extraLives == 2 && !s.doors && s.seconds() == s.room().startTime);
+    auto start = s.player.x;
+    for (unsigned i = 0; i < 60; ++i) {
+        s.step({1, true});
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(s.player.x > start && !s.dying());
 }
 
 static void tower(const Cartridge &cart) {
     stairContacts(cart);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 3);
+    level.preloadNext(cart, 4);
     Stage stage(level);
     Resources gpu;
     Models models(cart, gpu, level);
-    // The four-course bank shares topology across animation frames.
+    // The linked courses share topology across animation frames.
     CHECK(gpu.indexCount < gpu.vertexCount);
     std::uint32_t hash = 2166136261u;
     unsigned exits = 0;

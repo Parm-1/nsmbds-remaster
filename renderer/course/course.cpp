@@ -239,6 +239,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.cannons.clear();
     c.koopas.clear();
     c.goal.reset();
+    c.towerBoss.reset();
     c.checkpoint.reset();
     c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
@@ -260,6 +261,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        // The first tower uses the unmasked, low-speed chase variant.
+        if (kind == 0xdc && !word(entry, 6) && dword(entry, 8) == 0x20 && address.world == 1 && address.course == 7 &&
+            address.area == 2) {
+            c.towerBoss = Course::Spawn{x + 8, y + 16};
+        }
         if (kind == 0xbd && !word(entry, 6) && dword(entry, 8) == 4) {
             c.cannons.push_back({x + 16, y - 48});
         }
@@ -459,13 +465,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
-    if (!count || address.world != 1 || address.course > 3) {
+    if (!count || address.world != 1 || (address.course > 3 && address.course != 7)) {
         return;
     }
     if (!following) {
         // The normal path climbs the tower before 1-4. Towers have
         // their own slot in the cartridge's course table.
-        following = std::make_unique<Level>(cart, Address{1, address.course == 3 ? 7 : address.course + 1, 1});
+        unsigned next = address.course == 3 ? 7 : address.course == 7 ? 4 : address.course + 1;
+        following = std::make_unique<Level>(cart, Address{1, next, 1});
     }
     following->preloadNext(cart, count - 1);
 }
@@ -491,14 +498,14 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
         for (auto &e : room.entrances) {
-            // Ordinary doors can connect two views of the same area.
-            // Boss and inter-area doors have separate scene handlers.
-            bool door = e.door() && e.targetArea == room.address.area;
+            bool arena = e.door() && room.address.world == 1 && room.address.course == 7 && room.address.area == 1 &&
+                         e.targetArea == 2;
+            bool door = e.door() && (arena || e.targetArea == room.address.area);
             if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
                 destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door) {
+            if (door && !arena) {
                 auto exit = room.find(e.targetId);
                 if (!exit || exit->type != 0) {
                     continue;
@@ -507,7 +514,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             auto target = std::make_unique<Course>();
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
-            if (exit && exit->view == target->viewId && (door || exit->pipe() != Pipe::None)) {
+            if (exit && exit->view == target->viewId && (door ? exit->type == 0 : exit->pipe() != Pipe::None) &&
+                (!arena || target->towerBoss)) {
                 rooms.push_back(std::move(target));
             }
         }
