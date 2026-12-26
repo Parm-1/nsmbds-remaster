@@ -39,6 +39,13 @@ struct Course {
     };
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
+    // Only the crossing axis matters. Entry IDs are scoped to the area.
+    struct Checkpoint {
+        int line;
+        unsigned entry;
+        bool vertical;
+    };
+    std::optional<Checkpoint> checkpoint;
     std::vector<Spawn> walkers, seesaws, launchers, dryBones;
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels

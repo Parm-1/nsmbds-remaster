@@ -167,6 +167,8 @@ bool Stage::advance() {
 }
 
 void Stage::restart() {
+    retryRoom = nullptr;
+    savedStars = 0;
     coins = entrance.coins;
     extraLives = entrance.extraLives;
     respawn(entrance.form);
@@ -175,35 +177,39 @@ void Stage::restart() {
 void Stage::respawn(Form initial) {
     // A bump can write the same cell twice. Undo writes in reverse,
     // including changes in rooms visited earlier in this attempt.
-    if (course != home) {
+    Course *start = retryRoom ? retryRoom : home;
+    if (course != start) {
         dirty.clear();
     }
     for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
         auto c = *it;
         c.room->terrain.cells[c.y][c.x] = c.original;
-        if (c.room == home) {
+        if (c.room == start) {
             dirty.push_back({c.x, c.y});
         }
     }
-    course = home;
+    course = start;
     changes.clear();
     coinBlocks.clear();
     remaining = home->startTime * unit;
     // The reference World 1-1 start is four idle ticks into the
     // course clock when control begins at the surface entrance.
-    if (home->address.world == 1 && home->address.course == 1 && home->address.area == 1 && !home->spawnId &&
-        remaining) {
+    if (!retryRoom && home->address.world == 1 && home->address.course == 1 && home->address.area == 1 &&
+        !home->spawnId && remaining) {
         remaining -= 4 * timerStep;
     }
-    stomps = ticks = transfers = starCoinMask = 0;
+    stomps = ticks = transfers = 0;
+    starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
-    place(home->find(home->spawnId));
+    place(course->find(retryRoom ? course->checkpoint->entry : home->spawnId));
 }
 
 void Stage::place(const Course::Entrance *entry) {
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
+    flag = {};
+    initialSide = course->checkpoint && checkpointSide();
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
     held = runHeld = startFall = jumping = false;
@@ -730,8 +736,11 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY) {
             continue;
         }
         bool spawnRider = !ticks && oldY == prevY;
-        if (!carried && s.scan != 1 && p.vy >= 0 && oldY <= prevY + unit && (p.y >= top || spawnRider) &&
-            p.x + 4 * unit >= x0 && p.x - 5 * unit <= x1) {
+        // FindTopContacts tests the platform before applying its pending
+        // horizontal shift. A foot just below the edge can still attach
+        // as the platform slides underneath on the following tick.
+        if (!carried && s.scan != 1 && p.vy >= 0 && oldY <= prevY + 2 * unit && (p.y >= top || spawnRider) &&
+            p.x + 4 * unit >= x0 - m.shift && p.x - 5 * unit <= x1 - m.shift) {
             if (ticks) {
                 p.x += m.x - prevX;
             }
@@ -750,15 +759,22 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY) {
             ceiling = true;
             hurt |= (s.spikes & Course::Stone::Bottom) != 0;
         } else if (s.scan != 1 && p.y - 4 * unit >= top && p.y - height() + 5 * unit <= base) {
-            // The side tests see the previous bounds before travel.
-            // The asymmetric insets leave seven pixels at either end.
+            // The side probes use the previous bounds. When jumping
+            // through a one-way stair, an inward push that starts inside
+            // its side also carries the player through the pending shift.
             if (oldX <= prevX && p.x + 7 * unit >= prevX) {
                 p.x = prevX - 7 * unit;
+                if (s.scan == 2 && p.vx > 0 && oldX > p.x && m.shift < 0) {
+                    p.x += m.shift;
+                }
                 p.vx = std::min(0, p.vx);
                 right = true;
                 hurt |= (s.spikes & Course::Stone::Left) != 0;
             } else if (oldX >= prevX + (s.width - 2) * unit && p.x - 7 * unit <= prevX + s.width * unit) {
                 p.x = prevX + (s.width + 7) * unit;
+                if (s.scan == 2 && p.vx < 0 && oldX < p.x && m.shift > 0) {
+                    p.x += m.shift;
+                }
                 p.vx = std::max(0, p.vx);
                 left = true;
                 hurt |= (s.spikes & Course::Stone::Right) != 0;
@@ -1810,7 +1826,44 @@ void Stage::advanceGoal() {
     cameraY = std::clamp(int(view.y), p.row() - 176, p.row() - 48);
 }
 
+bool Stage::checkpointSide() const {
+    auto mark = *course->checkpoint;
+    // FindNearest compares the object centre, with Y increasing upwards
+    // in the cartridge. Keep the equality on the non-negative side.
+    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    return mark.vertical ? player.y - body.y > mark.line * unit : player.x + body.x < mark.line * unit;
+}
+
+void Stage::advanceCheckpoint() {
+    if (!retryRoom) {
+        if (checkpointSide() == initialSide) {
+            return;
+        }
+        // SetRememberedCourseAndLowBits snapshots just the Star Coins
+        // already collected. A death after this point resets later ones.
+        retryRoom = course;
+        savedStars = starCoinMask;
+    } else if (!flag.frame) {
+        return;
+    }
+    if (++flag.frame > FlagFlight::follow + FlagFlight::arc) {
+        flag = {};
+    } else if (flag.frame <= FlagFlight::follow) {
+        auto view = camera();
+        flag.x = player.x - (int(view.x) + 16) * unit;
+        flag.y = player.y - (int(view.y) + (form == Form::Small ? 24 : 35)) * unit;
+        if (flag.frame == FlagFlight::follow) {
+            // Project the progress marker onto the lower edge of the
+            // single gameplay view. The DS continues onto the other LCD.
+            auto mark = *course->checkpoint;
+            int distance = mark.vertical ? course->top + course->height - mark.line : mark.line - course->left;
+            flag.target = (16 + 224 * distance / std::max(1, mark.vertical ? course->height : course->width)) * unit;
+        }
+    }
+}
+
 void Stage::die() {
+    flag = {};
     requested = form;
     transit = {};
     pound = {};
@@ -2125,6 +2178,8 @@ void Stage::step(Controls input) {
     });
     if (died) {
         die();
+    } else if (!dying() && (flag.frame || (!retryRoom && course->checkpoint))) {
+        advanceCheckpoint();
     }
 }
 } // namespace native

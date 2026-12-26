@@ -229,7 +229,46 @@ struct Model {
 struct Cache {
     std::vector<g3::Vertex> vertices;
     std::vector<g3::Index> indices;
-    std::vector<unsigned> poseEnds;
+    std::vector<g3::ActorPose> poses;
+
+    // At load time each pose appends local indices and its own vertices.
+    // Fold identical topology onto an existing range. Only reuse the
+    // entire pose when every vertex attribute is bit-for-bit identical.
+    g3::Actor finish(g3::Actor a, unsigned base) {
+        a.count = unsigned(indices.size()) - a.first;
+        auto local = std::span(indices).subspan(a.first);
+        unsigned first = a.first;
+        for (unsigned i = 0; i < poses.size(); ++i) {
+            auto m = poses[i];
+            if (m.count != a.count) {
+                continue;
+            }
+            if (first == a.first && std::equal(local.begin(), local.end(), indices.begin() + m.first)) {
+                first = m.first;
+            }
+            if (first != m.first) {
+                continue;
+            }
+            auto end = i + 1 < poses.size() ? poses[i + 1].baseVertex : base;
+            auto data = std::span(vertices).subspan(base);
+            if (end - m.baseVertex == data.size() &&
+                !std::memcmp(vertices.data() + m.baseVertex, data.data(), data.size_bytes())) {
+                indices.resize(a.first);
+                vertices.resize(base);
+                a.first = first;
+                a.pose = i;
+                return a;
+            }
+        }
+        if (first != a.first) {
+            indices.resize(a.first);
+            a.first = first;
+        }
+        a.pose = unsigned(poses.size());
+        poses.push_back({a.first, a.count, base});
+        return a;
+    }
+
     std::vector<unsigned> slots;
     std::vector<g3::Index> remap;
     static constexpr unsigned flagBase = 0x1e000;
@@ -275,12 +314,10 @@ struct Cache {
     }
 
     g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false) {
-        if (vertices.size() + 4 > g3::Geometry::maxVertices) {
-            throw std::length_error("Actor pose cache full");
-        }
-        g3::Actor a{unsigned(indices.size()), 6, {}};
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
-            indices.push_back(vertices.size() + offset);
+            indices.push_back(vertices.size() - base + offset);
         }
         float height = float(8u << ((texture >> 23) & 7));
         // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
@@ -291,8 +328,7 @@ struct Cache {
                     {{u + left, height - v, 0, 1}, flip ? 16 - u : u, v, 0xffffffffu, texture, material});
             }
         }
-        poseEnds.push_back(unsigned(indices.size()));
-        return a;
+        return finish(a, base);
     }
 
     // Reuse the same material and geometry for all instances of a
@@ -313,9 +349,7 @@ struct Cache {
     // NinePartQuad repeats texels over the centre and edges. Even a
     // room-wide wall needs at most nine quads plus two spike strips.
     g3::Actor stone(const Course::Stone &s, const std::array<Material, 13> &materials) {
-        if (vertices.size() + 44 > g3::Geometry::maxVertices) {
-            throw std::length_error("Actor pose cache full");
-        }
+        unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         auto quad = [&](unsigned part, int l, int t, int r, int b) {
             if (l >= r || t >= b) {
@@ -323,7 +357,7 @@ struct Cache {
             }
             auto m = materials[part];
             for (auto offset : {0, 1, 2, 2, 1, 3}) {
-                indices.push_back(g3::Index(vertices.size() + offset));
+                indices.push_back(g3::Index(vertices.size() - base + offset));
             }
             for (int x : {l, r}) {
                 for (int y : {t, b}) {
@@ -335,7 +369,6 @@ struct Cache {
                                         m.palette});
                 }
             }
-            a.count += 6;
         };
         using S = Course::Stone;
         int l = (s.spikes & S::Left) ? 16 : 0, r = s.width - ((s.spikes & S::Right) ? 16 : 0);
@@ -350,19 +383,16 @@ struct Cache {
         quad(10, l, 0, r, t);
         quad(11, 0, t, l, b);
         quad(12, r, t, s.width, b);
-        poseEnds.push_back(unsigned(indices.size()));
-        return a;
+        return finish(a, base);
     }
 
     g3::Actor spring(unsigned height, Material cap, Material stem) {
-        if (vertices.size() + 14 > g3::Geometry::maxVertices) {
-            throw std::length_error("Actor pose cache full");
-        }
-        g3::Actor a{unsigned(indices.size()), 30, {}};
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
         a.spring = true;
         auto strip = [&] {
             for (auto offset : {0, 1, 2, 2, 1, 3}) {
-                indices.push_back(g3::Index(vertices.size() + offset));
+                indices.push_back(g3::Index(vertices.size() - base + offset));
             }
         };
         // SpringCapDrawer samples four sine steps. The sine
@@ -384,19 +414,16 @@ struct Cache {
                 vertices.push_back({{x, -12 - s, -0.25f, 0}, s, 8 - x, 0xffffffffu, stem.texture, stem.palette});
             }
         }
-        poseEnds.push_back(unsigned(indices.size()));
-        return a;
+        return finish(a, base);
     }
 
     g3::Actor platform(unsigned width, Material cap, Material stem) {
-        if (vertices.size() + 4 * (width + 2) + 18 > g3::Geometry::maxVertices) {
-            throw std::length_error("Actor pose cache full");
-        }
+        unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         a.rotateZ = a.curved = true;
         auto quadIndices = [&] {
             for (auto offset : {0, 1, 2, 2, 1, 3}) {
-                indices.push_back(g3::Index(vertices.size() + offset));
+                indices.push_back(g3::Index(vertices.size() - base + offset));
             }
         };
         for (unsigned i = 0; i < width + 2; ++i) {
@@ -417,12 +444,11 @@ struct Cache {
                 vertices.push_back({{x, 0, -1, i / 8.f}, 0, 16 - x, 0xffffffffu, stem.texture, stem.palette});
             }
         }
-        poseEnds.push_back(unsigned(indices.size()));
-        a.count = poseEnds.back() - a.first;
-        return a;
+        return finish(a, base);
     }
 
     g3::Actor append(Pose &pose, float scale, size_t fixedVertices = 0) {
+        unsigned base = vertices.size();
         auto f = pose.geometry.frame();
         // DS strips often repeat vertices at seams. Reuse only identical
         // attributes within this pose so UV, lighting and material splits
@@ -447,20 +473,19 @@ struct Cache {
                 slot = (slot + 1) & mask;
             }
             if (!slots[slot]) {
-                if (vertices.size() == g3::Geometry::maxVertices) {
+                if (vertices.size() - base == g3::Geometry::maxVertices) {
                     throw std::length_error("Actor pose cache full");
                 }
                 vertices.push_back(v);
                 slots[slot] = unsigned(vertices.size());
             }
-            remap.push_back(g3::Index(slots[slot] - 1));
+            remap.push_back(g3::Index(slots[slot] - 1 - base));
         }
         g3::Actor a{unsigned(indices.size()), unsigned(f.indices.size()), {}};
         for (auto index : f.indices) {
             indices.push_back(remap[index]);
         }
-        poseEnds.push_back(unsigned(indices.size()));
-        return a;
+        return finish(a, base);
     }
 };
 } // namespace
@@ -485,12 +510,13 @@ void Cartridge::readWipe() {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool launches = false, bones = false;
+    bool launches = false, bones = false, checkpoints = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             bones |= !room->dryBones.empty();
+            checkpoints |= room->checkpoint.has_value();
             if (!(palettes & (1u << room->paletteIndex))) {
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
                 palettes |= 1u << room->paletteIndex;
@@ -595,6 +621,23 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             p.animate(wave, 4 * i, parent);
             banner.shape(p, 1, 0, 0, 0);
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
+        }
+    }
+    if (checkpoints) {
+        Model marker(gpu, cart.file(FILE_ENEMY_S_FLAG_NSBMD), 0, 0x4a000, 0x7c00);
+        auto clip = Resource{cart.file(FILE_ENEMY_S_FLAG_NSBCA)}.at(20).item(0);
+        for (unsigned i = 0; i < checkpoint.size(); ++i) {
+            Pose p(Pose::View::Front);
+            constexpr unsigned parent[] = {0, 0, 1, 2};
+            p.animate(clip, i, parent);
+            // The S_FLAG display list numbers the three non-root
+            // joints from zero. Remap the stack before reading it.
+            for (unsigned j = 0; j < 3; ++j) {
+                p.send(0x14, j + 1);
+                p.send(0x13, j);
+            }
+            marker.shape(p, 3, 0, 0, 0xf0000);
+            checkpoint[i] = cache.append(p, 1.f);
         }
     }
     // One mesh and texture for all platform angles and instances.
@@ -742,7 +785,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    gpu.loadActors(cache.vertices, cache.indices, cache.poseEnds);
+    gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
@@ -834,6 +877,20 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         const auto &wave = flag[goal->secret];
         Body banner{(goal->x - 2) * Body::unit, (goal->y - 106) * Body::unit + stage.goal.drop};
         add(wave[stage.ticks / 8 % wave.size()], banner, 1, 0.6f, 32);
+    }
+    if (auto f = stage.flag; f.frame) {
+        // CheckpointFlagFlight grows by 0xe0 per step then shrinks by
+        // 0x80. TargetPath takes 64 steps over a 96-pixel parabola.
+        int age = int(f.frame) - 1;
+        float scale = (age < 12 ? 0x600 + age * 0xe0 : std::max(0xc00, 0x1000 - (age - 12) * 0x80)) / 4096.f;
+        float t = std::max(0, int(f.frame) - int(f.follow)) / float(f.arc);
+        float x = (f.x + t * (f.target - f.x)) / Body::unit;
+        float y = f.y / float(Body::unit);
+        y += t * (224 - y) - 384 * t * (1 - t);
+        auto draw = checkpoint[age % checkpoint.size()];
+        draw.anchor = {x, y, scale, 0.15f};
+        draw.scaleY = scale;
+        visible.push_back(draw);
     }
     for (auto &s : stage.seesaws) {
         if (!s.active) {

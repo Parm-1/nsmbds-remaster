@@ -8,6 +8,12 @@
 #include <stdexcept>
 
 namespace g3 {
+// Each pose selects a run of local 16-bit indices. Multiple poses may
+// use the same run against different regions of the vertex buffer.
+struct ActorPose {
+    unsigned first, count, baseVertex;
+};
+
 struct Actor {
     unsigned first, count;
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
@@ -28,6 +34,7 @@ struct Actor {
     // Models spinning on Y retain their material coordinates. Spring
     // caps use position.w as the weight of the vertical displacement.
     bool yaw = false, spring = false;
+    unsigned pose = 0;
     bool operator==(const Actor &) const = default;
 };
 
@@ -39,7 +46,7 @@ public:
     virtual void writeTexture(unsigned offset, std::span<const std::byte> bytes) = 0;
     virtual void writePalette(unsigned offset, std::span<const std::byte> bytes) = 0;
     virtual void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
-                            std::span<const unsigned> poseEnds) = 0;
+                            std::span<const ActorPose> poses) = 0;
 };
 
 // Native screen coverage, independent of the graphics API and internal
@@ -59,51 +66,55 @@ class ActorCoverage {
         }
     };
     struct Pose {
-        unsigned end;
+        ActorPose mesh;
         Bounds bounds;
     };
-    Bounds all;
     std::vector<Pose> poses;
-
-    const Bounds &lookup(const Actor &a) const {
-        auto it =
-            std::upper_bound(poses.begin(), poses.end(), a.first, [](unsigned i, const Pose &p) { return i < p.end; });
-        // Preserve unrestricted draw ranges and the unpartitioned API.
-        return it != poses.end() && a.count <= it->end - a.first ? it->bounds : all;
-    }
 
 public:
     ActorCoverage() = default;
-    ActorCoverage(std::span<const Vertex> vertices, std::span<const Index> indices,
-                  std::span<const unsigned> poseEnds) {
-        if (vertices.empty() || indices.empty() || (!poseEnds.empty() && poseEnds.back() != indices.size())) {
+    ActorCoverage(std::span<const Vertex> vertices, std::span<const Index> indices, std::span<const ActorPose> meshes) {
+        if (vertices.empty() || indices.empty() || indices.size() > std::numeric_limits<unsigned>::max()) {
             throw std::invalid_argument("invalid actor meshes");
         }
         for (const auto &v : vertices) {
             if (!std::isfinite(v.position[0]) || !std::isfinite(v.position[1]) || !std::isfinite(v.position[2])) {
                 throw std::invalid_argument("invalid actor position");
             }
-            all.include(v.position);
         }
-        poses.reserve(poseEnds.size());
-        unsigned first = 0;
-        for (auto end : poseEnds) {
-            if (end <= first || end > indices.size()) {
-                throw std::invalid_argument("invalid pose boundary");
+        // Unpartitioned uploads permit any subrange of a single flat mesh.
+        const ActorPose flat{0, unsigned(indices.size()), 0};
+        if (meshes.empty()) {
+            meshes = std::span(&flat, 1);
+        }
+        poses.reserve(meshes.size());
+        for (auto m : meshes) {
+            if (!m.count || m.first > indices.size() || m.count > indices.size() - m.first ||
+                m.baseVertex >= vertices.size() || m.baseVertex > unsigned(std::numeric_limits<int>::max())) {
+                throw std::invalid_argument("invalid actor pose");
             }
-            Bounds b;
-            for (auto i : indices.subspan(first, end - first)) {
-                if (i >= vertices.size()) {
+            auto local = vertices.subspan(m.baseVertex);
+            Bounds box;
+            for (auto i : indices.subspan(m.first, m.count)) {
+                if (i >= local.size()) {
                     throw std::invalid_argument("invalid actor index");
                 }
-                b.include(vertices[i].position);
+                box.include(local[i].position);
             }
-            poses.push_back({end, b});
-            first = end;
+            poses.push_back({m, box});
         }
-        if (poses.empty() && *std::max_element(indices.begin(), indices.end()) >= vertices.size()) {
-            throw std::invalid_argument("invalid actor index");
+    }
+
+    bool valid(const Actor &a) const {
+        if (a.pose >= poses.size()) {
+            return false;
         }
+        auto m = poses[a.pose].mesh;
+        return a.count && a.count <= m.count && a.first >= m.first && a.first - m.first <= m.count - a.count;
+    }
+
+    int baseVertex(const Actor &a) const {
+        return int(poses[a.pose].mesh.baseVertex);
     }
 
     // Preserve the raster order of the native tile grid. The window
@@ -148,7 +159,7 @@ public:
             bottom = std::max(b, bottom);
         };
         for (const auto &a : actors) {
-            const auto &box = lookup(a);
+            const auto &box = poses[a.pose].bounds;
             float x0 = box.left, x1 = box.right;
             if (a.rotateZ) {
                 // A single bounding box for a long diagonal platform

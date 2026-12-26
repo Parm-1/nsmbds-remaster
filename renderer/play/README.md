@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower Star Coin after three castles. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the high Star Coin beyond the first tower checkpoint after three castles. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -126,14 +126,14 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 The high route includes 2,373 ticks in the third segment, for 8,445 measured gameplay ticks. The player reaches the third castle with seven Star Coins, 78 regular coins and zero deaths. The same 1,979 map ticks stay outside the measurement. The comparison checks the standalone result and repeatability of each player. The standalone runtime covers fewer game systems than the emulator.
 
-To include the opening of the tower, use
+To include the climb past the tower checkpoint, use
 
 ```sh
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route tower --runs 3
+  --native-course build/linux/course/g3_course --native-route ascent --runs 3
 ```
 
-The fourth segment starts at DS frame 15,657. Its 1,731 ticks include moving walls, a Dry Bones stomp and the first tower Star Coin. The comparison weights the four segments by gameplay length and excludes 3,012 map ticks from the DS measurement. The native run skips the map and ends at 96 regular coins and eight Star Coins. See the [state checks](../course/README.md#compare-with-the-original-game) for the one-sample cold-boot discrepancy.
+The fourth segment starts at DS frame 15,657. Its 2,781 ticks include moving walls, a Dry Bones stomp, the checkpoint and two tower Star Coins. The comparison weights the four segments by gameplay length and excludes 3,012 map and entry ticks from the DS measurement. The native run skips the map and finishes the 11,226 inputs with 99 regular coins and nine Star Coins. Use `--native-route tower` to stop after the first 1,731 tower ticks with 96 regular coins and eight Star Coins. See the [state checks](../course/README.md#compare-with-the-original-game) for the one-sample cold-boot discrepancy.
 
 To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` or `--native-route summit` for three.
 

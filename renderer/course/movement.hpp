@@ -140,27 +140,12 @@ struct Controls {
         }
         return {1, true};
     }
-    // Reach the first Star Coin in the tower after three normal exits.
-    // Each run keeps the sprint key held, including waits on the lifts.
-    static constexpr unsigned towerTicks = summitTicks + 1731;
-    static Controls tower(unsigned tick) {
-        if (tick < summitTicks) {
-            return summit(tick);
-        }
-        static constexpr struct {
-            unsigned length;
-            int direction;
-            bool jump = false;
-        } inputs[] = {{249, 0},       {32, 0, true}, {8, 0},         {32, 0, true},  {8, 0},        {21, 0, true},
-                      {11, -1, true}, {8, -1},       {23, -1, true}, {9, 1, true},   {11, 1},       {32, 1, true},
-                      {9, 1},         {32, 1, true}, {16, 0},        {44, -1},       {14, 1, true}, {50, 0},
-                      {31, -1, true}, {1, -1},       {16, 1},        {160, 0},       {23, 1},       {32, 0},
-                      {32, -1, true}, {81, -1},      {6, 0, true},   {26, 1, true},  {11, 1},       {20, -1},
-                      {16, -1, true}, {16, 1},       {12, 0},        {27, -1},       {18, 1, true}, {14, 0, true},
-                      {14, 0},        {4, 1, true},  {6, 0, true},   {26, 0},        {76, 1},       {34, 1, true},
-                      {14, 1},        {78, 0},       {92, -1},       {14, -1, true}, {23, 0},       {15, 0, true},
-                      {29, 0},        {110, 1},      {14, 0, true},  {31, 0}};
-        tick -= summitTicks;
+    struct Run {
+        unsigned length;
+        int direction;
+        bool jump = false;
+    };
+    static Controls sprint(unsigned tick, std::span<const Run> inputs) {
         for (auto part : inputs) {
             if (tick < part.length) {
                 return {part.direction, true, part.jump};
@@ -168,6 +153,41 @@ struct Controls {
             tick -= part.length;
         }
         return {};
+    }
+    // Reach the first Star Coin in the tower after three normal exits.
+    // Each run keeps the sprint key held, including waits on the lifts.
+    static constexpr unsigned towerTicks = summitTicks + 1731;
+    static Controls tower(unsigned tick) {
+        if (tick < summitTicks) {
+            return summit(tick);
+        }
+        static constexpr Run inputs[] = {
+            {249, 0},       {32, 0, true}, {8, 0},         {32, 0, true},  {8, 0},        {21, 0, true},
+            {11, -1, true}, {8, -1},       {23, -1, true}, {9, 1, true},   {11, 1},       {32, 1, true},
+            {9, 1},         {32, 1, true}, {16, 0},        {44, -1},       {14, 1, true}, {50, 0},
+            {31, -1, true}, {1, -1},       {16, 1},        {160, 0},       {23, 1},       {32, 0},
+            {32, -1, true}, {81, -1},      {6, 0, true},   {26, 1, true},  {11, 1},       {20, -1},
+            {16, -1, true}, {16, 1},       {12, 0},        {27, -1},       {18, 1, true}, {14, 0, true},
+            {14, 0},        {4, 1, true},  {6, 0, true},   {26, 0},        {76, 1},       {34, 1, true},
+            {14, 1},        {78, 0},       {92, -1},       {14, -1, true}, {23, 0},       {15, 0, true},
+            {29, 0},        {110, 1},      {14, 0, true},  {31, 0}};
+        return sprint(tick - summitTicks, inputs);
+    }
+    // Backtrack from the first Star Coin. Climb the moving staircase,
+    // wait for the walls to retract and take the high Star Coin.
+    static constexpr unsigned ascentTicks = towerTicks + 1050;
+    static Controls ascent(unsigned tick) {
+        if (tick < towerTicks) {
+            return tower(tick);
+        }
+        static constexpr Run inputs[] = {
+            {27, 0},       {102, -1},      {32, 0, true}, {12, 0},        {32, 0, true},  {36, 0},       {44, 1},
+            {10, 1, true}, {22, -1, true}, {11, -1},      {3, 1},         {26, 1, true},  {6, -1, true}, {12, -1},
+            {8, 1, true},  {24, 0, true},  {11, 0},       {6, -1},        {30, -1, true}, {2, 1, true},  {7, 1},
+            {12, 0},       {28, 1},        {20, 0, true}, {12, -1, true}, {6, -1},        {195, 0},      {68, 1},
+            {32, 0, true}, {7, 0},         {20, 1},       {32, 0, true},  {11, 0},        {32, 0, true}, {27, 0},
+            {4, 1, true},  {28, 0, true},  {7, 0},        {7, -1},        {26, -1, true}, {6, 1, true},  {7, 1}};
+        return sprint(tick - towerTicks, inputs);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -336,6 +356,11 @@ class Stage {
     void advanceGoal();
     void addCoin();
     void die();
+    bool checkpointSide() const;
+    bool initialSide = false;
+    Course *retryRoom = nullptr;
+    unsigned savedStars = 0;
+    void advanceCheckpoint();
     struct {
         Form form = Form::Small;
         unsigned coins = 0, extraLives = 0;
@@ -422,6 +447,14 @@ public:
         int speed = 0;
     } spin;
     unsigned starCoinMask = 0;
+    bool atCheckpoint() const {
+        return retryRoom != nullptr;
+    }
+    struct FlagFlight {
+        static constexpr unsigned follow = 48, arc = 64;
+        unsigned frame = 0;
+        int x = 0, y = 0, target = 0; // screen space at release, fixed12
+    } flag;
     Form form = Form::Small;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;
     float verticalScale() const;

@@ -39,6 +39,7 @@ constexpr Route routes[] = {
     {"canopy", Controls::canopy, Controls::canopyTicks, true, 2},
     {"summit", Controls::summit, Controls::summitTicks, true, 2},
     {"tower", Controls::tower, Controls::towerTicks, true, 3},
+    {"ascent", Controls::ascent, Controls::ascentTicks, true, 3},
 };
 
 struct Options {
@@ -77,7 +78,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit or tower");
+                                                "finish, stars, relay, canopy, summit, tower or ascent");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -137,7 +138,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower]\n"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -431,14 +432,14 @@ int main(int argc, char **argv) try {
                         : stage->form == native::Form::Super ? "super"
                                                              : "small";
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins
-                      << " seconds=" << stage->seconds() << " time_bonus=" << stage->goal.timeBonus
-                      << " stomps=" << stage->stomps << " deaths=" << stage->deaths << " form=" << form
-                      << " bonus_lives=" << stage->extraLives << " pipes=" << stage->transfers
-                      << " final_area=" << course->address.area << " final_view=" << course->viewId
-                      << " cleared=" << stage->cleared() << " goal_points=" << stage->goal.points
-                      << " goal_one_up=" << stage->goal.oneUp << " star_coins=" << std::popcount(stage->starCoinMask)
-                      << " star_mask=" << stage->starCoinMask << " final_course=" << course->address.world << '-'
-                      << course->address.course
+                      << " checkpoint=" << stage->atCheckpoint() << " seconds=" << stage->seconds()
+                      << " time_bonus=" << stage->goal.timeBonus << " stomps=" << stage->stomps
+                      << " deaths=" << stage->deaths << " form=" << form << " bonus_lives=" << stage->extraLives
+                      << " pipes=" << stage->transfers << " final_area=" << course->address.area
+                      << " final_view=" << course->viewId << " cleared=" << stage->cleared()
+                      << " goal_points=" << stage->goal.points << " goal_one_up=" << stage->goal.oneUp
+                      << " star_coins=" << std::popcount(stage->starCoinMask) << " star_mask=" << stage->starCoinMask
+                      << " final_course=" << course->address.world << '-' << course->address.course
                       << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
         }
         if (opt.timestamps) {

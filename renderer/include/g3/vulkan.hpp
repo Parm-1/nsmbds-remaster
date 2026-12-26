@@ -47,10 +47,9 @@ public:
     // A submitScreens call replaces the resident terrain with DS display state.
     void loadTerrain(const Terrain &terrain);
     void updateCell(unsigned column, unsigned row, std::uint16_t value);
-    // Optional exclusive index offsets split the buffer into contiguous poses.
-    // A draw may still cover several poses.
+    // With no pose table, all draws address one flat mesh at base vertex zero.
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
-                    std::span<const unsigned> poseEnds = {}) override;
+                    std::span<const ActorPose> poses = {}) override;
     // Scenery changes are relative to the previous submission. Omit the
     // mask for a full redraw. Actor damage is computed independently.
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {},

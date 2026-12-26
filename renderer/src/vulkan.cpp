@@ -167,7 +167,6 @@ struct Vulkan::Impl {
     std::array<vk::UniquePipeline, 32 * 9 * 2> pipelines;
     Buffer vram, meshes;
     vk::DeviceSize meshIndexOffset = 0;
-    size_t meshIndices = 0;
     vk::UniquePipeline actorsPipeline;
     ActorCoverage bounds;
     unsigned indirectLimit = 1;
@@ -1024,7 +1023,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 // no extra instance bytes or separate graphics pipeline.
                 Word appearance = a.paletteShift | (Word(a.spring) << 28) | (Word(a.yaw) << 29) |
                                   (Word(a.curved) << 30) | (Word(a.rotateZ) << 31);
-                ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, appearance, a.turn};
+                ActorCommand instance{
+                    {a.count, 1, a.first, bounds.baseVertex(a), i}, a.anchor, a.scaleY, appearance, a.turn};
                 std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
             }
         }
@@ -1133,12 +1133,12 @@ std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
 }
 void Vulkan::writeTexture(unsigned offset, std::span<const std::byte> data) {
-    if (impl->update(offset, data, textureSize, 0) && impl->meshIndices) {
+    if (impl->update(offset, data, textureSize, 0) && impl->meshes.buffer) {
         impl->invalidateActors();
     }
 }
 void Vulkan::writePalette(unsigned offset, std::span<const std::byte> data) {
-    if (impl->update(offset, data, paletteSize, textureSize) && impl->meshIndices) {
+    if (impl->update(offset, data, paletteSize, textureSize) && impl->meshes.buffer) {
         impl->invalidateActors();
     }
 }
@@ -1172,11 +1172,14 @@ void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
 }
 
 void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
-                        std::span<const unsigned> poseEnds) {
-    if (vertices.size_bytes() > vertexBytes || indices.size_bytes() > indexBytes) {
+                        std::span<const ActorPose> poses) {
+    // Native actor banks are allocated to size. Only a single pose has
+    // the 16-bit index limit of a DS geometry frame.
+    constexpr size_t maxBytes = std::numeric_limits<unsigned>::max() - 3;
+    if (vertices.size_bytes() > maxBytes || indices.size_bytes() > maxBytes - vertices.size_bytes()) {
         throw std::invalid_argument("invalid actor meshes");
     }
-    ActorCoverage bounds(vertices, indices, poseEnds);
+    ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
     if (!v.normal.combined) {
         v.initCompositor(true, true);
@@ -1217,7 +1220,6 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     v.invalidateActors();
     std::swap(v.meshes, meshes);
     v.meshIndexOffset = vertices.size_bytes();
-    v.meshIndices = indices.size();
     v.bounds = std::move(bounds);
 }
 
@@ -1249,7 +1251,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
             } else {
                 // Vulkan 1.1 allows devices without multi-draw or indirect firstInstance.
                 for (unsigned i = first; i < end; ++i) {
-                    cmd.drawIndexed(actors[i].count, 1, actors[i].first, 0, i);
+                    cmd.drawIndexed(actors[i].count, 1, actors[i].first, bounds.baseVertex(actors[i]), i);
                 }
             }
         }
@@ -1296,9 +1298,8 @@ void Vulkan::Impl::terrain(const Camera &camera, std::span<const Actor> actors, 
     }
     for (auto &a : actors) {
         if (!std::isfinite(a.anchor[0]) || !std::isfinite(a.anchor[1]) || !std::isfinite(a.anchor[2]) ||
-            !std::isfinite(a.scaleY) || !a.count || a.first > meshIndices || a.count > meshIndices - a.first ||
-            a.clip.left < 0 || a.clip.top < 0 || a.clip.right > 256 || a.clip.bottom > 192 ||
-            a.clip.left > a.clip.right || a.clip.top > a.clip.bottom) {
+            !std::isfinite(a.scaleY) || !bounds.valid(a) || a.clip.left < 0 || a.clip.top < 0 || a.clip.right > 256 ||
+            a.clip.bottom > 192 || a.clip.left > a.clip.right || a.clip.top > a.clip.bottom) {
             throw std::invalid_argument("invalid actor draw");
         }
     }

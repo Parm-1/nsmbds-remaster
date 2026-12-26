@@ -10,7 +10,7 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 The active 4:3 view shows the coin count and time remaining. Every 100 regular coins earns a 1-Up. The clock runs through power changes and pauses during pipe travel. Running out of time costs an attempt even when powered up. Regular coins and earned 1-Ups survive a death. Home restores the form and counters from the start of the current course. Timed levels start with the time specified by the starting area.
 
-The World 1-1 route descends into the underground room and takes a side pipe back to the surface. Where the DS switches the gameplay display, the port keeps the action in the same 4:3 view. A Super jump can break two adjacent bricks and release both coins resting on top. Regular coins, the three Star Coins, spent blocks and power state survive room transfers. Star Coins reset on a new attempt. The first is above ground, the second is in the cave and the third is under bricks to the left of the return pipe. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
+The World 1-1 route descends into the underground room and takes a side pipe back to the surface. Where the DS switches the gameplay display, the port keeps the action in the same 4:3 view. A Super jump can break two adjacent bricks and release both coins resting on top. Regular coins, the three Star Coins, spent blocks and power state survive room transfers. An attempt from the course entrance resets local Star Coins. The first is above ground, the second is in the cave and the third is under bricks to the left of the return pipe. Restarting restores both rooms. Ordinary pipe transfers select the destination entrance, camera view and backgrounds. Active enemies, loose items and projectiles reset on transfer.
 
 The route continues up the final staircase to the flagpole. The port reads the goal in the active view, scores the grab height, lowers the flag and runs the player toward the castle. Reaching the top before grabbing the pole earns a 1-Up. During the celebration each remaining second earns 50 points. The port waits at the castle during manual play.
 
@@ -20,7 +20,9 @@ The two seesaws tilt under the player. Cross the first by running along the top 
 
 **Crossing World 1-3** — Start with `--play --course 1-3` or carry progress from World 1-2. Run and jump between the orange mushroom caps. You can land on their sloping edges, ride them up and down and jump off while they turn. For the high path, land on the blue spinning pad and press Jump again to launch. Steer during the glide. While descending, release Left and Right and press Down to dive onto the second pad. Launch again and dive onto the pink spring mushroom to reach the high Star Coin. You can also stay low and cross the rocking platforms. Press Enter at the third castle to start the tower. Home restarts the current course and Escape quits.
 
-**Climbing the tower** — The cartridge assigns the tower to slot 1-7. Start directly with `--play --course 1-7` or use `--route tower` to watch the longer route from World 1-1. Ride the stone lift, jump up through the one-way ledges and let the sliding walls open before jumping between them. Cross the corridor under the retracting blocks, then climb the left ledges. The route bounces off Dry Bones and jumps to the first Star Coin on the right. The benchmark ends there. The tower doors, checkpoint, boss, flying question block and exit to the next course are unfinished. The walking and collapse animations use sampled poses. The detached skull has no separate physics yet.
+**Climbing the tower** — The cartridge assigns the tower to slot 1-7. Start directly with `--play --course 1-7` or use `--route ascent` to watch the climb from World 1-1. Ride the stone lift, jump up through the one-way ledges and let the sliding walls open before jumping between them. Cross the corridor under the retracting blocks, then climb the left ledges. The route bounces off Dry Bones and jumps to the first Star Coin on the right. The shorter `tower` replay stops here. The `ascent` replay continues up the moving steps, crosses the checkpoint and collects the high Star Coin. It skips the second Star Coin behind a door. The doors, boss, flying question block and exit to the next course are unfinished. The walking and collapse animations use sampled poses. The detached skull has no separate physics yet.
+
+**Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
 Flying Koopas, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, reserve items, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
@@ -74,7 +76,7 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks the tower climb, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks both tower routes, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -119,9 +121,10 @@ Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `-
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-tower` for the tower climb (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
+build/linux/course/g3_course_tests --verify-ascent "$rom"
 build/linux/course/g3_course_tests --verify-tower "$rom"
 build/linux/course/g3_course_tests --verify-summit "$rom"
 build/linux/course/g3_course_tests --verify-canopy "$rom"
@@ -130,7 +133,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canop
 
 The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit` or `tower`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower` or `ascent`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -195,14 +198,14 @@ python3 renderer/course/benchmark.py --rom "$rom" --route summit --timestamps --
 
 The `summit` route shares the first 6,072 inputs with `canopy`. The next 2,373 inputs include 890 ticks of spin flight, 88 of them diving. It collects all three Star Coins in World 1-3 and finishes with seven across the three courses, 78 regular coins, one bonus life and zero deaths. The goal awards 4,000 points and a 17,900-point time bonus.
 
-To continue into the tower, run
+To continue past the tower checkpoint, run
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --route tower --window-height 1080 --scale 4
-python3 renderer/course/benchmark.py --rom "$rom" --route tower --compare-redraw --runs 3
+build/linux/course/g3_course --rom "$rom" --play --route ascent --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route ascent --compare-redraw --runs 3
 ```
 
-The 10,176-tick `tower` route adds 1,731 inputs after the third castle. It stops with 96 regular coins, eight Star Coins, one bonus life, zero deaths and 462 seconds remaining. A tower clear is outside this test.
+The 10,176-tick `tower` route adds 1,731 inputs after the third castle. It stops with 96 regular coins, eight Star Coins, one bonus life, zero deaths and 462 seconds remaining. The `ascent` route adds 1,050 more inputs. It reaches the third tower Star Coin with 99 regular coins, nine Star Coins, one bonus life, zero deaths and 438 seconds remaining. Neither test clears the tower.
 
 ### Compare with the original game
 
@@ -231,6 +234,8 @@ The `canopy` route extends that replay with another 989 map ticks and DS frames 
 The `summit` replay uses the same map transitions. Its final segment covers DS frames 12,251 through 14,623 inclusive. The World 1-3 checksum `56062ab5` covers fixed-point X and Y, power form, coin count, Star Coin count, both velocity components and the course clock on every tick. The input checksum across all three courses is `447a1a83`. These checks cover the recorded paths. They do not establish visual identity or every possible interaction.
 
 The `tower` route adds a 1,033-tick map transition and measures DS frames 15,657 through 17,387 inclusive. The full input checksum is `db8ae23e`. The tower state checksum `57b152c0` matches all 1,731 ticks replayed from tower entry. In the clean-boot check, the DS sample at zero-based tower tick 384 repeated the previous position and velocity while its clock advanced. The next sample and the remaining ticks matched the native run. The clean-boot checksum was `3c800fe0`. The portable test uses the tower-entry reference.
+
+The `ascent` route extends the same DS segment through frame 18,437 inclusive. Its input checksum is `e71b99fc`. All 2,781 tower ticks match the tower-entry replay with state checksum `d205cfb3`. The clean boot differs on the same single sample, giving `297d7013`. After removing the map transitions, the DS and native checkpoints activate on zero-based ticks 4,538, 7,274 and 10,987 in World 1-2, World 1-3 and the tower. The underground detour bypasses the World 1-1 flag.
 
 These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
 
@@ -298,7 +303,9 @@ The clock uses the [original timer step and goal conversion loop](../../src/ov00
 
 For cross-screen pipes, the renderer reads the 16×32 transition texture from the ROM once. Its 512-byte mask stays in the terrain buffer. A separate specialization of [the terrain shader](../shaders/terrain.comp) handles the wipe, so ordinary frames skip its sampling and blending. Only the moving edge reads the mask. Covered pixels skip scene shading. At higher window scales the actor overlay reads the same transmission from scenery alpha. Fully black frames omit the actors, and paced play reuses unchanged images. The timing follows the World 1-1 replay. The edge projection approximates the original 3D transition.
 
-[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Item and Koopa sprites share the same buffer. The loader builds cropped quads for emerging items, reads [Koopa frame geometry and durations](../../src/ov011/file_table_slot_oam_entries.cpp) and shares texture data between mirrored poses. Four 256-color palettes expand once to RGBA8 using the LCD color conversion. The [actor shader](../shaders/g3.frag) looks up the texture index and the expanded color. Index zero stays transparent. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image and 96-byte coverage mask. The host can then leave the coverage mask in place when it updates the 16-byte camera. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Poses with the same triangle order share their 16-bit index sequence. Each draw adds the pose's base vertex, so the combined mesh can exceed 65,535 vertices. Identical poses also share vertex data. Both direct and indirect Vulkan draws use these offsets. A pose ID selects precomputed bounds in constant time.
+
+Item and Koopa sprites share the same buffer. The loader builds cropped quads for emerging items, reads [Koopa frame geometry and durations](../../src/ov011/file_table_slot_oam_entries.cpp) and shares texture data between mirrored poses. Four 256-color palettes expand once to RGBA8 using the LCD color conversion. The [actor shader](../shaders/g3.frag) looks up the texture index and the expanded color. Index zero stays transparent. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image and 96-byte coverage mask. The host can then leave the coverage mask in place when it updates the 16-byte camera. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
 When device-local memory is also CPU-visible, cached and coherent, the loader writes the complete mesh bank directly to its destination. This saves a 2,319,852-byte staging allocation, a buffer copy and a queue drain on the first World 1-1 load. Other devices use a staging buffer and one transfer. Replacing meshes waits for earlier draws to finish on either path. The renderer requests lazily allocated memory for transient depth attachments where available. The depth contents are discarded at the end of each pass.
 

@@ -28,9 +28,9 @@ static void pacing() {
 static void coverage() {
     // Two disjoint meshes, including a much larger shape in the same bank.
     g3::Vertex vertices[] = {{{0, 0, -8}}, {{2, 0, 8}}, {{0, 2}}, {{0, 0}}, {{120, 0}}, {{0, 120}}};
-    g3::Index indices[] = {0, 1, 2, 3, 4, 5};
-    unsigned ends[] = {3, 6};
-    g3::ActorCoverage coverage(vertices, indices, ends);
+    g3::Index indices[] = {0, 1, 2};
+    g3::ActorPose poses[] = {{0, 3, 0}, {0, 3, 3}};
+    g3::ActorCoverage coverage(vertices, indices, poses);
     g3::Actor draw[] = {{0, 3, {4, 4, 1, 0.5f}}};
     std::uint32_t rows[24]{};
     std::uint32_t ids[32 * 24]{};
@@ -48,11 +48,12 @@ static void coverage() {
     CHECK(rows[23] == 0x80000000u);
     CHECK(g3::ActorCoverage::listTiles(rows, ids) == 2 && ids[0] == 0 && ids[1] == 767);
     std::fill_n(rows, 24, 0u);
-    draw[0].first = 3;
+    CHECK(coverage.valid(draw[0]) && !coverage.baseVertex(draw[0]));
+    draw[0].pose = 1;
+    CHECK(coverage.valid(draw[0]) && coverage.baseVertex(draw[0]) == 3);
     coverage.mask(rows, draw);
     CHECK(rows[23] != 0x80000000u);
-    draw[0].first = 0;
-    draw[0].count = 6;
+
     CHECK(coverage.mask(rows, draw).left == 133);
     draw[0].clip.left = 256;
     CHECK(coverage.mask(rows, draw).right == 0);
@@ -61,11 +62,20 @@ static void coverage() {
     for (unsigned id = 0; id < std::size(ids); ++id) {
         CHECK(ids[id] == id);
     }
-    ends[0] = 6;
-    expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, ends); });
-    ends[0] = 3;
+    draw[0].pose = 2;
+    CHECK(!coverage.valid(draw[0]));
+    draw[0].pose = 1;
+    draw[0].first = 1;
+    CHECK(!coverage.valid(draw[0]));
+    draw[0].count = 2;
+    CHECK(coverage.valid(draw[0]));
+    for (auto invalid : {g3::ActorPose{0, 3, 4}, {1, 3, 0}, {0, 0, 0}, {~0u, 1, 0}, {0, ~0u, 0}, {0, 3, ~0u}}) {
+        poses[0] = invalid;
+        expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, poses); });
+    }
+    poses[0] = {0, 3, 0};
     indices[0] = 99;
-    expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, ends); });
+    expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, poses); });
 }
 
 static void boardCoverage() {
@@ -330,10 +340,9 @@ struct Resources final : g3::ActorUpload {
         ++palettes;
     }
     void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
-                    std::span<const unsigned> ends) override {
-        CHECK(textures && palettes && !indexCount && !ends.empty());
-        coverage = g3::ActorCoverage(vertices, indices, ends);
-        CHECK(vertices.size() <= g3::Geometry::maxVertices);
+                    std::span<const g3::ActorPose> poses) override {
+        CHECK(textures && palettes && !indexCount && !poses.empty());
+        coverage = g3::ActorCoverage(vertices, indices, poses);
         vertexCount = vertices.size();
         indexCount = indices.size();
     }
@@ -760,7 +769,7 @@ static void route(const Cartridge &cart, bool stars) {
         auto camera = stage.camera();
         auto actors = models.draw(stage, camera);
         for (auto &a : actors) {
-            CHECK(a.count && a.first + a.count <= resources.indexCount);
+            CHECK(resources.coverage.valid(a));
         }
         std::uint32_t rows[24]{};
         resources.coverage.mask(rows, actors);
@@ -926,27 +935,74 @@ static void thirdCourse(const Cartridge &cart, bool summit) {
               << '\n';
 }
 
+// Two alternate jumps from the tower replay, compared to A2DE.
+static void stairContacts(const Cartridge &cart) {
+    Level level(cart, {1, 7, 1});
+    Stage s(level);
+    auto reach = [&](unsigned tick) {
+        s.restart();
+        s.coins = 78;
+        for (unsigned i = 0; i < tick; ++i) {
+            s.step(Controls::ascent(Controls::summitTicks + i));
+            s.dirty.clear();
+        }
+    };
+    reach(2016);
+    for (int t = 0; t < 16; ++t) {
+        s.step({int(t < 13), true, t >= 13});
+    }
+    CHECK(s.player.x == 352 * Body::unit && s.player.y == 6179456 && !s.player.vx && s.player.vy == -15232);
+    reach(2594);
+    for (int t = 0; t < 43; ++t) {
+        s.step({t < 24 ? -1 : 0, true, t < 32});
+    }
+    CHECK(!s.player.grounded && s.player.x == 1933968 && s.player.y == 4855296);
+    s.step({0, true});
+    CHECK(s.player.grounded && s.player.x == 1927424 && s.player.row() == 1184);
+    s.step({0, true});
+    CHECK(s.player.grounded && s.player.x == 1923328 && !s.player.vx);
+}
+
 static void tower(const Cartridge &cart) {
+    stairContacts(cart);
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 3);
     Stage stage(level);
     Resources gpu;
     Models models(cart, gpu, level);
-    CHECK(gpu.indexCount <= 3 * g3::Geometry::maxVertices);
+    // The four-course bank shares topology across animation frames.
+    CHECK(gpu.indexCount < gpu.vertexCount);
     std::uint32_t hash = 2166136261u;
     unsigned exits = 0;
-    for (unsigned i = 0; i < Controls::towerTicks; ++i) {
+    unsigned flags = 0, visible = 0;
+    for (unsigned i = 0; i < Controls::ascentTicks; ++i) {
         if (stage.cleared()) {
             CHECK(stage.advance());
             ++exits;
         }
-        stage.step(Controls::tower(i));
+        stage.step(Controls::ascent(i));
         stage.dirty.clear();
+        // DS gameplay ticks after removing the three map transitions.
+        // The underground detour bypasses the first course's marker.
+        if (stage.flag.frame == 1) {
+            constexpr unsigned crossings[] = {4538, 7274, 10987};
+            CHECK(flags < std::size(crossings) && i == crossings[flags]);
+            ++flags;
+        }
+        CHECK(stage.atCheckpoint() ==
+              ((i >= 4538 && i < Controls::relayTicks) || (i >= 7274 && i < Controls::summitTicks) || i >= 10987));
         if (i < Controls::summitTicks) {
             continue;
         }
         CHECK(exits == 3 && stage.room().address.course == 7 && !stage.dying());
         auto actors = models.draw(stage, stage.camera());
+        for (const auto &actor : actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (stage.flag.frame) {
+            ++visible;
+            CHECK(std::ranges::any_of(actors, [](auto &actor) { return actor.anchor[3] == 0.15f; }));
+        }
         if (i == Controls::summitTicks) {
             CHECK(stage.stones.size() == 49 && stage.dryBones.size() == 3 && actors.size() >= 3);
             CHECK(stage.room().paletteIndex == 1 && stage.room().terrain.palette[0x2010] == 0x3c60);
@@ -958,14 +1014,36 @@ static void tower(const Cartridge &cart) {
         for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
             hash = (hash ^ std::uint32_t(v)) * 16777619u;
         }
+        if (i + 1 == Controls::towerTicks) {
+            CHECK(hash == 0x57b152c0u && stage.stomps == 1 && stage.coins == 96 && stage.starCoinMask == 1);
+        }
     }
-    CHECK(hash == 0x57b152c0u && stage.stomps == 1 && stage.coins == 96 && stage.starCoinMask == 1);
+    CHECK(hash == 0xd205cfb3u && stage.stomps == 1 && stage.coins == 99 && stage.starCoinMask == 5);
+    CHECK(flags == 3 && visible == 112 && stage.seconds() == 438);
     CHECK(!stage.deaths && !stage.cleared() && !stage.canAdvance() && stage.completedStars == 7 &&
           stage.extraLives == 1);
+    // A fall past the room boundary retries immediately. The first Star
+    // Coin was banked at the flag. The high coin must reappear.
+    stage.player.y = (stage.room().top + stage.room().height + 100) * Body::unit;
+    stage.step({});
+    CHECK(!stage.dying() && stage.deaths == 1 && stage.atCheckpoint() && stage.seconds() == 500);
+    CHECK(stage.player.column() == 344 && stage.player.row() == 1344 && stage.coins == 99 && stage.starCoinMask == 1);
+    CHECK(std::ranges::any_of(stage.starCoins, [](auto &coin) { return coin.spawn.index == 2; }));
+    CHECK(std::ranges::none_of(stage.starCoins, [](auto &coin) { return !coin.spawn.index; }));
+    // An enemy hit runs the full death animation before retrying.
+    stage.enemies.push_back(stage.player);
+    stage.step({});
+    CHECK(stage.dying());
+    for (unsigned i = 0; stage.dying() && i < 256; ++i) {
+        stage.step({});
+    }
+    CHECK(!stage.dying() && stage.deaths == 2 && stage.atCheckpoint() && stage.starCoinMask == 1);
+    CHECK(stage.player.column() == 344 && stage.player.row() == 1344 && !stage.flag.frame);
     stage.restart();
-    CHECK(stage.coins == 78 && !stage.starCoinMask && stage.seconds() == 500 && stage.player.grounded);
+    CHECK(!stage.atCheckpoint() && stage.coins == 78 && !stage.starCoinMask && stage.seconds() == 500 &&
+          stage.player.grounded);
     CHECK(stage.completedStars == 7 && !stage.stomps && stage.extraLives == 1);
-    std::cout << "tower_frames=" << Controls::towerTicks << " tower_hash=" << std::hex << hash << std::dec
+    std::cout << "ascent_frames=" << Controls::ascentTicks << " ascent_hash=" << std::hex << hash << std::dec
               << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
 }
 

@@ -31,6 +31,7 @@ class Models {
     std::vector<StoneSet> stoneSets;
     std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
+    std::array<g3::Actor, 15> checkpoint{};
     std::array<g3::Actor, 8> walk{};
     std::array<g3::Actor, 6> boneWalk{};
     std::array<g3::Actor, 4> boneFall{};

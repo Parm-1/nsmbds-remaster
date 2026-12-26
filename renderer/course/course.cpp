@@ -237,6 +237,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.dryBones.clear();
     c.koopas.clear();
     c.goal.reset();
+    c.checkpoint.reset();
     c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
@@ -253,6 +254,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
+        }
+        // CheckpointFlag uses the sign of the distance to the player.
+        // Bit zero adjusts the other coordinate for the flag graphic.
+        unsigned kind = word(entry, 0);
+        if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
+            auto retry = c.find(settings[1]);
+            if (retry && retry->view == c.viewId && retry->type == 0) {
+                c.checkpoint = Course::Checkpoint{kind == 0x83 ? y : x, retry->id, kind == 0x83};
+            }
         }
         // Kind 0x4b maps to process 0xab. The object row places the
         // pivot eight tiles to the right. Flag-gated boards start hidden.
