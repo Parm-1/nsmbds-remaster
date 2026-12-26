@@ -25,6 +25,9 @@ struct Actor {
     // Curved platforms use scaleY for stalk length in native pixels.
     // The anchor is its base and turn is the cap rotation.
     bool curved = false;
+    // Models spinning on Y retain their material coordinates. Spring
+    // caps use position.w as the weight of the vertical displacement.
+    bool yaw = false, spring = false;
     bool operator==(const Actor &) const = default;
 };
 
@@ -122,7 +125,7 @@ public:
         auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {
             x0 = a.anchor[0] + x0 * a.anchor[2];
             x1 = a.anchor[0] + x1 * a.anchor[2];
-            float scale = a.curved ? 1.f : a.scaleY;
+            float scale = a.curved || a.spring ? 1.f : a.scaleY;
             y0 = a.anchor[1] - y0 * scale;
             y1 = a.anchor[1] - y1 * scale;
             // Round outwards, allowing a native pixel for subpixel snapping.
@@ -183,7 +186,8 @@ public:
                 x0 = std::min(box.left * c, box.right * c) - extent;
                 x1 = std::max(box.left * c, box.right * c) + extent;
             }
-            cover(a, x0, x1, box.top, box.bottom);
+            float bend = a.spring ? std::abs(a.scaleY) : 0.f;
+            cover(a, x0, x1, box.top - bend, box.bottom + bend);
         }
         if (left >= right) {
             return {0, 0, 0, 0};

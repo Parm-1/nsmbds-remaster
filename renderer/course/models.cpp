@@ -188,11 +188,13 @@ struct Model {
         // TEX0 stores separate offsets for standard and 4x4 textures.
         packedBase = base + tex.u16(12) * 8;
         upload(packedBase, tex.word(36), packed);
-        upload(0x20000 + packedBase / 2, tex.word(40), packed / 2);
+        // Compressed textures in slots 0 and 2 use the first and
+        // second halves of slot 1 for their 4x4 palette selectors.
+        upload(0x20000 + ((packedBase & 0x40000) >> 2) + ((packedBase & 0x1ffff) >> 1), tex.word(40), packed / 2);
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
     }
 
-    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, bool repeat = true) const {
+    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000) const {
         p.send(0x14, joint);
         for (int i = 0; i < 3; i++) {
             p.send(0x1b, mdl.word(28));
@@ -200,7 +202,7 @@ struct Model {
         unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
         unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
         unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
-        p.send(0x2a, (attr + start / 8) | (repeat ? 0x30000 : 0));
+        p.send(0x2a, (attr + start / 8) | wrap);
         p.send(0x2b, (palette + offset) / 16);
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
         auto commands = mesh.range(mesh.word(8), mesh.word(12));
@@ -286,13 +288,48 @@ struct Cache {
     static Material platformTexture(Bytes bytes, g3::ActorUpload &gpu, unsigned kind) {
         Resource root{bytes};
         auto tex = root.at(root.word(16));
-        unsigned dst = 0x40000 + kind * 0x800, pal = 0x7000 + kind * 64;
+        // The pink spring cap occupies two 2 KiB pages.
+        unsigned dst = kind == 4 ? 0x42800 : 0x40000 + kind * 0x800, pal = 0x7000 + kind * 64;
         gpu.writeTexture(dst, std::as_bytes(tex.range(tex.word(20), tex.u16(12) * 8)));
         gpu.writePalette(pal, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
         auto attr = tex.at(tex.u16(14)).entry(0).word(0);
         // AngledCapDrawer mirrors the final cap section. CurveBand
         // clamps the stem so its shadow appears only under the cap.
-        return {attr | dst / 8 | (kind == 2 ? 0u : 0x50000u), pal / 16};
+        return {attr | dst / 8 | (kind >= 2 ? 0u : 0x50000u), pal / 16};
+    }
+
+    g3::Actor spring(unsigned height, Material cap, Material stem) {
+        if (vertices.size() + 14 > g3::Geometry::maxVertices) {
+            throw std::length_error("Actor pose cache full");
+        }
+        g3::Actor a{unsigned(indices.size()), 30, {}};
+        a.spring = true;
+        auto strip = [&] {
+            for (auto offset : {0, 1, 2, 2, 1, 3}) {
+                indices.push_back(g3::Index(vertices.size() + offset));
+            }
+        };
+        // SpringCapDrawer samples four sine steps. The sine
+        // value is constant per column,
+        // so store its weight once and deform the strip on the GPU.
+        for (unsigned i = 0; i <= 4; ++i) {
+            if (i < 4) {
+                strip();
+            }
+            float s = 24.f * i, weight = fixedTurn(i * 0x2000)[1] / 4096.f;
+            for (float v : {0.f, 24.f}) {
+                vertices.push_back(
+                    {{s - 48, -v, 0, v ? -weight : weight}, s, v, 0xffffffffu, cap.texture, cap.palette});
+            }
+        }
+        strip();
+        for (float s : {0.f, float(height)}) {
+            for (float x : {-8.f, 8.f}) {
+                vertices.push_back({{x, -12 - s, -0.25f, 0}, s, 8 - x, 0xffffffffu, stem.texture, stem.palette});
+            }
+        }
+        poseEnds.push_back(unsigned(indices.size()));
+        return a;
     }
 
     g3::Actor platform(unsigned width, Material cap, Material stem) {
@@ -329,7 +366,7 @@ struct Cache {
         return a;
     }
 
-    g3::Actor append(Pose &pose, float scale) {
+    g3::Actor append(Pose &pose, float scale, size_t fixedVertices = 0) {
         auto f = pose.geometry.frame();
         // DS strips often repeat vertices at seams. Reuse only identical
         // attributes within this pose so UV, lighting and material splits
@@ -340,6 +377,9 @@ struct Cache {
         for (auto v : f.vertices) {
             for (unsigned j = 0; j < 3; ++j) {
                 v.position[j] *= scale;
+            }
+            if (fixedVertices) {
+                v.position[3] = remap.size() < fixedVertices ? 0.f : 1.f;
             }
             Word hash = 2166136261u;
             for (auto w : std::bit_cast<std::array<Word, 9>>(v)) {
@@ -389,7 +429,16 @@ void Cartridge::readWipe() {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     const auto &course = level.start();
-    visible.reserve(course.walkers.size() + course.koopas.size() + 16);
+    bool launches = false;
+    size_t capacity = 0;
+    for (auto *at = &level; at; at = at->nextCourse()) {
+        for (auto &room : at->areas()) {
+            launches |= !room->launchers.empty();
+            capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
+                                              room->launchers.size() + room->springs.size() + room->seesaws.size());
+        }
+    }
+    visible.reserve(capacity + 16);
     auto bodyData = unpack(cart.file(0x6dc));
     auto headData = unpack(cart.file(0x6d9));
     auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
@@ -416,6 +465,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.idle = big ? player(running, 1, 0) : player(motion, 35, 0);
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
+        if (launches) {
+            character.spin = player(motion, 29, 0, Pose::View::Front);
+            character.spin.yaw = true;
+        }
         for (unsigned i = 0; i < character.run.size(); ++i) {
             character.run[i] = player(running, 0, 5 * i);
         }
@@ -460,7 +513,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             Pose p(Pose::View::Flag);
             constexpr unsigned parent[] = {0, 0, 1, 2, 3, 4};
             p.animate(wave, 4 * i, parent);
-            banner.shape(p, 1, 0, 0, false);
+            banner.shape(p, 1, 0, 0, 0);
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
         }
     }
@@ -478,6 +531,31 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         seesaw.shape(p, 0, 0, 0);
         board = cache.append(p, 1.f);
         board.rotateZ = true;
+    }
+    if (launches) {
+        // Keep all three joints in one draw. Only the vertices after
+        // the root receive the spring displacement in the vertex shader.
+        auto data = unpack(cart.file(0x5d6).subspan(4));
+        Model model(gpu, data, 0, 0x44000, 0x7200);
+        Pose pad(Pose::View::Front);
+        pad.send(0x13, 0);
+        model.shape(pad, 0, 1, 3, 0xf0000);
+        model.shape(pad, 0, 0, 2);
+        model.shape(pad, 0, 2, 0);
+        model.shape(pad, 0, 3, 1);
+        auto fixed = pad.geometry.frame().vertices.size();
+        pad.send(0x14, 0);
+        pad.send(0x13, 1);
+        model.shape(pad, 1, 4, 3, 0xf0000);
+        pad.send(0x14, 1);
+        for (int value : {0, 0x6d36, 0}) {
+            pad.send(0x1c, value);
+        }
+        pad.send(0x13, 2);
+        model.shape(pad, 2, 5, 0);
+        model.shape(pad, 2, 6, 3, 0xf0000);
+        launcher = cache.append(pad, 1.f, fixed);
+        launcher.yaw = launcher.spring = true;
     }
     // The Star Coin has a four-byte LZ77 wrapper. Both shapes use
     // the same environment map and rotate about the model origin.
@@ -522,8 +600,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     // Only load variants used in the selected rooms and normal exits.
     Cache::Material caps[2]{}, stem{};
     constexpr unsigned capFiles[] = {FILE_ENEMY_I_KINOKO_ASHIBA_NSBTX, FILE_ENEMY_I_KINOKO_ASHIBA2_NSBTX};
+    Cache::Material springCap{}, springStem{};
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
+            for (auto s : room->springs) {
+                auto &pose = springs.at(s.settings);
+                if (!pose.count) {
+                    if (!springCap.texture) {
+                        springCap = Cache::platformTexture(cart.file(FILE_ENEMY_I_KINOKO_ASHIB_T_NSBTX), gpu, 3);
+                        springStem = Cache::platformTexture(cart.file(0x53f), gpu, 4);
+                    }
+                    pose = cache.spring((s.settings + 1) * 16 + 4, springCap, springStem);
+                }
+            }
             for (auto spawn : room->mushrooms) {
                 RockingMushroom m(spawn);
                 auto &pose = platforms[m.texture][m.width];
@@ -603,6 +692,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         default:
             break;
     }
+    if ((stage.spin.active || (stage.spin.driven && !p.vx)) && !stage.dying() && stage.goal.phase == Finish::Playing) {
+        pose = character.spin;
+        pose.turn = fixedTurn(stage.spin.angle);
+    }
     pose.scaleY = stage.verticalScale();
     pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
     int edge = stage.pipeEdge();
@@ -623,7 +716,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             break;
     }
     if (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0) {
-        add(pose, p, stage.facing, 0.25f);
+        add(pose, p, pose.yaw ? 1 : stage.facing, 0.25f);
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
         const auto &wave = flag[goal->secret];
@@ -641,6 +734,27 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.turn = s.turn;
             visible.push_back(draw);
         }
+    }
+    for (auto &pad : stage.launchers) {
+        float x = pad.top.x - view.x, y = pad.top.y + 12 - view.y;
+        if (x < -22 || x > 278 || y < -16 || y > 216) {
+            continue;
+        }
+        auto draw = launcher;
+        draw.anchor = {x, y, 1, 0.56f};
+        draw.turn = fixedTurn(pad.angle);
+        draw.scaleY = -pad.depression / 4096.f;
+        visible.push_back(draw);
+    }
+    for (auto &s : stage.springs) {
+        float x = s.x - view.x, y = s.y - view.y;
+        if (x < -48 || x > 304 || y < -s.height - 12 || y > 196) {
+            continue;
+        }
+        auto draw = springs[s.height / 16 - 1];
+        draw.anchor = {x, y, 1, 0.65f};
+        draw.scaleY = s.displacement / 4096.f;
+        visible.push_back(draw);
     }
     for (auto &m : stage.mushrooms) {
         if (!m.active) {

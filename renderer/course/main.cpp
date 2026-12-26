@@ -37,6 +37,7 @@ constexpr Route routes[] = {
     {"stars", Controls::starRoute, Controls::starTicks, true},
     {"relay", Controls::relay, Controls::relayTicks, true, 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, true, 2},
+    {"summit", Controls::summit, Controls::summitTicks, true, 2},
 };
 
 struct Options {
@@ -75,7 +76,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay or canopy");
+                                                "finish, stars, relay, canopy or summit");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -134,7 +135,8 @@ struct Options {
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
-                       "\n          [--route run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy]\n"
+                       "\n          [--route "
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);

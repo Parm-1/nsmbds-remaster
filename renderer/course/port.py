@@ -225,6 +225,22 @@ for field in ('mAngleAmplitude', 'widthBits', 'extraHeight', 'minHeight', 'isHei
     parts.append(value + ',')
 parts.append('}; }')
 
+# Share the original launch speeds, boost window and platform spin integrator.
+launch = select(player, r'^BOOL SlotPlayer::TryStartSpinJumpWithSound\(.*?^\}')
+parts.append('constexpr int spinLaunch = ' + select(launch, r'record\.mJumpSpeed = ([^;]+);') + ';')
+parts.append('constexpr int spinSpeed = ' + select(launch, r'record\.mSpinAnglePerCall = ([^;]+);') + ';')
+spring = (root / 'src/ov090/spring_mushroom.cpp').read_text()
+parts.append('constexpr int springBoost = ' + select(spring, r's32 boostFrames = (\d+);') + ';')
+parts.append('constexpr int springFrames = ' + select(spring, r's32 launchFrames = (\d+);') + ';')
+pad = (root / 'src/ov010/rotating_platform.cpp').read_text()
+parts.append(select(pad, r'^BOOL RotatingPlatform::AdvanceAngleToTarget\(.*?^\}').replace('RotatingPlatform::', ''))
+rotate = select(pad, r'^void RotatingPlatform::AdvanceAngle\(\) (\{.*?^\})')
+parts.append('void rotatePad(LaunchPad &pad, s16 target, bool turning) ' +
+             rotate.replace('mRecordedSlots[0] != -1 || mRecordedSlots[1] != -1', 'pad.occupied')
+             .replace('mAnglePerCallRamp', 'pad.ramp').replace('mAnglePerCall', 'pad.speed')
+             .replace('mAngleToTargetPending', 'pad.returning').replace('mRotation.mAngleY', 'pad.angle')
+             .replace('gQuarterRotation.mAngleY', 'target').replace('gQuarterFrameIndex == 0', '!turning'))
+
 # AdvancePosAlongAngle indexes the original sine table with the upper
 # twelve angle bits. Resolve only the ground shapes used by TileContact.
 slopes = select(contact, r'const SlopeAngles gSlopeAnglesByShape\[19\] = \{(.*?)\};')

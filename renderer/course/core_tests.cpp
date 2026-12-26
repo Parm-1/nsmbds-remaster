@@ -164,6 +164,60 @@ static void mushrooms() {
     CHECK(spring.height == 84 * unit && !spring.angle);
 }
 
+static void launchers() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 768;
+    room->spawnX = 120;
+    room->spawnY = 494;
+    room->launchers.push_back({128, 512});
+    room->springs.push_back({256, 512, 0});
+    Stage stage(*room);
+    auto &p = stage.player;
+    auto wait = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            stage.step({});
+        }
+    };
+    // Holding Jump before contact must not auto-launch the rider.
+    for (int i = 0; i < 12; ++i) {
+        stage.step({0, false, true});
+    }
+    CHECK(stage.spin.driven && !stage.spin.active && p.grounded && p.y == 512 * u + 0x6d36);
+    wait(1);
+    stage.step({0, false, true});
+    CHECK(stage.spin.active && !p.grounded && p.vy == -0x5f00);
+    wait(95);
+    CHECK(!p.vy && !stage.launchers[0].depression);
+    wait(8);
+    CHECK(p.vy == 0xc00);
+    stage.step({0, false, false, 1});
+    CHECK(stage.spin.diving && p.vy == 0x1000 && stage.pound.phase == GroundPound::Phase::None);
+    wait(12);
+    CHECK(p.vy == 0x4000);
+    p = {256 * u, 510 * u, 0, 4 * u};
+    wait(1);
+    CHECK(stage.spin.active && !stage.spin.diving && p.y == 512 * u && p.vy == -0x4000);
+    wait(15);
+    CHECK(p.y == 452 * u && p.vy == -0x4000);
+    wait(1);
+    CHECK(p.vy == -0x3f00);
+    stage.restart();
+    CHECK(!stage.spin.active && !stage.spin.driven && !stage.springs[0].amplitude);
+    p = {256 * u, 525 * u, 0, -4 * u};
+    wait(5);
+    CHECK(p.y < 512 * u && !stage.springs[0].amplitude);
+    p = {256 * u, 510 * u, 0, 4 * u};
+    wait(1);
+    CHECK(p.vy == -0x4000);
+    stage.step({0, false, true});
+    wait(3);
+    CHECK(p.vy == -0x4c00 && !stage.spin.active);
+    wait(60);
+    CHECK(!stage.springs[0].amplitude && !stage.springs[0].displacement);
+}
+
 static void boards() {
     constexpr int unit = Body::unit;
     auto room = std::make_unique<Course>();
@@ -742,22 +796,25 @@ static void relay(const Cartridge &cart) {
               << " riding=" << riding << '\n';
 }
 
-static void canopy(const Cartridge &cart) {
+static void thirdCourse(const Cartridge &cart, bool summit) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 2);
     auto third = level.nextCourse()->nextCourse();
     CHECK(third && !third->nextCourse() && third->start().mushrooms.size() == 17);
+    CHECK(third->start().launchers.size() == 2 && third->start().springs.size() == 1);
     Stage stage(level);
     Resources gpu;
     Models models(cart, gpu, level);
     unsigned riding = 0;
+    unsigned spinning = 0, diving = 0, driven = 0, bouncing = 0;
     std::uint32_t hash = 2166136261u;
-    for (unsigned i = 0; i < Controls::canopyTicks; ++i) {
+    unsigned ticks = summit ? Controls::summitTicks : Controls::canopyTicks;
+    for (unsigned i = 0; i < ticks; ++i) {
         if (i == Controls::starTicks || i == Controls::relayTicks) {
             CHECK(stage.advance());
         }
         CHECK(!stage.cleared());
-        stage.step(Controls::canopy(i));
+        stage.step(summit ? Controls::summit(i) : Controls::canopy(i));
         stage.dirty.clear();
         if (i < Controls::relayTicks) {
             continue;
@@ -768,21 +825,46 @@ static void canopy(const Cartridge &cart) {
             CHECK(
                 std::ranges::any_of(actors, [](auto &a) { return a.curved && a.rotateZ && a.count && a.scaleY > 0; }));
         }
-        // A2DE, fresh save, frames 12251..14051. Every tick contributes
+        if (stage.spin.active) {
+            ++spinning;
+            diving += stage.spin.diving;
+            CHECK(!actors.empty() && actors.front().yaw && actors.front().turn == fixedTurn(stage.spin.angle));
+            CHECK(stage.pound.phase == GroundPound::Phase::None);
+        }
+        if (stage.spin.driven) {
+            ++driven;
+            CHECK(std::ranges::count_if(actors, [](auto &a) { return a.yaw && a.spring; }) == 1);
+        }
+        if (stage.springs.front().amplitude) {
+            ++bouncing;
+            if (bouncing == 2) {
+                CHECK(std::ranges::any_of(actors, [](auto &a) { return a.spring && !a.yaw && a.scaleY < 0; }));
+            }
+        }
+        // A2DE, fresh save, frames 12251..14051 or 12251..14623. Every tick contributes
         // fixed-point position, form, coins, star count, velocity and timer.
         hash = playerHash(hash, stage);
         for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
             hash = (hash ^ std::uint32_t(v)) * 16777619u;
         }
     }
-    CHECK(hash == 0xcb8b7e12u && riding == 99 && stage.cleared() && !stage.canAdvance());
-    CHECK(stage.coins == 64 && !stage.deaths && stage.completedStars == 4 && stage.stomps == 1);
-    CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 18500 && stage.extraLives == 1);
+    CHECK(stage.cleared() && !stage.canAdvance() && !stage.deaths && stage.completedStars == 4 &&
+          stage.extraLives == 1);
+    if (summit) {
+        CHECK(hash == 0x56062ab5u && riding == 84 && spinning == 890 && diving == 88 && driven == 8 && bouncing == 64);
+        CHECK(stage.coins == 78 && stage.starCoinMask == 7 && !stage.stomps);
+        CHECK(stage.goal.points == 4000 && stage.goal.timeBonus == 17900);
+    } else {
+        CHECK(hash == 0xcb8b7e12u && riding == 99 && !spinning && !driven && !bouncing);
+        CHECK(stage.coins == 64 && stage.stomps == 1 && !stage.starCoinMask);
+        CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 18500);
+    }
     stage.restart();
     CHECK(&stage.room() == &third->start() && stage.coins == 54 && stage.form == Form::Small);
     CHECK(stage.room().terrain.cells[54][44] == 0x22 && !stage.onBoard());
-    std::cout << "canopy_frames=" << Controls::canopyTicks << " third_course_hash=" << std::hex << hash << std::dec
-              << " riding=" << riding << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
+    std::cout << (summit ? "summit_frames=" : "canopy_frames=") << ticks << " third_course_hash=" << std::hex << hash
+              << std::dec << " riding=" << riding << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount
+              << '\n';
 }
 
 int main(int argc, char **argv) {
@@ -791,6 +873,7 @@ int main(int argc, char **argv) {
     boardCoverage();
     curvedCoverage();
     mushrooms();
+    launchers();
     boards();
     shells();
     starContacts();
@@ -806,6 +889,7 @@ int main(int argc, char **argv) {
         route(cart, false);
         route(cart, true);
         relay(cart);
-        canopy(cart);
+        thirdCourse(cart, false);
+        thirdCourse(cart, true);
     }
 }

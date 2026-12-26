@@ -17,6 +17,7 @@ add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov012/goal_flag.cpp" "${root}/src/ov054/star_coin.cpp" "${root}/src/ov089/seesaw.cpp" "${root}/src/autoload_2/sine_table.cpp"
         "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov010/projectile.cpp"
         "${root}/src/ov090/rocking_mushroom.cpp"
+        "${root}/src/ov010/rotating_platform.cpp" "${root}/src/ov090/spring_mushroom.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
 add_library(g3_course_data STATIC course.cpp movement.cpp models.cpp matching.inc movement.inc spin.inc koopa.inc)

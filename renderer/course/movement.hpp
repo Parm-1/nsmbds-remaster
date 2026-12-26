@@ -118,6 +118,28 @@ struct Controls {
         }
         return {1, true};
     }
+    // Same first two courses as canopy. Chain two spin launches and
+    // dive onto the spring cap to collect the high Star Coin in 1-3.
+    static constexpr unsigned summitTicks = relayTicks + 2373;
+    static Controls summit(unsigned tick) {
+        if (tick < relayTicks) {
+            return relay(tick);
+        }
+        unsigned t = tick - relayTicks;
+        bool down = (t >= 409 && t < 418) || (t >= 526 && t < 540) || (t >= 1105 && t < 1141);
+        bool neutral = down || (t >= 418 && t < 445) || (t >= 540 && t < 624);
+        static constexpr struct {
+            unsigned start, end;
+        } jumps[] = {{42, 60},     {106, 134},   {211, 250},   {262, 308},   {429, 464},   {1168, 1201},
+                     {1255, 1291}, {1325, 1347}, {1378, 1419}, {1467, 1499}, {1529, 1564}, {1612, 1630},
+                     {1668, 1700}, {1740, 1771}, {1795, 1830}, {1859, 1894}};
+        for (auto interval : jumps) {
+            if (t < interval.end) {
+                return {neutral ? 0 : 1, true, t >= interval.start, int(down)};
+            }
+        }
+        return {1, true};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -149,15 +171,37 @@ struct Seesaw {
     void advance(int riderSide);
 };
 
+std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle);
+
+struct LaunchPad {
+    Course::Spawn top;
+    int depression = 0, timer = 0;
+    std::int16_t angle = 0;
+    int speed = 0, ramp = 0;
+    bool returning = false, occupied = false, driving = false;
+};
+
+struct Spring {
+    int x, y, height; // pixels
+    int amplitude = 0, displacement = 0; // fixed12
+    std::uint16_t angle = 0;
+};
+
 struct RockingMushroom {
     explicit RockingMushroom(Course::Mushroom spawn);
     int x, base, height, halfWidth; // fixed12
+    int spawnY;
     unsigned width, texture;
     std::array<std::int16_t, 2> turn{4096, 0};
     int angle = 0;
     bool active = false;
-    bool inRange(int viewX) const {
+    bool inRange(int viewX, int viewY = 0, bool gliding = false) const {
         int offset = (x >> 12) - viewX;
+        if (gliding) {
+            // Alternate camera follow widens the actor creation area.
+            // Test the course object row, not the moving cap.
+            return offset >= -320 && offset <= 624 && (active || spawnY <= viewY + 400);
+        }
         return offset >= -320 && offset <= 256 + 320;
     }
     void advance(bool occupied = false);
@@ -258,7 +302,12 @@ class Stage {
     bool riding = false;
     int boardAngle = 0;
     void advanceBoards(int viewX, int oldX, int oldY);
-    void advanceMushrooms(int viewX);
+    void advanceMushrooms(int viewX, int viewY);
+    void advanceLaunchers(int oldX, int oldY);
+    void advanceSprings(int oldY, bool pressed);
+    void advanceSpin(Controls);
+    unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
+    bool boost = false;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -317,6 +366,13 @@ public:
     std::vector<StarCoin> starCoins;
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
+    std::vector<LaunchPad> launchers;
+    std::vector<Spring> springs;
+    struct {
+        bool driven = false, active = false, diving = false;
+        std::uint16_t angle = 0;
+        int speed = 0;
+    } spin;
     unsigned starCoinMask = 0;
     Form form = Form::Small;
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;

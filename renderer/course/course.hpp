@@ -38,12 +38,12 @@ struct Course {
     };
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
-    std::vector<Spawn> walkers, seesaws;
+    std::vector<Spawn> walkers, seesaws, launchers;
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
         unsigned settings;
     };
-    std::vector<Mushroom> mushrooms;
+    std::vector<Mushroom> mushrooms, springs;
     struct KoopaSpawn {
         int x, y;
         bool red;

@@ -117,7 +117,16 @@ The programs do different work. The partial port runs a subset of the game and r
 
 ### Compare the two players in a window
 
-To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` for three.
+To benchmark the spin launchers, high Star Coin and spring mushroom, use
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route summit --runs 3
+```
+
+The high route includes 2,373 ticks in the third segment, for 8,445 measured gameplay ticks. The player reaches the third castle with seven Star Coins, 78 regular coins and zero deaths. The same 1,979 map ticks stay outside the measurement. The comparison checks the standalone result and repeatability of each player. The standalone runtime covers fewer game systems than the emulator.
+
+To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for two courses or `--native-route canopy` or `--native-route summit` for three.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \

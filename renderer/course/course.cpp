@@ -231,6 +231,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.walkers.clear();
     c.seesaws.clear();
     c.mushrooms.clear();
+    c.launchers.clear();
+    c.springs.clear();
     c.koopas.clear();
     c.goal.reset();
     c.starCoins.clear();
@@ -252,6 +254,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // (16,12) and the walkable edge is twelve pixels above it.
         if (word(entry, 0) == 0xa2) {
             c.mushrooms.push_back({x + 16, y, dword(entry, 8)});
+        }
+        // Ungated rotating launchers and centred spring caps. Both use
+        // the top surface as their origin in course space.
+        if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
+            c.launchers.push_back({x + 8, y});
+        }
+        if (word(entry, 0) == 0xf4 && !word(entry, 6) && dword(entry, 8) <= 7) {
+            c.springs.push_back({x + 8, y, dword(entry, 8)});
         }
         // Plain, grid-aligned placed coins can share the animated
         // panel and the tile pickup/restore path. A later terrain

@@ -77,24 +77,26 @@ constexpr int scaled(int value, int scale) {
 // UpdateAccelerationByInput uses the surface on the previous tick. On
 // takeoff the target and step switch to air values, while the incline
 // still affects acceleration and displacement for this one tick.
-int accelerate(int speed, Controls key, bool ground, unsigned shape) {
+int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAngle = 0, bool spinning = false) {
     const auto &a = gAccelerationTable;
-    int target = key.direction * (key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
+    int target = key.direction * (spinning ? 0x1800 : key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
     // Releasing run in midair retains existing speed until landing.
-    if (!ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
+    if (!spinning && !ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
         return speed;
     }
     // UpdateTargetSpeed drops excess downhill speed when the player
     // leaves the slope, including a jump off a moving platform.
-    if (!ground || shape == flat) {
+    if (!spinning && (!ground || shape == flat)) {
         speed = std::clamp(speed, -stats.mRunSpeed, stats.mRunSpeed);
     }
     int v = std::abs(speed);
     int delta;
-    if (ground && shape != flat) {
-        unsigned kind = gSlopeClassByShape[shape];
+    // A moving line can have a shallow incline (class 1) while
+    // retaining the flat target-speed shape (10).
+    unsigned kind = lineAngle ? GetSlopeClassForAngle(lineAngle) : gSlopeClassByShape[shape];
+    if (ground && kind) {
         bool left = key.direction ? key.direction < 0 : speed < 0;
-        bool uphill = (slopeSteps[shape].sine > 0) != left;
+        bool uphill = ((lineAngle ? lineAngle : slopeSteps[shape].sine) > 0) != left;
         if (key.direction) {
             delta = uphill ? gUphillInputSpeedPerCallTable[kind] : gNotUphillInputSpeedPerCallTable[kind];
             target = speed * key.direction < 0 ? 0 : scaled(target, gSlopeRunScales[shape][(key.run ? 0 : 2) + left]);
@@ -216,6 +218,19 @@ void Stage::place(const Course::Entrance *entry) {
     bumps.clear();
     items.clear();
     shots.clear();
+    spin = {};
+    forcedRise = boostWindow = recentJump = 0;
+    boost = false;
+    launchers.clear();
+    launchers.reserve(course->launchers.size());
+    for (auto top : course->launchers) {
+        launchers.push_back({top});
+    }
+    springs.clear();
+    springs.reserve(course->springs.size());
+    for (auto s : course->springs) {
+        springs.push_back({s.x, s.y, int(s.settings + 1) * 16 + 4});
+    }
     riding = false;
     seesaws.clear();
     seesaws.reserve(course->seesaws.size());
@@ -587,6 +602,8 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             groundTimer = 0;
         } else if (b.grounded) {
             groundTimer = b.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
+        } else if (onSlope && grounded && !riding) {
+            startFall = true;
         } else if (groundTimer) {
             if (--groundTimer) {
                 b.vy = 0;
@@ -653,7 +670,126 @@ int snapSloped(const Line &line, const Body &p) {
 }
 } // namespace
 
-RockingMushroom::RockingMushroom(Course::Mushroom spawn) {
+std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle) {
+    return turnAt(angle);
+}
+
+void Stage::advanceLaunchers(int oldX, int oldY) {
+    auto &p = player;
+    spin.driven = false;
+    // FrameCycles holds each quarter turn for twelve frames, then
+    // advances it for three eight-frame intervals.
+    unsigned phase = ticks % 36;
+    auto target = std::int16_t((ticks / 36) * 0x4000 + (phase < 12 ? 0 : (phase - 11) * 0x2aa));
+    for (auto &pad : launchers) {
+        // The contact pass records a rider before the next platform
+        // update. A stationary rider then follows its driven position.
+        bool driven = pad.driving, occupied = pad.occupied;
+        int speed = pad.speed;
+        rotatePad(pad, target, phase >= 12);
+        if (pad.timer) {
+            --pad.timer;
+        }
+        pad.depression = pad.timer ? std::min(0x6d36, pad.depression + unit) : std::max(0, pad.depression - 3 * unit);
+        pad.occupied = pad.driving = false;
+        int center = pad.top.x * unit, top = pad.top.y * unit + pad.depression, bottom = (pad.top.y + 17) * unit;
+        int dx = p.x - center;
+        if (std::abs(dx) > 20 * unit) {
+            continue;
+        }
+        if (std::abs(dx) < 17 * unit && p.vy >= 0 && oldY <= top + unit && p.y >= top - unit) {
+            pad.occupied = spin.driven = p.grounded = true;
+            pad.driving = occupied;
+            pad.timer = 8;
+            p.y = top;
+            p.vy = 2 * unit;
+            floorShape = flat;
+            groundTimer = 0;
+            if (driven && !p.vx) {
+                if (speed) {
+                    p.x = center + scaled(dx, turnAt(0x1000)[0]);
+                }
+                spin.angle += speed + 0x600;
+            }
+        } else if (std::abs(dx) < 17 * unit && p.vy < 0 && oldY - height() >= bottom && p.y - height() <= bottom) {
+            p.y = bottom + height();
+            p.vy = 0;
+        } else if (p.y > top + 4 * unit && p.y - (form == Form::Small ? 11 : 19) * unit < bottom &&
+                   std::abs(oldX - center) >= 20 * unit) {
+            p.x = center + (dx < 0 ? -20 : 20) * unit;
+            p.vx = 0;
+        }
+    }
+}
+
+void Stage::advanceSpin(Controls input) {
+    auto &p = player;
+    if (!spin.active) {
+        spin.active = true;
+        spin.speed = spinSpeed;
+        p.vy = -spinLaunch;
+        jumpStage = jumpChain = turnTicks = groundTimer = 0;
+        jumping = startFall = false;
+        landing = -1;
+    }
+    if (input.direction) {
+        facing = input.direction;
+    }
+    p.vx = accelerate(p.vx, input, false, flat, 0, true);
+    if (!spin.diving && !input.direction && input.vertical > 0 && p.vy > 0) {
+        spin.diving = true;
+        p.vx = 0;
+    }
+    spin.speed = spin.diving ? std::min(spin.speed + 0x400, 0x6000) : spinSpeed;
+    spin.angle += spin.speed;
+    if (forcedRise) {
+        --forcedRise;
+    } else {
+        const auto &a = gVerticalAccelerationTables[0];
+        int delta = p.vy < 0 ? -a[8] : spin.diving ? 0x400 : -a[7];
+        p.vy = std::min(p.vy + delta, spin.diving ? 0x4000 : 0xc00);
+    }
+}
+
+void Stage::advanceSprings(int oldY, bool pressed) {
+    auto &p = player;
+    if (pressed) {
+        recentJump = springBoost;
+    } else if (recentJump) {
+        --recentJump;
+    }
+    for (auto &s : springs) {
+        if (s.amplitude) {
+            s.angle += 0x2000;
+            s.amplitude -= 0x100;
+            s.displacement = scaled(s.amplitude, -turnAt(s.angle)[1]);
+        }
+        // The attachment line stays fixed while the mesh oscillates.
+        int top = s.y * unit;
+        if (p.vy < 0 || oldY > top || p.y < top || std::abs(p.x - s.x * unit) > 52 * unit) {
+            continue;
+        }
+        s.amplitude = 0x4000;
+        s.angle = s.displacement = 0;
+        p.y = top;
+        p.vy = -0x4000;
+        p.grounded = riding = startFall = spin.diving = false;
+        groundTimer = 0;
+        forcedRise = springFrames - 1;
+        boostWindow = spin.active ? 0 : springBoost;
+        boost = recentJump != 0;
+        pound = {};
+    }
+    if (boostWindow) {
+        boost |= pressed;
+        if (!--boostWindow && boost) {
+            p.vy = -0x4c00;
+            forcedRise = springFrames - 1;
+        }
+    }
+}
+
+RockingMushroom::RockingMushroom(Course::Mushroom spawn) : spawnY(spawn.y) {
     auto settings = decodeCap(spawn.settings);
     x = spawn.x * unit;
     minimum = settings.oscillating ? settings.minimum : gMinHeights[0] + settings.extra;
@@ -710,10 +846,10 @@ Line capLine(const RockingMushroom &m, int side) {
 }
 } // namespace
 
-void Stage::advanceMushrooms(int viewX) {
+void Stage::advanceMushrooms(int viewX, int viewY) {
     auto &p = player;
     for (auto &m : mushrooms) {
-        if (!m.inRange(viewX)) {
+        if (!m.inRange(viewX, viewY, spin.active)) {
             if (m.active) {
                 m.reset();
             }
@@ -1517,12 +1653,16 @@ void Stage::step(Controls input) {
         }
     }
     updateRewards();
-    bool pounding = advancePound(input);
+    bool pressed = input.jump && !held;
+    bool spinning = spin.active || (spin.driven && p.grounded && pressed);
+    bool pounding = !spinning && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
     }
-    if (!pounding) {
+    if (spinning) {
+        advanceSpin(input);
+    } else if (!pounding) {
         if (input.direction) {
             // AdvanceFacingReversal holds the target speed at zero
             // while a stationary player turns on the ground.
@@ -1559,13 +1699,18 @@ void Stage::step(Controls input) {
             --turnTicks;
         } else {
             turnTicks = 0;
-            p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat);
+            p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
+                              riding ? boardAngle : 0);
         }
         if (startFall) {
             p.vy = 0;
             startFall = false;
         }
-        p.vy = gravity(p.vy, input.jump);
+        if (forcedRise) {
+            --forcedRise;
+        } else {
+            p.vy = gravity(p.vy, input.jump);
+        }
     }
     held = input.jump;
     updateShots(!pounding && input.run && !runHeld);
@@ -1573,6 +1718,9 @@ void Stage::step(Controls input) {
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
+    if (!launchers.empty()) {
+        advanceLaunchers(oldX, oldY);
+    }
     if (!seesaws.empty() || !mushrooms.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
@@ -1580,11 +1728,18 @@ void Stage::step(Controls input) {
             advanceBoards(int(old.x), oldX, oldY);
         }
         if (!mushrooms.empty()) {
-            advanceMushrooms(int(old.x));
+            advanceMushrooms(int(old.x), int(old.y));
         }
         if (steppedOff && !riding) {
             startFall = true;
         }
+    }
+    if (!springs.empty()) {
+        advanceSprings(oldY, pressed);
+    }
+    if (p.grounded) {
+        spin.active = spin.diving = false;
+        forcedRise = boostWindow = 0;
     }
     if (jumpChain) {
         --jumpChain;
@@ -1607,7 +1762,7 @@ void Stage::step(Controls input) {
     if (course->goal && tryGoal()) {
         return;
     }
-    if (p.grounded && !onBoard() && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
+    if (p.grounded && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;
     }
     stride += std::abs(p.vx);
@@ -1632,6 +1787,10 @@ void Stage::step(Controls input) {
     }
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
     cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+    if (spin.active) {
+        cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);
+        cameraY = std::clamp(int(old.y), p.row() - 105, p.row() - 75);
+    }
     spawn();
     int bottom = (course->top + course->height + 24) * unit;
     if (p.y > bottom) {
