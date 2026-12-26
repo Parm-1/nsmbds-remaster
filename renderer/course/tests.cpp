@@ -94,7 +94,7 @@ static void movement() {
     s.player.y -= 16 * Body::unit;
     s.player.vy = 3 * Body::unit;
     s.step({});
-    CHECK(s.stomps == 1 && s.enemies.empty() && s.player.vy < 0);
+    CHECK(s.stomps == 1 && s.enemies.empty() && s.player.vy == -0x3f00);
     s.player.y = 220 * Body::unit;
     s.step({});
     CHECK(s.deaths == 2 && s.player.row() == 160);

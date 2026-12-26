@@ -94,6 +94,7 @@ player = (root / 'src/ov010/slot_player.cpp').read_text()
 contact = (root / 'src/ov000/tile_contact.cpp').read_text()
 goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
+goomba = (root / 'src/ov010/goomba.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
 parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'^struct PowerRecord \{.*?^\};'),
          select((root / 'include/ov011/slot_player_facing_power_acceleration.h').read_text(),
@@ -124,16 +125,23 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       (goal, ['gGoalFlagScores']),
                       (star, ['gStarCoinBitByIndex']),
-                      (contact, ['gTopSlopeProfiles'])]:
+                      ((root / 'src/ov010/slot_player_value_tables.cpp').read_text(),
+                       ['gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
+                        'gNotUphillInputSpeedPerCallTable', 'gNotUphillNoInputSpeedPerCallTable']),
+                      (contact, ['gTopSlopeProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',
+                                 'gSlopeRunScales', 'gSlopeAccelerationScales', 'gSlopeBrakeScales'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
 # Keep the contact rectangles and the saturated scoring bands from
 # GoalFlag::TryStartGrabAndAward. Score and lives belong to the host stage.
 parts.append(select(star, r'^#define STAR_COIN_HOLD_FRAMES \w+'))
+stomp = select(goomba, r's32 stompJumpSpeed = (0x[0-9a-f]+);')
+parts.append(f'constexpr s32 stompJumpAdd = {stomp};')
 for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']),
+                      (goomba, ['gGoombaColliderParams']),
                       (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
     for name in names:
-        fields = select(source, rf'^const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
+        fields = select(source, rf'^(?:extern "C" )?const ColliderParams {name} = \{{([^}}]+)\}};').split(',')
         parts.append('constexpr ContactBox ' + name + ' = {' + ','.join(fields[:4]) + '};')
 band = select(goal, r'(u16 heightFromTop = .*?)\s*mAwardHandle = gGoalFlagAwardHandles\[bandIndex\];')
 parts.append('unsigned goalBand(s32 mPoleTopPosY, s32 playerY) {')
@@ -161,7 +169,6 @@ for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntra
     parts.append(method)
 for name in ['ApproachTargetPosX', 'ApproachTargetPosXWithinRange', 'ApproachTargetPosYWithOffset']:
     parts.append(select(player, rf'^BOOL SlotPlayer::{name}\(.*?^\}}'))
-Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 
 # FrameCycles advances by 1/64 of a turn. Retain only the samples used
 # by these actors, in cosine, sine order, without runtime trigonometry.
@@ -172,3 +179,16 @@ if len(pairs) != 8192:
     raise SystemExit('Unexpected sine table size')
 Path(sys.argv[1]).with_name('spin.inc').write_text(''.join(
     f'{{{pairs[i + 1]}, {pairs[i]}}},\n' for i in range(0, len(pairs), 128)))
+
+# AdvancePosAlongAngle indexes the original sine table with the upper
+# twelve angle bits. Resolve only the ground shapes used by TileContact.
+slopes = select(contact, r'const SlopeAngles gSlopeAnglesByShape\[19\] = \{(.*?)\};')
+directions = [((int(a, 0) & 65535) >> 4) * 2 for a in re.findall(r'\{\s*(-?0x[\da-f]+),', slopes)]
+if len(directions) != 19:
+    raise SystemExit('Missing slope angles')
+parts.append(select(bounds, r'^#define TILE_CONTACT_SLOPE_INDEX_FLAT \d+$'))
+parts.append('constexpr struct { s32 cosine, sine; } slopeSteps[] = {')
+for i in directions:
+    parts.append(f'{{{pairs[i+1]}, {pairs[i]}}},')
+parts.append('};')
+Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')

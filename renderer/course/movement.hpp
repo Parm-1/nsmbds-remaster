@@ -18,8 +18,8 @@ struct Controls {
         }
         static constexpr struct {
             unsigned start, end;
-        } jumps[] = {{341, 369}, {412, 439}, {516, 541},   {573, 593},   {644, 657},   {725, 739},   {791, 808},
-                     {891, 913}, {942, 966}, {1032, 1061}, {1076, 1099}, {1197, 1229}, {1394, 1417}, {1467, 1489}};
+        } jumps[] = {{341, 369}, {412, 439}, {516, 541},   {573, 593},   {651, 664},   {725, 739},   {791, 808},
+                     {891, 913}, {942, 966}, {1032, 1061}, {1076, 1099}, {1197, 1229}, {1395, 1417}, {1467, 1489}};
         bool jump = false;
         for (auto interval : jumps) {
             if (tick < interval.end) {
@@ -51,11 +51,11 @@ struct Controls {
         if (tick >= pipeTicks + detourTicks) {
             return finishRoute(tick - detourTicks);
         }
-        if (tick >= 1792 && tick < 1833) {
+        if (tick >= 1793 && tick < 1833) {
             return {0, true, false, 1};
         }
-        bool left = (tick >= 1510 && tick < 1524) || (tick >= 1639 && tick < 1792);
-        bool jump = (tick >= 1458 && tick < 1480) || (tick >= 1504 && tick < 1540) || (tick >= 1703 && tick < 1736) ||
+        bool left = (tick >= 1510 && tick < 1524) || (tick >= 1639 && tick < 1793);
+        bool jump = (tick >= 1458 && tick < 1481) || (tick >= 1505 && tick < 1540) || (tick >= 1706 && tick < 1736) ||
                     (tick >= 1782 && tick < 1789) || (tick >= 1833 && tick < 1874) || (tick >= 1968 && tick < 1978);
         return {left ? -1 : 1, true, jump};
     }
@@ -171,6 +171,7 @@ class Stage {
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0;
     int cameraX, cameraY;
+    unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
     void move(Body &b, bool player);
     void replace(int x, int y, std::uint16_t tile);

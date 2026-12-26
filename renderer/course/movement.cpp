@@ -62,8 +62,16 @@ constexpr int tileSize = 16 * unit;
 constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 
-// SlotPlayer::UpdateAccelerationBySpeed, for normal dry ground.
-int accelerate(int speed, Controls key, bool ground) {
+static_assert(std::size(slopeSteps) == std::size(gTopSlopeProfiles));
+constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
+constexpr int scaled(int value, int scale) {
+    return int((std::int64_t(value) * scale + 0x800) >> 12);
+}
+
+// UpdateAccelerationByInput uses the surface on the previous tick. On
+// takeoff the target and step switch to air values, while the incline
+// still affects acceleration and displacement for this one tick.
+int accelerate(int speed, Controls key, bool ground, unsigned shape) {
     const auto &a = gAccelerationTable;
     int target = key.direction * (key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
     // Releasing run in midair retains existing speed until landing.
@@ -72,7 +80,17 @@ int accelerate(int speed, Controls key, bool ground) {
     }
     int v = std::abs(speed);
     int delta;
-    if (!target) {
+    if (ground && shape != flat) {
+        unsigned kind = gSlopeClassByShape[shape];
+        bool left = key.direction ? key.direction < 0 : speed < 0;
+        bool uphill = (slopeSteps[shape].sine > 0) != left;
+        if (key.direction) {
+            delta = uphill ? gUphillInputSpeedPerCallTable[kind] : gNotUphillInputSpeedPerCallTable[kind];
+            target = speed * key.direction < 0 ? 0 : scaled(target, gSlopeRunScales[shape][(key.run ? 0 : 2) + left]);
+        } else {
+            delta = uphill ? gUphillNoInputSpeedPerCallTable[kind] : gNotUphillNoInputSpeedPerCallTable[kind];
+        }
+    } else if (!target) {
         delta = ground ? a.mDefaultAcceleration : 0;
     } else if (speed * target < 0) {
         delta = ground ? a.mBrakeAcceleration : a.mInAirBrakeAcceleration;
@@ -84,6 +102,15 @@ int accelerate(int speed, Controls key, bool ground) {
         delta = a.mBelowThresholdAcceleration;
     } else {
         delta = a.mAboveThresholdAcceleration;
+    }
+    if (shape != flat) {
+        bool left = speed < 0;
+        bool braking = left ? target > speed : target < speed;
+        int factor = braking ? gSlopeBrakeScales[shape][left] : gSlopeAccelerationScales[shape][left];
+        if (braking && (slopeSteps[shape].sine > 0) == left) {
+            factor = scaled(factor, gSlopeClassScales[gSlopeClassByShape[shape]]);
+        }
+        delta = scaled(delta, factor);
     }
     return speed + std::clamp(target - speed, -delta, delta);
 }
@@ -143,6 +170,7 @@ void Stage::place(const Course::Entrance *entry) {
     held = runHeld = startFall = false;
     landing = -1;
     fireDelay = horizontalFrames = 0;
+    floorShape = flat;
     stride = groundTimer = deathTicks = exitProtection = 0;
     enemies.clear();
     bumps.clear();
@@ -313,8 +341,20 @@ void Stage::move(Body &b, bool controlled) {
     int height = controlled ? this->height() : 16 * unit;
     int upper = controlled && form != Form::Small ? 19 * unit : 11 * unit;
     int dx = b.vx < 0 ? -1 : 1;
-    int x = b.x + b.vx, edge = x + dx * side - (dx < 0);
-    bool wall = ((flags(edge, b.y + b.vy - 4 * unit) | flags(edge, b.y + b.vy - upper)) & solid) != 0;
+    // WorldObject::AdvancePosAlongAngle projects the step, preserving
+    // the scalar speed for the next tick and for jump-speed selection.
+    int x = b.x + b.vx, y = b.y + b.vy;
+    bool onSlope = controlled && b.grounded && floorShape != flat;
+    if (controlled) {
+        if (onSlope) {
+            auto step = slopeSteps[floorShape];
+            x = b.x + scaled(b.vx, step.cosine);
+            y -= scaled(b.vx, step.sine);
+        }
+        floorShape = flat;
+    }
+    int edge = x + dx * side - (dx < 0);
+    bool wall = ((flags(edge, y - 4 * unit) | flags(edge, y - upper)) & solid) != 0;
     // A vertical dive can cross the four-pixel side probe before the foot
     // probe lands. Only horizontal movement needs a sideways correction.
     if (wall && b.vx) {
@@ -330,13 +370,14 @@ void Stage::move(Body &b, bool controlled) {
         x = std::clamp(x, left, right);
     }
     b.x = x;
-    int y = b.y + b.vy;
     bool grounded = b.grounded;
     b.grounded = false;
     if (b.vy >= 0) {
         // Shape 10 fills the row below a slope. Where the surface
         // above ends, its own zero-depth profile is the flat landing.
-        int row = y & -tileSize;
+        // A projected uphill step can end just above a flat crest.
+        // Start the floor search in the previous row in that case.
+        int row = (onSlope ? std::max(y, b.y) : y) & -tileSize;
         auto shape = flags(x, row);
         if ((shape & 0x2000ff) == 0x20000a || (grounded && (y - row) < 4 * unit)) {
             auto above = flags(x, row - tileSize);
@@ -349,6 +390,9 @@ void Stage::move(Body &b, bool controlled) {
             int surface = row + ComputeTopSlopeDepth(shape, x);
             if (surface >= b.y - 6 * unit && surface <= y + (grounded ? 6 * unit : 0)) {
                 y = surface;
+                if (controlled) {
+                    floorShape = shape & 255;
+                }
                 b.grounded = true;
                 b.vy = 0;
             }
@@ -912,6 +956,11 @@ void Stage::step(Controls input) {
         advancePipe();
         return;
     }
+    // AdvanceSpinUntilCollected consumes the preceding contact pass.
+    // Use the position before this tick's movement, even on pipe entry.
+    if (!starCoins.empty()) {
+        updateStarCoins();
+    }
     if (pound.phase == GroundPound::Phase::None && enterPipe(input)) {
         return;
     }
@@ -945,7 +994,7 @@ void Stage::step(Controls input) {
             landing = -1;
             p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(std::abs(p.vx) >> 11) & 15]);
         }
-        p.vx = accelerate(p.vx, input, p.grounded);
+        p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat);
         if (startFall) {
             p.vy = 0;
             startFall = false;
@@ -960,9 +1009,6 @@ void Stage::step(Controls input) {
     move(p, true);
     if (diving && p.grounded) {
         landPound();
-    }
-    if (!starCoins.empty()) {
-        updateStarCoins();
     }
     if (course->goal && tryGoal()) {
         return;
@@ -1007,7 +1053,9 @@ void Stage::step(Controls input) {
         if (e.y > bottom || e.column() < int(old.x) - 64) {
             return true;
         }
-        if (std::abs(e.x - p.x) >= 13 * unit || e.y - p.y >= 15 * unit || p.y - e.y >= height() - unit) {
+        constexpr auto box = gGoombaColliderParams;
+        int top = e.y - box.y - box.halfHeight;
+        if (std::abs(e.x + box.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top || p.y - e.y >= height() - unit) {
             return false;
         }
         if (star) {
@@ -1020,11 +1068,13 @@ void Stage::step(Controls input) {
             ++stomps;
             return true;
         }
-        if (p.vy > 0 && !p.grounded && oldY <= e.y - 15 * unit) {
+        if (p.vy > 0 && !p.grounded && oldY <= top + unit) {
             ++stomps;
             startFall = false;
             groundTimer = 0;
-            p.vy = input.jump ? -0x4000 : -0x2000;
+            // Goomba::StartPlayerStompJump sets the launch velocity.
+            // Holding jump changes gravity on the following ticks.
+            p.vy = -(stats.mJumpSpeed + stompJumpAdd);
             p.grounded = false;
             return true;
         }

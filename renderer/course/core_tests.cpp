@@ -227,6 +227,93 @@ static void goals() {
     CHECK(stage.deaths == 1 && stage.goal.phase == Finish::Playing && !stage.ticks);
 }
 
+static void slope() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    auto &t = room->terrain;
+    t.flags[1] = 0x10000;
+    t.flags[2] = 0x200002;
+    t.flags[3] = 0x200003;
+    t.flags[4] = 0x200004;
+    t.flags[5] = 0x200005;
+    t.flags[10] = 0x20000a;
+    for (auto &cell : t.cells[10]) {
+        cell = 1;
+    }
+    for (int i = 0; i < 2; ++i) {
+        t.cells[9][4 + i] = 2 + i;
+        t.cells[9][6 + i] = 10;
+        t.cells[9][8 + i] = 4 + i;
+    }
+    t.cells[10][4] = t.cells[10][9] = 10;
+    constexpr int u = Body::unit;
+    Stage stage(*room);
+    auto &p = stage.player;
+    p = {62 * u, 160 * u, 3 * u, 2 * u, true};
+    stage.step({1, true});
+    CHECK(p.x == 65 * u && p.y == 160 * u - u / 2 && p.grounded);
+    stage.step({1, true});
+    CHECK(p.vx == 11880 && p.x == 65 * u + 10627 && p.y == 160 * u - 7361);
+    while (p.column() < 128) {
+        int x = p.x;
+        stage.step({1, true});
+        CHECK(p.grounded && p.x > x);
+        if (p.column() >= 96 && p.column() < 128) {
+            CHECK(p.y == 144 * u);
+        }
+    }
+    int vx = p.vx;
+    stage.step({1, true});
+    CHECK(p.grounded && p.vx > vx && p.y > 144 * u);
+    stage.restart();
+    p = {162 * u, 160 * u, -3 * u, 2 * u, true};
+    stage.step({-1, true});
+    stage.step({-1, true});
+    CHECK(p.vx == -11880 && p.x == 159 * u - 10618 && p.grounded);
+    stage.step({-1, true, true});
+    CHECK(!p.grounded && p.vy < 0);
+}
+
+static std::uint32_t playerHash(std::uint32_t hash, const Stage &stage) {
+    for (int v : {stage.player.x, stage.player.y, int(stage.form), int(stage.coins)}) {
+        hash = (hash ^ std::uint32_t(v)) * 16777619u;
+    }
+    return hash;
+}
+
+static void slopeRoutes(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    Stage stage(level);
+    // Alternative controls at the same hill. Compare position, form and
+    // regular coins against independent runs in the original USA game.
+    enum Action { Walk, Brake, Hop, Run };
+    struct Probe {
+        Action action;
+        unsigned length;
+        std::uint32_t expected;
+    };
+    constexpr Probe cases[] = {
+        {Walk, 620, 0x368994eau}, {Brake, 690, 0x5d5e695cu}, {Hop, 840, 0xac3a42f6u}, {Run, 597, 0xb0252a56u}};
+    for (auto [action, length, expected] : cases) {
+        stage.restart();
+        std::uint32_t hash = 2166136261u;
+        for (unsigned i = 0; i < length; ++i) {
+            auto input = Controls::starRoute(i);
+            if (i >= 542 && i < 700) {
+                input = {1, action != Walk || i < 546, action == Hop && i >= 548 && i < 575};
+                if (action == Brake && i >= 546) {
+                    input = {};
+                }
+            }
+            stage.step(input);
+            hash = playerHash(hash, stage);
+            stage.dirty.clear();
+        }
+        CHECK(hash == expected);
+    }
+}
+
 static void route(const Cartridge &cart, bool stars) {
     Level level(cart, {1, 1, 1});
     Stage stage(level);
@@ -240,12 +327,10 @@ static void route(const Cartridge &cart, bool stars) {
     for (unsigned tick = 0; tick < length; ++tick) {
         CHECK(!stage.cleared());
         stage.step(stars ? Controls::starRoute(tick) : Controls::finishRoute(tick));
-        // Fixed12 positions, form and regular coins in the USA game from input
-        // frame 4200. The first uphill slope diverges at tick 542.
-        if (tick < 542) {
-            for (int v : {stage.player.x, stage.player.y, int(stage.form), int(stage.coins)}) {
-                reference = (reference ^ std::uint32_t(v)) * 16777619u;
-            }
+        // Frames 4200..5216 match the USA game through the hill,
+        // first stomp and first Star Coin. Damage diverges at tick 1017.
+        if (tick < 1017) {
+            reference = (playerHash(reference, stage) ^ stage.starCoinMask) * 16777619u;
         }
         poundPhases |= 1u << unsigned(stage.pound.phase);
         for (auto &coin : stage.starCoins) {
@@ -271,13 +356,13 @@ static void route(const Cartridge &cart, bool stars) {
         }
         if (!stars && tick + 1 == Controls::pipeTicks) {
             CHECK(stage.seconds() == 364);
-            CHECK(hash == 0x2f738e78u && stage.coins == 24 && stage.transfers == 2);
+            CHECK(hash == 0x67b35f85u && stage.coins == 24 && stage.transfers == 2);
         }
         stage.dirty.clear();
     }
-    CHECK(reference == 0x52f4eeeau);
+    CHECK(reference == 0xf4bc63au);
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0x94d60fa8u : 0x48d2d226u));
+    CHECK(hash == (stars ? 0x33515cf7u : 0x94f1d03du));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
     CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17450u : 17850u));
@@ -302,9 +387,11 @@ int main(int argc, char **argv) {
     groundPound();
     counters();
     coinContacts();
+    slope();
     goals();
     if (argc == 2) {
         Cartridge cart(argv[1]);
+        slopeRoutes(cart);
         route(cart, false);
         route(cart, true);
     }
