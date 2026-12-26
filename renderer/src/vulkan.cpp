@@ -24,8 +24,12 @@ using Shader = vk::ShaderStageFlagBits;
 
 constexpr unsigned textureSize = 512 * 1024, paletteSize = 96 * 1024;
 constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = tilePageSize;
+// The std430 uvec4 sprite mask starts at a 16-byte boundary after the
+// scalar screen selector. The on-disk Display layout is unchanged.
+constexpr unsigned coverageOffset = (sizeof(Display) + 15u) & ~15u;
+static_assert(sizeof(Coverage) == (256 + 192) * 16 && sizeof(SpriteDamage) == 16);
 constexpr unsigned vramSize =
-    (textureRegion + sizeof(Display) + 2 * sizeof(Coverage) + pageSize - 1) / pageSize * pageSize;
+    (textureRegion + coverageOffset + 2 * sizeof(Coverage) + pageSize - 1) / pageSize * pageSize;
 constexpr unsigned vertexBytes = Geometry::maxVertices * sizeof(Vertex);
 constexpr unsigned indexBytes = Geometry::maxVertices * 3 * sizeof(Index);
 constexpr unsigned slots = 3;
@@ -50,6 +54,7 @@ struct Slot {
     vk::DescriptorSet composite;
     bool dual = false;
     uint64_t secondaryVersion = 0;
+    decltype(Engine::oam) secondaryOam{};
     vk::UniqueCommandBuffer cmd;
     vk::UniqueFence fence;
     bool captured = false, timed = false;
@@ -393,13 +398,14 @@ void Vulkan::Impl::initCompositor() {
     compositeSet = device->createDescriptorSetLayoutUnique({{}, bindings});
     vk::DescriptorPoolSize sizes[] = {{Type::eStorageBuffer, slots * 2}, {Type::eStorageImage, slots}};
     compositePool = device->createDescriptorPoolUnique({{}, slots, sizes});
-    compositeLayout = device->createPipelineLayoutUnique({{}, *compositeSet});
+    vk::PushConstantRange region(Shader::eCompute, 0, sizeof(SpriteDamage));
+    compositeLayout = device->createPipelineLayoutUnique({{}, *compositeSet, region});
     auto shader = device->createShaderModuleUnique({{}, sizeof(compositor), compositor});
     for (auto &slot : ring) {
         slot.output =
             buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false, true);
         slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
-        vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, sizeof(Display) + sizeof(masks));
+        vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, coverageOffset + sizeof(masks));
         vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
         vk::DescriptorBufferInfo output(*slot.output.buffer, 0, extent.width * extent.height * 8);
         vk::WriteDescriptorSet writes[] = {{slot.composite, 0, 0, 1, Type::eStorageBuffer, nullptr, &state},
@@ -407,9 +413,10 @@ void Vulkan::Impl::initCompositor() {
                                            {slot.composite, 2, 0, 1, Type::eStorageBuffer, nullptr, &output}};
         device->updateDescriptorSets(writes, {});
     }
-    compositePipeline =
-        device->createComputePipelineUnique(*cache, {{}, {{}, Shader::eCompute, *shader, "main"}, *compositeLayout})
-            .value;
+    const vk::SpecializationMapEntry entry(0, 0, sizeof(scale));
+    const vk::SpecializationInfo resolution(1, &entry, sizeof(scale), &scale);
+    vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *shader, "main", &resolution);
+    compositePipeline = device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
 }
 
 void Vulkan::Impl::compose(Slot &slot) {
@@ -420,8 +427,16 @@ void Vulkan::Impl::compose(Slot &slot) {
     cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader, {}, {}, {}, readable);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *compositePipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
-    // Each slot retains its own secondary surface until that engine changes.
-    cmd.dispatch(extent.width / 8, extent.height / 8, slot.secondaryVersion == secondaryVersion ? 1 : 2);
+    // The image in this slot can be several frames old. If only OAM changed,
+    // redraw the old and new sprite locations over the retained background.
+    SpriteDamage damage{0, 0, 256, 192};
+    if (slot.secondaryVersion == secondaryVersion) {
+        damage = SpriteDamage::between(slot.secondaryOam, previousOam[1]);
+    }
+    const bool secondary = damage.left < damage.right && damage.top < damage.bottom;
+    unsigned extra = secondary ? (damage.bottom - damage.top + 7) / 8 : 0;
+    cmd.pushConstants(*compositeLayout, Shader::eCompute, 0, sizeof(damage), &damage);
+    cmd.dispatch(256 / 8, 192 / 8 + extra, 1);
 }
 
 void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
@@ -440,7 +455,10 @@ void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
         return update(start, bytes.subspan(start, length), sizeof(screen), textureRegion);
     };
     upload(0, sizeof(Engine));
-    bool changed = upload(sizeof(Engine), sizeof(Engine));
+    // OAM differences are tracked against each slot rather than globally.
+    bool changed = upload(sizeof(Engine), offsetof(Engine, oam));
+    upload(sizeof(Engine) + offsetof(Engine, oam), sizeof(Engine::oam));
+    changed |= upload(sizeof(Engine) + offsetof(Engine, bgExt), sizeof(Engine) - offsetof(Engine, bgExt));
     auto bank = [&](unsigned base, unsigned length) {
         if (!tiles) {
             return upload(base, length);
@@ -462,7 +480,7 @@ void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
     if (changed || !screen.mainOnTop) {
         ++secondaryVersion;
     }
-    update(0, std::as_bytes(std::span(masks)), sizeof(masks), textureRegion + sizeof(screen));
+    update(0, std::as_bytes(std::span(masks)), sizeof(masks), textureRegion + coverageOffset);
 }
 
 void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
@@ -564,6 +582,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     dirty.reset();
     if (dual) {
         slot.secondaryVersion = secondaryVersion;
+        std::memcpy(slot.secondaryOam, previousOam[1], sizeof(slot.secondaryOam));
     }
     slot.dual = dual;
     slot.captured = capture;

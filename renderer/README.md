@@ -54,7 +54,9 @@ auto secondary = renderer.secondaryPixels();
 
 Both spans are independent RGBA8 planes of the same dimensions. The primary follows the physical top LCD through screen swaps. Native mode displays both surfaces in LCD order. Remaster mode displays the primary alone. The remaster can consume the secondary plane or the original display data. Capture is optional. For headless measurements, omit the final `true` and both CPU accessors.
 
-An 8 × 8 compute dispatch evaluates background layers, OBJ and BG0 geometry in priority order. Precomputed horizontal and vertical OAM masks restrict sprite evaluation to intersecting pixels. Each frame slot can retain an unchanged sub-engine image when the main engine is on top. Palette, tile, sprite, scanline and routing updates invalidate that cache.
+The compositor evaluates 8 × 8 groups of native DS pixels. It intersects two 128-bit coverage masks to find sprite candidates. At higher resolutions, all samples in a DS pixel share the same tile, sprite, window and priority calculations. The shader inserts the 3D layer into the top two candidates separately for each sample so transparency, geometry edges and blending retain the selected resolution.
+
+When the main engine is on top, each frame slot retains the lower LCD and its corresponding sprite attributes. If only sprite attributes change, the compositor refreshes the rectangle enclosing both old and new sprite locations for that slot. Changes to palettes, tile data, scanline state, shared affine matrices or screen routing trigger a full refresh. A lower LCD with 3D geometry always receives a full refresh.
 
 The shader supports regular 4/8-bit text maps, affine and extended tiled backgrounds, indexed and direct-color bitmap backgrounds, regular and affine tiled sprites, extended palettes, window masks, alpha effects and master brightness. It approximates some rounding and 3D alpha operations. Missing cases include bitmap sprites, mosaic, large and special display modes, capture feedback and mid-frame VRAM, OAM or palette changes.
 

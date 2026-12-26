@@ -37,6 +37,9 @@ def world_one(player, rom, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', type=Path, default=Path('build/play/g3_play'))
+    parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
+    parser.add_argument('--scale', type=int, default=1, choices=range(1, 17), metavar='1..16',
+                        help='internal resolution multiplier (software uses nearest-neighbor output scaling)')
     parser.add_argument('--rom', type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--world-1-1', action='store_true', help='USA release, start with a fresh save')
@@ -57,7 +60,7 @@ def main():
             movie = Path(temp) / 'world.g3input'
             world_one(player, args.rom, movie)
         skip = args.skip if args.skip is not None else (4200 if args.world_1_1 else 0)
-        common = [player, '--rom', args.rom, '--replay-input', movie, '--skip', str(skip)]
+        common = ['--rom', args.rom, '--replay-input', movie, '--skip', str(skip), '--scale', str(args.scale)]
         if args.timestamps:
             common.append('--timestamps')
         if args.sync:
@@ -67,39 +70,60 @@ def main():
         if args.play:
             if skip <= 0:
                 parser.error('--play needs --skip N or --world-1-1')
-            subprocess.run(common + ['--take-over'], check=True)
+            if args.previous_vulkan:
+                parser.error('--previous-vulkan is only valid for benchmarks')
+            subprocess.run([player, *common, '--take-over'], check=True)
             return
         common.append('--headless')
-        samples = {'software': [], 'vulkan': []}
+        if args.previous_vulkan:
+            baseline = 'previous Vulkan'
+            reference = (args.previous_vulkan.resolve(), 'vulkan')
+        else:
+            baseline = 'melonDS single-threaded software'
+            reference = (player, 'software')
+            if args.scale != 1:
+                print('Only Vulkan renders 3D at higher resolution. Software upscales the native LCDs.')
+        targets = {baseline: reference, 'Vulkan': (player, 'vulkan')}
+        samples = {name: [] for name in targets}
+        pixels = 256 * 192 * args.scale ** 2
         expected = None
         for n in range(args.runs):
             screens = {}
-            for mode in (list(reversed(samples)) if n % 2 else samples):
-                print(f'Run {n+1}/{args.runs} {mode}', flush=True)
-                dump = Path(temp) / f'{n}-{mode}.ppm'
-                output = subprocess.check_output(common + ['--renderer', mode, '--dump', dump], text=True)
+            for name in (reversed(targets) if n % 2 else targets):
+                executable, mode = targets[name]
+                print(f'Run {n+1}/{args.runs} {name}', flush=True)
+                dump = Path(temp) / f'{n}-{name}.ppm'
+                output = subprocess.check_output([executable, *common, '--renderer', mode, '--dump', dump], text=True)
                 print(output, end='', flush=True)
                 if 'llvmpipe' in output.lower() or 'lavapipe' in output.lower():
                     print('Software Vulkan detected. This run does not measure GPU performance.')
                 fields = dict(token.split('=', 1) for token in output.strip().splitlines()[-1].split())
-                signature = fields['frames'], fields['ram']
+                info = next(line for line in output.splitlines() if line.startswith('device='))
+                device, settings = info.rsplit(' scale=', 1)
+                signature = fields['frames'], fields['ram'], settings
+                if args.previous_vulkan:
+                    signature += device, fields['vulkan_frames']
                 if expected and signature != expected:
-                    raise SystemExit('Frame count or final main RAM diverged. Discarding the comparison.')
+                    raise SystemExit('Device, CPU settings, frame counts or final main RAM diverged. Discarding the comparison.')
                 expected = signature
                 if mode == 'vulkan' and not int(fields['vulkan_frames']):
                     raise SystemExit('All frames used software fallback. No Vulkan result.')
-                samples[mode].append(float(fields['mean_us']))
-                screens[mode] = dump.read_bytes().split(b'\n', 3)[3]
-            if screens['software'] != screens['vulkan']:
+                samples[name].append(float(fields['mean_us']))
+                screens[name] = dump.read_bytes().split(b'\n', 3)[3]
+                if len(screens[name]) != 6 * pixels:
+                    raise SystemExit('Unexpected LCD size. Discarding the comparison.')
+            if screens[baseline] != screens['Vulkan']:
                 for index, lcd in enumerate(('top', 'bottom')):
-                    size = 256 * 192 * 3
+                    size = pixels * 3
                     span = slice(index * size, (index + 1) * size)
-                    a, b = screens['software'][span], screens['vulkan'][span]
+                    a, b = screens[baseline][span], screens['Vulkan'][span]
                     changed = sum(a[i:i+3] != b[i:i+3] for i in range(0, size, 3))
                     mae = sum(abs(x - y) for x, y in zip(a, b)) / size
-                    print(f'Final {lcd} LCD: {changed}/49152 pixels differ, mean RGB error {mae:.3f}/255')
-        ratio = statistics.median(samples['software']) / statistics.median(samples['vulkan'])
-        print(f'Vulkan throughput / melonDS single-threaded software throughput = {ratio:.3f}x')
+                    print(f'Final {lcd} LCD has {changed}/{pixels} pixels differing, mean RGB error {mae:.3f}/255')
+                if args.previous_vulkan:
+                    raise SystemExit('Vulkan output changed. Inspect the images before comparing performance.')
+        ratio = statistics.median(samples[baseline]) / statistics.median(samples['Vulkan'])
+        print(f'Vulkan throughput / {baseline} throughput = {ratio:.3f}x')
 
 
 if __name__ == '__main__':

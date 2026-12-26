@@ -57,6 +57,15 @@ Run the following with the USA A2DE release listed in the project README. The pr
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --runs 3
 ```
 
+To compare two Vulkan builds on the same device, keep the older `g3_play` binary and specify it as the baseline. This is especially useful for measuring the cost of scaling. For example, to render each LCD at 512 × 384 run
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --scale 2 \
+  --previous-vulkan /path/to/older/g3_play --runs 3
+```
+
+Both executables must support the same replay format, benchmark flags and output fields. The comparison requires matching device names, CPU modes, output sizes, final LCD pixels, frame counts, Vulkan frame counts and final main RAM checksums. Higher scales increase the resolution of 3D geometry. Vulkan shares the background and sprite calculations across samples in each DS pixel. The software path scales an already rendered 256 × 192 image, so use scale 1 for a like-for-like comparison with software.
+
 For another level or ROM, record from boot through gameplay and press Escape to stop. Select the same frame range on both backends. For example, a recording of at least 5,100 frames can measure 600 frames after the first 4,500.
 
 ```sh

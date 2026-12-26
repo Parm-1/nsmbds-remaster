@@ -22,6 +22,90 @@ void check(Vulkan &gpu, unsigned x, unsigned y, RGB expected, unsigned scale = 1
     }
     CHECK(px[3] == std::byte{255});
 }
+// A triangle edge through x=128.5 cuts a single native pixel in half.
+// Both 2x samples share the same 2D layers but see different 3D colors.
+void scaledEdge(Vulkan &gpu) {
+    auto display = std::make_unique<Display>();
+    display->mainOnTop = 1;
+    auto &a = display->engine[0];
+    a.palette[0] = 31;
+    for (auto &line : a.line) {
+        line.control = 0x10108;
+    }
+    constexpr float edge = 1.f / 256;
+    constexpr Word lime = 0xff00ff00;
+    const Vertex vertices[] = {
+        {{-1, -1, 0, 1}, 0, 0, lime, 0, 0}, {{edge, -1, 0, 1}, 0, 0, lime, 0, 0}, {{edge, 1, 0, 1}, 0, 0, lime, 0, 0}};
+    const Index indices[] = {0, 1, 2};
+    const Batch batches[] = {{0, 3, 0xbfff0000, 3, false, true, false, 0}};
+    Frame frame{vertices, indices, batches, 0, 32767};
+    for (unsigned shift : {0u, 3u, 511u}) {
+        for (auto &line : a.line) {
+            line.scroll[0] = shift;
+        }
+        gpu.submitScreens(frame, *display, true);
+        auto pixels = gpu.pixels();
+        unsigned x = (128 - shift) & 511;
+        for (unsigned dy = 0; dy < 2; ++dy) {
+            auto pair = pixels.subspan(4 * ((192 + dy) * 512 + x * 2), 8);
+            for (int i = 0; i < 3; ++i) {
+                CHECK(int(pair[i]) == lime3d[i]);
+                CHECK(int(pair[4 + i]) == red[i]);
+            }
+        }
+    }
+}
+
+// Compare every subpixel against an independent expected lower screen.
+// OAM is the only changing input after all three slots have warmed up.
+void movingSprite(Vulkan &gpu, unsigned scale) {
+    auto display = std::make_unique<Display>();
+    display->mainOnTop = 1;
+    auto &sub = display->engine[1];
+    for (auto &l : sub.line) {
+        l.control = 0x11010;
+    }
+    for (auto &obj : sub.oam) {
+        obj[0] = 512;
+    }
+    sub.palette[257] = 31;
+    std::memset(display->objB, 0x11, 64);
+    auto &obj = sub.oam[112];
+    auto frame = [&](unsigned x, unsigned y, bool visible = true) {
+        obj[0] = visible ? y | 0x4000 : 512; // 16x8
+        obj[1] = x;
+        gpu.submitScreens({}, *display, true);
+        auto out = gpu.secondaryPixels();
+        for (unsigned v = 0; v < 192 * scale; ++v) {
+            for (unsigned u = 0; u < 256 * scale; ++u) {
+                bool covered = visible && ((u / scale - x) & 511) < 16 && ((v / scale - y) & 255) < 8;
+                CHECK(int(out[(v * 256 * scale + u) * 4]) == (covered ? 251 : 0));
+            }
+        }
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        frame(93, 85);
+    }
+    frame(96, 87);
+    frame(241, 189);
+    frame(505, 253);
+    frame(50, 11, false);
+    frame(50, 11, false);
+    frame(50, 11, false);
+    // A matrix can move pixels even if a different OAM entry holds its coefficients.
+    obj[0] = 256 | 64;
+    obj[1] = 64;
+    sub.oam[0][3] = 256;
+    sub.oam[3][3] = 256;
+    for (unsigned i = 0; i < 3; ++i) {
+        gpu.submitScreens({}, *display, true);
+    }
+    check(gpu, 64, 192 + 64, red, scale);
+    sub.oam[0][3] = 512;
+    gpu.submitScreens({}, *display, true);
+    check(gpu, 64, 192 + 64, {0, 0, 0}, scale);
+    check(gpu, 68, 192 + 64, red, scale);
+}
 } // namespace
 int main() {
     Vulkan gpu;
@@ -155,4 +239,7 @@ int main() {
     Vulkan scaled(2);
     scaled.submitScreens(g.frame(), *display, true);
     check(scaled, 128, 288, lime3d, 2);
+    movingSprite(gpu, 1);
+    movingSprite(scaled, 2);
+    scaledEdge(scaled);
 }

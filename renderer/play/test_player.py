@@ -80,5 +80,10 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
     assert Path('live.ppm').read_bytes() == Path('idle.ppm').read_bytes()
     run('--mode', 'remaster', '--frames', '4', '--unlimited')
     run('--headless', '--replay-input', recording, '--frames', '9', fail=True)
+    benchmark = Path(__file__).resolve().with_name('benchmark.py')
+    for extra in ([], ['--previous-vulkan', exe]):
+        output = subprocess.check_output([sys.executable, benchmark, '--player', exe, '--input', recording,
+                                          '--rom', rom, '--scale', '2', *extra], text=True, timeout=30)
+        assert 'scale=2' in output and 'Vulkan throughput /' in output
     recording.write_bytes(data[:-1])
     run('--headless', '--replay-input', recording, fail=True)
