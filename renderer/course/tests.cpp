@@ -82,6 +82,10 @@ static void movement() {
         s.step({1, true, false});
     }
     CHECK(s.player.x == 57 * Body::unit - 1 && !s.player.vx);
+    for (int i = 0; i < 3; ++i) {
+        s.step({-1, true, false});
+        CHECK(!s.player.vx && s.facing == -1);
+    }
     s.step({-1, true, false});
     CHECK(s.player.vx < 0);
     s.restart();

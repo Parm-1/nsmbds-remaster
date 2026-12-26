@@ -475,11 +475,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto pound = stage.pound;
     switch (pound.phase) {
         case GroundPound::Phase::Flip:
-            pose = character.flip[pound.frame];
+            pose = character.flip[pound.frame ? pound.frame - 1 : 0];
             break;
         case GroundPound::Phase::Halt:
         case GroundPound::Phase::Dive:
             pose = character.dive[std::min(3u, pound.frame)];
+            break;
+        case GroundPound::Phase::Break:
+            pose = pound.frame < 4 ? character.impact[pound.frame] : character.dive.back();
             break;
         case GroundPound::Phase::Land:
             pose = character.impact[pound.frame];

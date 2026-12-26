@@ -140,6 +140,24 @@ static void shells() {
     }
 }
 
+static void starContacts() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->starCoins.push_back({40, 96, 0, false});
+    Stage stage(*room);
+    // The ordinary coin reaches Y=114. Small's body is 12 pixels
+    // tall and four pixels either side of centre, even when jumping.
+    auto touch = [&](int x, int y) {
+        stage.player = {x * Body::unit, y * Body::unit};
+        stage.step({});
+        return stage.starCoinMask;
+    };
+    CHECK(!touch(40, 127));
+    CHECK(!touch(57, 125));
+    CHECK(touch(55, 125) == 1);
+}
+
 static void groundPound() {
     using Phase = GroundPound::Phase;
     auto room = std::make_unique<Course>();
@@ -156,13 +174,13 @@ static void groundPound() {
     }
     CHECK(stage.pound.phase == Phase::None && !stage.starCoinMask);
     auto dive = [&] {
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             stage.step({0, false, false, 1});
             CHECK(stage.pound.phase == Phase::None);
         }
         stage.step({0, false, false, 1});
         CHECK(stage.pound.phase == Phase::Flip && stage.player.vx == 0);
-        for (int i = 0; i < 15; ++i) {
+        for (int i = 0; i < 16; ++i) {
             stage.step({});
         }
         CHECK(stage.pound.phase == Phase::Dive && stage.player.vy > 0);
@@ -442,9 +460,9 @@ static void route(const Cartridge &cart, bool stars) {
         if (tick < Controls::contactTicks) {
             reference = (playerHash(reference, stage) ^ stage.starCoinMask) * 16777619u;
         }
-        // Clean USA boot, frames 4200..6924. The DS has no player
+        // Clean USA boot from frame 4200. The DS has no player
         // object on the two room-load ticks, one per transfer.
-        if (!stars && tick != 1369 && tick != 1782) {
+        if (tick != 1369 && tick != (stars ? 1831u : 1782u)) {
             castle = playerHash(castle, stage);
             for (int v :
                  {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
@@ -455,8 +473,20 @@ static void route(const Cartridge &cart, bool stars) {
         for (auto &coin : stage.starCoins) {
             coinPhases |= 1u << unsigned(coin.phase);
         }
+        if (stars && tick == 1680) {
+            CHECK(stage.starCoinMask == 1);
+        }
+        if (stars && tick == 1681) {
+            CHECK(stage.starCoinMask == 3);
+        }
         if (stars && tick == 1950) {
             CHECK(stage.starCoinMask == 3 && stage.starCoins.size() == 1 && stage.starCoins[0].spawn.index == 2);
+        }
+        if (stars && tick == 2149) {
+            CHECK(stage.starCoinMask == 7 && stage.pound.phase == GroundPound::Phase::Break);
+        }
+        if (stars && tick == 2241) {
+            CHECK(stage.stomps == 5 && stage.player.vy == -0x3f00);
         }
         phases |= 1u << unsigned(stage.goal.phase);
         auto camera = stage.camera();
@@ -480,16 +510,16 @@ static void route(const Cartridge &cart, bool stars) {
         stage.dirty.clear();
     }
     CHECK(reference == 0x68d5fc6cu);
-    CHECK(stars || castle == 0xeb764437u);
+    CHECK(castle == (stars ? 0x34f9e115u : 0xeb764437u));
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0xef88853fu : 0x6f01d306u));
+    CHECK(hash == (stars ? 0xa99615d5u : 0x6f01d306u));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
     CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17600u : 18050u));
     CHECK(stage.starCoinMask == (stars ? 7u : 1u));
     CHECK(stage.cleared() && stage.goal.oneUp && !stage.goal.points && stage.extraLives == 1);
-    CHECK(stage.transfers == 2 && stage.coins == (stars ? 31u : 29u) && stage.deaths == 0);
-    CHECK(stage.stomps == (stars ? 4u : 2u) && stage.form == Form::Super);
+    CHECK(stage.transfers == 2 && stage.coins == (stars ? 32u : 29u) && stage.deaths == 0);
+    CHECK(stage.stomps == (stars ? 5u : 2u) && stage.form == Form::Super);
     CHECK(stage.player.column() == 4248 && stage.player.row() == 480);
     if (stars) {
         auto &cells = stage.room().terrain.cells;
@@ -505,6 +535,7 @@ static void route(const Cartridge &cart, bool stars) {
 int main(int argc, char **argv) {
     coverage();
     shells();
+    starContacts();
     groundPound();
     counters();
     coinContacts();

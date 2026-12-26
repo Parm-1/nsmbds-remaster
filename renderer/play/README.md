@@ -79,14 +79,14 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 On a multi-GPU machine add `--native-gpu low-power` to prefer integrated graphics or `--native-gpu performance` to prefer discrete graphics for the port. Check the actual device in the output. The melonDS baseline continues to use its software renderer.
 
-The 1,017-tick `hill` preset remains the opening of `damage`. For a longer comparison, `--native-route pipe` runs 1,932 ticks through the underground room and back to the surface. Use `--native-route finish` for the 2,725-tick trip to the castle, including the pole grab and time bonus.
+The 1,017-tick `hill` preset remains the opening of `damage`. For a longer comparison, `--native-route pipe` runs 1,932 ticks through the underground room and back to the surface. Use `--native-route finish` for the 2,725-tick trip to the castle, including the pole grab and time bonus. Use `--native-route stars` for a 3,116-tick detour through all three Star Coins, a ground pound and five stomps.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route finish --runs 3
 ```
 
-This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per transfer. The separate three-Star-Coin detour still diverges in the cave.
+This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per transfer. The `stars` test also checks for 32 regular coins, three Star Coins and a 17,600-point time bonus.
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 

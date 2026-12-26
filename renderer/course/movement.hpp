@@ -52,7 +52,7 @@ struct Controls {
     // Take the high jump in the cave, turn back toward the buried coin
     // after exiting the pipe and break the bricks from above. Resume the
     // finish route on the far side of the pipe.
-    static constexpr unsigned detourTicks = 369, starTicks = finishTicks + detourTicks;
+    static constexpr unsigned detourTicks = 391, starTicks = finishTicks + detourTicks;
     static Controls starRoute(unsigned tick) {
         if (tick < 1602) {
             return pipeRoute(tick);
@@ -65,12 +65,13 @@ struct Controls {
             }
             return finishRoute(t);
         }
-        if (tick >= 2105 && tick < 2145) {
+        if (tick >= 2107 && tick < 2167) {
             return {0, true, false, 1};
         }
-        bool left = (tick >= 1662 && tick < 1676) || (tick >= 1951 && tick < 2105);
-        bool jump = (tick >= 1610 && tick < 1633) || (tick >= 1657 && tick < 1692) || (tick >= 2018 && tick < 2048) ||
-                    (tick >= 2094 && tick < 2101) || (tick >= 2145 && tick < 2186) || (tick >= 2280 && tick < 2290);
+        bool left = (tick >= 1662 && tick < 1678) || (tick >= 1951 && tick < 2107);
+        bool jump = (tick >= 1610 && tick < 1633) || (tick >= 1657 && tick < 1692) || (tick >= 2021 && tick < 2051) ||
+                    (tick >= 2086 && tick < 2093) || (tick >= 2167 && tick < 2208) || (tick >= 2225 && tick < 2229) ||
+                    (tick >= 2302 && tick < 2312);
         return {left ? -1 : 1, true, jump};
     }
     static Controls benchmark(unsigned tick) {
@@ -130,7 +131,7 @@ struct Bump {
 };
 
 struct GroundPound {
-    enum class Phase { None, Flip, Halt, Dive, Land };
+    enum class Phase { None, Flip, Halt, Dive, Break, Land };
     Phase phase = Phase::None;
     unsigned frame = 0, down = 0;
 };
@@ -159,6 +160,7 @@ class Stage {
         unsigned wait = 0;
     } transit;
     int horizontalFrames = 0;
+    unsigned turnTicks = 0;
     bool enterPipe(Controls);
     void advancePipe();
     void transfer();
@@ -177,7 +179,7 @@ class Stage {
         std::uint16_t original;
     };
     std::vector<Change> changes;
-    size_t next = 0, nextKoopa = 0;
+    size_t firstWalker = 0, next = 0, nextKoopa = 0;
     bool held = false, startFall = false;
     int landing = -1;
     bool runHeld = false, jumping = false;

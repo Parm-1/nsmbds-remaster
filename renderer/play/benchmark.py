@@ -8,7 +8,7 @@ import struct
 import subprocess
 import tempfile
 
-COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725}
+COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116}
 
 
 def course_inputs(course, route):
@@ -126,10 +126,12 @@ def compare_course(args, player, movie):
                     'triple': ('2372,481', '16', '0', 'super', ticks, '1', '1', '0'),
                     'pipe': ('3336,451', '26', '0', 'super', ticks, '2', '1', '2'),
                     'finish': ('4248,480', '29', '0', 'super', ticks, '2', '1', '2'),
+                    'stars': ('4248,480', '32', '0', 'super', ticks, '5', '7', '2'),
                 }[route]
-                if route == 'finish':
+                if route in ('finish', 'stars'):
+                    bonus = '17600' if route == 'stars' else '18050'
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
-                    if goal != ('1', '1', '18050'):
+                    if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
                 if state != target:
                     raise SystemExit('Unexpected standalone World 1-1 result')
@@ -155,7 +157,7 @@ def main():
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
-                        help='replay a verified World 1-1 route, up to 2725 ticks through the castle')
+                        help='replay a verified World 1-1 route, up to 3116 ticks through the castle')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')

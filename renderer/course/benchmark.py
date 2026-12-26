@@ -8,7 +8,7 @@ import tempfile
 
 ROUTE_TICKS = {
     'run': 450, 'mushroom': 450, 'idle': 450, 'hill': 1017,
-    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3094,
+    'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
 }
 
 
@@ -64,7 +64,7 @@ def measure(executable, args, route):
     if route == 'pipe' and state[:5] != ('3336,451', '26', '2', '0', 'super'):
         raise SystemExit('Unexpected World 1-1 pipe result')
     if route in ('finish', 'stars'):
-        coins, stomps = ('31', '4') if route == 'stars' else ('29', '2')
+        coins, stomps = ('32', '5') if route == 'stars' else ('29', '2')
         state += tuple(fields[k] for k in ('cleared', 'goal_points', 'goal_one_up'))
         if (state[-3:] != ('1', '0', '1') or fields['coins'] != coins or fields['stomps'] != stomps
                 or fields['form'] != 'super' or fields['player'] != '4248,480'):

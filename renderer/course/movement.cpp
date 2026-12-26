@@ -55,6 +55,7 @@ struct TileContact {
 struct ContactBox {
     int x, y, halfWidth, halfHeight;
 };
+using BoundsRect = ContactBox;
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -174,7 +175,7 @@ void Stage::place(const Course::Entrance *entry) {
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
     held = runHeld = startFall = jumping = false;
-    jumpStage = jumpChain = 0;
+    jumpStage = jumpChain = turnTicks = 0;
     landing = -1;
     fireDelay = horizontalFrames = 0;
     floorShape = flat;
@@ -191,7 +192,6 @@ void Stage::place(const Course::Entrance *entry) {
             starCoins.push_back({coin, coin.y * unit});
         }
     }
-    next = 0;
     transit = {};
     goal = {};
     pound = {};
@@ -225,6 +225,12 @@ void Stage::place(const Course::Entrance *entry) {
                 break;
         }
     }
+    // Spawn records are sorted by X. At a mid-course entrance the
+    // camera can uncover new records on either side of the player.
+    const auto &walkers = course->walkers;
+    firstWalker = next = std::lower_bound(walkers.begin(), walkers.end(), int(camera().x) - 64,
+                                          [](const auto &p, int edge) { return p.x < edge; }) -
+                         walkers.begin();
     spawn();
 }
 
@@ -357,16 +363,23 @@ g3::Camera Stage::camera(bool collision) const {
     return view;
 }
 void Stage::spawn() {
-    if (next == course->walkers.size() && nextKoopa == course->koopas.size()) {
+    if (!firstWalker && next == course->walkers.size() && nextKoopa == course->koopas.size()) {
         return;
     }
     auto view = camera();
-    while (next < course->walkers.size() && course->walkers[next].x < int(view.x) + 256 + 64) {
-        auto p = course->walkers[next++];
-        if (p.x >= course->left && p.x >= int(view.x) - 64 && p.x < course->left + course->width &&
-            p.y >= course->top && p.y <= course->top + course->height) {
-            enemies.push_back({p.x * unit, p.y * unit, -unit / 2});
+    auto walker = [&](const auto &p) {
+        if (p.x >= course->left && p.x < course->left + course->width && p.y >= course->top &&
+            p.y <= course->top + course->height) {
+            enemies.push_back({p.x * unit, p.y * unit, gVelocityXByDirection[player.x < p.x * unit]});
         }
+    };
+    // The camera trails the player on a reversal. Allow the same
+    // 208-pixel approach from the left without scanning visited spawns.
+    while (firstWalker && course->walkers[firstWalker - 1].x >= player.column() - 208) {
+        walker(course->walkers[--firstWalker]);
+    }
+    while (next < course->walkers.size() && course->walkers[next].x < int(view.x) + 256 + 64) {
+        walker(course->walkers[next++]);
     }
     // Activate when the inner edge of the spawn reaches the view margin.
     while (nextKoopa < course->koopas.size() && course->koopas[nextKoopa].x - 4 <= int(view.x) + 256 + 64) {
@@ -858,14 +871,20 @@ void Stage::updateShots(bool fire) {
 // through AdvanceRiseHoldAndFall. The pickup bit outlives this room.
 void Stage::updateStarCoins() {
     using Phase = StarCoin::Phase;
+    // RefreshColliderFromPowerTable uses the object contact rectangle.
+    // The taller head probe is for solid tiles. Hip attacks lower the box.
+    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (pound.phase != GroundPound::Phase::None) {
+        body.y = body.halfHeight = form == Form::Small ? 0x5800 : body.halfHeight / 2;
+    }
     std::erase_if(starCoins, [&](StarCoin &coin) {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
             coin.turn = ticks & 63;
             auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
-            int dy = player.y - (coin.y - box.y);
-            if (std::abs(player.x - s.x * unit - box.x) > box.halfWidth + 6 * unit || dy < -box.halfHeight ||
-                dy > box.halfHeight + height()) {
+            int dx = player.x + body.x - (s.x * unit + box.x);
+            int dy = player.y - body.y - (coin.y - box.y);
+            if (std::abs(dx) > box.halfWidth + body.halfWidth || std::abs(dy) > box.halfHeight + body.halfHeight) {
                 return false;
             }
             starCoinMask |= gStarCoinBitByIndex[s.index];
@@ -897,8 +916,8 @@ void Stage::updateStarCoins() {
 }
 
 // TryStartMonkeyOrGroundPound and AdvanceGroundPound for the ordinary
-// single-player forms. The flip lasts ten animation frames before a
-// five-frame pause. The dive uses the original dry-land speed cap.
+// single-player forms. The action sees the preceding input count.
+// The initial flip step precedes ten animation frames and a five-tick halt.
 bool Stage::advancePound(Controls input) {
     using Phase = GroundPound::Phase;
     auto &p = player;
@@ -908,7 +927,8 @@ bool Stage::advancePound(Controls input) {
                 pound.down = 0;
                 return false;
             }
-            if (++pound.down < SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT) {
+            if (pound.down < SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT) {
+                ++pound.down;
                 return false;
             }
             pound = {Phase::Flip};
@@ -919,7 +939,7 @@ bool Stage::advancePound(Controls input) {
             p.vy = -unit;
             break;
         case Phase::Flip:
-            if (++pound.frame == 10) {
+            if (++pound.frame == 11) {
                 pound = {Phase::Halt};
                 p.vy = 0;
             }
@@ -936,6 +956,13 @@ bool Stage::advancePound(Controls input) {
                 return false;
             }
             ++pound.frame;
+            break;
+        case Phase::Break:
+            if (++pound.frame == 1) {
+                p.vy = 0;
+            } else {
+                p.vy = std::min(p.vy - gVerticalAccelerationTables[0][0], -gVerticalTargetTables[0][3]);
+            }
             break;
         case Phase::Land:
             if (++pound.frame >= 6 || (input.jump && !held) || !p.grounded) {
@@ -960,9 +987,11 @@ void Stage::landPound() {
             }
         }
         if (broken && !((flags(p.x - 5 * unit, p.y) | flags(p.x + 4 * unit, p.y)) & (solid | 0x200000))) {
+            // A broken support stops the dive. Gravity resumes after
+            // the impact, with the faster ground-pound fall limit.
             p.grounded = false;
             groundTimer = 0;
-            p.vy = -gVerticalTargetTables[0][3];
+            pound = {GroundPound::Phase::Break};
             return;
         }
     }
@@ -1234,6 +1263,11 @@ void Stage::step(Controls input) {
     }
     if (!pounding) {
         if (input.direction) {
+            // AdvanceFacingReversal holds the target speed at zero
+            // while a stationary player turns on the ground.
+            if (input.direction != facing && p.grounded && !p.vx) {
+                turnTicks = 3;
+            }
             facing = input.direction;
         }
         // TryLandFromFall holds the horizontal speed after an upward correction
@@ -1260,7 +1294,12 @@ void Stage::step(Controls input) {
                 stats.mJumpSpeed + (speed >= stats.mRunSpeed ? 0x480 : gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
             p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
         }
-        p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat);
+        if (turnTicks && p.grounded && p.vy >= 0) {
+            --turnTicks;
+        } else {
+            turnTicks = 0;
+            p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat);
+        }
         if (startFall) {
             p.vy = 0;
             startFall = false;
@@ -1282,6 +1321,14 @@ void Stage::step(Controls input) {
     }
     if (diving && p.grounded) {
         landPound();
+    } else if (pound.phase == GroundPound::Phase::Break) {
+        if (p.grounded) {
+            pound = {GroundPound::Phase::Land};
+        } else if (pound.frame <= 3) {
+            // The impact state clears velocity after movement, before
+            // the next falling step accumulates acceleration.
+            p.vy = 0;
+        }
     }
     if (course->goal && tryGoal()) {
         return;
@@ -1322,7 +1369,7 @@ void Stage::step(Controls input) {
     std::erase_if(enemies, [&](Body &e) {
         e.vy = std::min(e.vy + 0x300, 4 * unit);
         move(e, false);
-        if (e.y > bottom || e.column() < int(old.x) - 64) {
+        if (e.y > bottom || (e.column() < int(old.x) - 64 && e.column() < p.column() - 208)) {
             return true;
         }
         constexpr auto box = gGoombaColliderParams;
@@ -1340,7 +1387,9 @@ void Stage::step(Controls input) {
             ++stomps;
             return true;
         }
-        if (p.vy > 0 && !p.grounded && oldY <= top + unit) {
+        // ReactiveObject::IsWithinStompReach compares the current
+        // vertical overlap with the falling row for an ordinary Goomba.
+        if (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0]) {
             ++stomps;
             startFall = false;
             groundTimer = 0;

@@ -124,8 +124,9 @@ for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE']:
     parts.append(select(items, rf'^#define {name} \w+$'))
 for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
-                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing']),
+                       ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection']),
+                      (goomba, ['gVelocityXByDirection']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide']),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
@@ -133,7 +134,8 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                       (goal, ['gGoalFlagScores']),
                       (star, ['gStarCoinBitByIndex']),
                       ((root / 'src/ov010/slot_player_value_tables.cpp').read_text(),
-                       ['gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
+                       ['gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
+                        'gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
                         'gNotUphillInputSpeedPerCallTable', 'gNotUphillNoInputSpeedPerCallTable']),
                       (contact, ['gTopSlopeProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',
                                  'gSlopeRunScales', 'gSlopeAccelerationScales', 'gSlopeBrakeScales'])]:
