@@ -23,9 +23,17 @@ class Models {
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{};
     std::array<g3::Actor, 8> springs{};
+    struct StoneSet {
+        const Course *room;
+        std::vector<g3::Actor> poses;
+        explicit StoneSet(const Course *room) : room(room) {}
+    };
+    std::vector<StoneSet> stoneSets;
     std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 8> walk{};
+    std::array<g3::Actor, 6> boneWalk{};
+    std::array<g3::Actor, 4> boneFall{};
     std::array<g3::Actor, 23> koopa{};
     std::vector<g3::Actor> visible;
 

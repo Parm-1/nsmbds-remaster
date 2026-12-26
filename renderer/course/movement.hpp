@@ -140,6 +140,35 @@ struct Controls {
         }
         return {1, true};
     }
+    // Reach the first Star Coin in the tower after three normal exits.
+    // Each run keeps the sprint key held, including waits on the lifts.
+    static constexpr unsigned towerTicks = summitTicks + 1731;
+    static Controls tower(unsigned tick) {
+        if (tick < summitTicks) {
+            return summit(tick);
+        }
+        static constexpr struct {
+            unsigned length;
+            int direction;
+            bool jump = false;
+        } inputs[] = {{249, 0},       {32, 0, true}, {8, 0},         {32, 0, true},  {8, 0},        {21, 0, true},
+                      {11, -1, true}, {8, -1},       {23, -1, true}, {9, 1, true},   {11, 1},       {32, 1, true},
+                      {9, 1},         {32, 1, true}, {16, 0},        {44, -1},       {14, 1, true}, {50, 0},
+                      {31, -1, true}, {1, -1},       {16, 1},        {160, 0},       {23, 1},       {32, 0},
+                      {32, -1, true}, {81, -1},      {6, 0, true},   {26, 1, true},  {11, 1},       {20, -1},
+                      {16, -1, true}, {16, 1},       {12, 0},        {27, -1},       {18, 1, true}, {14, 0, true},
+                      {14, 0},        {4, 1, true},  {6, 0, true},   {26, 0},        {76, 1},       {34, 1, true},
+                      {14, 1},        {78, 0},       {92, -1},       {14, -1, true}, {23, 0},       {15, 0, true},
+                      {29, 0},        {110, 1},      {14, 0, true},  {31, 0}};
+        tick -= summitTicks;
+        for (auto part : inputs) {
+            if (tick < part.length) {
+                return {part.direction, true, part.jump};
+            }
+            tick -= part.length;
+        }
+        return {};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -185,6 +214,19 @@ struct Spring {
     int x, y, height; // pixels
     int amplitude = 0, displacement = 0; // fixed12
     std::uint16_t angle = 0;
+};
+
+struct MovingStone {
+    int x = 0, y = 0; // current top left, fixed12
+    int phase = -1, adjustment = 0, shift = 0;
+    void advance(const Course::Stone &stone, unsigned tick);
+};
+
+struct DryBones {
+    Body body;
+    int direction = 0;
+    unsigned turn = 0, age = 0, down = 0;
+    bool removed = false;
 };
 
 struct RockingMushroom {
@@ -305,6 +347,9 @@ class Stage {
     void advanceMushrooms(int viewX, int viewY);
     void advanceLaunchers(int oldX, int oldY);
     void advanceSprings(int oldY, bool pressed);
+    bool advanceStones(int viewX, int viewY, int oldX, int oldY);
+    std::array<int, 4> stoneWindow{};
+    void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false;
@@ -368,6 +413,9 @@ public:
     std::vector<RockingMushroom> mushrooms;
     std::vector<LaunchPad> launchers;
     std::vector<Spring> springs;
+    std::vector<MovingStone> stones;
+    std::vector<unsigned> activeStones;
+    std::vector<DryBones> dryBones;
     struct {
         bool driven = false, active = false, diving = false;
         std::uint16_t angle = 0;

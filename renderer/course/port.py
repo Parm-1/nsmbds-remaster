@@ -24,6 +24,9 @@ def tables(source, names):
 
 
 entries = (root / 'src/main/course_entries.cpp').read_text()
+scene = (root / 'src/ov000/course_scene.cpp').read_text()
+parts.append('constexpr ' + select(scene, r'^(u32 gExtendedPaletteFileIds\[2\]\[4\] = .*?;)'))
+tables(layers, ['gBg1ScreenPaletteIndices'])
 parts.append('constexpr ' + select(entries, r'^extern "C" (s32 gEntranceTypeOffsets\[22\]\[4\] = .*?;)$'))
 tables(course, ['gSubgroupCounts', 'gItemCounts', 'gCourseTableFileIds', 'gIndexedFileIds'])
 tables(layers, ['gBg1CharFileIds', 'gBg2CharFileIds', 'gBg3CharFileIds', 'gBg1ScreenFileIds',
@@ -102,7 +105,6 @@ parts = [select((root / 'include/main/text_reader_and_canvas.h').read_text(), r'
                 r'^typedef struct AccelerationTable \{.*?^\} AccelerationTable;')]
 # CourseScene uses a fixed12 clock and converts the leftover time into
 # points during the goal animation. Keep its partial last tick intact.
-scene = (root / 'src/ov000/course_scene.cpp').read_text()
 tick = select(scene, r'gTimeRemainingGateFlags == 0\) \{\s+gTimeRemaining -= (0x[0-9a-f]+);')
 parts.append(f'constexpr s32 timerStep = {tick};')
 drain = select(scene, r's32 bonusScore = 0;\s+s32 drainCount;.*?^            \}')
@@ -148,7 +150,13 @@ stomp = select(goomba, r's32 stompJumpSpeed = (0x[0-9a-f]+);')
 parts.append(f'constexpr s32 stompJumpAdd = {stomp};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
+karon = (root / 'src/ov024/karon.cpp').read_text()
+for name in ('gKaronVelocityXByFacing', 'gKaronRotateYawPerCallByFacing'):
+    parts.append('constexpr ' + select(karon, rf'^const (s\d+ {name}\[2\] = .*?;)'))
+parts.append('constexpr int boneHold = ' + select(karon, r'else \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
+parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact\(collider, (0x\w+), 1, 0\)') + ';')
 for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams']),
+                      (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
                       (koopa, ['gKoopaTroopaColliderParams']),
                       (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
@@ -230,6 +238,10 @@ launch = select(player, r'^BOOL SlotPlayer::TryStartSpinJumpWithSound\(.*?^\}')
 parts.append('constexpr int spinLaunch = ' + select(launch, r'record\.mJumpSpeed = ([^;]+);') + ';')
 parts.append('constexpr int spinSpeed = ' + select(launch, r'record\.mSpinAnglePerCall = ([^;]+);') + ';')
 spring = (root / 'src/ov090/spring_mushroom.cpp').read_text()
+stone = (root / 'src/ov020/damaging_edge_mover.cpp').read_text()
+parts.append('struct TravelSpeedRow { int cruise, step, ramp, frames; };')
+parts.append('constexpr ' + select(stone, r'^const (TravelSpeedRow gDamagingEdgeSpeedRows\[\] = .*?;)'))
+parts.append('constexpr ' + select(stone, r'^const (u8 gDamagingEdgeQuadBits\[\] = .*?;)'))
 parts.append('constexpr int springBoost = ' + select(spring, r's32 boostFrames = (\d+);') + ';')
 parts.append('constexpr int springFrames = ' + select(spring, r's32 launchFrames = (\d+);') + ';')
 pad = (root / 'src/ov010/rotating_platform.cpp').read_text()

@@ -21,6 +21,7 @@ struct Course {
     std::uint16_t startTime = 0;
     Address address{};
     unsigned viewId = 0, spawnId = 0;
+    unsigned paletteIndex = 0, enemyPalette = 0;
     struct Spawn {
         int x, y;
     };
@@ -38,12 +39,21 @@ struct Course {
     };
     std::vector<Entrance> entrances;
     const Entrance *find(unsigned id) const;
-    std::vector<Spawn> walkers, seesaws, launchers;
+    std::vector<Spawn> walkers, seesaws, launchers, dryBones;
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
         unsigned settings;
     };
     std::vector<Mushroom> mushrooms, springs;
+    struct Stone {
+        Stone(int x, int y, unsigned settings);
+        int x, y, width, height, dx, dy; // pixels, origin and full travel
+        unsigned spikes, scan;
+        enum Edge : unsigned { Top = 1, Bottom = 2, Right = 4, Left = 8 };
+        int ramp, step, duration, reverse, cycle;
+        bool intersects(int left, int top, int right, int bottom) const;
+    };
+    std::vector<Stone> stones;
     struct KoopaSpawn {
         int x, y;
         bool red;

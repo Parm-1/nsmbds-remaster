@@ -21,10 +21,10 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A partial standalone port. Play Worlds 1-1 through 1-3 using the normal exits. Press Enter after each of the first two castles. The world map, later progression, many enemies, audio and saving remain unfinished. |
+| [g3_course](renderer/course/README.md) | A partial standalone port. Play the normal path through World 1-3 and climb the opening of the tower. Press Enter at each castle. The world map, later progression, many enemies, audio and saving remain unfinished. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [three-course benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays the same gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route summit` to watch all three normal exits and collect seven Star Coins in 8,445 ticks. World 1-3 uses two spinning launchers and a pink spring mushroom to reach the high coin. Use `--route canopy` for the lower path. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
+The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [gameplay benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays the same gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route summit` to watch all three normal exits and collect seven Star Coins in 8,445 ticks. World 1-3 uses two spinning launchers and a pink spring mushroom to reach the high coin. Use `--route canopy` for the lower path. The `tower` route continues to the first Star Coin in the tower. To start directly at its lift, use `--play --course 1-7`. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
 
 ## Progress
 
@@ -50,7 +50,7 @@ _Last updated 2026-12-15. Over time: [graph](progress/usa/progress.svg), [`progr
 
 ## Documentation
 - [Native x86-64 course playtest](renderer/course/README.md) with Vulkan terrain and animated 3D actors, movement and collision without ARM emulation
-- [Play your own DS ROM on Linux](renderer/play/README.md) and benchmark the first two courses against the melonDS software renderer
+- [Play your own DS ROM on Linux](renderer/play/README.md) and compare the native route with the melonDS software renderer
 - [Linux Vulkan runtime](renderer/README.md) for native dual-screen and full-screen remaster layouts, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
 - [INSTALL.md](INSTALL.md): setting up and building
 - [CONTRIBUTING.md](CONTRIBUTING.md): repository layout, naming and workflow

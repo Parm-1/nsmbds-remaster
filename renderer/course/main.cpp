@@ -38,6 +38,7 @@ constexpr Route routes[] = {
     {"relay", Controls::relay, Controls::relayTicks, true, 1},
     {"canopy", Controls::canopy, Controls::canopyTicks, true, 2},
     {"summit", Controls::summit, Controls::summitTicks, true, 2},
+    {"tower", Controls::tower, Controls::towerTicks, true, 3},
 };
 
 struct Options {
@@ -76,7 +77,7 @@ struct Options {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy or summit");
+                                                "finish, stars, relay, canopy, summit or tower");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -136,7 +137,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit]\n"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower]\n"
                        "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -208,7 +209,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 2);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 3);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

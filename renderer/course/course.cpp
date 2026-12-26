@@ -233,12 +233,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.mushrooms.clear();
     c.launchers.clear();
     c.springs.clear();
+    c.stones.clear();
+    c.dryBones.clear();
     c.koopas.clear();
     c.goal.reset();
     c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+        // Sliding walls often start outside the room and enter it later.
+        if (word(entry, 0) == 0x12a && !word(entry, 6)) {
+            Course::Stone stone(x, y, dword(entry, 8));
+            if (stone.intersects(c.left, c.top, c.left + c.width, c.top + c.height)) {
+                c.stones.push_back(stone);
+            }
+        }
         if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
             c.walkers.push_back({x + 8, y + 16});
         }
@@ -269,6 +278,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8) && x < 8192 && y < 4096) {
             static_assert(gTileFlagsBelow100[0x22] == 0x20000);
             t.cells[y / 16][x / 16] = 0x22;
+        }
+        if (word(entry, 0) == 0x35 && !word(entry, 6) && !dword(entry, 8)) {
+            c.dryBones.push_back({x + 8, y + 16});
         }
         // Plain green and red ground walkers. Other creation parameters
         // select special states, such as a shell already at rest.
@@ -336,7 +348,6 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // Keep the animation atlas above the three bank ranges. The shader
     // selects frames without rewriting the live tile graphics every tick.
     image(0xce, t.characters + 0x16000, 0x2000);
-    image(0x115, t.palette + 0x2000, 0x400);
     image(FILE_BG_NCL_D_2D_A_J_JYOTYU_F_NCL_BIN, t.palette + 0x2f00, 0x200);
     image(FILE_BG_NCL_D_2D_I_S_TIKEI_NOHARA_NCL_BIN, t.palette + 0x2600, 0x400);
     // Each view selects a background record by ID, with the original
@@ -356,6 +367,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         auto record = backgrounds[n - 2];
         return record.empty() ? 0xffffu : word(record, offset);
     };
+    // GetRectPaletteIndex uses BG1's screen, including the fallback
+    // for an absent layer. Shared panels and OBJ use the same bank.
+    unsigned screen = layer(2, 2);
+    c.paletteIndex = gBg1ScreenPaletteIndices[screen < std::size(gBg1ScreenPaletteIndices) ? screen : 0];
+    c.enemyPalette = gExtendedPaletteFileIds[1][c.paletteIndex] & 0xffff;
+    image(gExtendedPaletteFileIds[0][c.paletteIndex] & 0xffff, t.palette + 0x2000, 0x400);
     image(lookup(gFirstPaletteFileIds, layer(2, 4)), t.palette + 0x3a00, 0x400);
     image(lookup(gCyclePaletteFileIds, layer(3, 4)), t.palette + 0x2200, 0x800);
     image(lookup(gSecondPaletteFileIds, layer(4, 4)), t.palette + 0x3800, 0x400);
@@ -427,11 +444,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
-    if (!count || address.world != 1 || address.course >= 3) {
+    if (!count || address.world != 1 || address.course > 3) {
         return;
     }
     if (!following) {
-        following = std::make_unique<Level>(cart, Address{1, address.course + 1, 1});
+        // The normal path climbs the tower before 1-4. Towers have
+        // their own slot in the cartridge's course table.
+        following = std::make_unique<Level>(cart, Address{1, address.course == 3 ? 7 : address.course + 1, 1});
     }
     following->preloadNext(cart, count - 1);
 }

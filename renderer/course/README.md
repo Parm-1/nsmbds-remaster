@@ -18,7 +18,9 @@ The route continues up the final staircase to the flagpole. The port reads the g
 
 The two seesaws tilt under the player. Cross the first by running along the top of the brick arch and landing on the left edge of the board. Jump off the second before the low ceiling. Take the lower side pipe to the surface and climb the steps to the flagpole. Press Enter here to continue.
 
-**Crossing World 1-3** — Start with `--play --course 1-3` or carry progress from World 1-2. Run and jump between the orange mushroom caps. You can land on their sloping edges, ride them up and down and jump off while they turn. For the high path, land on the blue spinning pad and press Jump again to launch. Steer during the glide. While descending, release Left and Right and press Down to dive onto the second pad. Launch again and dive onto the pink spring mushroom to reach the high Star Coin. You can also stay low and cross the rocking platforms. Progression stops at the third castle. Home restarts the current course and Escape quits.
+**Crossing World 1-3** — Start with `--play --course 1-3` or carry progress from World 1-2. Run and jump between the orange mushroom caps. You can land on their sloping edges, ride them up and down and jump off while they turn. For the high path, land on the blue spinning pad and press Jump again to launch. Steer during the glide. While descending, release Left and Right and press Down to dive onto the second pad. Launch again and dive onto the pink spring mushroom to reach the high Star Coin. You can also stay low and cross the rocking platforms. Press Enter at the third castle to start the tower. Home restarts the current course and Escape quits.
+
+**Climbing the tower** — The cartridge assigns the tower to slot 1-7. Start directly with `--play --course 1-7` or use `--route tower` to watch the longer route from World 1-1. Ride the stone lift, jump up through the one-way ledges and let the sliding walls open before jumping between them. Cross the corridor under the retracting blocks, then climb the left ledges. The route bounces off Dry Bones and jumps to the first Star Coin on the right. The benchmark ends there. The tower doors, checkpoint, boss, flying question block and exit to the next course are unfinished. The walking and collapse animations use sampled poses. The detached skull has no separate physics yet.
 
 Flying Koopas, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, reserve items, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
@@ -44,7 +46,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Down while gliding | Release horizontal input and press Down while descending for a spin dive. The dive continues until contact |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
-| Enter | Continue after clearing World 1-1 |
+| Enter | Continue after the normal exits of World 1-1, 1-2 or 1-3 |
 | Home | Restart the current course at its entrance |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
@@ -72,7 +74,7 @@ ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 ```
 
-The optional ROM run checks the two-course relay and both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the tower climb, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -95,6 +97,10 @@ The `canopy` route also preloads World 1-3. The [rocking mushroom code](../../sr
 
 The `summit` route takes the high path in the same course. The portable core uses the [launcher rotation](../../src/ov010/rotating_platform.cpp), [spin jump parameters](../../src/ov010/slot_player.cpp) and [spring timing](../../src/ov090/spring_mushroom.cpp) from the matching sources. The two launchers share one mesh. Their root vertices stay fixed vertically and the other two joints compress together. Each visible pad needs one instance with an angle and a displacement. The pink mushroom uses a 14-vertex strip and stem with opposite displacement weights along the two edges of its cap. The spring effect, player yaw and launcher rotation all run in the vertex shader. Collision and controller input still run on the CPU. The player uses a single spinning pose per size. Camera framing, lighting and animation are approximate.
 
+The tower view contains 49 moving stone blocks. The [original mover](../../src/ov020/damaging_edge_mover.cpp) supplies the speed ramps and damage edges. The portable simulation computes the initial displacement from the scene tick and keeps subpixel precision for contact. Player collision, enemy movement and rendering share one list of blocks near the camera. The list changes only when the edges of the activation region cross tile boundaries.
+
+Each distinct block size and spike pattern has one resident mesh. The [nine-part drawing routine](../../src/ov010/carrying_segment_chain.cpp) supplies the layout. Vulkan repeats the centre and edge texels from compressed textures. Each visible block needs one instance even when it spans the screen. The renderer preloads the palette banks used by the selected rooms and selects the sprite palette in the instance data.
+
 ### Reduce window shading during camera movement
 
 A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, the centered 4:3 view has 1,555,200 pixels. Vulkan can compare 49,152 source pixels before scaling. Each 8 × 8 source tile it keeps saves shading a 45 × 45 window region. At 4K the same tile covers 90 × 90 window pixels.
@@ -113,9 +119,10 @@ Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `-
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-tower` for the tower climb (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
+build/linux/course/g3_course_tests --verify-tower "$rom"
 build/linux/course/g3_course_tests --verify-summit "$rom"
 build/linux/course/g3_course_tests --verify-canopy "$rom"
 python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canopy --runs 3
@@ -123,7 +130,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canop
 
 The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy` or `summit`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit` or `tower`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -188,6 +195,15 @@ python3 renderer/course/benchmark.py --rom "$rom" --route summit --timestamps --
 
 The `summit` route shares the first 6,072 inputs with `canopy`. The next 2,373 inputs include 890 ticks of spin flight, 88 of them diving. It collects all three Star Coins in World 1-3 and finishes with seven across the three courses, 78 regular coins, one bonus life and zero deaths. The goal awards 4,000 points and a 17,900-point time bonus.
 
+To continue into the tower, run
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tower --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route tower --compare-redraw --runs 3
+```
+
+The 10,176-tick `tower` route adds 1,731 inputs after the third castle. It stops with 96 regular coins, eight Star Coins, one bonus life, zero deaths and 462 seconds remaining. A tower clear is outside this test.
+
 ### Compare with the original game
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
@@ -213,6 +229,8 @@ The relay adds a World 1-2 checksum of `aec66196` over all 2,956 ticks, from DS 
 The `canopy` route extends that replay with another 989 map ticks and DS frames 12,251 through 14,051. The [portable test](core_tests.cpp) checks the World 1-3 player state checksum `cb8b7e12` over all 1,801 frames. In total the three courses have 7,871 samples across 7,873 gameplay ticks.
 
 The `summit` replay uses the same map transitions. Its final segment covers DS frames 12,251 through 14,623 inclusive. The World 1-3 checksum `56062ab5` covers fixed-point X and Y, power form, coin count, Star Coin count, both velocity components and the course clock on every tick. The input checksum across all three courses is `447a1a83`. These checks cover the recorded paths. They do not establish visual identity or every possible interaction.
+
+The `tower` route adds a 1,033-tick map transition and measures DS frames 15,657 through 17,387 inclusive. The full input checksum is `db8ae23e`. The tower state checksum `57b152c0` matches all 1,731 ticks replayed from tower entry. In the clean-boot check, the DS sample at zero-based tower tick 384 repeated the previous position and velocity while its clock advanced. The next sample and the remaining ticks matched the native run. The clean-boot checksum was `3c800fe0`. The portable test uses the tower-entry reference.
 
 These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
 

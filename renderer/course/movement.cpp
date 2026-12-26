@@ -260,6 +260,19 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
+    stones.assign(course->stones.size(), {});
+    activeStones.clear();
+    activeStones.reserve(stones.size());
+    stoneWindow = {};
+    dryBones.assign(course->dryBones.size(), {});
+    if (!stones.empty()) {
+        cameraY = at.y - 128;
+        auto view = camera();
+        advanceStones(view.x, view.y, player.x, player.y);
+    }
+    if (!dryBones.empty()) {
+        advanceBones(camera().y, false);
+    }
     if (entry && entry->type == 8) {
         // Ground-pound entrance. The lead-in has already taken two halt
         // steps when the course clock starts at the top of the shaft.
@@ -556,7 +569,8 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
                 b.grounded = true;
                 b.vy = 0;
             }
-        } else if (((centerFoot ? flags(x, y) : (flags(x - foot, y) | flags(x + 4 * unit, y))) & solid) &&
+        } else if (((centerFoot ? flags(x, y) : (flags(x - foot, y) | flags(x + 4 * unit, y))) &
+                    (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u))) &&
                    (y & -tileSize) >= b.y - 4 * unit) {
             y &= -tileSize;
             b.vy = controlled ? 0x2000 : 0;
@@ -610,6 +624,245 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             } else {
                 startFall = true;
             }
+        }
+    }
+}
+
+Course::Stone::Stone(int x, int y, unsigned settings) : x(x), y(y) {
+    spikes = gDamagingEdgeQuadBits[(settings >> 24) & 7];
+    scan = (settings >> 29) & 3;
+    width = 16 * std::max(int(settings & 15) + 1, 2 + std::popcount(spikes & (Right | Left)));
+    height = 16 * std::max(int((settings >> 4) & 15) + 1, 1 + std::popcount(spikes & (Top | Bottom)));
+    int count = (settings >> 12) & 7;
+    bool negative = settings & 0x8000;
+    int distance = count * (negative ? -16 : 16);
+    dx = (settings & 0x10000000) ? distance : 0;
+    dy = dx ? 0 : -distance;
+    auto row = gDamagingEdgeSpeedRows[(settings >> 8) & 3];
+    ramp = row.ramp;
+    step = row.step;
+    duration = 2 * ramp + (count - 1) * row.frames;
+    int low = (((settings >> 16) & 15) + 1) * 16;
+    int high = (((settings >> 20) & 15) + 1) * 16;
+    reverse = duration + (negative ? high : low);
+    cycle = 2 * duration + low + high;
+}
+
+bool Course::Stone::intersects(int left, int top, int right, int bottom) const {
+    return x + std::min(0, dx) < right && x + std::max(0, dx) + width > left && y + std::min(0, dy) < bottom &&
+           y + std::max(0, dy) + height > top;
+}
+
+void MovingStone::advance(const Course::Stone &s, unsigned tick) {
+    x = s.x * unit;
+    y = s.y * unit;
+    if (!s.dx && !s.dy) {
+        phase = 0;
+        return;
+    }
+    // On creation the DS integrates the area under the velocity curve
+    // up to the scene tick. Subsequent steps use the *new* velocity.
+    // This difference of half a step persists until the next pause.
+    if (phase < 0) {
+        phase = tick % s.cycle;
+        int t = phase >= s.reverse ? phase - s.reverse : phase;
+        adjustment = s.step * std::max(0, std::min({t, s.ramp, s.duration - t})) / 2;
+    }
+    if (++phase == s.cycle) {
+        phase = 0;
+    }
+    bool returning = phase >= s.reverse;
+    int t = returning ? phase - s.reverse : phase;
+    int distance = std::abs(s.dx + s.dy) * unit;
+    int offset = distance;
+    if (t < s.ramp) {
+        offset = s.step * t * (t + 1) / 2;
+    } else if (t < s.duration - s.ramp) {
+        offset = s.step * s.ramp * (2 * t - s.ramp + 1) / 2;
+    } else if (t < s.duration) {
+        int left = s.duration - t;
+        offset -= s.step * left * (left - 1) / 2;
+    } else {
+        adjustment = 0;
+    }
+    offset -= adjustment;
+    if (returning) {
+        offset = distance - offset;
+    }
+    if (s.dx) {
+        x += s.dx < 0 ? -offset : offset;
+    } else {
+        y += s.dy < 0 ? -offset : offset;
+    }
+}
+
+bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY) {
+    // Every swept rectangle ends on a tile boundary. Rounding the
+    // window out to whole tiles preserves the half-open intersection
+    // test. Reuse the list for walking enemies and draw submission.
+    std::array window{(viewX - 320) & ~15, (viewY - 400) & ~15, (viewX + 576 + 15) & ~15, (viewY + 576 + 15) & ~15};
+    if (window != stoneWindow) {
+        stoneWindow = window;
+        activeStones.clear();
+        for (unsigned i = 0; i < stones.size(); ++i) {
+            if (course->stones[i].intersects(window[0], window[1], window[2], window[3])) {
+                activeStones.push_back(i);
+            } else {
+                stones[i].phase = -1;
+            }
+        }
+    }
+    auto &p = player;
+    bool lifted = false;
+    bool hurt = false, floor = p.grounded, carried = false, ceiling = false, left = false, right = false;
+    for (unsigned i : activeStones) {
+        auto &m = stones[i];
+        auto &s = course->stones[i];
+        int prevX = m.phase < 0 ? s.x * unit : m.x;
+        int prevY = m.phase < 0 ? s.y * unit : m.y;
+        // The entrance pass runs before scene tick zero. Actors created
+        // by scrolling start at the current scene tick instead.
+        m.advance(s, ticks ? ticks - 1 : 0);
+        m.shift = m.x - prevX;
+        int x0 = m.x + unit, x1 = m.x + (s.width - 2) * unit;
+        int top = m.y, base = m.y + (s.height - 1) * unit;
+        if (p.x + 11 * unit < x0 || p.x - 11 * unit > x1 || p.y + 3 * unit < top || p.y - height() > base + 3 * unit) {
+            continue;
+        }
+        bool spawnRider = !ticks && oldY == prevY;
+        if (!carried && s.scan != 1 && p.vy >= 0 && oldY <= prevY + unit && (p.y >= top || spawnRider) &&
+            p.x + 4 * unit >= x0 && p.x - 5 * unit <= x1) {
+            if (ticks) {
+                p.x += m.x - prevX;
+            }
+            p.y = top;
+            p.vy = 2 * unit;
+            p.grounded = floor = carried = true;
+            lifted = m.y < prevY;
+            startFall = false;
+            groundTimer = 0;
+            floorShape = flat;
+            hurt |= (s.spikes & Course::Stone::Top) != 0;
+        } else if (s.scan != 2 && oldY - height() >= base + prevY - m.y - unit && p.y - height() <= base &&
+                   p.x + unit >= x0 && p.x - 2 * unit <= x1) {
+            p.y = base + height();
+            p.vy = 0;
+            ceiling = true;
+            hurt |= (s.spikes & Course::Stone::Bottom) != 0;
+        } else if (s.scan != 1 && p.y - 4 * unit >= top && p.y - height() + 5 * unit <= base) {
+            // The side tests see the previous bounds before travel.
+            // The asymmetric insets leave seven pixels at either end.
+            if (oldX <= prevX && p.x + 7 * unit >= prevX) {
+                p.x = prevX - 7 * unit;
+                p.vx = std::min(0, p.vx);
+                right = true;
+                hurt |= (s.spikes & Course::Stone::Left) != 0;
+            } else if (oldX >= prevX + (s.width - 2) * unit && p.x - 7 * unit <= prevX + s.width * unit) {
+                p.x = prevX + (s.width + 7) * unit;
+                p.vx = std::max(0, p.vx);
+                left = true;
+                hurt |= (s.spikes & Course::Stone::Right) != 0;
+            }
+        }
+    }
+    if ((floor && ceiling) || (left && right) || (left && (flags(p.x + 6 * unit, p.y - 4 * unit) & solid)) ||
+        (right && (flags(p.x - 7 * unit, p.y - 4 * unit) & solid)) || (ceiling && (flags(p.x, p.y - 1) & solid)) ||
+        (floor && (flags(p.x, p.y - height()) & solid))) {
+        die();
+    } else if (hurt && !star && !protection) {
+        if (form == Form::Small) {
+            die();
+        } else {
+            pound = {};
+            changeForm(Form::Small);
+            protection = 60;
+        }
+    }
+    return lifted;
+}
+
+void Stage::advanceBones(int viewY, bool diving) {
+    auto &p = player;
+    for (size_t i = 0; i < dryBones.size(); ++i) {
+        auto &k = dryBones[i];
+        auto &b = k.body;
+        auto spawn = course->dryBones[i];
+        if (k.removed) {
+            continue;
+        }
+        if (!k.direction) {
+            if (viewY >= spawn.y + 32 || viewY + 256 < spawn.y) {
+                continue;
+            }
+            k.direction = p.column() < spawn.x ? -1 : 1;
+            b = {spawn.x * unit, spawn.y * unit};
+            if (ticks) {
+                continue;
+            }
+        }
+        if (b.row() > viewY + 512 || b.row() < viewY - 320) {
+            k = {};
+            continue;
+        }
+        auto old = b;
+        ++k.age;
+        if (k.down && !--k.down) {
+            k.age = 0;
+        }
+        b.vx = k.turn || k.down ? 0 : gKaronVelocityXByFacing[k.direction < 0];
+        b.vy = std::min(4 * unit, b.vy + 0x300);
+        move(b, false, true);
+        // Karon has a single floor sensor and turns in place when
+        // the next step would take it off the supporting line.
+        if (!b.grounded) {
+            for (unsigned j : activeStones) {
+                auto &m = stones[j];
+                auto &s = course->stones[j];
+                if (old.y < m.y - 2 * unit || old.y > m.y + (old.grounded ? 2 : 32) * unit || s.scan == 1 ||
+                    b.x < m.x - m.shift + unit || b.x > m.x - m.shift + (s.width - 2) * unit) {
+                    continue;
+                }
+                b.x += m.shift;
+                b.y = m.y;
+                b.vy = 0;
+                b.grounded = true;
+                break;
+            }
+        }
+        if (k.turn) {
+            --k.turn;
+        } else if (!k.down && ((old.grounded && !b.grounded) || b.vx * k.direction < 0)) {
+            b = old;
+            k.direction = -k.direction;
+            k.turn = 0x2000 / gKaronRotateYawPerCallByFacing[0];
+        }
+        constexpr auto box = gKaronColliderParams;
+        int top = b.y - box.y - box.halfHeight;
+        if (k.down || !ticks || std::abs(b.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top ||
+            p.y - b.y >= height() - unit) {
+            continue;
+        }
+        if (star) {
+            k.removed = true;
+        } else if (diving || (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0])) {
+            ++stomps;
+            k.turn = k.age = 0;
+            // Collapse and reassembly clips run at half speed.
+            k.down = 2 * 50 + boneHold + 2 * 70;
+            if (!diving) {
+                startFall = jumping = false;
+                groundTimer = 0;
+                p.vy = -(stats.mJumpSpeed + boneBounce);
+            }
+        } else if (!protection && !exitProtection) {
+            pound = {};
+            if (form == Form::Small) {
+                die();
+            } else {
+                changeForm(Form::Small);
+                protection = 60;
+            }
+            return;
         }
     }
 }
@@ -1666,7 +1919,7 @@ void Stage::step(Controls input) {
         if (input.direction) {
             // AdvanceFacingReversal holds the target speed at zero
             // while a stationary player turns on the ground.
-            if (input.direction != facing && p.grounded && !p.vx) {
+            if (input.direction != facing && p.grounded && std::abs(p.vx) < 0x2800 && input.direction * p.vx <= 0) {
                 turnTicks = 3;
             }
             facing = input.direction;
@@ -1696,6 +1949,9 @@ void Stage::step(Controls input) {
             p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
         }
         if (turnTicks && p.grounded && p.vy >= 0) {
+            int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
+                                       : gAccelerationTable.mAgainstFacingAcceleration;
+            p.vx -= std::clamp(p.vx, -brake, brake);
             --turnTicks;
         } else {
             turnTicks = 0;
@@ -1718,6 +1974,16 @@ void Stage::step(Controls input) {
     int oldX = p.x, oldY = p.y;
     bool diving = pound.phase == GroundPound::Phase::Dive;
     move(p, true);
+    // Tile pickups precede the platform pass. A horizontal lift can
+    // move the rider out of the coin column on the same tick.
+    int tileX = p.x;
+    bool lifted = false;
+    if (!stones.empty()) {
+        lifted = advanceStones(old.x, old.y, oldX, oldY);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
     if (!launchers.empty()) {
         advanceLaunchers(oldX, oldY);
     }
@@ -1738,6 +2004,9 @@ void Stage::step(Controls input) {
         advanceSprings(oldY, pressed);
     }
     if (p.grounded) {
+        if (p.vx && jumping) {
+            facing = p.vx < 0 ? -1 : 1;
+        }
         spin.active = spin.diving = false;
         forcedRise = boostWindow = 0;
     }
@@ -1762,7 +2031,7 @@ void Stage::step(Controls input) {
     if (course->goal && tryGoal()) {
         return;
     }
-    if (p.grounded && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
+    if (p.grounded && !lifted && !onBoard() && !spin.driven && p.y < oldY && !(flags(p.x, p.y) & 0x200000)) {
         landing = 0;
     }
     stride += std::abs(p.vx);
@@ -1770,7 +2039,7 @@ void Stage::step(Controls input) {
     // side is mirrored around the pixel boundary as in RefreshPlayerSideContacts.
     auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
     auto collect = [&](int dx, int dy) {
-        int x = p.x + dx, y = p.y - dy;
+        int x = (stones.empty() ? p.x : tileX) + dx, y = p.y - dy;
         if ((flags(x, y) & 0xffff0000) == coin) {
             replace(x, y, 0);
             addCoin();
@@ -1787,6 +2056,9 @@ void Stage::step(Controls input) {
     }
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
     cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+    if (course->width == 256 && course->height > 192 && !stones.empty()) {
+        cameraY = std::clamp(int(old.y), p.row() - 136, p.row() - 96);
+    }
     if (spin.active) {
         cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);
         cameraY = std::clamp(int(old.y), p.row() - 105, p.row() - 75);
@@ -1797,6 +2069,12 @@ void Stage::step(Controls input) {
         ++deaths;
         respawn();
         return;
+    }
+    if (!dryBones.empty()) {
+        advanceBones(old.y, diving);
+        if (deathTicks || transform) {
+            return;
+        }
     }
     bool died = false;
     std::erase_if(enemies, [&](Body &e) {

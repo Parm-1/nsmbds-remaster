@@ -218,6 +218,65 @@ static void launchers() {
     CHECK(!stage.springs[0].amplitude && !stage.springs[0].displacement);
 }
 
+static void movingStones() {
+    constexpr int u = Body::unit;
+    Course::Stone lift(320, 2448, 0x005bc257);
+    CHECK(lift.width == 128 && lift.height == 96 && !lift.dx && lift.dy == 64 && lift.cycle == 448);
+    // Integrate the velocity independently across both ramps, both
+    // pauses and a second lap. A dropped tick would shift the next lap.
+    MovingStone m;
+    int y = 2448 * u, v = 0;
+    for (int n = 0; n < 2 * lift.cycle; ++n) {
+        int t = n % 448;
+        int leg = t < 176 ? t : t - 176;
+        int sign = t < 176 ? 1 : -1;
+        v += (leg < 16 ? 256 : leg >= 64 && leg < 80 ? -256 : 0) * sign;
+        y += v;
+        m.advance(lift, n);
+        CHECK(m.x == 320 * u && m.y == y);
+    }
+    Course::Stone wall(208, 100, 0x10173127);
+    CHECK(wall.intersects(340, 100, 400, 200) && !wall.intersects(384, 100, 400, 200));
+    MovingStone late;
+    late.advance(wall, 10);
+    CHECK(late.x == 208 * u + 64 * (50 + 11));
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 320;
+    room->spawnX = 88;
+    room->spawnY = 192;
+    room->stones.emplace_back(48, 208, 0x10001215);
+    room->terrain.cells[10][6] = 1;
+    room->terrain.flags[1] = 0x80000000u;
+    Stage s(*room);
+    CHECK(s.player.grounded && s.player.row() == 208);
+    s.step({});
+    CHECK(s.player.x == 96 * u + 512);
+    s.step({0, true, true});
+    for (int n = 0; n < 40; ++n) {
+        s.step({0, true, n < 14});
+    }
+    CHECK(s.player.grounded && s.player.row() == 160);
+    s.restart();
+    CHECK(s.player.x == 96 * u && s.player.row() == 208 && s.stones[0].phase == 1);
+    room->stones[0] = Course::Stone(48, 208, 0x01000015);
+    s.restart();
+    CHECK(s.dying() && s.deaths == 1);
+    room->stones.clear();
+    room->stones.emplace_back(0, 208, 0x0000000f);
+    room->stones.emplace_back(0, 160, 0x0000a20f);
+    s.restart();
+    for (int n = 0; n < 60 && !s.dying(); ++n) {
+        s.step({});
+    }
+    CHECK(s.dying() && s.deaths == 2);
+    room->stones.pop_back();
+    room->stones[0] = Course::Stone(48, 208, 0x20000015);
+    s.restart();
+    s.step({});
+    CHECK(!s.player.grounded && s.player.y > 208 * u);
+}
+
 static void boards() {
     constexpr int unit = Body::unit;
     auto room = std::make_unique<Course>();
@@ -867,6 +926,49 @@ static void thirdCourse(const Cartridge &cart, bool summit) {
               << '\n';
 }
 
+static void tower(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 3);
+    Stage stage(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    CHECK(gpu.indexCount <= 3 * g3::Geometry::maxVertices);
+    std::uint32_t hash = 2166136261u;
+    unsigned exits = 0;
+    for (unsigned i = 0; i < Controls::towerTicks; ++i) {
+        if (stage.cleared()) {
+            CHECK(stage.advance());
+            ++exits;
+        }
+        stage.step(Controls::tower(i));
+        stage.dirty.clear();
+        if (i < Controls::summitTicks) {
+            continue;
+        }
+        CHECK(exits == 3 && stage.room().address.course == 7 && !stage.dying());
+        auto actors = models.draw(stage, stage.camera());
+        if (i == Controls::summitTicks) {
+            CHECK(stage.stones.size() == 49 && stage.dryBones.size() == 3 && actors.size() >= 3);
+            CHECK(stage.room().paletteIndex == 1 && stage.room().terrain.palette[0x2010] == 0x3c60);
+            CHECK(stage.player.y == 2448 * Body::unit + 768);
+        }
+        // A2DE tower-entry replay. Include all lift waits, the stomp
+        // and the Star Coin, independent of the graphics backend.
+        hash = playerHash(hash, stage);
+        for (int v : {std::popcount(stage.starCoinMask), stage.player.vx, stage.player.vy, stage.remainingFixed()}) {
+            hash = (hash ^ std::uint32_t(v)) * 16777619u;
+        }
+    }
+    CHECK(hash == 0x57b152c0u && stage.stomps == 1 && stage.coins == 96 && stage.starCoinMask == 1);
+    CHECK(!stage.deaths && !stage.cleared() && !stage.canAdvance() && stage.completedStars == 7 &&
+          stage.extraLives == 1);
+    stage.restart();
+    CHECK(stage.coins == 78 && !stage.starCoinMask && stage.seconds() == 500 && stage.player.grounded);
+    CHECK(stage.completedStars == 7 && !stage.stomps && stage.extraLives == 1);
+    std::cout << "tower_frames=" << Controls::towerTicks << " tower_hash=" << std::hex << hash << std::dec
+              << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
+}
+
 int main(int argc, char **argv) {
     pacing();
     coverage();
@@ -874,6 +976,7 @@ int main(int argc, char **argv) {
     curvedCoverage();
     mushrooms();
     launchers();
+    movingStones();
     boards();
     shells();
     starContacts();
@@ -891,5 +994,6 @@ int main(int argc, char **argv) {
         relay(cart);
         thirdCourse(cart, false);
         thirdCourse(cart, true);
+        tower(cart);
     }
 }

@@ -116,12 +116,12 @@ struct Pose {
 
     // Sample integral keyframes once. All chosen clips have the same
     // parent and matrix-stack numbering as the corresponding model.
-    void animate(Resource clip, unsigned frame, std::span<const unsigned> parent) {
+    void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false) {
         if (frame >= clip.u16(4) || parent.size() != clip.u16(6)) {
             throw std::runtime_error("Invalid pose");
         }
         send(0x13, 0);
-        for (unsigned i = 1; i < parent.size(); ++i) {
+        for (unsigned i = animateRoot ? 0 : 1; i < parent.size(); ++i) {
             send(0x14, parent[i]);
             unsigned pos = clip.u16(20 + i * 2);
             auto take = [&]() {
@@ -170,14 +170,15 @@ struct Pose {
     }
 };
 
-struct Model {
-    Resource mdl, tex;
+struct Material {
+    Word texture = 0, palette = 0;
+};
+
+struct TextureBank {
+    Resource tex;
     unsigned base, packedBase, palette;
-    Model(g3::ActorUpload &gpu, Bytes bytes, unsigned index, unsigned textureOffset, unsigned paletteOffset)
-        : base(textureOffset), palette(paletteOffset) {
-        Resource file{bytes};
-        mdl = file.at(file.word(16)).item(index);
-        tex = file.at(file.word(20));
+    TextureBank(g3::ActorUpload &gpu, Resource tex, unsigned textureOffset, unsigned paletteOffset)
+        : tex(tex), base(textureOffset), palette(paletteOffset) {
         auto upload = [&](unsigned dst, unsigned src, unsigned size) {
             if (size) {
                 gpu.writeTexture(dst, std::as_bytes(tex.range(src, size)));
@@ -194,16 +195,29 @@ struct Model {
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
     }
 
+    Material material(unsigned texture, Word wrap = 0x30000) const {
+        unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
+        unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
+        unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
+        return {(attr + start / 8) | wrap, (palette + offset) / 16};
+    }
+};
+
+struct Model {
+    Resource mdl;
+    TextureBank textures;
+    Model(g3::ActorUpload &gpu, Bytes bytes, unsigned index, unsigned textureOffset, unsigned paletteOffset)
+        : mdl(Resource{bytes}.at(Resource{bytes}.word(16)).item(index)),
+          textures(gpu, Resource{bytes}.at(Resource{bytes}.word(20)), textureOffset, paletteOffset) {}
+
     void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000) const {
         p.send(0x14, joint);
         for (int i = 0; i < 3; i++) {
             p.send(0x1b, mdl.word(28));
         }
-        unsigned attr = tex.at(tex.u16(14)).entry(texture).word(0);
-        unsigned offset = tex.at(tex.word(52)).entry(texture).u16(0) * 8;
-        unsigned start = ((attr >> 26) & 7) == 5 ? packedBase : base;
-        p.send(0x2a, (attr + start / 8) | wrap);
-        p.send(0x2b, (palette + offset) / 16);
+        auto m = textures.material(texture, wrap);
+        p.send(0x2a, m.texture);
+        p.send(0x2b, m.palette);
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
         auto commands = mesh.range(mesh.word(8), mesh.word(12));
         std::vector<Word> words(commands.size() / 4);
@@ -224,6 +238,7 @@ struct Cache {
     // row-major indexed texture once. Palette index zero is transparent.
     unsigned spriteBase = 0x18000;
     static constexpr unsigned paletteBase = 0x8000;
+    static constexpr unsigned paletteStride = 4 * 256 * sizeof(Word);
     static void spritePalettes(g3::ActorUpload &gpu, const Course &course, Bytes enemyPalette) {
         // Match the LCD's RGB555 -> RGB666 -> RGBA8 expansion in terrain.comp.
         // Do it once per palette, keeping the much larger sprite bank indexed.
@@ -237,7 +252,7 @@ struct Cache {
             auto channel = [](unsigned v) { return ((v & 31) << 3) | ((v & 31) >> 3); };
             colors[i] = 0xff000000u | channel(c) | (channel(c >> 5) << 8) | (channel(c >> 10) << 16);
         }
-        gpu.writePalette(paletteBase, std::as_bytes(std::span(colors)));
+        gpu.writePalette(paletteBase + course.paletteIndex * paletteStride, std::as_bytes(std::span(colors)));
     }
 
     Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, bool padded = false) {
@@ -282,9 +297,6 @@ struct Cache {
 
     // Reuse the same material and geometry for all instances of a
     // given cap width. The shader bends the ribbon from the base up.
-    struct Material {
-        Word texture = 0, palette = 0;
-    };
     static Material platformTexture(Bytes bytes, g3::ActorUpload &gpu, unsigned kind) {
         Resource root{bytes};
         auto tex = root.at(root.word(16));
@@ -296,6 +308,50 @@ struct Cache {
         // AngledCapDrawer mirrors the final cap section. CurveBand
         // clamps the stem so its shadow appears only under the cap.
         return {attr | dst / 8 | (kind >= 2 ? 0u : 0x50000u), pal / 16};
+    }
+
+    // NinePartQuad repeats texels over the centre and edges. Even a
+    // room-wide wall needs at most nine quads plus two spike strips.
+    g3::Actor stone(const Course::Stone &s, const std::array<Material, 13> &materials) {
+        if (vertices.size() + 44 > g3::Geometry::maxVertices) {
+            throw std::length_error("Actor pose cache full");
+        }
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        auto quad = [&](unsigned part, int l, int t, int r, int b) {
+            if (l >= r || t >= b) {
+                return;
+            }
+            auto m = materials[part];
+            for (auto offset : {0, 1, 2, 2, 1, 3}) {
+                indices.push_back(g3::Index(vertices.size() + offset));
+            }
+            for (int x : {l, r}) {
+                for (int y : {t, b}) {
+                    vertices.push_back({{float(x), float(-y), 0, 1},
+                                        float(x - l),
+                                        float(y - t + (part < 3 ? 8 : 0)),
+                                        0xffffffffu,
+                                        m.texture,
+                                        m.palette});
+                }
+            }
+            a.count += 6;
+        };
+        using S = Course::Stone;
+        int l = (s.spikes & S::Left) ? 16 : 0, r = s.width - ((s.spikes & S::Right) ? 16 : 0);
+        int t = (s.spikes & S::Top) ? 16 : 0, b = s.height - ((s.spikes & S::Bottom) ? 16 : 0);
+        int cols[] = {l, l + 16, r - 16, r}, rows[] = {t, t + 8, b - 8, b};
+        for (int j = 0; j < 3; ++j) {
+            for (int i = 0; i < 3; ++i) {
+                quad(j * 3 + i, cols[i], rows[j], cols[i + 1], rows[j + 1]);
+            }
+        }
+        quad(9, l, b, r, s.height);
+        quad(10, l, 0, r, t);
+        quad(11, 0, t, l, b);
+        quad(12, r, t, s.width, b);
+        poseEnds.push_back(unsigned(indices.size()));
+        return a;
     }
 
     g3::Actor spring(unsigned height, Material cap, Material stem) {
@@ -428,14 +484,20 @@ void Cartridge::readWipe() {
 }
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
-    const auto &course = level.start();
-    bool launches = false;
+    unsigned palettes = 0;
+    bool launches = false, bones = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
+            bones |= !room->dryBones.empty();
+            if (!(palettes & (1u << room->paletteIndex))) {
+                Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
+                palettes |= 1u << room->paletteIndex;
+            }
             capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
-                                              room->launchers.size() + room->springs.size() + room->seesaws.size());
+                                              room->launchers.size() + room->springs.size() + room->seesaws.size() +
+                                              room->stones.size() + room->dryBones.size());
         }
     }
     visible.reserve(capacity + 16);
@@ -505,6 +567,24 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         enemy.shape(p, 5, 1, 1);
         walk[i] = cache.append(p, 1.f);
     }
+    if (bones) {
+        Model skeleton(gpu, cart.file(FILE_ENEMY_KARON_BODY_NSBMD), 0, 0x46000, 0x7800);
+        auto animation = Resource{cart.file(FILE_ENEMY_KARON_NSBCA)}.at(20);
+        auto pose = [&](unsigned clip, unsigned frame) {
+            Pose p(Pose::View::Walker);
+            constexpr unsigned parent[] = {0, 0, 0, 0, 3, 0, 5, 0, 7};
+            p.animate(animation.item(clip), frame, parent, true);
+            skeleton.shape(p, 4, 1, 0);
+            skeleton.shape(p, 4, 0, 0);
+            return cache.append(p, 0x1e00 / 4096.f);
+        };
+        for (unsigned i = 0; i < boneWalk.size(); ++i) {
+            boneWalk[i] = pose(2, i * 30 / boneWalk.size());
+        }
+        for (unsigned i = 0; i < boneFall.size(); ++i) {
+            boneFall[i] = pose(0, 6 + 14 * i);
+        }
+    }
     auto wave = Resource{cart.file(FILE_ENEMY_OBJ_GOAL_FLAG_NSBCA)}.at(20).item(0);
     for (unsigned kind = 0; kind < 2; ++kind) {
         auto file = kind ? FILE_ENEMY_OBJ_GOAL_FLAGR_NSBMD : FILE_ENEMY_OBJ_GOAL_FLAG_NSBMD;
@@ -569,7 +649,6 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
-    Cache::spritePalettes(gpu, course, unpack(cart.file(0x69f)));
     Word cap = cache.sprite(gpu, contents, 0, 16, true);
     auto rising = [&](Rising &out, Word tex, unsigned palette) {
         // Clip the emerging sprite to the top of the block in geometry.
@@ -598,11 +677,44 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         koopa[i] = cache.quad(textures[i], 2, height, left, flip);
     }
     // Only load variants used in the selected rooms and normal exits.
-    Cache::Material caps[2]{}, stem{};
+    Material caps[2]{}, stem{};
     constexpr unsigned capFiles[] = {FILE_ENEMY_I_KINOKO_ASHIBA_NSBTX, FILE_ENEMY_I_KINOKO_ASHIBA2_NSBTX};
-    Cache::Material springCap{}, springStem{};
+    Material springCap{}, springStem{};
+    std::array<Material, 13> stoneMaterials{};
+    std::vector<std::pair<const Course::Stone *, g3::Actor>> meshes;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
+            if (!room->stones.empty()) {
+                if (!stoneMaterials[0].texture) {
+                    // Only the materials survive the upload. All instances
+                    // share the same compressed texture and selector pages.
+                    auto load = [&](unsigned file, unsigned base, unsigned palette, unsigned first, unsigned count) {
+                        auto data = unpack(cart.file(file).subspan(4));
+                        Resource root{data};
+                        TextureBank bank(gpu, root.at(root.word(16)), base, palette);
+                        for (unsigned i = 0; i < count; ++i) {
+                            stoneMaterials[first + i] = bank.material(i);
+                        }
+                    };
+                    load(0x618, 0x45000, 0x7500, 0, 9);
+                    constexpr unsigned files[] = {0x557, 0x558, 0x555, 0x556};
+                    for (unsigned i = 0; i < 4; ++i) {
+                        load(files[i], 0x45800 + 128 * i, 0x7740 + 16 * i, 9 + i, 1);
+                    }
+                }
+                auto &set = stoneSets.emplace_back(room.get());
+                set.poses.reserve(room->stones.size());
+                for (auto &s : room->stones) {
+                    auto match = std::find_if(meshes.begin(), meshes.end(), [&](const auto &m) {
+                        return m.first->width == s.width && m.first->height == s.height && m.first->spikes == s.spikes;
+                    });
+                    if (match == meshes.end()) {
+                        meshes.emplace_back(&s, cache.stone(s, stoneMaterials));
+                        match = meshes.end() - 1;
+                    }
+                    set.poses.push_back(match->second);
+                }
+            }
             for (auto s : room->springs) {
                 auto &pose = springs.at(s.settings);
                 if (!pose.count) {
@@ -735,6 +847,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             visible.push_back(draw);
         }
     }
+    if (!stage.activeStones.empty()) {
+        for (auto &set : stoneSets) {
+            if (set.room != &stage.room()) {
+                continue;
+            }
+            for (unsigned i : stage.activeStones) {
+                auto &m = stage.stones[i];
+                auto &s = set.room->stones[i];
+                int x = ((m.x + 2048) >> 12) - int(view.x), y = ((m.y + 2047) >> 12) - int(view.y);
+                if (x >= 256 || y >= 192 || x + s.width <= 0 || y + s.height <= 0) {
+                    continue;
+                }
+                auto draw = set.poses[i];
+                draw.anchor = {float(x), float(y), 1, 0.65f};
+                visible.push_back(draw);
+            }
+            break;
+        }
+    }
     for (auto &pad : stage.launchers) {
         float x = pad.top.x - view.x, y = pad.top.y + 12 - view.y;
         if (x < -22 || x > 278 || y < -16 || y > 216) {
@@ -782,15 +913,22 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.turn = turns[coin.turn];
         add(draw, {coin.spawn.x * Body::unit, coin.y}, 1, 0.55f);
     }
+    // Select the preloaded bank in the same instance word as the
+    // Koopa colour. A pipe or course switch needs no sprite upload.
+    unsigned shift = stage.room().paletteIndex * (Cache::paletteStride / 16);
+    auto sprite = [&](g3::Actor draw, const Body &body, int direction, float depth) {
+        draw.paletteShift += shift;
+        add(draw, body, direction, depth);
+    };
     for (auto &b : stage.bumps) {
-        add(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
+        sprite(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
     }
     for (auto &item : stage.items) {
         if (item.pending) {
             continue;
         }
         if (item.kind == Reward::Coin) {
-            add(coin[(item.age / 3) % 4], item.body, 1, 0.38f);
+            sprite(coin[(item.age / 3) % 4], item.body, 1, 0.38f);
             continue;
         }
         int rows = (16 * Body::unit - item.rise) >> 12;
@@ -801,13 +939,22 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                : item.kind == Reward::Flower ? flower
                                : item.kind == Reward::Star   ? star
                                                              : life;
-        add(sequence[rows - 1], item.body, 1, 0.5f);
+        sprite(sequence[rows - 1], item.body, 1, 0.5f);
     }
     for (auto &b : stage.shots) {
-        add(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
+        sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
     }
     for (auto &e : stage.enemies) {
         add(walk[stage.ticks / 5 % walk.size()], e, e.vx < 0 ? -1 : 1, 0.75f);
+    }
+    for (auto &k : stage.dryBones) {
+        if (k.direction && !k.removed) {
+            auto draw = boneWalk[(k.age / 10) % boneWalk.size()];
+            if (k.down) {
+                draw = boneFall[std::min({3u, k.age / 18, k.down / 18})];
+            }
+            add(draw, k.body, k.direction, 0.55f);
+        }
     }
     for (auto &k : stage.koopas) {
         using Phase = Koopa::Phase;
@@ -819,7 +966,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                                    : koopaSpin[0];
         auto draw = koopa[frame];
         draw.paletteShift = k.red ? 64 : 0;
-        add(draw, k.body, k.direction, 0.75f);
+        sprite(draw, k.body, k.direction, 0.75f);
     }
     return visible;
 }

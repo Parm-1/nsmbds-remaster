@@ -831,24 +831,28 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode) {
-    bool summit = mode == "--verify-summit";
+    bool tower = mode == "--verify-tower";
+    bool summit = tower || mode == "--verify-summit";
     bool third = mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, third ? 2 : 1);
+    level.preloadNext(cart, tower ? 3 : third ? 2 : 1);
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse, full;
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = summit ? Controls::summitTicks : third ? Controls::canopyTicks : Controls::relayTicks;
+    auto ticks = tower    ? Controls::towerTicks
+                 : summit ? Controls::summitTicks
+                 : third  ? Controls::canopyTicks
+                          : Controls::relayTicks;
     for (unsigned i = 0; i < ticks; ++i) {
-        if (i == Controls::starTicks || i == Controls::relayTicks) {
-            CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::starTicks ? 7u : 1u));
+        if (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks) {
+            CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::relayTicks ? 1u : 7u));
             CHECK(stage.advance());
         }
-        stage.step(summit ? Controls::summit(i) : Controls::canopy(i));
+        stage.step(summit ? Controls::tower(i) : Controls::canopy(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -879,23 +883,29 @@ static void verifyTiles(const char *path, std::string_view mode) {
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
-    CHECK(stage.cleared() && !stage.deaths &&
-          stage.starCoinMask == (summit  ? 7u
-                                 : third ? 0u
-                                         : 1u) &&
-          stage.completedStars == (third ? 4u : 3u) && skipped && groups < (ticks - skipped) * 768u);
+    CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
+    if (tower) {
+        CHECK(!stage.cleared() && stage.starCoinMask == 1 && stage.completedStars == 7 && stage.coins == 96);
+    } else {
+        CHECK(stage.cleared() &&
+              stage.starCoinMask == (summit  ? 7u
+                                     : third ? 0u
+                                             : 1u) &&
+              stage.completedStars == (third ? 4u : 3u));
+    }
     std::cout << "verified_frames=" << ticks << " skipped=" << skipped << " terrain_groups=" << groups
               << " full_groups=" << full.terrainStats().terrainGroups << '\n';
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
-                      std::string_view(argv[1]) == "--verify-summit")) {
+    if (argc == 3 &&
+        (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
+         std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower")) {
         verifyTiles(argv[2], argv[1]);
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM], --verify-tiles ROM, --verify-canopy ROM or --verify-summit ROM");
+        throw std::invalid_argument("Expected [ROM] or --verify-{tiles,canopy,summit,tower} ROM");
     }
     parser();
     movement();
