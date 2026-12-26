@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-def test_cartridge():
+def test_cartridge(lower=False):
     code = []
     pool = []
 
@@ -15,6 +15,10 @@ def test_cartridge():
         pool.append((len(code), value))
         code.append(0xE59F0000 | reg << 12)  # LDR from PC-relative literal pool
 
+    if lower:
+        literal(0, 0x04000304)  # POWCNT1
+        literal(1, 0x020F)      # route engine A to the bottom LCD
+        code.append(0xE1C010B0)  # STRH r1,[r0]
     for display in (0x04000000, 0x04001000):
         literal(0, display)
         literal(1, 0x10000)
@@ -80,6 +84,16 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
         assert final == bytes(256 * 192 * 3) + idle[256 * 192 * 3:]
     run('--replay-input', recording, '--take-over', '--skip', '8', '--frames', '4', '--dump', 'live.ppm')
     assert Path('live.ppm').read_bytes() == Path('idle.ppm').read_bytes()
+    stats = run('--replay-input', recording, '--fast-seek', '--skip', '4', '--mode', 'main',
+                '--renderer', 'software', '--mute', '--window-height', '720', '--dump', 'paced.ppm')
+    assert 'sdl_driver=software' in stats and 'lower_frames=0' in stats and 'software_frames=4' in stats
+    fields = dict(item.split('=', 1) for item in stats.splitlines()[-1].split())
+    assert float(fields['paced_us']) >= 16000
+    assert Path('paced.ppm').read_bytes() == Path('software.ppm').read_bytes()
+    for extra in (['--take-over'], ['--headless'], ['--unlimited'], ['--skip', '0']):
+        run('--replay-input', recording, '--fast-seek', '--skip', '4', *extra, fail=True)
+    run('--fast-seek', '--skip', '4', '--frames', '1', fail=True)
+    run('--mode', 'invalid', '--frames', '1', fail=True)
     stats = run('--mode', 'remaster', '--frames', '4', '--unlimited')
     assert 'present=sdl readback=1' in stats
     stats = run('--window-height', '720', '--scale', '2', '--frames', '4', '--dump', 'scaled.ppm')
@@ -112,3 +126,15 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
         assert 'present=vulkan readback=0' in output and 'Median process_cpu_us' in output
     recording.write_bytes(data[:-1])
     run('--headless', '--replay-input', recording, fail=True)
+
+    # Swap the LCDs after boot. Main mode should follow the red engine
+    # while captures continue to contain both planes in physical order.
+    rom.write_bytes(test_cartridge(lower=True))
+    screen = 256 * 192 * 3
+    for mode in ('software', 'vulkan'):
+        presenter = 'vulkan' if window_driver and mode == 'vulkan' else 'sdl'
+        name = f'swapped-{mode}.ppm'
+        stats = run('--mode', 'main', '--renderer', mode, '--present', presenter, '--window-height', '720',
+                    '--skip', '4', '--frames', '4', '--dump', name)
+        assert 'lower_frames=4' in stats
+        assert Path(name).read_bytes().split(b'\n', 3)[-1] == idle[screen:] + idle[:screen]

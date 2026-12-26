@@ -18,6 +18,10 @@ public:
     VkExtent2D drawable() const {
         return window->drawable();
     }
+    const char *driver() const {
+        SDL_RendererInfo info{};
+        return SDL_GetRendererInfo(SDL_GetRenderer(window->handle()), &info) == 0 ? info.name : "unknown";
+    }
     Frontend(bool native, bool fullscreen, unsigned scale, bool sound, bool unlimited, g3::Presenter presenter,
              g3::WindowSize size)
         : native(native) {
@@ -51,7 +55,7 @@ public:
         window.reset();
         SDL_Quit();
     }
-    bool poll(Video &video) {
+    bool poll(Video &video, bool mainBottom) {
         bool exposed = false;
         SDL_Event e;
         bool waiting = paused;
@@ -87,10 +91,12 @@ public:
         }
         paused = suspended;
         bool wasBottom = bottom;
-        bottom = !native && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB];
+        bottom = !native && (mainBottom != bool(SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB]));
         if (paused && !hidden && (exposed || bottom != wasBottom)) {
             if (surface()) {
                 video.present(native, bottom);
+            } else if (bottom != wasBottom && video.hasImage()) {
+                window->present(video.pixels(bottom ? 1 : 0), {});
             } else {
                 window->redraw();
             }

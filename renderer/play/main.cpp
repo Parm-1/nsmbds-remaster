@@ -12,6 +12,7 @@ struct Options {
     g3::Presenter presenter = g3::Presenter::Auto;
     bool timestamps = false, sync = false, takeover = false, fresh = false, vulkan = true, headless = false,
          native = true, unlimited = false, mute = false, interpreter = false;
+    bool followMain = false, fastSeek = false;
     std::optional<bool> fullscreen;
     g3::WindowSize size;
     unsigned scale = 1, frames = 0, skip = 0;
@@ -46,6 +47,8 @@ struct Options {
                 scale = number(1, 16);
             } else if (arg == "--take-over") {
                 takeover = true;
+            } else if (arg == "--fast-seek") {
+                fastSeek = true;
             } else if (arg == "--timestamps") {
                 timestamps = true;
             } else if (arg == "--sync") {
@@ -68,8 +71,9 @@ struct Options {
                 fullscreen = false;
             } else if (arg == "--mode") {
                 auto mode = value();
-                check(mode == "native" || mode == "remaster", "Expected native or remaster");
+                check(mode == "native" || mode == "remaster" || mode == "main", "Expected native, remaster or main");
                 native = mode == "native";
+                followMain = mode == "main";
             } else if (arg == "--present") {
                 auto name = value();
                 check(name == "vulkan" || name == "sdl" || name == "auto", "Expected auto, vulkan or sdl");
@@ -82,12 +86,12 @@ struct Options {
                 vulkan = name == "vulkan";
             } else if (arg == "--help") {
                 std::cout
-                    << "g3_play --rom GAME.nds [--renderer vulkan|software] [--mode native|remaster]\n"
+                    << "g3_play --rom GAME.nds [--renderer vulkan|software] [--mode native|remaster|main]\n"
                        "  [--present auto|vulkan|sdl] [--window|--fullscreen] [--window-height 720|1080|1440|2160]\n"
                        "  [--scale 1..16] [--fresh-save] "
                        "[--mute] [--unlimited] "
                        "[--interpreter]\n"
-                       "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over]]\n"
+                       "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over | --fast-seek]]\n"
                        "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
@@ -104,6 +108,8 @@ struct Options {
         check(record.empty() || replay.empty(), "Select either recording or replay");
         check(!takeover || (!replay.empty() && !headless && skip),
               "--take-over requires --replay-input, --skip N and a window");
+        check(!fastSeek || (!replay.empty() && !headless && skip && !takeover && !unlimited),
+              "--fast-seek requires a paced window replay with --skip N and no takeover");
         check(!headless || frames || !replay.empty(), "Headless runs need --frames or --replay-input");
     }
 };
@@ -191,19 +197,27 @@ int play(const Options &opt) {
         auto size = ui->drawable();
         std::cout << "drawable=" << size.width << 'x' << size.height << std::endl;
         std::cout << "present=" << (ui->surface() ? "vulkan" : "sdl") << " readback=" << video.captured() << std::endl;
+        if (!ui->surface()) {
+            std::cout << "sdl_driver=" << ui->driver() << std::endl;
+        }
     }
     std::cout << "device=" << video.device() << " scale=" << opt.scale
               << " cpu=" << (nds->IsJITEnabled() ? "jit" : "interpreter") << std::endl;
     using Clock = std::chrono::steady_clock;
     auto deadline = Clock::now();
+    auto measuredAt = deadline;
     constexpr auto period = std::chrono::nanoseconds(560190000000000ll / 33513982);
     std::vector<double> times;
     std::array<melonDS::s16, 4096> samples{};
     uint64_t frame = 0;
+    unsigned lowerFrames = 0;
     double mainStart = 0, processStart = 0;
     while (nds->IsRunning() && (!opt.frames || times.size() < opt.frames) &&
            (opt.replay.empty() || session.remaining || opt.takeover)) {
-        if (ui && !ui->poll(video)) {
+        // Engine A carries the 3D scene. Sample the LCD assignment before
+        // RunFrame, since the game can swap displays during VBlank.
+        bool mainBottom = opt.followMain && !(nds->PowerControl9 & (1u << 15));
+        if (ui && !ui->poll(video, mainBottom)) {
             break;
         }
         if (ui && ui->paused) {
@@ -215,17 +229,20 @@ int play(const Options &opt) {
             // No pre-roll work may leak into the measured frames.
             video.drain();
             video.vulkanFrames = video.softwareFrames = 0;
+            measuredAt = Clock::now();
+            if (opt.fastSeek || opt.takeover) {
+                deadline = measuredAt;
+            }
             mainStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
             processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
         }
-        bool seeking = opt.takeover && frame < opt.skip;
+        bool seeking = (opt.takeover || opt.fastSeek) && frame < opt.skip;
         auto input = ui ? ui->controls() : Input{};
         if (!opt.takeover || seeking) {
             input = session.next(input);
         }
         if (opt.takeover && frame == opt.skip) {
             std::cout << "Live controls enabled" << std::endl;
-            deadline = Clock::now();
         }
         auto start = Clock::now();
         input.apply(*nds);
@@ -238,12 +255,13 @@ int play(const Options &opt) {
         int count = nds->SPU.ReadOutput(samples.data(), samples.size() / 2);
         // During fast-forward, emulate and render every frame but only refresh
         // the window periodically. FIFO presentation would otherwise pace boot.
-        bool fastForward = frame < opt.skip && (opt.takeover || opt.unlimited);
+        bool fastForward = seeking || (frame < opt.skip && opt.unlimited);
         if (ui && (!fastForward || frame % 30 == 0)) {
             ui->present(video, std::span(samples).first(seeking ? 0 : count * 2));
         }
         auto end = Clock::now();
         if (frame >= opt.skip) {
+            lowerFrames += ui && ui->bottom;
             times.push_back(std::chrono::duration<double, std::micro>(end - start).count());
         }
         if (++frame % 60 == 0) {
@@ -265,6 +283,7 @@ int play(const Options &opt) {
     }
     auto mainCpu = cpuMicros(CLOCK_THREAD_CPUTIME_ID) - mainStart;
     auto processCpu = cpuMicros(CLOCK_PROCESS_CPUTIME_ID) - processStart;
+    double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - measuredAt).count();
     session.finish(*nds);
     if (opt.headless) {
         check(!opt.frames || times.size() == opt.frames, "Console stopped before benchmark completed");
@@ -274,6 +293,14 @@ int play(const Options &opt) {
     }
     check(!times.empty(), "No measured frames");
     std::cout << "main_cpu_us=" << mainCpu / times.size() << " process_cpu_us=" << processCpu / times.size() << " ";
+    if (ui && !opt.unlimited) {
+        // The original mean_us only times active frame processing. This
+        // wall clock also includes event handling and the pacing sleeps.
+        std::cout << "paced_us=" << elapsed / times.size() << " ";
+        if (opt.followMain) {
+            std::cout << "lower_frames=" << lowerFrames << " ";
+        }
+    }
     if (opt.timestamps && video.vulkanFrames) {
         std::cout << "gpu_mean_us=" << gpuUs << " ";
     }

@@ -31,6 +31,9 @@ public:
     bool captured() const {
         return capture;
     }
+    bool hasImage() const {
+        return hasFrame;
+    }
     void present(bool dual, bool bottom) {
         if (hasFrame) {
             gpu->present(dual, bottom, softwareLCD[0], softwareLCD[1]);

@@ -3,6 +3,7 @@
 """Benchmark the DS graphics backends or run the standalone course with matching inputs."""
 import argparse
 from pathlib import Path
+import re
 import statistics
 import struct
 import subprocess
@@ -93,7 +94,14 @@ def compare_present(player, common, runs):
         print(f'Median {field}  SDL {sdl:.2f}  Vulkan {direct:.2f}  change {(direct / sdl - 1):+.1%}')
 
 
-def measure_ds(player, movie, common, route):
+def drawable(output):
+    match = re.search(r'(?:^|\s)drawable=([1-9]\d*x[1-9]\d*)(?:\s|$)', output)
+    if not match:
+        raise SystemExit('Missing window dimensions')
+    return match[1]
+
+
+def measure_ds(player, movie, common, route, window):
     # Each DS measurement boots the same clean movie. The second seek
     # includes the first course and map so it inherits the actual state.
     first = COURSE_TICKS['stars']
@@ -101,20 +109,36 @@ def measure_ds(player, movie, common, route):
     if route == 'relay':
         segments = [(4200, first), (4200 + first + MAP_TICKS, COURSE_TICKS[route] - first)]
     signatures = []
+    size = None
+    options = ['--mode', 'main', '--mute', '--fast-seek'] if window else []
     totals = dict.fromkeys(('main_cpu_us', 'process_cpu_us', 'mean_us'), 0.)
     for skip, length in segments:
         output = subprocess.check_output([player, '--renderer', 'software', '--replay-input', movie,
-                                          '--skip', str(skip), '--frames', str(length), *common], text=True)
+                                          '--skip', str(skip), '--frames', str(length), *options, *common], text=True)
         print(output, end='', flush=True)
         info = next(line for line in output.splitlines() if line.startswith('device='))
         fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
         if (fields['software_frames'] != str(length) or fields['frames'] != str(length)
                 or fields['skip'] != str(skip)):
             raise SystemExit('Unexpected DS frame selection or renderer')
-        signatures.append((info, fields['ram'], fields['top'], fields['bottom']))
+        display = None
+        if window:
+            current = drawable(output)
+            if size and size != current:
+                raise SystemExit('DS window changed between course segments')
+            size = current
+            driver = next((s for s in output.splitlines() if s.startswith('sdl_driver=')), None)
+            if (not driver or 'present=sdl readback=1' not in output.splitlines()
+                    or not 0 <= int(fields.get('lower_frames', -1)) <= length or 'paced_us' not in fields):
+                raise SystemExit('Expected paced playback of the main DS engine with SDL presentation')
+            display = driver, fields['lower_frames']
+        signatures.append((info, fields['ram'], fields['top'], fields['bottom'], display))
         for key in totals:
-            totals[key] += float(fields[key]) * length
-    return signatures, {k: v / COURSE_TICKS[route] for k, v in totals.items()}
+            # DS mean_us stops before the pacing sleep. Only paced_us
+            # covers the same interval as the windowed standalone mean.
+            source = 'paced_us' if window and key == 'mean_us' else key
+            totals[key] += float(fields[source]) * length
+    return signatures, {k: v / COURSE_TICKS[route] for k, v in totals.items()}, size
 
 
 def compare_course(args, player, movie):
@@ -122,21 +146,26 @@ def compare_course(args, player, movie):
     route = args.native_route or 'run'
     ticks = str(COURSE_TICKS[route])
     levels = 'World 1-1 and 1-2' if route == 'relay' else 'World 1-1'
-    print(f'{levels} {route}, headless, same {ticks} inputs. Workloads differ.')
+    window = args.window_height
+    mode = f'paced {window}p window' if window else 'headless'
+    print(f'{levels} {route}, {mode}, same {ticks} inputs. Workloads differ.')
     if route == 'relay':
         print(f'DS timings weight the two gameplay segments by length and exclude {MAP_TICKS} map ticks.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
+    if window:
+        print('Both display one 4:3 view. SDL follows engine A. Elapsed time includes frame pacing.')
     if args.scale != 1:
         print('The software path scales completed screens. Only Vulkan rasterizes actors at the higher resolution.')
     samples = {'melonDS': [], 'g3_course': []}
     expected = {}
-    common = ['--rom', args.rom, '--headless', '--scale', str(args.scale)]
+    common = ['--rom', args.rom, '--scale', str(args.scale)]
+    common += ['--window-height', str(window)] if window else ['--headless']
     for index in range(args.runs):
         for name in (reversed(samples) if index % 2 else samples):
             print(f'Run {index + 1}/{args.runs} {name}', flush=True)
             if name == 'melonDS':
-                signature, fields = measure_ds(player, movie, common, route)
+                signature, fields, size = measure_ds(player, movie, common, route, window)
             else:
                 # Read the final native image once, after draining the measured queue.
                 image = movie.parent / f'course-{index}.ppm'
@@ -153,18 +182,25 @@ def compare_course(args, player, movie):
                     raise SystemExit('Incomplete input sequence')
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
-                state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form', 'rendered_frames'))
+                size = drawable(info) if window else None
+                rendered = int(fields['rendered_frames'])
+                if window:
+                    if not 0 < rendered <= int(ticks) or rendered != int(fields.get('batched_presents', -1)):
+                        raise SystemExit('Incomplete standalone window presentation')
+                elif rendered != int(ticks):
+                    raise SystemExit('Incomplete headless rendering')
+                state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form'))
                 if route != 'run':
                     state += fields['stomps'], fields['star_mask'], fields['pipes']
                 target = {
-                    'run': ('958,467', '9', '1', 'small', ticks),
-                    'hill': ('2047,480', '16', '0', 'super', ticks, '1', '1', '0'),
-                    'damage': ('2372,481', '17', '0', 'small', ticks, '2', '1', '0'),
-                    'triple': ('2372,481', '16', '0', 'super', ticks, '1', '1', '0'),
-                    'pipe': ('3336,451', '26', '0', 'super', ticks, '2', '1', '2'),
-                    'finish': ('4248,480', '29', '0', 'super', ticks, '2', '1', '2'),
-                    'stars': ('4248,480', '32', '0', 'super', ticks, '5', '7', '2'),
-                    'relay': ('744,240', '54', '0', 'small', ticks, '0', '1', '1'),
+                    'run': ('958,467', '9', '1', 'small'),
+                    'hill': ('2047,480', '16', '0', 'super', '1', '1', '0'),
+                    'damage': ('2372,481', '17', '0', 'small', '2', '1', '0'),
+                    'triple': ('2372,481', '16', '0', 'super', '1', '1', '0'),
+                    'pipe': ('3336,451', '26', '0', 'super', '2', '1', '2'),
+                    'finish': ('4248,480', '29', '0', 'super', '2', '1', '2'),
+                    'stars': ('4248,480', '32', '0', 'super', '5', '7', '2'),
+                    'relay': ('744,240', '54', '0', 'small', '0', '1', '1'),
                 }[route]
                 if route in ('finish', 'stars'):
                     bonus = '17600' if route == 'stars' else '18050'
@@ -182,14 +218,21 @@ def compare_course(args, player, movie):
                 header = f'P6\n{256 * args.scale} {192 * args.scale}\n255\n'.encode()
                 if not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * args.scale**2:
                     raise SystemExit('Invalid standalone capture')
-                signature = info, state, pixels
+                signature = info, state, rendered, pixels
+            if window and expected.setdefault('drawable', size) != size:
+                raise SystemExit('Different physical window sizes. Discarding timings.')
             if expected.setdefault(name, signature) != signature:
                 raise SystemExit(f'{name} device, state or pixels changed across runs. Discarding timings.')
             samples[name].append(fields)
     for metric in ('main_cpu_us', 'process_cpu_us', 'mean_us'):
         medians = [f'{name} {statistics.median(float(f[metric]) for f in group):.2f}'
                    for name, group in samples.items()]
-        print(f'Median {metric} per tick  ' + '  '.join(medians))
+        label = 'paced_us' if window and metric == 'mean_us' else metric
+        print(f'Median {label} per tick  ' + '  '.join(medians))
+    if window:
+        print('Median ticks/s  ' + '  '.join(
+            f'{name} {statistics.median(1e6 / float(f["mean_us"]) for f in group):.2f}'
+            for name, group in samples.items()))
 
 
 def main():
@@ -205,7 +248,7 @@ def main():
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
     parser.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
-                        help='initial 16:9 window for --compare-present or --play')
+                        help='16:9 window for --native-course, --compare-present or --play')
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 17), metavar='1..16',
                         help='internal resolution multiplier (software uses nearest-neighbor output scaling)')
     parser.add_argument('--rom', type=Path, required=True)
@@ -228,8 +271,8 @@ def main():
     if args.native_course and (not args.world_1_1 or args.play or args.compare_present or args.previous_vulkan
                                or args.sync or args.skip is not None or args.frames is not None):
         parser.error('--native-course needs the fixed --world-1-1 preset with no playback or timing overrides')
-    if args.window_height and not (args.compare_present or args.play):
-        parser.error('--window-height needs --compare-present or --play')
+    if args.window_height and not (args.compare_present or args.play or args.native_course):
+        parser.error('--window-height needs --native-course, --compare-present or --play')
     if args.runs < 1:
         parser.error('--runs must be positive')
     if args.compare_present and (args.previous_vulkan or args.play or args.sync):

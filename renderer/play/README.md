@@ -26,13 +26,20 @@ With a Vulkan-capable X11 display, run `G3_TEST_WSI=x11 ctest --test-dir build/p
 rom="/path/to/your game.nds"
 build/play/g3_play --rom "$rom"
 build/play/g3_play --rom "$rom" --mode remaster
+build/play/g3_play --rom "$rom" --mode main --window-height 1080
 build/play/g3_play --rom "$rom" --window-height 1080 --scale 2
 build/play/g3_play --rom "$rom" --renderer software
 ```
 
 The player defaults to `--present auto`. It uses the Vulkan swapchain on hardware and SDL presentation when the Vulkan device is a CPU or the surface cannot be initialized. This keeps Vulkan rendering enabled on software drivers while avoiding an extra software fullscreen shader pass. With direct presentation, the log shows `present=vulkan readback=0`. The window shader reads the composited LCDs from device memory. It applies nearest-neighbor scaling and converts the channel order of any software fallback frames. No readback, per-frame host texture upload or CPU wait for the current LCDs is required on the normal Vulkan path. SDL still manages the window, events and audio. Force `--present vulkan` to require a Vulkan swapchain or `--present sdl` to use the SDL streaming textures. The software renderer always uses SDL. Adding `--dump` or `--sync` enables readback and final LCD checksums.
 
-Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. Use `--window-height 720`, `1080`, `1440` or `2160` to start in a 16:9 window. Both modes fit the [entire LCD image](../README.md#display-modes) with nearest-neighbor sampling and black bars. Full-screen follows the desktop. The default `--scale 1` retains the original 256 × 192 grid and keeps the workload low. `--scale 2` through `16` raise internal resolution and memory use independently of the window size. Vulkan rasterizes 3D geometry at that resolution. The software path enlarges the completed LCDs. Pausing or minimizing the player suspends audio and waits for window events.
+| Mode | Visible image | Default |
+| --- | --- | --- |
+| `--mode native` | Both LCDs, stacked in physical order | Window |
+| `--mode main` | The LCD assigned to engine A. The view follows the 3D scene when the game switches screens, including underground rooms | Full-screen |
+| `--mode remaster` | Physical top LCD. The separate remaster project handles the overlay | Full-screen |
+
+In either single-screen mode, hold Tab to show the other LCD. The bottom LCD accepts stylus input whenever visible. The DS continues to render both displays. Use `--window` or `--fullscreen` to override the default. Use `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. Each mode fits the [entire 4:3 image](../README.md#display-modes) with nearest-neighbor sampling and black bars. Full-screen follows the desktop. The default `--scale 1` retains the original 256 × 192 grid and keeps the workload low. `--scale 2` through `16` raise internal resolution and memory use independently of the window size. Vulkan rasterizes 3D geometry at that resolution. The software path enlarges the completed LCDs. Pausing or minimizing the player suspends audio and waits for window events.
 
 | Host control | Action |
 |---|---|
@@ -99,7 +106,24 @@ This headless test alternates run order and reports median main-thread CPU, proc
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 
-To measure CPU costs in a window, keep the window size and display configuration fixed and run
+### Compare the two players in a window
+
+To include presentation in both measurements, add `--window-height` to a standalone comparison. Start with the short run, then add `--native-route relay` for the two courses.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --window-height 1080 --runs 2
+```
+
+Both players display a single 4:3 view. The DS baseline uses the software renderer, muted audio output and SDL presentation with `--mode main`. It still emulates the audio hardware. The `--fast-seek` flag runs the unmeasured part of the recording without pacing, then resumes normal timing with the same inputs. The standalone port uses direct Vulkan presentation and reuses the last image on unchanged ticks. Its `rendered_frames` can be lower than the input count.
+
+The benchmark checks the reported drawable sizes across players and both DS segments. Keep each window visible and leave its size and controls alone. The `sdl_driver` line identifies the reference presenter's backend. The `lower_frames` count tracks how often the DS showed the bottom LCD during the measurement. Check the Vulkan device name and the actual resolution if desktop scaling is enabled.
+
+Use `process_cpu_us` to compare total CPU time per tick. The paired summary uses `paced_us` for elapsed time including sleeps and reports the resulting simulation ticks per second. The DS target is approximately 59.83 Hz. The standalone target is 60 Hz. The DS player's individual `fps` and `mean_us` lines exclude the pacing sleep. Use the paired summary for a comparison at gameplay speed. The two players still implement different amounts of the game. Measure energy separately on the target hardware.
+
+### Compare presentation backends in the ROM player
+
+To compare SDL and direct Vulkan presentation with the same DS simulation, keep the window size and display configuration fixed and run
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 --compare-present --window-height 720 --runs 3
