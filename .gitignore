@@ -3,6 +3,7 @@
 *.zip
 *.bin
 *.sav
+*.g3trace
 extract/*
 !extract/README.md
 

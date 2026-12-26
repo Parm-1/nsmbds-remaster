@@ -1,12 +1,12 @@
-# Linux Vulkan G3 renderer
+# Linux Vulkan graphics runtime
 
-This C++20 library renders the DS 3D layer into an offscreen RGBA8 target on Linux x86-64. It accepts DS geometry register writes and packed geometry FIFO words. The standalone build uses generated test data and leaves the matching ARM9 build alone.
+The Linux x86-64 executable presents a single 4:3 surface. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
 
-The Linux integration test compiles [the existing strip drawer](../src/main/textured_strip.cpp) with host register redirects, calls `DrawTexturedStrip` and checks pixels from Vulkan. The repository has no native host game loop. Running the full game would also require a runtime, resource loading, VRAM bank mapping, 2D background and OAM compositing, and presentation.
+The native sample compiles the project's [strip drawer](../src/main/textured_strip.cpp) and [OAM builder](../src/main/screen_oam.cpp) against generated data. The runtime also plays [graphics traces captured from melonDS](capture/README.md). It does not execute the game's main loop, load a ROM or implement the game's file system, overlays, audio and input logic. The original matching ARM9 build is unchanged.
 
 ## Build and check
 
-Use CMake 3.20+, a C++20 compiler, Vulkan headers including Vulkan-Hpp, the Vulkan loader, glslangValidator and a Vulkan 1.1 driver with a graphics queue and D32 depth support. Debian packages include `build-essential cmake ninja-build libvulkan-dev glslang-tools`. Mesa's `mesa-vulkan-drivers` includes a software implementation for headless checks.
+Use CMake 3.20+, a C++20 compiler, Vulkan headers including Vulkan-Hpp, the Vulkan loader, glslangValidator and a Vulkan 1.1 driver with a combined graphics/compute queue, RGBA8 storage image support and D32 depth support. Debian packages include `build-essential cmake ninja-build libvulkan-dev glslang-tools`. Install `libsdl2-dev` before configuring to enable windowed playback. Mesa's `mesa-vulkan-drivers` includes a software implementation for headless checks.
 
 From the repository root, run
 
@@ -14,7 +14,8 @@ From the repository root, run
 cmake -S renderer -B build/renderer -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_NATIVE=ON
 cmake --build build/renderer
 ctest --test-dir build/renderer --output-on-failure
-build/renderer/g3_bench --frames 1000
+build/renderer/g3_linux --frames 300
+build/renderer/g3_linux --window  # optional SDL2 window
 ```
 
 `G3_NATIVE` enables `-march=native`. Leave it off for a binary that travels between CPUs. For a decoder-only build, set `-DG3_VULKAN=OFF` in a separate build directory. This removes all Vulkan and shader tool dependencies.
@@ -26,6 +27,24 @@ VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
 VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 ctest --test-dir build/renderer -V
 ```
+
+## Single-screen presentation
+
+`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Pass `--scale 2` for a 512 × 384 render target. Windowed mode uses synchronous RGBA readback to an SDL streaming texture. Use headless mode for throughput measurements.
+
+For a host integrating the renderer, fill a [Display](include/g3/display.hpp) with logical background, object and palette memory, per-scanline registers and OAM. Allocate it on the heap. Supply an already decoded geometry frame and call
+
+```cpp
+renderer.submitScreens(frame, display, true);
+auto gameplay = renderer.pixels();
+auto secondary = renderer.secondaryPixels();
+```
+
+Both spans are independent RGBA8 planes of the same dimensions. The primary follows the physical top LCD through screen swaps. Only this surface is displayed by the Linux executable. The remaster can consume the secondary plane or the original display data. Capture is optional. For headless measurements, omit the final `true` and both CPU accessors.
+
+An 8 × 8 compute dispatch evaluates background layers, OBJ and BG0 geometry in priority order. Precomputed horizontal and vertical OAM masks restrict sprite evaluation to intersecting pixels. Each frame slot can retain an unchanged sub-engine image when the main engine is on top. Palette, tile, sprite, scanline and routing updates invalidate that cache.
+
+The shader supports regular 4/8-bit text maps, affine and extended tiled backgrounds, indexed and direct-color bitmap backgrounds, regular and affine tiled sprites, extended palettes, window masks, alpha effects and master brightness. It approximates some rounding and 3D alpha operations. Missing cases include bitmap sprites, mosaic, large and special display modes, capture feedback and mid-frame VRAM, OAM or palette changes.
 
 ## Feed a frame
 
@@ -76,7 +95,7 @@ The benchmark captures once, warms 32 frames, drains the queue and measures deco
 
 ### Comparing against melonDS
 
-Use the same Linux machine, physical GPU, driver, resolution, display lists, logical VRAM, camera and output requirements. Record the melonDS revision and renderer. Verify image agreement first. Instrument equivalent renderer boundaries on both sides, including or excluding readback on both. Disable frame caps, VSync and validation for timing. Alternate runs, record warm and cold results separately, and compare median throughput and tail latency. Include moving geometry, palette churn, transparency and multiple scenes. A whole-emulator FPS comparison requires a complete host runtime. The grid comparison alone cannot establish a speedup over melonDS.
+See [Capture and replay](capture/README.md) for the instrumented software-renderer baseline. Use the same Linux machine, physical GPU, driver, resolution, display lists, logical VRAM, camera and output requirements. Record the melonDS revision and renderer. Verify image agreement first. Instrument equivalent renderer boundaries on both sides, including or excluding readback on both. Disable frame caps, VSync and validation for timing. Alternate runs, record warm and cold results separately, and compare median throughput and tail latency. Include moving geometry, palette churn, transparency and multiple scenes. A whole-emulator FPS comparison requires a complete host runtime. The grid comparison alone cannot establish a speedup over melonDS.
 
 ## Fidelity boundaries
 

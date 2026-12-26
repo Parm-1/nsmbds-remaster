@@ -7,6 +7,8 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "compositor.h"
+#include "coverage.hpp"
 #include "vertex.h"
 #include "fragment.h"
 
@@ -21,7 +23,9 @@ using Format = vk::Format;
 using Shader = vk::ShaderStageFlagBits;
 
 constexpr unsigned textureSize = 512 * 1024, paletteSize = 96 * 1024;
-constexpr unsigned vramSize = textureSize + paletteSize, pageSize = 4096;
+constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = 4096;
+constexpr unsigned vramSize =
+    (textureRegion + sizeof(Display) + 2 * sizeof(Coverage) + pageSize - 1) / pageSize * pageSize;
 constexpr unsigned vertexBytes = Geometry::maxVertices * sizeof(Vertex);
 constexpr unsigned indexBytes = Geometry::maxVertices * 3 * sizeof(Index);
 constexpr unsigned slots = 3;
@@ -42,7 +46,10 @@ struct Target {
 struct Slot {
     Target color, depth;
     vk::UniqueFramebuffer framebuffer;
-    Buffer upload, readback;
+    Buffer upload, readback, output;
+    vk::DescriptorSet composite;
+    bool dual = false;
+    uint64_t secondaryVersion = 0;
     vk::UniqueCommandBuffer cmd;
     vk::UniqueFence fence;
     bool captured = false, timed = false;
@@ -77,6 +84,17 @@ struct Vulkan::Impl {
     std::uint64_t timestampMask = 0;
     double totalUs = 0;
     unsigned timedFrames = 0;
+    vk::UniqueDescriptorSetLayout compositeSet;
+    vk::UniqueDescriptorPool compositePool;
+    vk::UniquePipelineLayout compositeLayout;
+    vk::UniquePipeline compositePipeline;
+    Coverage masks[2]{};
+    std::uint16_t previousOam[2][128][4]{};
+    bool haveOam = false;
+    uint64_t secondaryVersion = 1;
+    void initCompositor();
+    void compose(Slot &slot);
+    void display(const Display &screen);
     std::array<Slot, slots> ring;
     unsigned current = slots - 1;
     unsigned scale;
@@ -92,9 +110,9 @@ struct Vulkan::Impl {
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect);
     vk::Pipeline pipeline(const Batch &batch);
-    void update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
+    bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base);
     void uploadVram(Slot &slot);
-    void submit(const Frame &frame, bool capture);
+    void submit(const Frame &frame, bool capture, bool dual = false);
     void wait(Slot &slot) {
         if (device->waitForFences(*slot.fence, true, UINT64_MAX) != vk::Result::eSuccess) {
             throw std::runtime_error("Vulkan fence timeout");
@@ -133,7 +151,10 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps) : scale(factor), extent(256
                     : props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu ? 1
                                                                                  : 0;
         for (unsigned i = 0; i < queues.size(); ++i) {
-            if (score > best && (queues[i].queueFlags & vk::QueueFlagBits::eGraphics)) {
+            if (score > best && (queues[i].queueFlags & vk::QueueFlagBits::eGraphics) &&
+                (queues[i].queueFlags & vk::QueueFlagBits::eCompute) &&
+                (gpu.getFormatProperties(colorFormat).optimalTilingFeatures &
+                 vk::FormatFeatureFlagBits::eStorageImage)) {
                 selected = gpu;
                 family = i;
                 properties = props;
@@ -250,7 +271,7 @@ void Vulkan::Impl::initPass() {
 void Vulkan::Impl::initSlot(Slot &slot) {
     using Image = vk::ImageUsageFlagBits;
     using Aspect = vk::ImageAspectFlagBits;
-    slot.color = target(colorFormat, Image::eColorAttachment | Image::eTransferSrc, Aspect::eColor);
+    slot.color = target(colorFormat, Image::eColorAttachment | Image::eTransferSrc | Image::eStorage, Aspect::eColor);
     slot.depth = target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth);
     vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
@@ -303,18 +324,23 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b) {
     return *p;
 }
 
-void Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base) {
+bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base) {
     if (offset > size || bytes.size() > size - offset) {
         throw std::out_of_range("G3 VRAM write");
     }
-    if (bytes.empty()) {
-        return;
-    }
+    bool changed = false;
     offset += base;
-    std::memcpy(shadow.data() + offset, bytes.data(), bytes.size());
-    for (unsigned i = offset / pageSize; i <= (offset + bytes.size() - 1) / pageSize; ++i) {
-        dirty.set(i);
+    while (!bytes.empty()) {
+        unsigned n = std::min<unsigned>(pageSize - offset % pageSize, bytes.size());
+        if (std::memcmp(shadow.data() + offset, bytes.data(), n)) {
+            std::memcpy(shadow.data() + offset, bytes.data(), n);
+            dirty.set(offset / pageSize);
+            changed = true;
+        }
+        bytes = bytes.subspan(n);
+        offset += n;
     }
+    return changed;
 }
 
 // One shared device-local copy. Synchronize it only when texture or palette data changes.
@@ -325,7 +351,8 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
     auto cmd = *slot.cmd;
     vk::BufferMemoryBarrier barrier(Access::eShaderRead, Access::eTransferWrite, VK_QUEUE_FAMILY_IGNORED,
                                     VK_QUEUE_FAMILY_IGNORED, *vram.buffer, 0, vramSize);
-    cmd.pipelineBarrier(Stage::eFragmentShader, Stage::eTransfer, {}, {}, barrier, {});
+    cmd.pipelineBarrier(Stage::eFragmentShader | Stage::eComputeShader | Stage::eTransfer, Stage::eTransfer, {}, {},
+                        barrier, {});
     std::array<vk::BufferCopy, vramSize / pageSize> copies;
     unsigned count = 0;
     for (unsigned i = 0; i < dirty.size();) {
@@ -343,10 +370,77 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
     }
     cmd.copyBuffer(*slot.upload.buffer, *vram.buffer, count, copies.data());
     std::swap(barrier.srcAccessMask, barrier.dstAccessMask);
-    cmd.pipelineBarrier(Stage::eTransfer, Stage::eFragmentShader, {}, {}, barrier, {});
+    cmd.pipelineBarrier(Stage::eTransfer, Stage::eFragmentShader | Stage::eComputeShader, {}, {}, barrier, {});
 }
 
-void Vulkan::Impl::submit(const Frame &f, bool capture) {
+void Vulkan::Impl::initCompositor() {
+    using Type = vk::DescriptorType;
+    vk::DescriptorSetLayoutBinding bindings[] = {{0, Type::eStorageBuffer, 1, Shader::eCompute},
+                                                 {1, Type::eStorageImage, 1, Shader::eCompute},
+                                                 {2, Type::eStorageBuffer, 1, Shader::eCompute}};
+    compositeSet = device->createDescriptorSetLayoutUnique({{}, bindings});
+    vk::DescriptorPoolSize sizes[] = {{Type::eStorageBuffer, slots * 2}, {Type::eStorageImage, slots}};
+    compositePool = device->createDescriptorPoolUnique({{}, slots, sizes});
+    compositeLayout = device->createPipelineLayoutUnique({{}, *compositeSet});
+    auto shader = device->createShaderModuleUnique({{}, sizeof(compositor), compositor});
+    for (auto &slot : ring) {
+        slot.output = buffer(extent.width * extent.height * 8, Usage::eStorageBuffer | Usage::eTransferSrc, false);
+        slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
+        vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, sizeof(Display) + sizeof(masks));
+        vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
+        vk::DescriptorBufferInfo output(*slot.output.buffer, 0, extent.width * extent.height * 8);
+        vk::WriteDescriptorSet writes[] = {{slot.composite, 0, 0, 1, Type::eStorageBuffer, nullptr, &state},
+                                           {slot.composite, 1, 0, 1, Type::eStorageImage, &image},
+                                           {slot.composite, 2, 0, 1, Type::eStorageBuffer, nullptr, &output}};
+        device->updateDescriptorSets(writes, {});
+    }
+    compositePipeline =
+        device->createComputePipelineUnique(*cache, {{}, {{}, Shader::eCompute, *shader, "main"}, *compositeLayout})
+            .value;
+}
+
+void Vulkan::Impl::compose(Slot &slot) {
+    auto cmd = *slot.cmd;
+    vk::ImageMemoryBarrier readable(Access::eColorAttachmentWrite, Access::eShaderRead, Layout::eColorAttachmentOptimal,
+                                    Layout::eGeneral, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+                                    *slot.color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
+    cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader, {}, {}, {}, readable);
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *compositePipeline);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
+    // Each slot retains its own secondary surface until that engine changes.
+    cmd.dispatch(extent.width / 8, extent.height / 8, slot.secondaryVersion == secondaryVersion ? 1 : 2);
+}
+
+void Vulkan::Impl::display(const Display &screen) {
+    if (!compositePipeline) {
+        initCompositor();
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!haveOam || std::memcmp(&previousOam[i], screen.engine[i].oam, sizeof(previousOam[i])) != 0) {
+            masks[i].build(screen.engine[i]);
+            std::memcpy(&previousOam[i], screen.engine[i].oam, sizeof(previousOam[i]));
+        }
+    }
+    haveOam = true;
+    const auto bytes = std::as_bytes(std::span(&screen, 1));
+    auto upload = [&](unsigned start, unsigned length) {
+        return update(start, bytes.subspan(start, length), sizeof(screen), textureRegion);
+    };
+    upload(0, sizeof(Engine));
+    bool changed = upload(sizeof(Engine), sizeof(Engine));
+    upload(offsetof(Display, bgA), sizeof(screen.bgA));
+    changed |= upload(offsetof(Display, bgB), sizeof(screen.bgB));
+    upload(offsetof(Display, objA), sizeof(screen.objA));
+    changed |= upload(offsetof(Display, objB), sizeof(screen.objB));
+    changed |= upload(offsetof(Display, mainOnTop), sizeof(screen.mainOnTop));
+    // A swapped secondary can contain 3D geometry, which changes independently.
+    if (changed || !screen.mainOnTop) {
+        ++secondaryVersion;
+    }
+    update(0, std::as_bytes(std::span(masks)), sizeof(masks), textureRegion + sizeof(screen));
+}
+
+void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual) {
     if (f.vertices.size_bytes() > vertexBytes || f.indices.size_bytes() > indexBytes) {
         throw std::length_error("G3 frame exceeds upload capacity");
     }
@@ -364,7 +458,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture) {
     auto &slot = ring[next];
     wait(slot);
     if (capture && !slot.readback.buffer) {
-        slot.readback = buffer(extent.width * extent.height * 4, Usage::eTransferDst, true);
+        slot.readback = buffer(extent.width * extent.height * 8, Usage::eTransferDst, true);
     }
     auto *dst = slot.upload.mapped + vramSize;
     if (!f.vertices.empty()) {
@@ -409,18 +503,28 @@ void Vulkan::Impl::submit(const Frame &f, bool capture) {
         cmd.drawIndexed(b.count, 1, b.first, 0, 0);
     }
     cmd.endRenderPass();
+    if (dual) {
+        compose(slot);
+    }
     if (queries) {
         cmd.writeTimestamp(Stage::eBottomOfPipe, *queries, slot.query + 1);
     }
     if (capture) {
-        vk::ImageMemoryBarrier toCopy(Access::eColorAttachmentWrite, Access::eTransferRead,
-                                      Layout::eColorAttachmentOptimal, Layout::eTransferSrcOptimal,
-                                      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *slot.color.image,
-                                      {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
-        cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eTransfer, {}, {}, {}, toCopy);
-        vk::BufferImageCopy copy(0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {},
-                                 {extent.width, extent.height, 1});
-        cmd.copyImageToBuffer(*slot.color.image, Layout::eTransferSrcOptimal, *slot.readback.buffer, copy);
+        if (dual) {
+            vk::MemoryBarrier readable(Access::eShaderWrite, Access::eTransferRead);
+            cmd.pipelineBarrier(Stage::eComputeShader, Stage::eTransfer, {}, readable, {}, {});
+            vk::BufferCopy copy(0, 0, extent.width * extent.height * 8);
+            cmd.copyBuffer(*slot.output.buffer, *slot.readback.buffer, copy);
+        } else {
+            vk::ImageMemoryBarrier toCopy(Access::eColorAttachmentWrite, Access::eTransferRead,
+                                          Layout::eColorAttachmentOptimal, Layout::eTransferSrcOptimal,
+                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *slot.color.image,
+                                          {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
+            cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eTransfer, {}, {}, {}, toCopy);
+            vk::BufferImageCopy copy(0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {},
+                                     {extent.width, extent.height, 1});
+            cmd.copyImageToBuffer(*slot.color.image, Layout::eTransferSrcOptimal, *slot.readback.buffer, copy);
+        }
         vk::MemoryBarrier toHost(Access::eTransferWrite, Access::eHostRead);
         cmd.pipelineBarrier(Stage::eTransfer, Stage::eHost, {}, toHost, {}, {});
     }
@@ -429,6 +533,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture) {
     vk::SubmitInfo submit({}, {}, *slot.cmd);
     queue.submit(submit, *slot.fence);
     dirty.reset();
+    if (dual) {
+        slot.secondaryVersion = secondaryVersion;
+    }
+    slot.dual = dual;
     slot.captured = capture;
     slot.timed = bool(queries);
     current = next;
@@ -448,6 +556,10 @@ void Vulkan::writePalette(unsigned offset, std::span<const std::byte> data) {
 void Vulkan::submit(const Frame &frame, bool capture) {
     impl->submit(frame, capture);
 }
+void Vulkan::submitScreens(const Frame &frame, const Display &screen, bool capture) {
+    impl->display(screen);
+    impl->submit(frame, capture, true);
+}
 double Vulkan::wait() {
     for (auto &slot : impl->ring) {
         impl->wait(slot);
@@ -463,7 +575,15 @@ std::span<const std::byte> Vulkan::pixels() {
         throw std::logic_error("submit with capture enabled before pixels()");
     }
     impl->wait(slot);
-    return {slot.readback.mapped, impl->extent.width * impl->extent.height * 4};
+    return {slot.readback.mapped, impl->extent.width * impl->extent.height * 4u};
+}
+std::span<const std::byte> Vulkan::secondaryPixels() {
+    auto &slot = impl->ring[impl->current];
+    if (!slot.dual) {
+        throw std::logic_error("no secondary surface for G3-only submissions");
+    }
+    auto primary = pixels();
+    return {primary.data() + primary.size(), primary.size()};
 }
 
 } // namespace g3

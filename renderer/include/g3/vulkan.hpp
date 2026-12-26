@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry.hpp"
+#include "display.hpp"
 #include <memory>
 #include <string_view>
 
@@ -16,8 +17,12 @@ public:
     void writePalette(unsigned offset, std::span<const std::byte> bytes);
     // Copies CPU geometry before returning. Readback is opt-in.
     void submit(const Frame &frame, bool capture = false);
+    // Present one surface. Preserve the second DS output independently for the host.
+    void submitScreens(const Frame &frame, const Display &screen, bool capture = false);
     // Wait for the most recent submission. RGBA8 span expires on the next submit.
     std::span<const std::byte> pixels();
+    // Optional second surface for a host-supplied overlay. Same size and lifetime.
+    std::span<const std::byte> secondaryPixels();
     // Drain all slots. Returns mean device timestamp interval in microseconds
     // since the previous drain, or zero if timing is disabled.
     double wait();

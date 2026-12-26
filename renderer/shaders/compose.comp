@@ -1,0 +1,222 @@
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+
+struct Affine { int x,y,dx,dy; };
+struct Line {
+    uint control, bg[4], scroll[4];
+    Affine affine[2];
+    uint windows[2], masks, blend, alpha, brightness, master;
+};
+struct Engine {
+    Line line[192];
+    uint palette[256], oam[256], bgExt[8192], objExt[2048];
+};
+struct Coverage { uint x[1024], y[768]; };
+layout(std430, binding=0) readonly buffer State {
+    Engine engines[2];
+    uint bgA[131072], bgB[32768], objA[65536], objB[32768], mainOnTop;
+    Coverage coverage[2];
+};
+layout(binding=1, rgba8) uniform readonly image2D geometry;
+layout(std430, binding=2) writeonly buffer Pixels { uint pixels[]; };
+
+uint unit, x, y, ctrl;
+#define line engines[unit].line[y]
+uint halfword(uint v, uint addr) { return (v >> (16u*(addr&1u))) & 65535u; }
+uint pal(uint index) {
+    return halfword(engines[unit].palette[index>>1],index) & 32767u;
+}
+uint bgByte(uint addr) {
+    uint w = unit==0 ? bgA[(addr>>2)&131071u] : bgB[(addr>>2)&32767u];
+    return (w >> ((addr&3u)*8u)) & 255u;
+}
+uint objByte(uint addr) {
+    uint w = unit==0 ? objA[(addr>>2)&65535u] : objB[(addr>>2)&32767u];
+    return (w >> ((addr&3u)*8u)) & 255u;
+}
+const uint none=65536u;
+uint background(uint i, uint cnt) {
+    uint mode=ctrl&7u;
+    uint size=cnt>>14;
+    uint chars=((cnt>>2)&15u)*16384u;
+    uint map=((cnt>>8)&31u)*2048u;
+    if(unit==0) {
+        chars+=((ctrl>>24)&7u)*65536u;
+        map+=((ctrl>>27)&7u)*65536u;
+    }
+    uint u,v,tile;
+    bool wide=(cnt&128u)!=0;
+    bool ext=i==3 ? mode>=3 : i==2 && mode>=4;
+    bool affine=i==3 ? mode!=0 : i==2 && (mode==2 || mode>=4);
+    if (affine) {
+        Affine a=line.affine[i-2];
+        u=uint((a.x+int(x)*a.dx)>>8);
+        v=uint((a.y+int(x)*a.dy)>>8);
+        bool bitmap=ext && wide;
+        uint width=128u<<size, height=width;
+        if(bitmap) {
+            width=size==0 ? 128 : (size==1 ? 256 : 512);
+            height=size==0 ? 128 : (size==3 ? 512 : 256);
+        }
+        if((cnt&8192u)==0 && (u>=width || v>=height)) return none;
+        u&=width-1; v&=height-1;
+        if(bitmap) {
+            uint base=((cnt>>8)&31u)*16384u;
+            uint addr=v*width+u;
+            if ((cnt&4u)!=0) {
+                uint c=bgByte(base+addr*2) | (bgByte(base+addr*2+1)<<8);
+                return (c&32768u)==0 ? none : c&32767u;
+            }
+            uint idx=bgByte(base+addr);
+            return idx==0 ? none : pal(idx);
+        }
+        uint block=(v>>3)*(width>>3)+(u>>3);
+        if(!ext) tile=bgByte(map+block);
+        else tile=bgByte(map+block*2) | (bgByte(map+block*2+1)<<8);
+        wide=true;
+    } else {
+        uint offset=line.scroll[i];
+        u=(x+offset)&511u;
+        v=(y+(offset>>16))&511u;
+        uint block=(u>>8)&size&1u;
+        if((size&2u)!=0) block+=(v>>8)*(1u+(size&1u));
+        uint addr=map+2048u*block+((v>>3)&31u)*64u+((u>>3)&31u)*2u;
+        tile=bgByte(addr) | (bgByte(addr+1)<<8);
+    }
+    if((tile&1024u)!=0) u=~u;
+    if((tile&2048u)!=0) v=~v;
+    uint n=(tile&1023u)*64u+(v&7u)*8u+(u&7u);
+    uint index=wide ? bgByte(chars+n) : (bgByte(chars+(n>>1))>>((n&1u)*4u))&15u;
+    if(index==0) return none;
+    if(!wide) return pal(index+(tile>>12)*16u);
+    if((ctrl&(1u<<30))!=0 && (!affine || ext)) {
+        uint slot=i<2 && (cnt&8192u)!=0 ? i+2 : i;
+        index+=slot*4096u+(tile>>12)*256u;
+        return halfword(engines[unit].bgExt[index>>1],index)&32767u;
+    }
+    return pal(index);
+}
+
+int matrixValue(uint id, uint axis) {
+    return int(engines[unit].oam[id*8+axis*2+1])>>16;
+}
+uint sprite(uint id, uint a, uint b) {
+    const int widths[12]=int[](8,16,32,64,16,32,32,64,8,8,16,32);
+    const int heights[12]=int[](8,16,32,64,8,8,16,32,16,32,32,64);
+    uint size=((a>>14)&3u)*4u+(a>>30);
+    int w=widths[size], h=heights[size];
+    int u=int((x-(a>>16))&511u), v=int((y-a)&255u);
+    if((a&256u)!=0) {
+        uint m=(a>>25)&31u;
+        int factor=(a&512u)!=0 ? 2 : 1;
+        int dx=u-w*factor/2, dy=v-h*factor/2;
+        u=w/2+((matrixValue(m,0)*dx+matrixValue(m,1)*dy)>>8);
+        v=h/2+((matrixValue(m,2)*dx+matrixValue(m,3)*dy)>>8);
+        if(u<0 || v<0 || u>=w || v>=h) return none;
+    } else {
+        if((a&(1u<<28))!=0) u=w-1-u;
+        if((a&(1u<<29))!=0) v=h-1-v;
+    }
+    bool wide=(a&8192u)!=0;
+    uint tile=b&1023u;
+    bool packed=(ctrl&16u)!=0;
+    uint addr=tile<<(packed ? 5u+((ctrl>>20)&3u) : 5u);
+    uint stride=packed ? uint(w)*(wide?8u:4u) : 1024u;
+    uint px=uint((u>>3)*64+(v&7)*8+(u&7));
+    addr+=uint(v>>3)*stride;
+    uint index=wide ? objByte(addr+px) : (objByte(addr+(px>>1))>>((px&1u)*4u))&15u;
+    if(index==0) return none;
+    if(wide && (ctrl&(1u<<31))!=0) {
+        index+=(b>>12)*256u;
+        return halfword(engines[unit].objExt[index>>1],index)&32767u;
+    }
+    return pal(256u+index+(wide ? 0u : (b>>12)*16u));
+}
+
+bool inside(uint p, uint a, uint b) { return a<=b ? p>=a && p<b : p>=a || p<b; }
+bool windowHit(uint r) {
+    return inside(x,r&255u,(r>>8)&255u) && inside(y,(r>>16)&255u,r>>24);
+}
+// Background and OBJ colors use even values in the DS 6-bit color space.
+vec3 rgb(uint c) { return vec3((uvec3(c)>>uvec3(0,5,10))&31u)*(2./63.); }
+float weight(uint n) { return min(float(n&31u)/16.,1.); }
+struct Layer { uint key,mask; vec4 color; bool special; };
+void insertLayer(inout Layer first, inout Layer second, Layer candidate) {
+    if(candidate.key<first.key) {second=first; first=candidate;}
+    else if(candidate.key<second.key) second=candidate;
+}
+vec3 compose(ivec2 pos, uint scale) {
+    if((ctrl&128u)!=0 || ((ctrl>>16)&3u)!=1) return vec3(1);
+    Layer first=Layer(32,32,vec4(rgb(pal(0)),1),false);
+    Layer second=Layer(33,0,vec4(0),false);
+    uint objKey=32u, objColor=none;
+    bool semi=false, objWin=false;
+    if((ctrl&4096u)!=0) {
+        for(uint group=0;group<4;++group) {
+            uint bits=coverage[unit].x[x*4+group]&coverage[unit].y[y*4+group];
+            while(bits!=0) {
+                uint id=group*32u+uint(findLSB(bits));
+                bits&=bits-1;
+                uint a=engines[unit].oam[2*id], b=engines[unit].oam[2*id+1]&65535u;
+                uint mode=(a>>10)&3u, key=((b>>10)&3u)*8u;
+                if(mode==3 || (mode!=2 && key>=objKey)) continue;
+                uint c=sprite(id,a,b);
+                if(c==none) continue;
+                if(mode==2) {objWin=true;continue;}
+                objKey=key; objColor=c; semi=mode==1;
+            }
+        }
+    }
+    uint mask=63u;
+    if((ctrl&0xe000u)!=0) {
+        uint window=(ctrl&8192u)!=0 && windowHit(line.windows[0]) ? 0u :
+                    (ctrl&16384u)!=0 && windowHit(line.windows[1]) ? 1u :
+                    (ctrl&32768u)!=0 && objWin ? 3u : 2u;
+        mask=(line.masks>>(8*window))&63u;
+    }
+    if(objColor!=none && (mask&16u)!=0)
+        insertLayer(first,second,Layer(objKey,16,vec4(rgb(objColor),1),semi));
+    for(uint i=0;i<4;++i) {
+        if(((ctrl>>8)&mask&(1u<<i))==0) continue;
+        uint cnt=line.bg[i]&65535u;
+        uint key=(cnt&3u)*8u+i+1u;
+        if(key>=second.key) continue;
+        bool three=unit==0 && i==0 && (ctrl&8u)!=0;
+        vec4 color;
+        if(three) {
+            int sx=(pos.x+int((line.scroll[0]&511u)*scale))%int(512*scale);
+            if(sx>=int(256*scale)) continue;
+            color=imageLoad(geometry,ivec2(sx,pos.y));
+            if(color.a==0) continue;
+        } else {
+            uint c=background(i,cnt);
+            if(c==none) continue;
+            color=vec4(rgb(c),1);
+        }
+        insertLayer(first,second,Layer(key,1u<<i,color,three));
+    }
+    vec3 outColor=first.color.rgb;
+    bool dst=((line.blend>>8)&second.mask)!=0;
+    uint effect=(mask&32u)!=0 && (line.blend&first.mask)!=0 ? (line.blend>>6)&3u : 0;
+    if(dst && first.special && first.mask==1) {
+        float a=(round(first.color.a*31.)+1.)/32.;
+        outColor=mix(second.color.rgb,outColor,a);
+    } else if(dst && (effect==1 || first.special)) {
+        outColor=min(vec3(1),outColor*weight(line.alpha)+second.color.rgb*weight(line.alpha>>8));
+    } else if(effect>=2) outColor=mix(outColor,vec3(effect==2?1:0),weight(line.brightness));
+    uint m=line.master>>14;
+    if(m==1 || m==2) outColor=mix(outColor,vec3(m==1?1:0),weight(line.master));
+    uvec3 channels=uvec3(floor(outColor*63.+0.5));
+    return vec3((channels<<2)|(channels>>4))/255.;
+}
+
+void main() {
+    ivec2 pos=ivec2(gl_GlobalInvocationID.xy);
+    uint width=uint(imageSize(geometry).x), scale=width/256;
+    x=uint(pos.x)/scale; y=uint(pos.y)/scale;
+    uint surface=gl_GlobalInvocationID.z;
+    unit=surface;
+    if(mainOnTop==0) unit^=1u;
+    ctrl=line.control;
+    pixels[(surface*192*scale+uint(pos.y))*width+uint(pos.x)]=packUnorm4x8(vec4(compose(pos,scale),1));
+}
