@@ -203,7 +203,9 @@ struct Vulkan::Impl {
     void initPass();
     void initSlot(Slot &slot);
     void prepareLCD(unsigned index, bool dual, bool capture);
-    vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags);
+    unsigned memoryType(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags) const;
+    vk::UniqueDeviceMemory allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags required,
+                                    vk::MemoryPropertyFlags preferred = {});
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect, vk::Extent2D size);
     vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false);
@@ -335,13 +337,25 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     }
 }
 
-vk::UniqueDeviceMemory Vulkan::Impl::allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags) {
+unsigned Vulkan::Impl::memoryType(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags) const {
     for (unsigned i = 0; i < memory.memoryTypeCount; ++i) {
         if ((req.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags) {
-            return device->allocateMemoryUnique({req.size, i});
+            return i;
         }
     }
-    throw std::runtime_error("no suitable Vulkan memory type");
+    return UINT32_MAX;
+}
+
+vk::UniqueDeviceMemory Vulkan::Impl::allocate(vk::MemoryRequirements req, vk::MemoryPropertyFlags required,
+                                              vk::MemoryPropertyFlags preferred) {
+    auto index = memoryType(req, required | preferred);
+    if (index == UINT32_MAX && preferred) {
+        index = memoryType(req, required);
+    }
+    if (index == UINT32_MAX) {
+        throw std::runtime_error("no suitable Vulkan memory type");
+    }
+    return device->allocateMemoryUnique({req.size, index});
 }
 
 Buffer Vulkan::Impl::buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified) {
@@ -352,12 +366,9 @@ Buffer Vulkan::Impl::buffer(unsigned bytes, vk::BufferUsageFlags flags, bool map
         mapped ? Memory::eHostVisible | Memory::eHostCoherent : vk::MemoryPropertyFlags(Memory::eDeviceLocal);
     if (unified) {
         auto direct = Memory::eDeviceLocal | Memory::eHostCached | Memory::eHostVisible | Memory::eHostCoherent;
-        for (unsigned i = 0; i < memory.memoryTypeCount; ++i) {
-            if ((req.memoryTypeBits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & direct) == direct) {
-                required = direct;
-                mapped = true;
-                break;
-            }
+        if (memoryType(req, direct) != UINT32_MAX) {
+            required = direct;
+            mapped = true;
         }
     }
     out.memory = allocate(req, required);
@@ -380,7 +391,14 @@ Target Vulkan::Impl::target(Format format, vk::ImageUsageFlags usage, vk::ImageA
                                            vk::SampleCountFlagBits::e1,
                                            vk::ImageTiling::eOptimal,
                                            usage});
-    out.memory = allocate(device->getImageMemoryRequirements(*out.image), Memory::eDeviceLocal);
+    auto req = device->getImageMemoryRequirements(*out.image);
+    // A transient depth attachment has no contents to preserve after
+    // the pass. Tile-based devices may keep it entirely on chip.
+    vk::MemoryPropertyFlags preferred;
+    if (usage & vk::ImageUsageFlagBits::eTransientAttachment) {
+        preferred = Memory::eLazilyAllocated;
+    }
+    out.memory = allocate(req, Memory::eDeviceLocal, preferred);
     device->bindImageMemory(*out.image, *out.memory, 0);
     out.view =
         device->createImageViewUnique({{}, *out.image, vk::ImageViewType::e2D, format, {}, {aspect, 0, 1, 0, 1}});
@@ -1022,21 +1040,35 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
         v.initCompositor(true, true);
     }
     v.pipeline({0, 0, 0, 3, false, true, false}, false, true);
-    // A single transfer at course load, independent of the per-frame upload ring.
+    // Prefer a single coherent device-local allocation on shared-memory
+    // hardware. The first queue submission makes the host writes visible.
     const unsigned size = (vertices.size_bytes() + indices.size_bytes() + 3) & ~3u;
-    auto data = v.buffer(size, Usage::eTransferSrc, true);
-    auto meshes = v.buffer(size, Usage::eTransferDst | Usage::eVertexBuffer | Usage::eIndexBuffer, false);
-    std::memcpy(data.mapped, vertices.data(), vertices.size_bytes());
-    std::memcpy(data.mapped + vertices.size_bytes(), indices.data(), indices.size_bytes());
-    auto cmd =
-        std::move(v.device->allocateCommandBuffersUnique({*v.pool, vk::CommandBufferLevel::ePrimary, 1}).front());
-    cmd->begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-    cmd->copyBuffer(*data.buffer, *meshes.buffer, vk::BufferCopy(0, 0, size));
-    vk::MemoryBarrier visible(Access::eTransferWrite, Access::eVertexAttributeRead | Access::eIndexRead);
-    cmd->pipelineBarrier(Stage::eTransfer, Stage::eVertexInput, {}, visible, {}, {});
-    cmd->end();
-    v.queue.submit(vk::SubmitInfo({}, {}, *cmd));
-    v.queue.waitIdle();
+    auto meshes = v.buffer(size, Usage::eTransferDst | Usage::eVertexBuffer | Usage::eIndexBuffer, false, true);
+    auto write = [&](std::byte *dst) {
+        std::memcpy(dst, vertices.data(), vertices.size_bytes());
+        std::memcpy(dst + vertices.size_bytes(), indices.data(), indices.size_bytes());
+    };
+    if (meshes.mapped) {
+        write(meshes.mapped);
+        v.device->unmapMemory(*meshes.memory);
+        meshes.mapped = nullptr;
+        if (v.meshes.buffer) {
+            // In-flight command buffers may still read the old meshes.
+            v.queue.waitIdle();
+        }
+    } else {
+        auto data = v.buffer(size, Usage::eTransferSrc, true);
+        write(data.mapped);
+        auto cmd =
+            std::move(v.device->allocateCommandBuffersUnique({*v.pool, vk::CommandBufferLevel::ePrimary, 1}).front());
+        cmd->begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        cmd->copyBuffer(*data.buffer, *meshes.buffer, vk::BufferCopy(0, 0, size));
+        vk::MemoryBarrier visible(Access::eTransferWrite, Access::eVertexAttributeRead | Access::eIndexRead);
+        cmd->pipelineBarrier(Stage::eTransfer, Stage::eVertexInput, {}, visible, {}, {});
+        cmd->end();
+        v.queue.submit(vk::SubmitInfo({}, {}, *cmd));
+        v.queue.waitIdle();
+    }
     for (auto &slot : v.ring) {
         slot.reusable = false;
     }

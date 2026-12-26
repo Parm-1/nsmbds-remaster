@@ -345,14 +345,16 @@ static void pixels() {
     pair[0].anchor[0] = std::numeric_limits<float>::quiet_NaN();
     expectError<std::invalid_argument>([&] { gpu.submitTerrain({}, true, pair); });
 
-    // Replacing the immutable buffers invalidates all recorded mesh bindings.
+    // Replace the immutable buffers with draws still in flight. The old
+    // bindings must survive completion and be invalidated before reuse.
     for (int i = 0; i < 4; ++i) {
-        gpu.submitTerrain({}, true, draws);
+        gpu.submitTerrain({}, i != 0, draws);
     }
     for (auto &v : vertices) {
         v.rgba = 0xff224466;
     }
     gpu.loadActors(vertices, indices);
+    CHECK(rgb(30) == 0x123456);
     reused = gpu.terrainStats().reusedCommands;
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(30) == 0x224466 && gpu.terrainStats().reusedCommands == reused);
