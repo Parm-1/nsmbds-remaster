@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "frame_changes.hpp"
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
 #include <algorithm>
@@ -191,6 +192,35 @@ static void rewards() {
     CHECK(!s.extraLives && !s.star && !s.protection && cell == 2 && s.shots.empty());
 }
 
+static void changes() {
+    auto t = std::make_unique<g3::Terrain>();
+    t->layers[0].rows[0].velocity = 1024;
+    FrameChanges check(*t);
+    CHECK(check.update({0, 0, 0, 0}, {}, false));
+    CHECK(!check.update({0, 0, 1, 0}, {}, false));
+    CHECK(!check.update({0, 0, 2, 0}, {}, false));
+    CHECK(check.update({0, 0, 3, 0}, {}, false)); // line one updates a tick earlier
+    CHECK(check.update({0, 0, 4, 0}, {}, false)); // line zero also moves
+    CHECK(!check.update({0, 0, 5, 0}, {}, false));
+    CHECK(check.update({0, 0, 5, 0}, {}, true));
+    CHECK(check.update({1, 0, 5, 0}, {}, false));
+    CHECK(check.update({1, 1, 5, 0}, {}, false));
+    CHECK(check.update({1, 1, 5, 1}, {}, false));
+    g3::Actor a[] = {{0, 3, {1, 1, 1, 0.5f}}};
+    CHECK(check.update({1, 1, 5, 1}, a, false));
+    CHECK(!check.update({1, 1, 5, 1}, a, false));
+    a[0].paletteShift = 1;
+    CHECK(check.update({1, 1, 5, 1}, a, false));
+    CHECK(check.update({1, 1, 5, 1}, {}, false));
+
+    auto fixed = std::make_unique<g3::Terrain>();
+    FrameChanges stable(*fixed);
+    CHECK(stable.update({0, 0, 10, 0}, {}, false));
+    CHECK(stable.update({0, 0, 11, 0}, {}, false));
+    CHECK(!stable.update({0, 0, 50, 0}, {}, false));
+    CHECK(stable.update({0, 0, 51, 2}, {}, false));
+}
+
 static void pixels() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
@@ -241,20 +271,20 @@ static void pixels() {
     // All three slots may reuse an indirect draw even after a change of
     // position. The actor crosses an 8x8 workgroup boundary in the same
     // render area. Clear the old position, including when only coverage moves.
-    auto initial = gpu.terrainCommandReuses();
+    auto initial = gpu.terrainStats().reusedCommands;
     for (int i = 0; i < 9; ++i) {
         unsigned x = i % 2 ? 4 : 15;
         draws[0].anchor[0] = float(x);
         gpu.submitTerrain({}, true, draws);
         CHECK(rgb(x * 2) == 0x123456 && rgb(x == 4 ? 30 : 8) != 0x123456);
     }
-    CHECK(gpu.terrainCommandReuses() >= initial + 6);
-    auto reused = gpu.terrainCommandReuses();
+    CHECK(gpu.terrainStats().reusedCommands >= initial + 6);
+    auto reused = gpu.terrainStats().reusedCommands;
     // A changed cell forces a one-shot transfer. The transfer must not replay
     // once the ring wraps, even when the draw list and camera are identical.
     gpu.updateCell(1, 1, 2);
     gpu.submitTerrain({16, 16}, true, draws);
-    CHECK(gpu.terrainCommandReuses() == reused && rgb(0) == 251);
+    CHECK(gpu.terrainStats().reusedCommands == reused && rgb(0) == 251);
     gpu.updateCell(1, 1, 0);
     for (int i = 0; i < 6; ++i) {
         gpu.submitTerrain({16, 16}, true, draws);
@@ -283,9 +313,38 @@ static void pixels() {
         v.rgba = 0xff224466;
     }
     gpu.loadActors(vertices, indices);
-    reused = gpu.terrainCommandReuses();
+    reused = gpu.terrainStats().reusedCommands;
     gpu.submitTerrain({}, true, draws);
-    CHECK(rgb(30) == 0x224466 && gpu.terrainCommandReuses() == reused);
+    CHECK(rgb(30) == 0x224466 && gpu.terrainStats().reusedCommands == reused);
+    // A retained actor image is valid only while its source material is
+    // unchanged. Rotate through all three slots between palette writes.
+    for (auto &v : vertices) {
+        v.rgba = 0xffffffff;
+        v.texture = 4u << 26;
+    }
+    std::uint16_t palette[] = {0, 31, 31 << 5};
+    std::uint8_t pixel = 1;
+    gpu.writePalette(0, std::as_bytes(std::span(palette)));
+    gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+    gpu.loadActors(vertices, indices);
+    auto previous = gpu.terrainStats().reusedActors;
+    for (int i = 0; i < 9; ++i) {
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(30) == 0xff);
+    }
+    CHECK(gpu.terrainStats().reusedActors == previous + 6);
+    palette[1] = 31 << 10;
+    gpu.writePalette(0, std::as_bytes(std::span(palette)));
+    for (int i = 0; i < 6; ++i) {
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(30) == 0xff0000);
+    }
+    pixel = 2;
+    gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+    for (int i = 0; i < 6; ++i) {
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(30) == 0xff00);
+    }
     // A 16-pixel camera step crosses a cell. Animate the coin atlas entry
     // using only the camera uniform, without uploading another map.
     t.cells[1][2] = 3;
@@ -305,7 +364,7 @@ static void pixels() {
     t.palette[8192 + 1] = 31 << 5;
     gpu.loadTerrain(t);
     gpu.submitTerrain({16, 16}, true, draws);
-    CHECK(rgb(0) == (251 << 8) && rgb(30) == 0x224466);
+    CHECK(rgb(0) == (251 << 8) && rgb(30) == 0xff00);
     t.palette[8192 + 1] = 31;
 
     auto display = std::make_unique<g3::Display>();
@@ -321,6 +380,7 @@ int main(int argc, char **argv) {
     parser();
     movement();
     rewards();
+    changes();
     pixels();
     if (argc == 2) {
         Cartridge rom(argv[1]);

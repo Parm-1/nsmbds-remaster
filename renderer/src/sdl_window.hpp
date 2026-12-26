@@ -77,6 +77,7 @@ public:
         if (!window) {
             throw std::runtime_error(SDL_GetError());
         }
+        SDL_SetWindowMinimumSize(window.get(), 256, native ? 384 : 192);
     }
     SDL_Window *handle() const {
         return window.get();

@@ -23,13 +23,13 @@ With a Vulkan-capable X11 display, run `G3_TEST_WSI=x11 ctest --test-dir build/p
 ```sh
 rom="/path/to/your game.nds"
 build/play/g3_play --rom "$rom"
-build/play/g3_play --rom "$rom" --mode remaster --scale 2
+build/play/g3_play --rom "$rom" --mode remaster
 build/play/g3_play --rom "$rom" --renderer software
 ```
 
 The player defaults to `--present auto`. It uses the Vulkan swapchain on hardware and SDL presentation when the Vulkan device is a CPU or the surface cannot be initialized. This keeps Vulkan rendering enabled on software drivers while avoiding an extra software fullscreen shader pass. With direct presentation, the log shows `present=vulkan readback=0`. The window shader reads the composited LCDs from device memory. It applies nearest-neighbor scaling and converts the channel order of any software fallback frames. No readback, per-frame host texture upload or CPU wait for the current LCDs is required on the normal Vulkan path. SDL still manages the window, events and audio. Force `--present vulkan` to require a Vulkan swapchain or `--present sdl` to use the SDL streaming textures. The software renderer always uses SDL. Adding `--dump` or `--sync` enables readback and final LCD checksums.
 
-Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. `--scale` changes internal resolution. Start at 1 for comparisons.
+Native mode stacks two 4:3 LCDs. Remaster mode shows the top LCD full-screen at 4:3, leaving the overlay to the separate project. Hold Tab to view and use the lower LCD in remaster mode. Both surfaces continue to render. Use `--window` or `--fullscreen` to override either default. Interactive play always renders at 256 × 192 per LCD and enlarges each pixel by a whole number in both directions. Higher internal resolutions via `--scale` are available for headless tests. Pausing or minimizing the player suspends audio and waits for window events.
 
 | Host control | Action |
 |---|---|

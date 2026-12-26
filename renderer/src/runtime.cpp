@@ -68,6 +68,10 @@ struct Options {
         if (!windowed && !native) {
             fullscreen = true;
         }
+        if (window && scale != 1) {
+            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
+            scale = 1;
+        }
         if (verify && (!trace || scale != 1)) {
             throw std::invalid_argument("verification requires --trace and scale 1");
         }

@@ -42,9 +42,9 @@ ctest --test-dir build/renderer -V
 
 **F11** toggles full-screen without switching layouts. Combine a mode with `--window` or `--fullscreen` to override its default. On their own, `--window` opens native mode and `--fullscreen` opens remaster mode. Omitting all display options runs the headless benchmark.
 
-The presenter fits the largest exact 4:3 rectangle per screen, centers the result and clears unused pixels to black. No content is stretched or cropped. For example, on a 1920 × 1080 monitor, remaster mode draws a 1440 × 1080 image with 240-pixel side bars. Native full-screen mode stacks two 720 × 540 images.
+Interactive output uses the original 256 × 192 grid per LCD. Both presenters use the largest whole-pixel enlargement that fits, center the image and clear unused pixels to black. On a 1920 × 1080 monitor, remaster mode displays a 1280 × 960 image. Native full-screen mode stacks two 512 × 384 images. The stylus uses the same boundaries.
 
-`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Pass `--scale 2` for a 512 × 384 render target. The window normally reads both LCDs directly from the Vulkan compositor through a swapchain pass. The SDL dummy driver uses the streaming texture path for tests. Use headless mode for throughput measurements.
+`g3_linux` animates a generated tile grid, moving sprites and 3D strips by default. In the SDL2 window, the arrow keys move the strips, Space pauses and Escape exits. Offscreen benchmarks accept `--scale 2` for a 512 × 384 render target. The window normally reads both LCDs directly from the Vulkan compositor through a swapchain pass. The SDL dummy driver uses the streaming texture path for tests. Use headless mode for throughput measurements.
 
 For a host integrating the renderer, fill a [Display](include/g3/display.hpp) with logical background, object and palette memory, per-scanline registers and OAM. Allocate it on the heap. Supply an already decoded geometry frame and call
 

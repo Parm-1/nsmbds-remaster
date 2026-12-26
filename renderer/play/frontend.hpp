@@ -8,7 +8,7 @@ namespace player {
 class Frontend {
     std::unique_ptr<g3::SDLWindow> window;
     SDL_AudioDeviceID audio = 0;
-    bool native;
+    bool native, manualPause = false;
 
 public:
     bool paused = false, bottom = false;
@@ -49,7 +49,12 @@ public:
     bool poll(Video &video) {
         bool exposed = false;
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        bool waiting = paused;
+        if (waiting && !SDL_WaitEvent(&e)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+        while (waiting || SDL_PollEvent(&e)) {
+            waiting = false;
             if (e.type == SDL_WINDOWEVENT &&
                 (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
                 exposed = true;
@@ -62,7 +67,7 @@ public:
                     case SDLK_ESCAPE:
                         return false;
                     case SDLK_SPACE:
-                        paused = !paused;
+                        manualPause = !manualPause;
                         break;
                     case SDLK_F11:
                         window->toggleFullscreen();
@@ -70,9 +75,15 @@ public:
                 }
             }
         }
+        bool hidden = SDL_GetWindowFlags(window->handle()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED);
+        bool suspended = manualPause || hidden;
+        if (audio && suspended != paused) {
+            SDL_PauseAudioDevice(audio, suspended);
+        }
+        paused = suspended;
         bool wasBottom = bottom;
         bottom = !native && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB];
-        if (paused && (exposed || bottom != wasBottom)) {
+        if (paused && !hidden && (exposed || bottom != wasBottom)) {
             if (surface()) {
                 video.present(native, bottom);
             } else {

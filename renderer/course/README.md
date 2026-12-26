@@ -15,7 +15,7 @@ cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE
 cmake --build build/linux -j4
 ctest --test-dir build/linux --output-on-failure
 rom="/path/to/game.nds"
-build/linux/course/g3_course --rom "$rom" --play --course 1-1 --scale 3
+build/linux/course/g3_course --rom "$rom" --play --course 1-1
 ```
 
 Use the matching uncompressed USA A2DE dump. The program checks its contents against the project's `nsmb_usa.sha1` before invoking original code that trusts the cartridge's object streams. It reads assets into memory and never writes to the ROM or a save.
@@ -26,15 +26,30 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
 | Home | Restart at the entrance |
+| P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
 | F11 | Toggle full-screen with 4:3 framing |
 | Escape | Quit |
 
-`--scale 1` through `--scale 8` sets the internal resolution. Each step multiplies the base 256 × 192 dimensions. Character meshes rasterize at that resolution. Terrain retains the original pixel grid. The default is 1. Add `--fullscreen` to start full-screen.
+Windowed and full-screen play always render one 256 × 192 LCD. Each native pixel fills an equal square of physical pixels, with black borders as needed. Use `--fullscreen` to start full-screen. The offscreen stress test alone accepts `--scale 1` through `--scale 8` to rasterize the characters at higher resolution.
+
+The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu performance` to prefer a discrete GPU. Both choices require a compatible Vulkan device. GPU preference cannot set a particular clock speed or power state.
 
 Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Only the initial view and first background settings are used. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
 
-## Measure the native runtime
+## Measure work at gameplay speed
+
+Input and simulation target 60 Hz. If the camera, scroll positions, tiles, animation and visible actors produce the same image as the last tick, the window retains that image. Clouds and other moving backgrounds still advance. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the frame deadline.
+
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run` or `mushroom`.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
+```
+
+`frames` counts simulation ticks. `rendered_frames` counts new GPU submissions and `actor_cache_hits` counts those that reused a previously rasterized actor layer. `main_core_pct` and `process_core_pct` give CPU time divided by elapsed time as a percentage of one core. `device_us_per_tick` spreads GPU command time over all ticks, including ticks with no new work. Omit `--timestamps` on devices without query support. These timings exclude presentation and do not measure energy. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
+
+## Measure uncapped throughput
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 1-1 --headless --frames 450
@@ -45,7 +60,7 @@ build/linux/course/g3_course_tests "$rom"
 
 The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second uses a shorter run and a late jump to collect the mushroom. Both routes start from the entrance. Use `--route run` (the default) or `--route mushroom` with `--play --headless`. The third command sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
-The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. Each frame is still rendered. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. Unpaced headless runs render every tick. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
 
 To compare two native builds, run
 
@@ -64,10 +79,10 @@ At build time, [port.py](port.py) selects the original course index functions, o
 
 [The simulation](movement.cpp) handles input, velocities, tile contacts, item collection, camera tracking and active enemies in fixed-point coordinates. Collision queries use the host map directly. A changed cell marks only its containing 4 KiB page for upload. The simulation never waits for GPU collision results.
 
-[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses into a bounded color and depth attachment. The host tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
+[The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Item sprites use the same resident mesh buffer with indexed textures and palettes. The loader precomputes cropped quads for emerging items. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image. A change to the mesh, texture or palette invalidates all retained actors. The host tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
 On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin or hitting a block does not rebuild the atlas.
 
 Each frame slot holds a 112-byte camera and coverage uniform followed by a 44-byte draw command and transform per actor. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for the visible list within their draw limit. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
-After the slot fence signals, the host can reuse its command buffer when the actor count and capture mode match and the previous render area still covers the actors. If keeping that area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.
+After the slot fence signals, the host can reuse its command buffer when the actor count, actor pass and capture mode match and the previous render area still covers the actors. If keeping that area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.

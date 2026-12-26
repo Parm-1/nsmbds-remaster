@@ -51,7 +51,7 @@ public:
             throw std::runtime_error(SDL_GetError());
         }
 
-        // Use the largest exact 4:3 rectangle that fits each LCD. Both
+        // Use the largest whole-pixel enlargement that fits each LCD. Both
         // halves share an integer boundary even at odd window sizes.
         auto dst = firstLCD(width, height);
         for (int i = 0; dst.w > 0 && i < count; ++i) {

@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "frame_changes.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
 #include <algorithm>
@@ -15,6 +16,8 @@ namespace {
 struct Options {
     const char *rom = nullptr, *dump = nullptr;
     std::string_view route;
+    g3::DevicePreference gpu = g3::DevicePreference::LowPower;
+    bool realtime = false;
     native::Address address{1, 1, 1};
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
@@ -33,9 +36,20 @@ struct Options {
                 address = native::Address::parse(value());
             } else if (key == "--route") {
                 route = value();
-                if (route != "run" && route != "mushroom") {
-                    throw std::invalid_argument("Expected --route run or mushroom");
+                if (route != "run" && route != "mushroom" && route != "idle") {
+                    throw std::invalid_argument("Expected --route run, mushroom or idle");
                 }
+            } else if (key == "--gpu") {
+                std::string_view name = value();
+                if (name == "low-power") {
+                    gpu = g3::DevicePreference::LowPower;
+                } else if (name == "performance") {
+                    gpu = g3::DevicePreference::Performance;
+                } else {
+                    throw std::invalid_argument("Expected --gpu low-power or performance");
+                }
+            } else if (key == "--realtime") {
+                realtime = true;
             } else if (key == "--play") {
                 play = true;
             } else if (key == "--dump") {
@@ -64,7 +78,8 @@ struct Options {
                 std::cout
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] "
                        "[--fullscreen] [--collision]\n"
-                       "          [--headless] [--route run|mushroom] [--frames N] [--timestamps] [--dump NEW.ppm]\n";
+                       "          [--gpu low-power|performance] [--headless] [--realtime] [--route run|mushroom|idle]\n"
+                       "          [--frames N] [--timestamps] [--dump NEW.ppm]\n";
                 std::exit(0);
             } else {
                 throw std::invalid_argument("Unknown option " + std::string(key));
@@ -76,6 +91,11 @@ struct Options {
         if (!route.empty() && (!play || !headless)) {
             throw std::invalid_argument("--route requires --play --headless");
         }
+        if (!headless && scale != 1) {
+            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
+            scale = 1;
+        }
+        realtime |= !headless;
         if (headless && !frames) {
             frames = play ? 450 : 600;
         }
@@ -119,7 +139,8 @@ int main(int argc, char **argv) try {
         window = std::make_unique<g3::SDLWindow>(opt.play ? "Native course" : "Native course terrain", 768, 576, false,
                                                  opt.fullscreen, opt.scale, false, g3::Presenter::Vulkan);
     }
-    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get());
+    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu);
+    native::FrameChanges changes(course->terrain);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
     std::unique_ptr<native::Models> models;
@@ -143,18 +164,40 @@ int main(int argc, char **argv) try {
               << " scale=" << opt.scale << " play=" << opt.play << " objects=" << course->objects
               << " camera=" << camera.x << ',' << camera.y << std::endl;
     using Clock = std::chrono::steady_clock;
-    auto warmupReuses = renderer.terrainCommandReuses();
+    auto warmup = renderer.terrainStats();
     auto start = Clock::now(), deadline = start;
     auto cpuStart = cpuMicros(CLOCK_THREAD_CPUTIME_ID);
     auto processStart = cpuMicros(CLOCK_PROCESS_CPUTIME_ID);
     bool mushroom = opt.route == "mushroom";
-    unsigned frames = 0;
+    bool idle = opt.route == "idle", paused = false;
+    unsigned frames = 0, rendered = 0;
+    constexpr auto period = std::chrono::nanoseconds(16666667);
     while (!opt.frames || frames < opt.frames) {
-        auto input = mushroom ? native::Controls::mushroom(frames) : native::Controls::benchmark(frames);
+        auto input = idle       ? native::Controls{}
+                     : mushroom ? native::Controls::mushroom(frames)
+                                : native::Controls::benchmark(frames);
+        bool repaint = false;
         if (window) {
+            auto hidden = [&] {
+                return SDL_GetWindowFlags(window->handle()) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED);
+            };
             SDL_Event e;
-            bool quit = false;
-            while (SDL_PollEvent(&e)) {
+            bool quit = false, waiting = paused || hidden();
+            // Suspend ticks and rendering until the window has work. Reset
+            // the deadline so no catch-up burst follows a restore.
+            if (waiting) {
+                if (!SDL_WaitEvent(&e)) {
+                    throw std::runtime_error(SDL_GetError());
+                }
+                deadline = Clock::now();
+            }
+            while (waiting || SDL_PollEvent(&e)) {
+                waiting = false;
+                if (e.type == SDL_WINDOWEVENT &&
+                    (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                     e.window.event == SDL_WINDOWEVENT_RESTORED || e.window.event == SDL_WINDOWEVENT_SHOWN)) {
+                    repaint = true;
+                }
                 if (e.type == SDL_QUIT) {
                     quit = true;
                 }
@@ -163,7 +206,11 @@ int main(int argc, char **argv) try {
                         quit = true;
                     }
                     if (e.key.keysym.sym == SDLK_F11) {
+                        repaint = true;
                         window->toggleFullscreen();
+                    }
+                    if (e.key.keysym.sym == SDLK_p) {
+                        paused = !paused;
                     }
                     if (e.key.keysym.sym == SDLK_c) {
                         opt.collision = !opt.collision;
@@ -180,6 +227,12 @@ int main(int argc, char **argv) try {
             if (quit) {
                 break;
             }
+            if (paused || hidden()) {
+                if (repaint && !hidden()) {
+                    renderer.present(false, false);
+                }
+                continue;
+            }
             auto keys = SDL_GetKeyboardState(nullptr);
             input = {keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT],
                      bool(keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_X]),
@@ -192,8 +245,10 @@ int main(int argc, char **argv) try {
             unsigned phase = frames * 3 % (distance * 2);
             x = course->left + std::min(phase, 2 * distance - phase);
         }
+        bool dirty = false;
         if (stage) {
             stage->step(input);
+            dirty = !stage->dirty.empty();
             for (auto cell : stage->dirty) {
                 renderer.updateCell(cell.x, cell.y, course->terrain.cells[cell.y][cell.x]);
             }
@@ -205,10 +260,18 @@ int main(int argc, char **argv) try {
         }
         x = camera.x;
         y = camera.y;
-        renderer.submitTerrain(camera, false, actors);
-        if (window) {
+        // Throughput benchmarks always submit. During play, preserve the
+        // current swapchain image while simulation and input continue at 60 Hz.
+        bool changed = !opt.realtime || changes.update(camera, actors, dirty);
+        if (changed) {
+            renderer.submitTerrain(camera, false, actors);
+            ++rendered;
+        }
+        if (window && (changed || repaint)) {
             renderer.present(false, false);
-            deadline = std::max(Clock::now(), deadline + std::chrono::nanoseconds(16666667));
+        }
+        if (opt.realtime) {
+            deadline = std::max(Clock::now(), deadline + period);
             std::this_thread::sleep_until(deadline);
         }
         ++frames;
@@ -218,9 +281,15 @@ int main(int argc, char **argv) try {
     auto process = cpuMicros(CLOCK_PROCESS_CPUTIME_ID) - processStart;
     double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     if (frames) {
+        auto stats = renderer.terrainStats();
         std::cout << "frames=" << frames << " main_cpu_us=" << cpu / frames << " process_cpu_us=" << process / frames
                   << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed
-                  << " reused_commands=" << renderer.terrainCommandReuses() - warmupReuses;
+                  << " rendered_frames=" << rendered
+                  << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
+                  << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors;
+        if (opt.realtime) {
+            std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed;
+        }
         if (stage) {
             auto form = stage->form == native::Form::Fire    ? "fire"
                         : stage->form == native::Form::Super ? "super"
@@ -230,7 +299,7 @@ int main(int argc, char **argv) try {
                       << " bonus_lives=" << stage->extraLives;
         }
         if (opt.timestamps) {
-            std::cout << " device_us=" << device;
+            std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);
         }
         std::cout << '\n';
     }

@@ -7,13 +7,19 @@ import subprocess
 import tempfile
 
 
-def measure(executable, rom, route, scale):
+def measure(executable, args, route):
+    scale = args.scale
+    options = []
+    if args.realtime:
+        options.append('--realtime')
+    if args.timestamps:
+        options.append('--timestamps')
     # g3_course takes the capture after the measured queue drain.
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'end.ppm'
         output = subprocess.check_output([
-            executable, '--rom', rom, '--course', '1-1', '--play', '--headless',
-            '--route', route, '--frames', '450', '--scale', str(scale), '--dump', path,
+            executable, '--rom', args.rom, '--course', '1-1', '--play', '--headless',
+            '--route', route, '--frames', '450', '--scale', str(scale), '--dump', path, *options,
         ], text=True)
         pixels = path.read_bytes()
     info = next(line for line in output.splitlines() if line.startswith('device='))
@@ -34,7 +40,7 @@ def compare(args, route):
     expected = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
-            result, fields = measure(targets[name], args.rom, route, args.scale)
+            result, fields = measure(targets[name], args, route)
             if expected is None:
                 expected = result
                 print(result[0])
@@ -44,13 +50,20 @@ def compare(args, route):
                 raise SystemExit('Device, settings, final player state or final pixels differ. Discarding timing.')
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
-    if 'reused_commands' in samples['current'][0]:
-        reused = statistics.median(int(row['reused_commands']) for row in samples['current'])
-        print(f'{route} current median command buffer reuse  {reused:g}/450 frames')
-    for key in ('main_cpu_us', 'process_cpu_us', 'mean_us', 'fps'):
+    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits'):
+        group = samples['current']
+        if key in group[0]:
+            n = statistics.median(int(row[key]) for row in group)
+            print(f'{route} current median {key}  {n:g} in 450 ticks')
+    metrics = ['main_cpu_us', 'process_cpu_us', 'mean_us', 'fps']
+    if args.realtime:
+        metrics += ['main_core_pct', 'process_core_pct']
+    if args.timestamps:
+        metrics.append('device_us_per_tick')
+    for key in metrics:
         values = [statistics.median(float(row[key]) for row in group) for group in samples.values()]
         line = '  '.join(f'{name} {value:.2f}' for name, value in zip(samples, values))
-        change = f'  change {values[1] / values[0] - 1:+.1%}' if len(values) > 1 else ''
+        change = f'  change {values[1] / values[0] - 1:+.1%}' if len(values) > 1 and values[0] else ''
         print(f'{route} median {key}  {line}{change}')
 
 
@@ -60,7 +73,9 @@ def main():
     parser.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 9))
-    parser.add_argument('--route', choices=['run', 'mushroom'], help='default runs both routes')
+    parser.add_argument('--route', choices=['run', 'mushroom', 'idle'], help='default runs run and mushroom')
+    parser.add_argument('--realtime', action='store_true', help='pace simulation at 60 Hz, skipping unchanged images')
+    parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
     if args.runs < 1:

@@ -15,6 +15,7 @@ struct Actor {
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
     float scaleY = 1;
     Word paletteShift = 0; // 16-byte units for indexed character textures
+    bool operator==(const Actor &) const = default;
 };
 
 // Optional live VRAM change mask. Indices are 4 KiB pages relative to
@@ -22,10 +23,17 @@ struct Actor {
 constexpr unsigned tilePageSize = 4096;
 using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, bgA)) / tilePageSize>;
 
+enum class DevicePreference { Performance, LowPower };
+struct TerrainStats {
+    std::uint64_t reusedCommands = 0;
+    std::uint64_t reusedActors = 0;
+};
+
 // One graphics queue, three asynchronous offscreen targets. Single producer.
 class Vulkan {
 public:
-    explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr);
+    explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
+                    DevicePreference preference = DevicePreference::Performance);
     ~Vulkan();
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes);
@@ -41,8 +49,8 @@ public:
     void updateCell(unsigned column, unsigned row, std::uint16_t value);
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices);
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {});
-    // Lifetime counter. A reused command buffer still renders the whole view.
-    std::uint64_t terrainCommandReuses() const;
+    // Lifetime counters. Command reuse still executes the recorded work.
+    TerrainStats terrainStats() const;
     // Present the last dual output without CPU readback. Optional software
     // LCDs contain two native BGRA planes for DS display-capture frames.
     void present(bool dual, bool bottom, const Word *topPixels = nullptr, const Word *bottomPixels = nullptr);

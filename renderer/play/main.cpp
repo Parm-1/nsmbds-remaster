@@ -89,6 +89,10 @@ struct Options {
                 throw std::runtime_error("Unknown option " + arg);
             }
         }
+        if (!headless && scale != 1) {
+            std::cerr << "Interactive output uses the native 256x192 grid per LCD. --scale only applies offscreen.\n";
+            scale = 1;
+        }
         check(presenter == g3::Presenter::Auto || !headless, "--present requires a window");
         check(vulkan || presenter != g3::Presenter::Vulkan, "Vulkan presentation requires the Vulkan renderer");
         check(!rom.empty(), "Supply --rom GAME.nds or use --help");
@@ -196,7 +200,7 @@ int play(const Options &opt) {
             break;
         }
         if (ui && ui->paused) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            // Frontend::poll blocks on the next SDL event while suspended.
             deadline = Clock::now();
             continue;
         }

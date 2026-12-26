@@ -137,7 +137,10 @@ struct Slot {
     vk::DescriptorSet graphics, composite;
     bool dual = false, terrain = false;
     bool reusable = false;
-    unsigned actorCount = 0;
+    // Each slot has its own persistent color attachment. Its image is
+    // readable in GENERAL until replaced by another render pass.
+    bool keepActors = false;
+    std::vector<Actor> lastActors;
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
@@ -174,7 +177,12 @@ struct Vulkan::Impl {
     vk::UniquePipeline actorsPipeline, actorsComposite;
     ActorBounds bounds;
     unsigned indirectLimit = 1;
-    uint64_t reusedCommands = 0;
+    TerrainStats stats;
+    void invalidateActors() {
+        for (auto &slot : ring) {
+            slot.lastActors.clear();
+        }
+    }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
     void makeReadable(Slot &);
@@ -206,7 +214,7 @@ struct Vulkan::Impl {
     unsigned scale;
     vk::Extent2D extent;
 
-    Impl(unsigned scale, bool timestamps, Surface *window);
+    Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -238,7 +246,7 @@ struct Vulkan::Impl {
     }
 };
 
-Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window)
+Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference)
     : scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
@@ -259,9 +267,11 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window)
             continue;
         }
         auto queues = gpu.getQueueFamilyProperties();
-        int score = props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu     ? 2
-                    : props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu ? 1
-                                                                                 : 0;
+        bool efficient = preference == DevicePreference::LowPower;
+        int score = props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu     ? (efficient ? 2 : 3)
+                    : props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu ? (efficient ? 3 : 2)
+                    : props.deviceType == vk::PhysicalDeviceType::eCpu           ? 0
+                                                                                 : 1;
         for (unsigned i = 0; i < queues.size(); ++i) {
             if ((!surface || gpu.getSurfaceSupportKHR(i, *surface)) && score > best &&
                 (queues[i].queueFlags & vk::QueueFlagBits::eGraphics) &&
@@ -737,7 +747,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
         if (atlasDirty) {
             buildAtlas(slot);
         }
-        if (!actors.empty()) {
+        if (!actors.empty() && !slot.keepActors) {
             drawActors(slot, actors, slot.area);
         }
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, actors.empty() ? *terrainPipeline : *actorsComposite);
@@ -815,17 +825,30 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             actors = {};
         }
         std::memcpy(dst, &view, sizeof(view));
-        for (unsigned i = 0; i < actors.size(); ++i) {
-            const auto &a = actors[i];
-            ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, a.paletteShift};
-            std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
+        bool keep = slot.terrain && !actors.empty() &&
+                    std::equal(actors.begin(), actors.end(), slot.lastActors.begin(), slot.lastActors.end());
+        if (keep) {
+            ++stats.reusedActors;
+        } else {
+            for (unsigned i = 0; i < actors.size(); ++i) {
+                const auto &a = actors[i];
+                ActorCommand instance{{a.count, 1, a.first, 0, i}, a.anchor, a.scaleY, a.paletteShift};
+                std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
+            }
         }
         // Reuse the completed primary even when camera, pose, direction,
         // palette or position changes. Never replay a one-shot transfer.
-        reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture &&
-                slot.actorCount == actors.size() && covers(slot.area, area);
+        reuse = slot.reusable && dirty.none() && !atlasDirty && slot.captured == capture && slot.keepActors == keep &&
+                slot.lastActors.size() == actors.size() && covers(slot.area, area);
+        if (!keep) {
+            if (actors.empty()) {
+                slot.lastActors.clear();
+            } else {
+                slot.lastActors.assign(actors.begin(), actors.end());
+            }
+        }
         if (!reuse) {
-            slot.actorCount = actors.size();
+            slot.keepActors = keep;
             slot.area = area;
         }
     } else if (packed) {
@@ -838,7 +861,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     }
 
     if (reuse) {
-        ++reusedCommands;
+        ++stats.reusedCommands;
     } else {
         record(slot, f, capture, dual, camera != nullptr, actors);
     }
@@ -860,17 +883,21 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     current = next;
 }
 
-Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window)
-    : impl(std::make_unique<Impl>(scale, timestamps, window)) {}
+Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
 }
 void Vulkan::writeTexture(unsigned offset, std::span<const std::byte> data) {
-    impl->update(offset, data, textureSize, 0);
+    if (impl->update(offset, data, textureSize, 0) && impl->meshIndices) {
+        impl->invalidateActors();
+    }
 }
 void Vulkan::writePalette(unsigned offset, std::span<const std::byte> data) {
-    impl->update(offset, data, paletteSize, textureSize);
+    if (impl->update(offset, data, paletteSize, textureSize) && impl->meshIndices) {
+        impl->invalidateActors();
+    }
 }
 void Vulkan::submit(const Frame &frame, bool capture) {
     impl->submit(frame, capture);
@@ -930,6 +957,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     for (auto &slot : v.ring) {
         slot.reusable = false;
     }
+    v.invalidateActors();
     std::swap(v.meshes, meshes);
     v.meshIndexOffset = vertices.size_bytes();
     v.meshIndices = indices.size();
@@ -958,8 +986,8 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     makeReadable(slot);
 }
 
-std::uint64_t Vulkan::terrainCommandReuses() const {
-    return impl->reusedCommands;
+TerrainStats Vulkan::terrainStats() const {
+    return impl->stats;
 }
 
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors) {
