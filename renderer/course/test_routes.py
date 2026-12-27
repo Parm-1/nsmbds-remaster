@@ -2,9 +2,11 @@
 import subprocess
 import sys
 
+player = sys.argv[1:]
+
 
 def route(name, *options):
-    data = subprocess.check_output([sys.argv[1], '--print-inputs', '--route', name, *options], text=True)
+    data = subprocess.check_output([*player, '--print-inputs', '--route', name, *options], text=True)
     return [int(value) for value in data.splitlines()]
 
 
@@ -16,7 +18,7 @@ for mode in ('auto', 'on', 'off'):
     assert route('run', '--window-tiles', mode) == run
 for options in (['--window-tiles', 'unknown'], ['--window-tiles', 'on', '--headless'],
                 ['--window-tiles', 'on', '--full-redraw']):
-    result = subprocess.run([sys.argv[1], '--print-inputs', '--route', 'run', *options], capture_output=True, text=True)
+    result = subprocess.run([*player, '--print-inputs', '--route', 'run', *options], capture_output=True, text=True)
     assert result.returncode != 0 and '--window-tiles' in result.stderr
 assert route('idle', '--frames', '3') == [4095] * 3
 hill = route('hill')

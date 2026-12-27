@@ -67,11 +67,28 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 
 Use `--fullscreen` for the desktop resolution or `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. The [complete 4:3 view](../README.md#display-modes) fits inside it with black bars. The default `--scale 1` keeps all original 256 × 192 pixels. `--scale 2` through `12` increase internal character resolution. A 4K display does not require a high internal scale.
 
-At higher scales the interactive renderer keeps the scenery at 256 × 192 and shades each changed region at native resolution. A single indirect draw samples the detailed actor layer only in occupied 8 × 8 tiles. The host enumerates the set bits of the existing mask and sends just those tile IDs. The GPU uses one instanced quad per occupied tile. Both draws run in the same window render pass. Offscreen runs and `--dump` compose the full image at the requested internal scale for comparison.
+At higher scales the interactive renderer keeps the scenery at 256 × 192 and shades each changed region at native resolution. The detailed actor layer covers occupied 8 × 8 tiles. On windows with [tile comparison](#reduce-window-shading-during-camera-movement), Vulkan selects only the actor tiles that need repainting and draws neighboring tiles together. The two layers share a window render pass. Offscreen runs and `--dump` compose the full image at the requested internal scale for comparison.
 
 The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu performance` to prefer a discrete GPU. The standalone benchmark accepts the same `--gpu low-power` and `--gpu performance` options for both executables. Check the selected device in the output. Both choices require a compatible Vulkan device. The preference does not set a clock or power limit.
 
 Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Use `--entrance ID` to select a particular entrance and its view. For example, `--play --course 1-1-3 --entrance 0` starts in the underground room. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
+
+## Linux ARM64
+
+For a native ARM64 Linux machine, follow [Build and run](#build-and-run) with the target system’s SDL2, Vulkan and OpenSSL development packages. Leave `G3_NATIVE` off when sharing a build between different CPUs.
+
+To cross-compile, supply a CMake toolchain that selects an AArch64 C++20 compiler, a Linux sysroot and the target libraries. The host runs Python and `glslangValidator`. For testing with QEMU user mode, set `CMAKE_CROSSCOMPILING_EMULATOR` to the emulator followed by its arguments, separated by semicolons. CTest passes this command through the [controller replay test](test_routes.py) as well.
+
+```sh
+cmake -S renderer -B build/linux-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DG3_COURSE=ON -DG3_NATIVE=OFF \
+  -DCMAKE_CROSSCOMPILING_EMULATOR="qemu-aarch64;-L;$sysroot"
+cmake --build build/linux-arm64 -j4
+ctest --test-dir build/linux-arm64 --output-on-failure
+qemu-aarch64 -L "$sysroot" build/linux-arm64/course/g3_course_tests "$rom"
+```
+
+For a software graphics check, select a Mesa lavapipe driver from the ARM64 sysroot with `VK_DRIVER_FILES`. Make sure the emulated process can locate its shared libraries. The Linux ARM64 test build passed all 14 CTest checks under QEMU. The final captures matched x86-64 byte for byte after the 3,116-tick `stars` replay at 1× and after 120 `run` ticks in a 1080p window at 4×. The latter capture checks the internal composite. Measure speed and power on a physical device.
 
 ## Portable core
 
@@ -130,9 +147,13 @@ A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, t
 
 With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full and partial updates when the game view is at least 1,080 pixels high and each native tile has integer output dimensions. At 720p the default uses the original rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
 
-Each swapchain image keeps its own [snapshot and draw list](../src/window_history.hpp), about 198 KiB per image. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Once Vulkan acquires the image, the host writes its mask into the current frame slot. Partial updates preserve the snapshot. Recreating the swapchain or switching from software output requires a new snapshot.
+Each swapchain image keeps its own [snapshot and draw lists](../src/window_history.hpp), about 198 KiB per image. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Once Vulkan acquires the image, the host writes its mask into the current frame slot. Partial updates preserve the snapshot. Recreating the swapchain or switching from software output requires a new snapshot.
 
-The [compute shader](../shaders/changes.comp) checks each group of eight adjacent tiles. If the mask is empty for that group, it skips all pixel reads. For the selected tiles it compares all four channels directly, writes changed pixels to the snapshot and joins neighboring tiles into runs up to eight tiles wide. Each run uses the smallest rectangle that contains its changes. The shader packs the four native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw. One indirect draw scales the rectangles. The detailed actor layer supplies its own background behind transparent texels, so the shader omits those tiles and restores them when the actor moves away. Interactive play needs no readback.
+The [compute shader](../shaders/changes.comp) checks each group of eight adjacent tiles. An empty mask skips the group. The shader compares all four channels of the selected background pixels, updates the snapshot and joins adjacent changed tiles into runs. It trims each run to the smallest rectangle containing its changes and packs its native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw.
+
+At higher actor scales the same dispatch intersects each group with the actor coverage mask. Unchanged tiles retain their displayed pixels. A second indirect draw samples the detailed actors and the scenery visible through them. Covered tiles can skip background comparison after the initial snapshot. The first frame after a tile becomes uncovered restores its entire background, even when it matches the earlier snapshot.
+
+Each eight-tile group can produce up to four separate runs per layer, with alternating tiles as the worst case. The two lists each hold 384 runs and together occupy 3 KiB. An actor run packs the starting tile, width minus one and screen transition flag into bits 0–9, 10–12 and 13 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
 
 To measure both paths on the same GPU, alternate run order with
 
@@ -324,9 +345,12 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `frames` | Simulation ticks |
 | `rendered_frames` | New GPU submissions |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
+| `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
+| `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `batched_presents` | Combined render and display submissions |
-| `overlay_frames`, `overlay_tiles` | Frames and tile instances for high-resolution actors. At 1× both layers share one compute pass |
+| `overlay_frames`, `overlay_tiles` | High-resolution actor frames and total occupied tiles before checking window damage. Includes frames without a comparison. At 1× both layers share one compute pass |
+| `drawn_overlay_tiles`, `overlay_runs` | With `--timestamps`, tiles and instanced quads in the GPU-selected actor draws. These counters cover only `compared_windows` and exclude direct presentation |
 | `partial_presents` | Window submissions with damage confined to smaller rectangles. The compositor can use these hints when incremental presentation is available |
 | `window_pixels` | Potential background pixels before tile comparison. Counts the whole 4:3 view for a tiled draw, scissor rectangles for a direct draw and the entire window for initialization |
 | `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
@@ -337,7 +361,7 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
-With `--timestamps`, each tiled window draw copies a [24-byte record](../src/window_history.hpp) to host-visible memory. It contains the indirect draw command, the number of tiles and the shaded pixel count. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass.
+With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands, the background and actor tile counts and the shaded background pixel count. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass.
 
 ### Check power use on hardware
 
@@ -400,7 +424,9 @@ Item and Koopa sprites share the same buffer. The loader builds cropped quads fo
 
 When only part of the draw list changes, the compositor omits matching draws at the start and end of the list from the damage calculation. Both the old and new bounds of the edited range count, so moving away from a stationary actor reveals it correctly. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
-When device-local memory is also CPU-visible, cached and coherent, the loader writes the complete mesh bank directly to its destination. This avoids a mesh-sized staging allocation, a buffer copy and a queue drain on the first load. Other devices use a staging buffer and one transfer. Replacing meshes waits for earlier draws to finish on either path. The renderer requests lazily allocated memory for transient depth attachments where available. The depth contents are discarded at the end of each pass.
+When device-local memory is also CPU-visible, cached and coherent, the loader writes the complete mesh bank directly to its destination. This avoids a mesh-sized staging allocation, a buffer copy and a queue drain on the first load. Other devices use a staging buffer and one transfer. Replacing meshes waits for earlier draws to finish on either path.
+
+The three frame slots share a single transient D32 depth image. A render pass clears its region, discards depth on completion and keeps its own slot’s color image. A framebuffer-local dependency orders overlapping depth accesses on the graphics queue. At 4× detail the depth attachment requires 3 MiB of image data instead of 9 MiB for three copies. At 8× it requires 12 MiB instead of 36 MiB. Allocation alignment, compression and lazy device memory can change the physical cost.
 
 The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 64 angles separately would take 18,558 vertices and 55,296 indices. The host selects one pair of fixed-point values from the original sine table. The vertex shader uses the pair to rotate positions and normals, generate texture coordinates and evaluate the lighting. Coverage accounts for depth as the model turns.
 
@@ -408,4 +434,6 @@ On the first camera submission after a course load, [a compute shader](../shader
 
 Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 3 KiB for changed tile IDs and 48 bytes per actor for its draw command and transform. The host writes tile IDs only for scattered updates. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
-After the slot fence signals, the host can reuse its command buffer when the actor count, scissors, actor pass, presence of a terrain pass, transition state and capture mode match and the previous render area still covers the actors. For actors within a 64-pixel horizontal span, a new recording includes 16 pixels of travel room before alignment. Sampling still uses the current coverage mask. If keeping the previous area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording. Vulkan composites the result and presents directly from device memory.
+After the slot fence signals, the host can reuse its command buffer when the actor count, scissors, actor pass, presence of a terrain pass, transition state and capture mode match and the previous render area still covers the actors. The render area aligns to 32 native pixels at 1×, 16 at 2× and 3×, and 8 at higher scales. Every sampled tile stays fully initialized. When actors fit within a 64-pixel horizontal span, the host reserves 16 native pixels of motion at 1× or eight at higher scales before alignment. If keeping the previous area would more than double the clear work, the host records a smaller one. A transfer, atlas rebuild or mesh replacement requires a fresh recording.
+
+On the 450-tick headless `run` replay at 4×, the new bounds reduced the actor render area from 67,239,936 to 21,757,952 pixels across the same 447 passes. Reused commands fell from 369 to 289. The older [5e7bf02](https://github.com/Parm-1/nsmbds-remaster/commit/5e7bf02c42f558d5185fdbeba3d100c793a0ce2b) build was instrumented with the same clear counter for this comparison. Measure CPU time and GPU work on the target device to evaluate the tradeoff.
