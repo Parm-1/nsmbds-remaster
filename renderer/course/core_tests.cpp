@@ -9,6 +9,7 @@
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 using namespace native;
 
@@ -309,6 +310,90 @@ static void mushrooms() {
     CHECK(spring.height == 84 * unit && !spring.angle);
 }
 
+static void pulleys() {
+    // The parent observes the previous platform tick. A quick step
+    // off during the four-tick delay must not pay out any rope.
+    Pulley lift({100, 32, 96, 40, 88});
+    int start = lift.offset;
+    for (int i = 0; i < 4; ++i) {
+        lift.advance(0, true);
+    }
+    CHECK(lift.platforms[0].angle && !lift.platforms[1].angle);
+    lift.advance(-1, false);
+    lift.advance(-1, false);
+    CHECK(lift.phase == Pulley::Idle && lift.offset == start);
+    for (int i = 0; i < 30; ++i) {
+        lift.advance(1, false);
+    }
+    CHECK(lift.offset < start && lift.speed == -24 * 85 && lift.angle);
+    for (int i = 0; i < 10; ++i) {
+        lift.advance(-1, false);
+    }
+    CHECK(lift.phase == Pulley::Idle && !lift.speed);
+    for (int i = 0; i < 200 && lift.phase != Pulley::Warning; ++i) {
+        lift.advance(0, true);
+        CHECK(lift.length(0) + lift.length(1) == 128 * Body::unit);
+    }
+    CHECK(lift.phase == Pulley::Warning && !lift.length(1));
+    for (int i = 0; i < 16; ++i) {
+        lift.advance(-1, false);
+    }
+    CHECK(lift.phase == Pulley::Falling && !lift.fall);
+    lift.advance(-1, false);
+    CHECK(lift.fall == 0x200);
+}
+
+static void springWindowAndRing() {
+    auto room = std::make_unique<Course>();
+    room->width = 1024;
+    room->height = 192;
+    room->spawnX = 72;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 64, 1);
+    room->springs = {{256, 128, 0}, {816, 128, 0}};
+    auto &ring = room->ring.emplace();
+    ring.center = {80, 152};
+    ring.coins.fill({80, 160});
+    ring.coins.back() = {144, 160};
+    Stage s(*room);
+    s.step({});
+    CHECK(s.activeSprings().size() == 1 && s.activeSprings()[0].x == 256);
+    CHECK(s.ring.active() && !s.coins);
+    s.step({});
+    s.step({});
+    CHECK(s.coins == 7 && !s.ring.rewardDelay);
+    s.player.x = 144 * Body::unit;
+    s.step({});
+    CHECK(s.coins == 8 && s.ring.rewardDelay == 36);
+    for (int i = 0; i < 35; ++i) {
+        s.step({});
+    }
+    CHECK(s.items.empty());
+    s.step({});
+    CHECK(s.items.size() == 1 && s.items[0].kind == Reward::Mushroom);
+
+    // Move the camera across both boundaries and back. Only the near
+    // cap should be active, and an offscreen bounce must be discarded.
+    s.springs[0].amplitude = 0x4000;
+    auto moveTo = [&](int x) {
+        s.player.x = x * Body::unit;
+        s.step({});
+        s.step({});
+    };
+    moveTo(900);
+    CHECK(s.activeSprings().size() == 1 && s.activeSprings()[0].x == 816);
+    moveTo(80);
+    CHECK(s.activeSprings().size() == 1 && s.activeSprings()[0].x == 256 && !s.springs[0].amplitude);
+
+    s.restart();
+    s.step({});
+    s.step({});
+    s.ring.age = Stage::Ring::duration;
+    moveTo(144);
+    CHECK(!s.ring.active() && s.coins == 7 && !s.ring.rewardDelay);
+}
+
 static void launchers() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -359,7 +444,11 @@ static void launchers() {
     stage.step({0, false, true});
     wait(3);
     CHECK(p.vy == -0x4c00 && !stage.spin.active);
-    wait(60);
+    for (int i = 0; i < 16; ++i) {
+        stage.step({0, false, true});
+    }
+    CHECK(p.vy == -0x4c00 + 0x580);
+    wait(44);
     CHECK(!stage.springs[0].amplitude && !stage.springs[0].displacement);
 }
 
@@ -465,18 +554,29 @@ static void boards() {
 // device. Keep only the data needed for visibility checks after upload.
 struct Resources final : g3::ActorUpload {
     g3::ActorCoverage coverage;
-    unsigned vertexCount = 0, indexCount = 0, textures = 0, palettes = 0;
+    unsigned vertexCount = 0, indexCount = 0;
+    struct Range {
+        size_t begin, end;
+    };
+    std::vector<Range> textures, palettes;
+    // Linked rooms are all resident. A later upload must never overwrite
+    // a color or compression selector still referenced in a different room.
+    static void record(std::vector<Range> &bank, size_t offset, size_t length, size_t capacity) {
+        CHECK(length && offset <= capacity && length <= capacity - offset);
+        for (auto range : bank) {
+            CHECK(offset + length <= range.begin || offset >= range.end);
+        }
+        bank.push_back({offset, offset + length});
+    }
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
-        CHECK(!bytes.empty() && offset + bytes.size() <= 0x80000);
-        ++textures;
+        record(textures, offset, bytes.size(), 0x80000);
     }
     void writePalette(unsigned offset, std::span<const std::byte> bytes) override {
-        CHECK(!bytes.empty() && offset + bytes.size() <= 0x18000);
-        ++palettes;
+        record(palettes, offset, bytes.size(), 0x18000);
     }
     void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
                     std::span<const g3::ActorPose> poses) override {
-        CHECK(textures && palettes && !indexCount && !poses.empty());
+        CHECK(!textures.empty() && !palettes.empty() && !indexCount && !poses.empty());
         coverage = g3::ActorCoverage(vertices, indices, poses);
         vertexCount = vertices.size();
         indexCount = indices.size();
@@ -1787,12 +1887,39 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
           !s.starCoinMask && s.goal.timeBonus == 18250 && s.goal.points == 8000 && !s.goal.oneUp);
     std::cout << "ridge_frames=" << Controls::ridgeTicks << " ridge_hash=" << std::hex << hash
               << " koopa_hash=" << koopa << std::dec << '\n';
+    CHECK(s.advance());
+    auto &room = s.room();
+    CHECK(room.address.course == 5 && room.springs.size() == 51 && room.pulleys.size() == 3 && room.ring);
+    CHECK(room.koopas.size() == 14 && std::ranges::count_if(room.koopas, &Course::KoopaSpawn::vertical) == 3);
+    CHECK(s.springs[0].x == 256 && s.springs[0].right == s.springs[1].left && s.springs[0].left == 204 * Body::unit);
+    hash = 2166136261u;
+    unsigned ridden = 0;
+    for (unsigned i = Controls::ridgeTicks; i < Controls::skyTicks; ++i) {
+        s.step(Controls::sky(i));
+        hash = towerSample(hash, s);
+        s.dirty.clear();
+        CHECK(!s.dying() && s.cleared() == (i + 1 == Controls::skyTicks));
+        CHECK(s.activeSprings().size() <= 10);
+        if (s.onBoard()) {
+            ++ridden;
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(ridden && hash == 0x31ceb056u);
+    CHECK(s.atCheckpoint() && s.coins == 41 && s.stomps == 4 && s.extraLives == 2 && s.completedStars == 10 &&
+          s.starCoinMask == 3 && s.goal.timeBonus == 17600 && s.goal.points == 1000 && !s.canAdvance());
+    CHECK(!s.ring.active() && std::popcount(s.ring.collected) == 2);
+    std::cout << "sky_frames=" << Controls::skyTicks << " sky_hash=" << std::hex << hash << std::dec << '\n';
+    s.restart();
+    CHECK(!s.ring.age && !s.ring.collected && !s.atCheckpoint() && s.coins == 27 && !s.starCoinMask);
 }
 
 static void tower(const Cartridge &cart) {
     stairContacts(cart);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 4);
+    level.preloadNext(cart, 5);
     Stage stage(level);
     Resources gpu;
     Models models(cart, gpu, level);
@@ -1942,6 +2069,8 @@ int main(int argc, char **argv) {
     boardCoverage();
     curvedCoverage();
     mushrooms();
+    pulleys();
+    springWindowAndRing();
     launchers();
     movingStones();
     boards();

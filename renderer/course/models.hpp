@@ -22,6 +22,8 @@ class Models {
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{};
+    g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
+    g3::Actor ring{};
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
     struct Arena {
         std::array<g3::Actor, Stage::Door::opening> open{}, close{};

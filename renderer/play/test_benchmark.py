@@ -18,6 +18,7 @@ class CourseBenchmark(unittest.TestCase):
             'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
             'relay': 6072, 'canopy': 7873, 'summit': 8445,
             'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
+            'sky': 19161,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
         tower_results = {
@@ -26,6 +27,7 @@ class CourseBenchmark(unittest.TestCase):
             'vault': (437, 9, 2, 2),
             'duel': (0, 10, 2, 3),
             'ridge': (0, 10, 2, 0),
+            'sky': (0, 12, 2, 0),
             'spire': (406, 10, 2, 2),
         }
         tower = route in tower_results
@@ -34,8 +36,10 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
-            if route == 'ridge':
+            if route in ('ridge', 'sky'):
                 segments.extend([(15657, 6072), (23255, 2036)])
+                if route == 'sky':
+                    segments.append((26397, 2608))
             elif tower:
                 segments.append((15657, ticks - 8445))
         calls = []
@@ -86,6 +90,7 @@ class CourseBenchmark(unittest.TestCase):
                         'canopy': ('4200,992', 64, 'small', 1, 0, 0, 18500),
                         'duel': ('353,496', 17, 'small', 4, 7, 0, 19600),
                         'ridge': ('3816,480', 27, 'small', 2, 0, 0, 18250),
+                        'sky': ('6376,752', 41, 'small', 4, 3, 0, 17600),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
                         'ascent': ('430,1040', 99, 'small', 1, 5, 0, 0),
@@ -102,7 +107,8 @@ class CourseBenchmark(unittest.TestCase):
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
+                    end = ('final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
+                           'final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
                            'final_course=1-7 final_area=2 goal_points=0' if route == 'duel' else
                            'final_course=1-7 final_area=1 goal_points=0' if tower else
                            'final_course=1-3 final_area=1 goal_points=4000' if route == 'summit' else
@@ -110,7 +116,7 @@ class CourseBenchmark(unittest.TestCase):
                            'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared={int(not tower or route in ("duel", "ridge"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
+                            f'cleared={int(not tower or route in ("duel", "ridge", "sky"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
                             f'seconds={seconds} time_bonus={bonus} '
                             f'{end} total_star_coins={stars} bonus_lives={lives} '
                             f'final_view={int(fault == "view")} doors={doors}\n')
@@ -155,9 +161,13 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='summit', window=2160)
         self.compare(route='ridge')
         self.compare(route='ridge', window=1080)
+        self.compare(route='sky')
+        self.compare(route='sky', window=2160)
         for fault in ('goal', 'view', 'checkpoint', 'one_up'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'ridge')
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'sky')
         self.compare(route='duel')
         self.compare(route='duel', window=1080)
         for fault in ('goal', 'doors', 'checkpoint', 'view'):
@@ -230,6 +240,11 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(list(benchmark.gameplay_segments('tower'))[-1], (15657, 1731))
         self.assertEqual(list(benchmark.gameplay_segments('duel'))[-1], (15657, 6072))
         self.assertEqual(list(benchmark.gameplay_segments('ridge'))[-2:], [(15657, 6072), (23255, 2036)])
+        self.assertEqual(list(benchmark.gameplay_segments('sky'))[-2:], [(23255, 2036), (26397, 2608)])
+        sky = benchmark.relay_movie([2031] * 16553 + [2030] * 2608)
+        self.assertEqual(sky[21091:22197], [4095] * 504 + [4079] * 100 + [4095] * 48 + [4031] * 105 +
+                         [4095] * 22 + [4094] * 8 + [4095] * 319)
+        self.assertEqual(sky[22197:], [2030] * 2608)
         linked = benchmark.relay_movie([2031] * 14517 + [2030] * 2036)
         self.assertEqual(linked[17529:19055], [4095] * 910 + [4079] * 8 + [4095] * 12 + [4094] * 6 +
                          [4095] * 80 + [4079] * 124 + [4095] * 58 + [4094] * 8 + [4095] * 320)

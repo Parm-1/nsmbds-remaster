@@ -234,6 +234,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.mushrooms.clear();
     c.launchers.clear();
     c.springs.clear();
+    c.pulleys.clear();
+    c.ring.reset();
     c.stones.clear();
     c.dryBones.clear();
     c.cannons.clear();
@@ -261,6 +263,24 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        // A regular timed ring and its eight coins share a flag handle.
+        // Resolve the group now so play never needs to scan actor records.
+        if (kind == 0x22 && word(entry, 6) && !dword(entry, 8) && !c.ring) {
+            Course::RedRing ring{{x + 8, y - 8}, {}};
+            size_t n = 0;
+            for (size_t j = 0; j < c.objects; ++j) {
+                auto coin = actors.subspan(j * 12, 12);
+                if (word(coin, 0) == 0x6a && word(coin, 6) == word(entry, 6) && !dword(coin, 8)) {
+                    if (n < ring.coins.size()) {
+                        ring.coins[n] = {16 * word(coin, 2) + 8, 16 * word(coin, 4) + 16};
+                    }
+                    ++n;
+                }
+            }
+            if (n == ring.coins.size()) {
+                c.ring = ring;
+            }
+        }
         // The first tower uses the unmasked, low-speed chase variant.
         if (kind == 0xdc && !word(entry, 6) && dword(entry, 8) == 0x20 && address.world == 1 && address.course == 7 &&
             address.area == 2) {
@@ -280,18 +300,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x4b && !(dword(entry, 8) & 0x10000000)) {
             c.seesaws.push_back({x + 128, y});
         }
+        if (kind == 0x4c && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            int left = int((param >> 4) & 0xf0) - 8, right = int(param & 0xf0) - 8;
+            if (!(param & ~0xfffu) && (param & 15) && left > 0 && right > 0) {
+                c.pulleys.push_back({x, y, int(param & 15) * 16, left, right});
+            }
+        }
         // Kind 0xa2 maps to RockingMushroom. The spawn offset is
         // (16,12) and the walkable edge is twelve pixels above it.
         if (word(entry, 0) == 0xa2) {
             c.mushrooms.push_back({x + 16, y, dword(entry, 8)});
         }
-        // Ungated rotating launchers and centred spring caps. Both use
-        // the top surface as their origin in course space.
+        // Both use the top surface as their origin in course space.
         if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
             c.launchers.push_back({x + 8, y});
         }
-        if (word(entry, 0) == 0xf4 && !word(entry, 6) && dword(entry, 8) <= 7) {
-            c.springs.push_back({x + 8, y, dword(entry, 8)});
+        if (kind == 0xf4 && !word(entry, 6) && !(dword(entry, 8) & ~0x1137u)) {
+            unsigned param = dword(entry, 8);
+            unsigned side = (param >> 4) & 3;
+            c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
         // Plain, grid-aligned placed coins can share the animated
         // panel and the tile pickup/restore path. A later terrain
@@ -305,8 +333,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.
-        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && dword(entry, 8) <= 1) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8]), kind == 0x96});
+        bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
+        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && (dword(entry, 8) <= 1 || vertical)) {
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -325,6 +354,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
     }
     std::ranges::sort(c.koopas, {}, &Course::KoopaSpawn::x);
+    std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {
         auto bytes = file(id);
@@ -465,7 +495,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
-    if (!count || address.world != 1 || (address.course > 3 && address.course != 7)) {
+    if (!count || address.world != 1 || (address.course > 4 && address.course != 7)) {
         return;
     }
     if (!following) {

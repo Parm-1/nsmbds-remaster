@@ -559,7 +559,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool winged = false;
+    bool winged = false, pulleys = false, rings = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -571,6 +571,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             });
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
+            pulleys |= !room->pulleys.empty();
+            rings |= room->ring.has_value();
             checkpoints |= room->checkpoint.has_value();
             if (!(palettes & (1u << room->paletteIndex))) {
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
@@ -578,7 +580,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
                                               room->launchers.size() + room->springs.size() + room->seesaws.size() +
-                                              room->stones.size() + room->dryBones.size() + room->cannons.size());
+                                              room->stones.size() + room->dryBones.size() + room->cannons.size() +
+                                              7 * room->pulleys.size() + (room->ring ? 9 : 0));
         }
     }
     visible.reserve(capacity + 16);
@@ -791,6 +794,53 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         board = cache.append(p, 1.f);
         board.rotateZ = true;
     }
+    if (rings) {
+        // ObjE3Ring holds the texture animation at frame one.
+        Model model(gpu, cart.file(FILE_ENEMY_OBJ_E3_RING_NSBMD), 0, 0x5c200, 0x65c0);
+        Pose p(Pose::View::Front);
+        p.send(0x13, 0);
+        model.shape(p, 0, 0, 1);
+        ring = cache.append(p, 2.f);
+        ring.yaw = true;
+    }
+    if (pulleys) {
+        // Share the 0x6400 palette page with the lifts. The tower's
+        // spring pad occupies 0x7200..0x74ff on a linked playthrough.
+        Model wheel(gpu, cart.file(FILE_ENEMY_S_PULLEY_NSBMD), 0, 0x5c000, 0x6520);
+        Pose p(Pose::View::Front);
+        p.send(0x13, 0);
+        // The 16x16 texture holds one quadrant of a 32x32 wheel.
+        wheel.shape(p, 0, 0, 0, 0xf0000);
+        pulleyWheel = cache.append(p, 1.f);
+        pulleyWheel.rotateZ = true;
+        auto texture = [&](unsigned file, unsigned base, unsigned palette) {
+            Resource root{cart.file(file)};
+            return TextureBank(gpu, root.at(root.word(16)), base, palette);
+        };
+        // The 48-pixel WavePlatform uses three different material and
+        // palette pairs. All six lifts share the same indexed mesh.
+        auto lift = texture(0x596, 0x5c080, 0x6400);
+        unsigned base = cache.vertices.size();
+        unsigned first = cache.indices.size();
+        for (int i = 0; i < 3; ++i) {
+            cache.rectangle(base, lift.material(i, 0), 16 * i - 24, -8, 16 * i - 8, 8);
+        }
+        pulleyLift = cache.finish({first, 0, {}}, base);
+        pulleyLift.rotateZ = true;
+        auto line = texture(FILE_ENEMY_N_LIFT_LINE_NSBTX, 0x5c180, 0x6560).material(0, 0);
+        // Keep the 2x16 source UVs fixed as the instance length varies.
+        for (bool horizontal : {false, true}) {
+            first = cache.indices.size();
+            base = cache.vertices.size();
+            cache.rectangle(base, line, -1, 0, 1, 16);
+            if (horizontal) {
+                for (auto &v : std::span(cache.vertices).subspan(base)) {
+                    v.position = {-v.position[1], v.position[0], 0, 1};
+                }
+            }
+            (horizontal ? crossbar : cable) = cache.finish({first, 0, {}}, base);
+        }
+    }
     if (launches) {
         // Keep all three joints in one draw. Only the vertices after
         // the root receive the spring displacement in the vertex shader.
@@ -901,13 +951,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 }
             }
             for (auto s : room->springs) {
-                auto &pose = springs.at(s.settings);
+                unsigned height = s.settings & 7;
+                auto &pose = springs.at(height);
                 if (!pose.count) {
                     if (!springCap.texture) {
                         springCap = Cache::platformTexture(cart.file(FILE_ENEMY_I_KINOKO_ASHIB_T_NSBTX), gpu, 3);
                         springStem = Cache::platformTexture(cart.file(0x53f), gpu, 4);
                     }
-                    pose = cache.spring((s.settings + 1) * 16 + 4, springCap, springStem);
+                    pose = cache.spring((height + 1) * 16 + 4, springCap, springStem);
                 }
             }
             for (auto spawn : room->mushrooms) {
@@ -1149,7 +1200,38 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.scaleY = -pad.depression / 4096.f;
         visible.push_back(draw);
     }
-    for (auto &s : stage.springs) {
+    for (auto &lift : stage.pulleys) {
+        int left = lift.origin.x - int(view.x), y = lift.origin.y - int(view.y);
+        int right = left + lift.origin.spacing;
+        if (left >= 282 || right < -26) {
+            continue;
+        }
+        auto link = crossbar;
+        link.anchor = {float(left + 4), float(y - 8), (right - left - 8) / 16.f, 0.72f};
+        visible.push_back(link);
+        auto wheel = pulleyWheel;
+        wheel.turn = fixedTurn(lift.angle);
+        for (int side : {0, 1}) {
+            int x = side ? right : left;
+            if (x < -26 || x >= 282) {
+                continue;
+            }
+            wheel.anchor = {float(x + (side ? -4 : 4)), float(y - 4), 1, 0.68f};
+            visible.push_back(wheel);
+            auto line = cable;
+            line.anchor = {float(x), float(y - 4), 1, 0.72f};
+            line.scaleY = (4 + ((lift.length(side) + 4095) >> 12)) / 16.f;
+            visible.push_back(line);
+            int top = ((lift.top(side) + 4095) >> 12) - int(view.y);
+            if (top < 196 && top > -20) {
+                auto draw = pulleyLift;
+                draw.anchor = {float(x), float(top + 8), 1, 0.65f};
+                draw.turn = lift.platforms[side].turn;
+                visible.push_back(draw);
+            }
+        }
+    }
+    for (auto &s : stage.activeSprings()) {
         float x = s.x - view.x, y = s.y - view.y;
         if (x < -48 || x > 304 || y < -s.height - 12 || y > 196) {
             continue;
@@ -1192,6 +1274,29 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.paletteShift += shift;
         add(draw, body, direction, depth);
     };
+    if (const auto &group = stage.room().ring) {
+        int x = group->center.x - int(view.x);
+        if (stage.ring.age <= 29 && x >= -28 && x <= 284) {
+            auto draw = ring;
+            int age = std::max(0, int(stage.ring.age) - 1);
+            float scale = (0x2000 - 0x120 * age) / 8192.f;
+            draw.anchor = {float(x), group->center.y - float(view.y), scale, 0.38f};
+            draw.scaleY = scale;
+            draw.turn = fixedTurn(-0x2000 + age * 0xd00);
+            visible.push_back(draw);
+        }
+        if (stage.ring.active() && stage.ring.collected != 0xff) {
+            // Slot 9 uses the normal coin frames with OBJ palette 1.
+            auto red = coin[(stage.ticks >> 3) & 3];
+            red.paletteShift += 64;
+            for (unsigned i = 0; i < group->coins.size(); ++i) {
+                if (!(stage.ring.collected & (1u << i))) {
+                    auto at = group->coins[i];
+                    sprite(red, {at.x * Body::unit, at.y * Body::unit}, 1, 0.38f);
+                }
+            }
+        }
+    }
     for (auto &b : stage.bumps) {
         sprite(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
     }
@@ -1237,8 +1342,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             if (!wings) {
                 throw std::logic_error("Missing winged Koopa poses for this course");
             }
-            auto frame = k.phase == Phase::Hop ? koopaHop[age % std::size(koopaHop)]
-                                               : koopaReverse[k.age % std::size(koopaReverse)];
+            auto frame = k.phase == Phase::Reverse ? koopaReverse[k.age % std::size(koopaReverse)]
+                                                   : koopaHop[age % std::size(koopaHop)];
             draw = (*wings)[frame];
         } else {
             auto frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]

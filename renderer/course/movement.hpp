@@ -257,6 +257,20 @@ struct Controls {
             {32, 1, true}, {496, 1}};
         return sprint(tick - duelTicks, inputs);
     }
+    // Boost off the joined springs for the first Star Coin. Use the
+    // pulleys to reach the second, then clear the red ring and flagpole.
+    static constexpr unsigned skyTicks = ridgeTicks + 2608;
+    static Controls sky(unsigned tick) {
+        if (tick < ridgeTicks) {
+            return ridge(tick);
+        }
+        static constexpr Run inputs[] = {{208, 1}, {8, 1, true},  {112, 1}, {32, 1, true}, {432, 1}, {32, 1, true},
+                                         {19, 1},  {2, 1, true},  {15, 1},  {24, 1, true}, {31, 1},  {9, 1, true},
+                                         {49, 1},  {32, 1, true}, {22, 1},  {32, 1, true}, {56, 1},  {32, 1, true},
+                                         {27, 1},  {32, 1, true}, {422, 1}, {8, 1, true},  {109, 1}, {8, 1, true},
+                                         {176, 1}, {22, 1, true}, {657, 1}};
+        return sprint(tick - ridgeTicks, inputs);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -300,8 +314,38 @@ struct LaunchPad {
 
 struct Spring {
     int x, y, height; // pixels
+    int left, right; // fixed12 attachment limits
     int amplitude = 0, displacement = 0; // fixed12
     std::uint16_t angle = 0;
+    bool catches(int position, int before, int after) const {
+        int top = y * Body::unit;
+        return before <= top && after >= top && position >= left && position < right;
+    }
+};
+
+struct Pulley {
+    explicit Pulley(Course::Pulley spawn);
+    Course::Pulley origin;
+    int offset, limit, speed = 0, fall = 0, fallSpeed = 0; // fixed12
+    std::uint16_t angle = 0;
+    enum Phase { Idle, Delay, Moving, Warning, Falling } phase = Idle;
+    int timer = 0;
+    int previousRider = -1;
+    bool previousLeft = false;
+    struct Platform {
+        int angle = 0, amplitude = 0;
+        std::uint16_t wave = 0;
+        std::array<std::int16_t, 2> turn{4096, 0};
+        void shake(bool left);
+        void advance();
+    } platforms[2];
+    int length(int side) const {
+        return side ? limit - offset : offset;
+    }
+    int top(int side) const {
+        return origin.y * Body::unit + length(side) + fall;
+    }
+    void advance(int rider, bool left);
 };
 
 struct MovingStone {
@@ -352,14 +396,16 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse };
+    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical };
     Body body;
     bool red;
     int direction;
     Phase phase = Phase::Walk;
     unsigned age = 0, grace = 0;
+    std::int16_t flightStep = 0;
+    bool afterPlayer = false;
     bool winged() const {
-        return phase == Phase::Hop || phase == Phase::Reverse;
+        return phase == Phase::Hop || phase == Phase::Reverse || phase == Phase::Vertical;
     }
 };
 
@@ -475,13 +521,16 @@ class Stage {
     void advanceBoards(int viewX, int oldX, int oldY);
     void advanceMushrooms(int viewX, int viewY);
     void advanceLaunchers(int oldX, int oldY);
+    size_t firstSpring = 0, lastSpring = 0;
+    void selectSprings(int viewX);
     void advanceSprings(int oldY, bool pressed);
+    void advancePulleys(int viewX);
     bool advanceStones(int viewX, int viewY, int oldX, int oldY, bool entrancePass = false);
     std::array<int, 4> stoneWindow{};
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
-    bool boost = false;
+    bool boost = false, springRise = false;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -511,8 +560,9 @@ class Stage {
     void strike(int x, int y, unsigned info);
     void updateRewards();
     void updateShots(bool fire);
-    bool updateKoopas(int viewX, bool winged);
+    bool updateKoopas(int viewX, bool afterPlayer);
     void updateStarCoins();
+    void updateRing();
     void changeForm(Form target);
     int height() const {
         return (form == Form::Small ? 16 : 27) * Body::unit;
@@ -548,6 +598,10 @@ public:
     std::vector<RockingMushroom> mushrooms;
     std::vector<LaunchPad> launchers;
     std::vector<Spring> springs;
+    auto activeSprings() const {
+        return std::span(springs).subspan(firstSpring, lastSpring - firstSpring);
+    }
+    std::vector<Pulley> pulleys;
     std::vector<MovingStone> stones;
     std::vector<unsigned> activeStones;
     std::vector<DryBones> dryBones;
@@ -557,6 +611,13 @@ public:
         int speed = 0;
     } spin;
     unsigned starCoinMask = 0;
+    struct Ring {
+        static constexpr unsigned duration = 0x36 * 10;
+        unsigned age = 0, collected = 0, rewardDelay = 0;
+        bool active() const {
+            return age && age <= duration;
+        }
+    } ring;
     bool atCheckpoint() const {
         return retryRoom != nullptr;
     }

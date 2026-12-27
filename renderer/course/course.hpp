@@ -57,6 +57,15 @@ struct Course {
         unsigned settings;
     };
     std::vector<Mushroom> mushrooms, springs;
+    struct Pulley {
+        int x, y, spacing, left, right; // wheel origin and hanging lengths in pixels
+    };
+    std::vector<Pulley> pulleys;
+    struct RedRing {
+        Spawn center;
+        std::array<Spawn, 8> coins; // centre X, bottom Y
+    };
+    std::optional<RedRing> ring;
     struct Stone {
         Stone(int x, int y, unsigned settings);
         int x, y, width, height, dx, dy; // pixels, origin and full travel
@@ -70,6 +79,7 @@ struct Course {
         int x, y;
         bool red;
         bool winged = false;
+        bool vertical = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {

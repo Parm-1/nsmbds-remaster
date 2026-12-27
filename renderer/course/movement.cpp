@@ -64,6 +64,8 @@ using BoundsRect = ContactBox;
 
 constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
+constexpr int riseSpeed = 0x500;
+constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
 constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 
@@ -246,7 +248,7 @@ void Stage::place(const Course::Entrance *entry) {
     shots.clear();
     spin = {};
     forcedRise = boostWindow = recentJump = 0;
-    boost = false;
+    boost = springRise = false;
     launchers.clear();
     launchers.reserve(course->launchers.size());
     for (auto top : course->launchers) {
@@ -255,7 +257,15 @@ void Stage::place(const Course::Entrance *entry) {
     springs.clear();
     springs.reserve(course->springs.size());
     for (auto s : course->springs) {
-        springs.push_back({s.x, s.y, int(s.settings + 1) * 16 + 4});
+        // SpringMushroom trims the attachment line at joined edges.
+        int left = s.x - ((s.settings & 0x1000) ? 48 : 52);
+        int right = s.x + ((s.settings & 0x100) ? 48 : 52);
+        springs.push_back({s.x, s.y, int((s.settings & 7) + 1) * 16 + 4, left * unit, right * unit});
+    }
+    pulleys.clear();
+    pulleys.reserve(course->pulleys.size());
+    for (auto pulley : course->pulleys) {
+        pulleys.emplace_back(pulley);
     }
     riding = false;
     seesaws.clear();
@@ -266,6 +276,8 @@ void Stage::place(const Course::Entrance *entry) {
     mushrooms.clear();
     mushrooms.reserve(course->mushrooms.size());
     int viewX = std::clamp(at.x - 40, course->left, course->left + std::max(0, course->width - 256));
+    firstSpring = lastSpring = 0;
+    selectSprings(viewX);
     for (auto spawn : course->mushrooms) {
         auto &m = mushrooms.emplace_back(spawn);
         // During the entrance the visible mushrooms advance once
@@ -276,6 +288,7 @@ void Stage::place(const Course::Entrance *entry) {
         }
     }
     starCoins.clear();
+    ring = {};
     for (auto coin : course->starCoins) {
         if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
             starCoins.push_back({coin, coin.y * unit});
@@ -636,6 +649,11 @@ void Stage::spawn() {
         ++nextKoopa;
         if (p.x >= int(view.x) - 64) {
             bool left = player.x < p.x * unit;
+            if (p.vertical) {
+                int vy = player.y > p.y * unit ? unit : -unit;
+                koopas.push_back({{p.x * unit, p.y * unit, 0, vy}, p.red, left ? -1 : 1, Koopa::Phase::Vertical});
+                continue;
+            }
             int vx = p.winged ? gJumpVelocityXByDirection[left] : gGroundVelocityXByDirection[left];
             koopas.push_back({{p.x * unit, p.y * unit, vx},
                               p.red,
@@ -694,7 +712,9 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
     // the left wall. The right edge is exclusive at subpixel precision.
     int probe = controlled && dx < 0 ? -8 * unit : dx * side - (dx < 0);
     int edge = x + probe;
-    bool wall = ((flags(edge, y - 4 * unit) | flags(edge, y - upper)) & solid) != 0;
+    bool lowerWall = flags(edge, y - 4 * unit) & solid;
+    bool upperWall = flags(edge, y - upper) & solid;
+    bool wall = lowerWall || upperWall;
     // A vertical dive can cross the four-pixel side probe before the foot
     // probe lands. Only horizontal movement needs a sideways correction.
     // When the leading edge is already under an overhang, an upward
@@ -707,7 +727,15 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
     // The forced dive can break the middle brick of a shaft and
     // touch an adjacent brick before horizontal control is unlocked.
     if (wall && (b.vx || (controlled && pound.entrance && pound.phase == GroundPound::Phase::Break))) {
+        int trial = x;
         x = (edge & -tileSize) + (dx < 0 ? tileSize + (controlled ? 8 * unit : side) : -side - 1);
+        // ProbeSideTile limits each push to the horizontal step or
+        // two pixels. A rising corner can touch only the upper probe.
+        if (controlled && b.vy < 0 && !lowerWall && trial != b.x) {
+            int limit = std::max(2 * unit, std::abs(trial - b.x));
+            int column = trial & -unit;
+            x = dx < 0 ? std::min(x, column + limit) : std::max(x, column + unit - 1 - limit);
+        }
         b.vx = controlled ? 0 : -b.vx;
     }
     if (controlled) {
@@ -746,6 +774,12 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
                 shape = above;
             }
         }
+        auto support = [&](int probe) {
+            // A sloping one-way cap is tested at the centre above its
+            // profile. Neither foot can extend its flat top past the lip.
+            auto info = flags(probe, y);
+            return (info & 0x200000) ? info & ~0x80000000u : info;
+        };
         if ((shape & 0x200000) && (shape & 255) < std::size(gTopSlopeProfiles)) {
             int surface = row + ComputeTopSlopeDepth(shape, x);
             if (surface >= b.y - 6 * unit && surface <= y + (grounded ? 6 * unit : 0)) {
@@ -756,7 +790,7 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
                 b.grounded = true;
                 b.vy = 0;
             }
-        } else if (((centerFoot ? flags(x, y) : (flags(x - foot, y) | flags(x + 4 * unit, y))) &
+        } else if (((centerFoot ? flags(x, y) : (support(x - foot) | support(x + 4 * unit))) &
                     (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u))) &&
                    (y & -tileSize) >= b.y - 4 * unit) {
             y &= -tileSize;
@@ -768,6 +802,18 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
             b.vy = controlled ? 0x2000 : 0;
             b.grounded = true;
+        }
+        // Only a player triggers the spring. Ground enemies and items
+        // walk across its fixed attachment line, including joined caps.
+        if (!controlled && !b.grounded && firstSpring != lastSpring) {
+            for (auto &s : activeSprings()) {
+                if (s.catches(x, b.y, y)) {
+                    y = s.y * unit;
+                    b.vy = 0;
+                    b.grounded = true;
+                    break;
+                }
+            }
         }
     } else {
         // A foot can cross a ledge just before the apex. Correct a
@@ -1213,6 +1259,27 @@ void Stage::advanceSpin(Controls input) {
     }
 }
 
+// The ROM stores the caps out of order. After sorting at load, only
+// advance either end of the interval as the camera crosses a cap.
+// Include the full enemy activation margin and the longest half-line.
+void Stage::selectSprings(int viewX) {
+    int left = viewX - 144, right = viewX + 256 + 144;
+    while (firstSpring && springs[firstSpring - 1].x >= left) {
+        --firstSpring;
+    }
+    while (firstSpring < springs.size() && springs[firstSpring].x < left) {
+        auto &s = springs[firstSpring++];
+        s.amplitude = s.displacement = 0;
+    }
+    while (lastSpring < springs.size() && springs[lastSpring].x <= right) {
+        ++lastSpring;
+    }
+    while (lastSpring && springs[lastSpring - 1].x > right) {
+        auto &s = springs[--lastSpring];
+        s.amplitude = s.displacement = 0;
+    }
+}
+
 void Stage::advanceSprings(int oldY, bool pressed) {
     auto &p = player;
     if (pressed) {
@@ -1220,25 +1287,26 @@ void Stage::advanceSprings(int oldY, bool pressed) {
     } else if (recentJump) {
         --recentJump;
     }
-    for (auto &s : springs) {
+    for (size_t i = firstSpring; i < lastSpring; ++i) {
+        auto &s = springs[i];
         if (s.amplitude) {
             s.angle += 0x2000;
             s.amplitude -= 0x100;
             s.displacement = scaled(s.amplitude, -turnAt(s.angle)[1]);
         }
         // The attachment line stays fixed while the mesh oscillates.
-        int top = s.y * unit;
-        if (p.vy < 0 || oldY > top || p.y < top || std::abs(p.x - s.x * unit) > 52 * unit) {
+        if (p.vy < 0 || !s.catches(p.x, oldY, p.y)) {
             continue;
         }
         s.amplitude = 0x4000;
         s.angle = s.displacement = 0;
-        p.y = top;
+        p.y = s.y * unit;
         p.vy = -0x4000;
         p.grounded = riding = startFall = spin.diving = false;
         groundTimer = 0;
         forcedRise = springFrames - 1;
         boostWindow = spin.active ? 0 : springBoost;
+        springRise = !spin.active;
         boost = recentJump != 0;
         pound = {};
     }
@@ -1387,6 +1455,133 @@ void Stage::advanceBoards(int viewX, int oldX, int oldY) {
     }
 }
 
+Pulley::Pulley(Course::Pulley spawn)
+    : origin(spawn), offset(spawn.left * unit), limit((spawn.left + spawn.right) * unit) {}
+
+void Pulley::Platform::shake(bool left) {
+    if (!amplitude) {
+        wave = left ? 0 : 0x8000;
+        amplitude = 0x500;
+    }
+}
+
+void Pulley::Platform::advance() {
+    if (amplitude || angle) {
+        angle = (turnAt(wave)[1] * amplitude) >> 12;
+        turn = turnAt(angle);
+        wave += 0x1200;
+        amplitude = std::max(0, amplitude - (amplitude / 4 + 4));
+    }
+}
+
+// SPulley drives two WavePlatforms. Only one side can be occupied in
+// single player. Positive speed pays out the left side of the rope.
+void Pulley::advance(int contact, bool leftOfCentre) {
+    // The parent ticks before WavePlatform updates its rider flags.
+    int rider = previousRider;
+    bool left = previousLeft;
+    previousRider = contact;
+    previousLeft = leftOfCentre;
+    switch (phase) {
+        case Idle:
+            if (rider >= 0) {
+                platforms[rider].shake(left);
+                phase = Delay;
+                timer = 4;
+            }
+            break;
+        case Delay:
+            if (rider < 0) {
+                phase = Idle;
+            } else if (!--timer) {
+                phase = Moving;
+            }
+            break;
+        case Moving: {
+            int step = rider < 0 ? -std::clamp(speed, -320, 320) : rider ? -85 : 85;
+            int next = std::clamp(speed + step, -0x1800, 0x1800);
+            speed = (next > 0 && speed < 0) || (next < 0 && speed > 0) ? 0 : next;
+            offset += speed;
+            if (offset < 0 || offset > limit) {
+                if (rider == (offset < 0 ? 1 : 0)) {
+                    phase = Warning;
+                    timer = 16;
+                    platforms[0].shake(rider == 0 && left);
+                    platforms[1].shake(rider == 1 && left);
+                }
+                offset = std::clamp(offset, 0, limit);
+                speed = 0;
+            }
+            if (!speed && rider < 0) {
+                phase = Idle;
+            }
+            angle += 16 * int((std::int64_t(speed) * 0x0a2f98c7 + 0x80000000) >> 32);
+            break;
+        }
+        case Warning:
+            if (!--timer) {
+                phase = Falling;
+            }
+            break;
+        case Falling:
+            fallSpeed = std::min(fallSpeed + 0x200, 0x2800);
+            fall += fallSpeed;
+            break;
+    }
+    for (auto &platform : platforms) {
+        platform.advance();
+    }
+}
+
+void Stage::advancePulleys(int viewX) {
+    auto &p = player;
+    for (auto &lift : pulleys) {
+        const auto &a = lift.origin;
+        if (a.x + a.spacing + 128 < viewX || a.x > viewX + 256 + 128) {
+            if (lift.phase != Pulley::Idle || lift.offset != a.left * unit) {
+                lift = Pulley(a);
+            }
+            continue;
+        }
+        if (lift.fall > (course->top + course->height + 32 - a.y) * unit) {
+            continue;
+        }
+        constexpr int half = 28;
+        auto line = [&](int side) {
+            auto &platform = lift.platforms[side];
+            auto [c, sn] = platform.turn;
+            int x = (a.x + side * a.spacing) * unit;
+            return Line{x - half * c - 8 * sn, lift.top(side) + 8 * unit + half * sn - 8 * c, 2 * half * c,
+                        2 * half * sn, platform.angle};
+        };
+        int rider = -1, distance = 0;
+        if (!riding && p.vy >= 0) {
+            for (int side : {0, 1}) {
+                if (std::abs(p.column() - a.x - side * a.spacing) > half + 4) {
+                    continue;
+                }
+                distance = snapSloped(line(side), p);
+                if (distance >= 0) {
+                    rider = side;
+                    break;
+                }
+            }
+        }
+        lift.advance(rider, distance < half * unit);
+        if (rider >= 0) {
+            auto next = line(rider);
+            auto [c, sn] = lift.platforms[rider].turn;
+            p.x = next.left + scaled(distance, c);
+            p.y = next.top - scaled(distance, sn);
+            boardAngle = next.angle;
+            floorShape = boardShape(boardAngle);
+            riding = p.grounded = true;
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = 0;
+        }
+    }
+}
+
 void Stage::addCoin() {
     if (++coins == 100) {
         coins = 0;
@@ -1464,21 +1659,32 @@ void Stage::strike(int x, int y, unsigned info) {
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
 // AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
 // shell keeps its position until kicked or its wake-up timer expires.
-bool Stage::updateKoopas(int viewX, bool winged) {
+bool Stage::updateKoopas(int viewX, bool afterPlayer) {
     using Phase = Koopa::Phase;
-    auto box = gKoopaTroopaColliderParams;
-    if (winged) {
-        box.y = wingOffset;
-        box.halfWidth = wingWidth;
-    }
-    bool hasWings = false;
+    bool pending = false;
     auto &p = player;
+    const bool descending = !p.grounded && p.vy > 0;
     std::erase_if(koopas, [&](Koopa &k) {
-        if (k.winged() != winged) {
-            hasWings |= k.winged();
+        auto &b = k.body;
+        auto box = gKoopaTroopaColliderParams;
+        bool winged = k.winged();
+        if (!afterPlayer) {
+            // A falling foot can cross a walker's head by up to four
+            // pixels this tick. Resolve that landing at the new position
+            // so the rebound takes effect immediately. Side hits and
+            // kicked shells keep their earlier contact order.
+            int top = b.y - box.y - box.halfHeight;
+            k.afterPlayer = winged || (descending && k.phase == Phase::Walk && b.grounded &&
+                                       unsigned(top - p.y) < 4 * unit && std::abs(p.x - b.x) < 24 * unit);
+            pending |= k.afterPlayer;
+        }
+        if (k.afterPlayer != afterPlayer) {
             return false;
         }
-        auto &b = k.body;
+        if (winged) {
+            box.y = wingOffset;
+            box.halfWidth = wingWidth;
+        }
         if (k.grace) {
             --k.grace;
         }
@@ -1490,10 +1696,25 @@ bool Stage::updateKoopas(int viewX, bool winged) {
         auto walk = [&] { set(Phase::Walk, gGroundVelocityXByDirection[k.direction < 0]); };
         auto old = b;
         ++k.age;
-        if (k.phase != Phase::Reverse) {
-            b.vy = std::min(4 * unit, b.vy + (winged ? hopGravity : 0x300));
+        if (k.phase == Phase::Vertical) {
+            // AdvanceVerticalSpeedCycle moves before changing speed.
+            // The initial hold starts halfway through a 48-tick leg.
+            b.y += b.vy;
+            if (k.age > 24) {
+                unsigned step = (k.age - 25) % 176;
+                if (!step) {
+                    k.flightStep = b.vy > 0 ? -0x40 : 0x40;
+                }
+                if (step < 128) {
+                    b.vy += k.flightStep;
+                }
+            }
+        } else {
+            if (k.phase != Phase::Reverse) {
+                b.vy = std::min(4 * unit, b.vy + (winged ? hopGravity : 0x300));
+            }
+            move(b, false, true);
         }
-        move(b, false, true);
         if (b.row() > course->top + course->height + 24 || b.column() < viewX - 64 || b.column() > viewX + 256 + 80) {
             return true;
         }
@@ -1538,7 +1759,10 @@ bool Stage::updateKoopas(int viewX, bool winged) {
             });
         }
 
-        int top = b.y - box.y - box.halfHeight;
+        // Flight keeps the original eight-pixel offset. Only the
+        // horizontal hop and reversal lower it to five pixels.
+        int offset = k.phase == Phase::Vertical ? gKoopaTroopaColliderParams.y : box.y;
+        int top = b.y - offset - box.halfHeight;
         if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + 6 * unit ||
             p.y <= top || p.y - top >= height() - unit + 2 * box.halfHeight) {
             return false;
@@ -1588,7 +1812,56 @@ bool Stage::updateKoopas(int viewX, bool winged) {
         }
         return false;
     });
-    return hasWings;
+    return pending;
+}
+
+void Stage::updateRing() {
+    auto &group = *course->ring;
+    auto &p = player;
+    if (!ring.age) {
+        if (std::abs(p.x - group.center.x * unit) <= 16 * unit &&
+            std::abs(p.y - height() / 2 - group.center.y * unit) <= 24 * unit) {
+            ring.age = 1;
+        }
+        return;
+    }
+    if (ring.rewardDelay && !--ring.rewardDelay) {
+        auto reward = form == Form::Small ? Reward::Mushroom : form == Form::Super ? Reward::Flower : Reward::Life;
+        items.push_back({{p.x, (int(camera().y) + 2) * unit}, reward, 0, riseFrames + 1});
+    }
+    if (!ring.active() || ++ring.age > Ring::duration || ring.collected == 0xff) {
+        return;
+    }
+    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+    for (unsigned i = 0; i < group.coins.size(); ++i) {
+        unsigned bit = 1u << i;
+        auto coin = group.coins[i];
+        int x = p.x - coin.x * unit;
+        if ((ring.collected & bit) || std::abs(x) > 17 * unit) {
+            continue;
+        }
+        // Test the same probes as a tile coin. A box enclosing the
+        // whole player would also collect the empty corners above the arms.
+        int y = p.y - coin.y * unit;
+        auto inside = [&](int dx, int dy) {
+            return unsigned(x + dx + 8 * unit) < tileSize && unsigned(y - dy + tileSize) < tileSize;
+        };
+        auto horizontal = [&](const auto &row) {
+            return inside(row.mFirst, row.mThirdValues[0]) || inside(row.mSecond, row.mThirdValues[0]);
+        };
+        int side = bounds[2].mThirdValues[0];
+        if (horizontal(bounds[0]) || horizontal(bounds[1]) || inside(side, bounds[2].mFirst) ||
+            inside(side, bounds[2].mSecond) || inside(-unit - side, bounds[2].mFirst) ||
+            inside(-unit - side, bounds[2].mSecond)) {
+            ring.collected |= bit;
+            addCoin();
+            if (ring.collected == 0xff) {
+                // RedCoin::AdvanceJumpAndPulse spawns the reward at
+                // the second scale peak, twelve ticks per half-cycle.
+                ring.rewardDelay = 36;
+            }
+        }
+    }
 }
 
 void Stage::changeForm(Form target) {
@@ -1620,8 +1893,6 @@ void Stage::updateRewards() {
     if (items.empty() && bumps.empty()) {
         return;
     }
-    constexpr int riseSpeed = 0x500;
-    constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
     auto &p = player;
     std::erase_if(items, [&](Item &item) {
         auto &b = item.body;
@@ -2447,9 +2718,12 @@ void Stage::step(Controls input) {
         --star;
     }
     auto old = camera();
-    bool wings = false;
+    if (!springs.empty()) {
+        selectSprings(int(old.x));
+    }
+    bool pendingKoopas = false;
     if (!koopas.empty()) {
-        wings = updateKoopas(int(old.x), false);
+        pendingKoopas = updateKoopas(int(old.x), false);
         if (deathTicks || transform) {
             return;
         }
@@ -2552,7 +2826,10 @@ void Stage::step(Controls input) {
         } else if (forcedRise) {
             --forcedRise;
         } else {
-            p.vy = gravity(p.vy, input.jump);
+            // TryJumpWithSpeedIgnoreJumpKey keeps a spring launch
+            // independent of held input through the fast rise bands.
+            springRise &= p.vy < -0x1800;
+            p.vy = gravity(p.vy, input.jump && !springRise);
         }
     }
     held = input.jump;
@@ -2616,7 +2893,7 @@ void Stage::step(Controls input) {
     if (!launchers.empty()) {
         advanceLaunchers(oldX, oldY);
     }
-    if (!seesaws.empty() || !mushrooms.empty()) {
+    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (!seesaws.empty()) {
@@ -2624,6 +2901,9 @@ void Stage::step(Controls input) {
         }
         if (!mushrooms.empty()) {
             advanceMushrooms(int(old.x), int(old.y));
+        }
+        if (!pulleys.empty()) {
+            advancePulleys(int(old.x));
         }
         if (steppedOff && !riding) {
             startFall = true;
@@ -2638,6 +2918,7 @@ void Stage::step(Controls input) {
         }
         spin.active = spin.diving = false;
         forcedRise = boostWindow = 0;
+        springRise = false;
     }
     if (jumpChain) {
         --jumpChain;
@@ -2707,6 +2988,9 @@ void Stage::step(Controls input) {
         collect(dx, bounds[2].mSecond);
     }
     cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
+    if (course->ring) {
+        updateRing();
+    }
     cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
     if (course->width == 256 && course->height > 192 && !stones.empty()) {
         cameraY = std::clamp(int(old.y), p.row() - 136, p.row() - 96);
@@ -2715,9 +2999,8 @@ void Stage::step(Controls input) {
         cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);
         cameraY = std::clamp(int(old.y), p.row() - 105, p.row() - 75);
     }
-    // A hopping Koopa tests the player's new position. Only pay for
-    // this pass if an active flier was found before movement.
-    if (wings) {
+    // Skip the second pass unless a flier or possible landing needs it.
+    if (pendingKoopas) {
         updateKoopas(int(old.x), true);
         if (deathTicks || transform) {
             return;
