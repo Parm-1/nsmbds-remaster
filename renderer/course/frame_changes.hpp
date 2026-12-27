@@ -1,15 +1,17 @@
 #pragma once
 #include "g3/terrain.hpp"
 #include "g3/actors.hpp"
+#include "pan_damage.hpp"
 #include <algorithm>
 #include <array>
 #include <type_traits>
 
 namespace native {
 // The layer tables stay immutable while this view is active. Track the
-// scenery separately so each target can also restore its old actor tiles.
+// scenery separately so Vulkan can restore the previous actor tiles.
 class FrameChanges {
     const g3::Terrain &terrain;
+    PanDamage pan{terrain};
     struct Scroll {
         unsigned left, rate, velocity, tickOffset, top, bottom;
     };
@@ -173,6 +175,7 @@ public:
             }
             animations[id] = std::uint8_t(mask);
         }
+        pan.prepare(animations[0] != 0);
         // The scroll table is immutable for the lifetime of this
         // tracker. Static layers never need a line scan at camera stops.
         for (const auto &layer : t.layers) {
@@ -212,7 +215,14 @@ public:
     // the cached animation lookup and submit those edits even if the
     // remaining scenery and all actors are unchanged.
     bool updateScene(g3::Camera next, std::span<const g3::Actor> actors, bool cellsChanged) {
-        haveAnimation &= !cellsChanged;
+        if (cellsChanged) {
+            // During a pan we no longer have the prior cell contents.
+            if (next.x != last.x || next.y != last.y) {
+                return update(next, actors, true);
+            }
+            pan.invalidate();
+            haveAnimation = false;
+        }
         return update(next, actors, false) || cellsChanged;
     }
 
@@ -257,6 +267,14 @@ public:
             }
         } else {
             damage = g3::TerrainDamage::full();
+            if (dirty) {
+                pan.invalidate();
+            } else if (valid && !stationary) {
+                pan.trim(last, next, damage);
+                if ((next.options ^ last.options) & g3::Camera::counterMask) {
+                    counterRows(next);
+                }
+            }
         }
         if (actors.empty()) {
             lastActors.clear();
