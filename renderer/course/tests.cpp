@@ -608,6 +608,86 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
 
 // A flat wave maps two horizontal repeats and the clamped bottom edge.
 // Only the frame offset changes between draws, including the wrap to zero.
+static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color,
+                      batches, g3::TerrainThreads::Paired, g3::ActorClears::Spans);
+    g3::Vulkan full(scale);
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                             {{6, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                             {{0, -6, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                             {{0, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},
+                             {{6, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},
+                             {{0, -6, 0, 1}, 0, 0, 0xff67abcd, 0, 0}};
+    g3::Index indices[] = {0, 1, 2, 3, 4, 5};
+    for (auto gpu : {&sparse, &full}) {
+        gpu->loadTerrain(*terrain);
+        gpu->loadActors(vertices, indices);
+    }
+    std::vector<g3::Actor> draws(18, {0, 3, {0, 64, 1, .5f}});
+    for (unsigned i = 1; i <= 16; ++i) {
+        draws[i].anchor[0] = float(i * 8);
+    }
+    draws.front().anchor[1] = 0;
+    draws.back().anchor = {248, 184, 1, .5f};
+    std::uint16_t revision = 0;
+    auto check = [&] {
+        // Invalidate the reference's actor history without affecting
+        // these untextured triangles. Always redraw its complete image.
+        ++revision;
+        full.writePalette(256, std::as_bytes(std::span(&revision, 1)));
+        full.submitTerrain({}, true, draws);
+        sparse.submitTerrain({}, true, draws, {});
+        auto got = sparse.pixels(), wanted = full.pixels();
+        CHECK(got.size() == 256 * 192 * 4 * scale * scale);
+        CHECK(std::ranges::equal(got, wanted));
+    };
+    check();
+    auto start = sparse.terrainStats();
+    for (unsigned tick = 1; tick <= 24; ++tick) {
+        float dx = (tick % 2) * 8;
+        draws.front().anchor[0] = dx;
+        draws.back().anchor[0] = 248 - dx;
+        check();
+    }
+    auto end = sparse.terrainStats();
+    CHECK(end.actorInstances - start.actorInstances == 24 * 18);
+    CHECK(end.terrainGroups - start.terrainGroups == 24 * 20);
+
+    // Overlap, change just a pose, clip to nothing and restore. Each
+    // edit must restore the stationary draw behind the moving one.
+    draws.front().anchor = {40, 64, 1, .25f};
+    draws.front().first = 3;
+    check();
+    draws.front().first = 0;
+    check();
+    draws.front().clip.right = 40;
+    check();
+    draws.back().clip.left = 255;
+    check();
+    draws.front().clip = {};
+    check();
+    std::swap(draws.front(), draws.back());
+    check();
+    // Keep a common suffix while inserting and removing an actor.
+    auto extra = draws[1];
+    extra.anchor[0] = 224;
+    draws.insert(draws.begin() + 2, extra);
+    check();
+    draws.erase(draws.begin() + 2);
+    check();
+    // Hit the same attachment every third tick. The visible predecessor
+    // differs from that attachment in per-slot mode.
+    for (unsigned i = 0; i < 12; ++i) {
+        draws[5].anchor[0] = float(144 + i % 3 * 16);
+        check();
+    }
+    sparse.writePalette(256, std::as_bytes(std::span(&revision, 1)));
+    check();
+    draws.clear();
+    check();
+}
+
 static void surfacePixels() {
     g3::Vulkan gpu;
     gpu.loadTerrain(*std::make_unique<g3::Terrain>());
@@ -1808,6 +1888,8 @@ int main(int argc, char **argv) {
     animatedPixels(g3::TerrainThreads::Single);
     animatedPixels(g3::TerrainThreads::Paired);
     pixels();
+    interleavedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Instanced);
+    interleavedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed);
     projectionPixels(1);
     projectionPixels(4);
     coveredPixels(1);
