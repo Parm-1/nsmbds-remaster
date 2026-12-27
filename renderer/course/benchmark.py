@@ -87,6 +87,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 raise SystemExit('Inconsistent actor projection counts')
             if not 0 <= int(fields.get('actor_history_writes', 0)) <= candidates:
                 raise SystemExit('Inconsistent actor history writes')
+            if not 0 <= int(fields.get('reused_actor_masks', 0)) <= reused:
+                raise SystemExit('Inconsistent actor mask reuse')
     if 'actor_batch_limit' in fields:
         limit = int(fields['actor_batch_limit'])
         counted = int(fields['counted_actor_passes'])
@@ -415,7 +417,7 @@ def compare(args, route):
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
-                'actor_projections', 'reused_actor_bounds',
+                'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',

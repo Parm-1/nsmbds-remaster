@@ -521,6 +521,8 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         CHECK(rgb(80) == (i % 2 ? 0xff00u : 0xff0000u));
         CHECK(end.terrainGroups - start.terrainGroups == 1);
         CHECK(end.reusedActorBounds - start.reusedActorBounds == 9);
+        CHECK(end.reusedActorMasks - start.reusedActorMasks == 1);
+        CHECK(end.actorHistoryWrites - start.actorHistoryWrites == 1);
         if (i >= 3) {
             CHECK(end.actorUploadBytes - start.actorUploadBytes == 8);
         }
@@ -707,6 +709,31 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     edit(2, 10, false);
     edit(0, 16, true);
     actors = original;
+    for (unsigned i = 0; i < 3; ++i) {
+        check();
+    }
+    // One palette changes on a stationary quad with a disjoint tile.
+    auto start = gpu.terrainStats();
+    for (unsigned i = 0; i < 6; ++i) {
+        actors[8].paletteShift = 1 + i;
+        check();
+    }
+    end = gpu.terrainStats();
+    CHECK(end.reusedActorMasks - start.reusedActorMasks == 6);
+    CHECK(end.actorHistoryWrites - start.actorHistoryWrites == 6);
+    CHECK(end.partialActorPasses - start.partialActorPasses == 6);
+    CHECK(end.actorInstances - start.actorInstances == 6);
+    actors[8].clip.right = 70;
+    actors[8].paletteShift = 0;
+    check();
+    CHECK(gpu.terrainStats().reusedActorMasks == end.reusedActorMasks);
+    // The current screen has a clipped quad. A rotating target already
+    // holds the complete quad, so only that target can reuse its mask.
+    actors[8].clip = {};
+    actors[8].paletteShift = 7;
+    check();
+    CHECK(gpu.terrainStats().reusedActorMasks - end.reusedActorMasks ==
+          unsigned(color == g3::ColorBuffering::PerSlot));
 
     // A wide background quad straddles the update rectangle. A moving
     // foreground quad exposes it again, including a clipped edge.
@@ -882,8 +909,8 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
 
 // A flat wave maps two horizontal repeats and the clamped bottom edge.
 // Only the frame offset changes between draws, including the wrap to zero.
-static void surfacePixels() {
-    g3::Vulkan gpu;
+static void surfacePixels(g3::ColorBuffering buffering) {
+    g3::Vulkan gpu(1, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, buffering);
     gpu.loadTerrain(*std::make_unique<g3::Terrain>());
     std::array<g3::Word, WaveTexture::frames * WaveTexture::texels> frames;
     for (unsigned i = 0; i < frames.size(); ++i) {
@@ -906,6 +933,7 @@ static void surfacePixels() {
         gpu.submitTerrain({}, true, std::span(&surface, 1), {});
         auto after = gpu.terrainStats();
         CHECK(after.actorProjections == 1 && after.reusedActorBounds == i);
+        CHECK(after.reusedActorMasks == (buffering == g3::ColorBuffering::Shared ? i : 0u));
         CHECK(after.actorUploadBytes - before.actorUploadBytes == (i < 3 ? 48 : 8));
         auto pixels = gpu.pixels();
         for (unsigned y = 0; y < 32; ++y) {
@@ -934,6 +962,8 @@ static void surfacePixels() {
         std::memcpy(&actual, gpu.pixels().data() + 4 * (31 * 256 + 17), 4);
         CHECK(actual == (i % 2 ? 0xff000000u : frames[2 * 16 + 1]));
         CHECK(after.actorProjections - before.actorProjections == unsigned(i == 0));
+        CHECK(after.reusedActorMasks - before.reusedActorMasks ==
+              unsigned(i != 0 && buffering == g3::ColorBuffering::Shared));
         if (i >= 3) {
             CHECK(after.actorUploadBytes - before.actorUploadBytes == 8);
         }
@@ -2104,7 +2134,8 @@ int main(int argc, char **argv) {
     movement();
     rewards();
     changes();
-    surfacePixels();
+    surfacePixels(g3::ColorBuffering::PerSlot);
+    surfacePixels(g3::ColorBuffering::Shared);
     stonePixels();
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);

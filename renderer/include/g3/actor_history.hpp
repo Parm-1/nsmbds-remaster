@@ -19,6 +19,7 @@ struct ActorHistory {
     ActorCoverage::Projection projection;
 
     // Swap in the projection only after both damage calculations are done.
+    // Pass this history's own projection for color-only changes.
     // Supply edits only when they compare this image's draws with next.
     unsigned replace(std::span<const Actor> next, const TerrainDamage &coverage, ActorCoverage::Projection &current,
                      const ActorEdits *edits = nullptr);
@@ -83,6 +84,12 @@ struct ActorEdits {
         return false;
     }
 
+    // Repaints exist only in same-length lists. If every other draw
+    // matches, the complete projection and coverage mask remain valid.
+    bool repaintOnly() const {
+        return repaints && matches + repaints == prefix + suffix + changes.size();
+    }
+
     ActorCoverage::Cached lookup(const ActorCoverage::Projection &old, unsigned i, unsigned count) const {
         if (i < prefix) {
             return old[i];
@@ -136,8 +143,10 @@ struct ActorEdits {
 
 inline unsigned ActorHistory::replace(std::span<const Actor> next, const TerrainDamage &coverage,
                                       ActorCoverage::Projection &current, const ActorEdits *edits) {
-    covered = coverage;
-    std::swap(projection, current);
+    if (&current != &projection) {
+        covered = coverage;
+        std::swap(projection, current);
+    }
     if (next.empty()) {
         draws.clear();
         return 0;

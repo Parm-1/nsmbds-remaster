@@ -341,6 +341,7 @@ static void actorHistory() {
         }
         auto mode = check(base, next, expected, std::popcount(mask));
         CHECK(edits.matches == base.size() - std::popcount(mask));
+        CHECK(!edits.repaintOnly());
         if (!mask) {
             CHECK(mode == g3::ActorRepaint::Reuse && plan.retained == base.size());
         } else if ((mask & 129) == 129) {
@@ -357,6 +358,19 @@ static void actorHistory() {
             }
         }
     }
+
+    // Recolor two stationary sprites, then mix in a position change.
+    auto recolored = base;
+    recolored[1].paletteShift = 1;
+    recolored[6].paletteShift = 2;
+    g3::TerrainDamage colors;
+    colors.tiles[1] = (1u << 2) | (1u << 12);
+    CHECK(check(base, recolored, colors, 2) == g3::ActorRepaint::Partial);
+    CHECK(edits.repaintOnly() && edits.repaints == 2);
+    recolored[2].anchor[0] += 8;
+    colors.tiles[1] |= 3u << 4;
+    CHECK(check(base, recolored, colors, 3) == g3::ActorRepaint::Partial);
+    CHECK(!edits.repaintOnly() && edits.repaints == 2);
 
     // Shift every possible suffix by inserting and removing a disjoint actor.
     g3::TerrainDamage extra;

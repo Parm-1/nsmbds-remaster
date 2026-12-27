@@ -462,7 +462,7 @@ struct Vulkan::Impl {
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
     Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped,
-                              std::optional<TerrainDamage> &repaint);
+                              std::optional<TerrainDamage> &repaint, bool reuseMask);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
     template <class T> void drawFixedBatches(Slot &, std::span<const T>);
     void makeReadable(Slot &);
@@ -1475,6 +1475,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                                 : std::ranges::equal(actors, output.history.draws);
         }
         bool keep = same && !actors.empty();
+        const auto *diff = sharedColor ? &edits : retainedPass ? &targetEdits : nullptr;
+        bool reuseMask = diff && diff->repaintOnly();
+        auto &nextProjection = keep || reuseMask ? output.history.projection : projected;
         std::optional<TerrainDamage> repaint;
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
@@ -1495,7 +1498,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             view.coverage = output.history.covered;
             std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
-            region = prepareActors(slot, view, actors, clipped, repaint);
+            if (reuseMask) {
+                ++stats.reusedActorMasks;
+                view.coverage = output.history.covered;
+            }
+            region = prepareActors(slot, view, actors, clipped, repaint, reuseMask);
             if (region.left == region.right) {
                 actors = {};
             }
@@ -1507,14 +1514,13 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         if (sharedColor && repaint) {
             windowDamage.include(*repaint);
         } else if (!sharedColor || !keep) {
-            edits.include(windowDamage, last.output3D->history, actors, keep ? output.history.projection : projected,
-                          view.coverage);
+            edits.include(windowDamage, last.output3D->history, actors, nextProjection, view.coverage);
         }
         // The collision overlay needs panel IDs even on transparent tiles.
         static constexpr TerrainDamage unknown{};
         bool shading = prepareTiles(slot, layered ? sceneryDamage : windowDamage,
                                     (camera->options & 1u) ? unknown : pass->emptyForeground, pass->scroll);
-        if (!keep) {
+        if (!keep && !reuseMask) {
             output.tileCount = 0;
         }
         if (layered && !actors.empty()) {
@@ -1563,8 +1569,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         }
         if (!keep) {
             output.region = region;
-            const auto *diff = sharedColor ? &edits : retainedPass ? &targetEdits : nullptr;
-            stats.actorHistoryWrites += output.history.replace(actors, view.coverage, projected, diff);
+            stats.actorHistoryWrites += output.history.replace(actors, view.coverage, nextProjection, diff);
         }
         slot.shading = shading;
         slot.wiping = wiping;
@@ -1769,9 +1774,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
 }
 
 Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped,
-                                       std::optional<TerrainDamage> &repaint) {
+                                       std::optional<TerrainDamage> &repaint, bool reuseMask) {
     const auto &previous = ring[current].output3D->history.projection;
-    auto reused = edits.matches + edits.repaints;
+    auto reused = reuseMask ? unsigned(actors.size()) : edits.matches + edits.repaints;
     stats.reusedActorBounds += reused;
     stats.actorProjections += actors.size() - reused;
     Actor::Clip scissor{};
@@ -1781,15 +1786,22 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         };
         const auto &diff = sharedColor ? edits : targetEdits;
         // When all actors move, emit instances as they are projected.
-        if (!retainedPass || !diff.matches) {
+        bool retain = retainedPass && diff.matches;
+        if (!retain && !reuseMask) {
             return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
         }
-        // Finish projecting the complete list before choosing a smaller
-        // draw list. Its indices can differ from the projection indices.
-        auto region = bounds.project(view.coverage.tiles, actors, [](const Actor &, bool) {}, reuse, &projected);
-        if (region.left != region.right) {
-            diff.include(repaint.emplace(), slot.output3D->history, actors, projected, view.coverage);
-            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, projected);
+        // A palette change or lava phase can reuse the entire image's
+        // tile mask and clipped strips, including invisible draws.
+        const auto &saved = slot.output3D->history;
+        const auto &next = reuseMask ? saved.projection : projected;
+        auto region = reuseMask ? slot.output3D->region
+                                : bounds.project(view.coverage.tiles, actors, [](const Actor &, bool) {}, reuse, &projected);
+        if (region.left == region.right) {
+            return region;
+        }
+        if (retain) {
+            diff.include(repaint.emplace(), saved, actors, next, view.coverage);
+            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, next);
             stats.culledActors += repaintActors.culled;
             stats.retainedActors += repaintActors.retained;
             if (mode == ActorRepaint::Reuse) {
@@ -1803,9 +1815,9 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
                 slot.area = renderArea(scissor, scale, 8);
                 actors = repaintActors.draws;
             }
-            for (unsigned i = 0; i < actors.size(); ++i) {
-                visit(actors[i], slot.partial || !projected[i].empty());
-            }
+        }
+        for (unsigned i = 0; i < actors.size(); ++i) {
+            visit(actors[i], slot.partial || !next[i].empty());
         }
         return region;
     };
