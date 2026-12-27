@@ -19,8 +19,9 @@ enum class WindowTileMode { Auto, On, Off, Joined };
 // The standalone player can keep one actor image across all upload slots.
 // Independent color images allow the DS path to overlap multiple 3D frames.
 enum class ColorBuffering { PerSlot, Shared };
-// Allow the GPU to read the current draw count from a retired upload slot.
-enum class ActorBatching { Fixed, Auto };
+// Auto uses GPU draw counts where available. Instanced additionally
+// culls clipped meshes and packs consecutive compatible draws together.
+enum class ActorBatching { Fixed, Auto, Instanced };
 struct TerrainStats {
     unsigned actorBatchLimit = 0;
     std::uint64_t countedActorPasses = 0;
@@ -30,6 +31,7 @@ struct TerrainStats {
     // Render area of actor passes, in scaled pixels, including clears
     // from replayed commands. This excludes cached poses.
     std::uint64_t actorPasses = 0, actorPixels = 0;
+    std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;

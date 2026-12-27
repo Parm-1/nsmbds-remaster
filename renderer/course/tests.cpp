@@ -320,18 +320,19 @@ static void changes() {
 
 // The previous image can be sampled by a different slot, even before the
 // producer's fence signals. Exercise changes and cache hits without a drain.
-static void sharedActorPixels() {
+static void sharedActorPixels(g3::ActorBatching batching) {
     g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                   g3::ColorBuffering::Shared, g3::ActorBatching::Auto);
+                   g3::ColorBuffering::Shared, batching);
     auto terrain = std::make_unique<g3::Terrain>();
     gpu.loadTerrain(*terrain);
     g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
                              {{6, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
                              {{0, -6, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0}};
-    g3::Index indices[] = {0, 1, 2};
+    g3::Index indices[] = {0, 1, 2, 0, 1, 2};
     g3::Actor actor{0, 3, {32, 32, 1, .5f}};
     std::uint8_t pixel = 1;
-    std::uint16_t palette[] = {0, 31, 31 << 5};
+    std::uint16_t palette[11] = {0, 31, 31 << 5};
+    palette[10] = 31 << 5;
     gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
     gpu.writePalette(0, std::as_bytes(std::span(palette)));
     gpu.loadActors(vertices, indices);
@@ -389,13 +390,17 @@ static void sharedActorPixels() {
     draw(32, true, false);
     CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 12);
 
-    // Every slot alternates between two and three draws with the same
-    // outer bounds. A stale count leaves a hole or a ghost in the middle.
+    // Alternate index ranges to force separate draws. Every slot
+    // alternates between two and three draws with the same outer bounds.
+    // A stale count leaves a hole or a ghost in the middle.
     std::array<g3::Actor, 9> draws;
     draws.fill(actor);
     draws[1].anchor[0] = 160;
-    for (unsigned i = 2; i < draws.size(); ++i) {
-        draws[i].anchor[0] = float(16 * (i + 1));
+    for (unsigned i = 1; i < draws.size(); ++i) {
+        draws[i].first = (i & 1) * 3;
+        if (i > 1) {
+            draws[i].anchor[0] = float(16 * (i + 1));
+        }
     }
     auto group = [&](unsigned n) {
         gpu.submitTerrain({}, true, std::span(draws).first(n), g3::TerrainDamage::full());
@@ -411,6 +416,7 @@ static void sharedActorPixels() {
     }
     auto hot = gpu.terrainStats();
     CHECK(hot.actorPasses == ready.actorPasses + 12);
+    CHECK(hot.actorDraws == ready.actorDraws + 30 && hot.actorInstances == ready.actorInstances + 30);
     if (hot.actorBatchLimit) {
         CHECK(hot.actorBatchLimit == 8);
         CHECK(hot.reusedCommands == ready.reusedCommands + 12);
@@ -423,14 +429,68 @@ static void sharedActorPixels() {
     // an unrestricted counted command. Restore counted mode afterwards.
     group(9);
     CHECK(rgb(144) == 0xff0000);
-    draws[2].clip.left = 56;
+    draws[2].clip.left = 50;
     group(3);
-    CHECK(rgb(48) == 0 && rgb(144) == 0);
+    CHECK(rgb(48) == 0 && rgb(50) == 0xff0000 && rgb(144) == 0);
     CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses);
     draws[2].clip = {};
     group(8);
     CHECK(rgb(48) == 0xff0000 && rgb(128) == 0xff0000 && rgb(144) == 0);
     CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses + (hot.actorBatchLimit ? 1 : 0));
+
+    // Nine instances fit in one draw. Retain each palette and skip a
+    // fully clipped or offscreen copy without shifting the next pose.
+    for (auto &a : draws) {
+        a.first = 0;
+    }
+    draws[4].paletteShift = 1;
+    auto before = gpu.terrainStats();
+    group(9);
+    CHECK(rgb(80) == 0xff00 && rgb(144) == 0xff0000);
+    if (batching == g3::ActorBatching::Auto) {
+        CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 9);
+        CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 9);
+        return;
+    }
+    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 1);
+    CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 9);
+    draws[2].anchor[0] = -20;
+    draws[3].clip.right = 10;
+    group(9);
+    CHECK(rgb(48) == 0 && rgb(64) == 0 && rgb(80) == 0xff00 && rgb(144) == 0xff0000);
+    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 2);
+    CHECK(gpu.terrainStats().culledActors == before.culledActors + 2);
+    CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 16);
+
+    // A partial scissor splits both sides of the middle instance.
+    // Repeatedly change the lengths while the clip list stays constant.
+    draws[4].clip.left = 82;
+    for (unsigned i = 0; i < 8; ++i) {
+        draws[3].clip.right = i & 1 ? 10 : 256;
+        auto start = gpu.terrainStats();
+        group(9);
+        CHECK(gpu.terrainStats().actorDraws == start.actorDraws + 3);
+        CHECK(rgb(64) == (i & 1 ? 0u : 0xff0000u));
+        CHECK(rgb(80) == 0 && rgb(82) == 0xff00 && rgb(96) == 0xff0000);
+    }
+
+    // Two poses can share an index range but address different vertices.
+    // A return to the first pose must preserve the original draw order.
+    std::array<g3::Vertex, 6> bank;
+    for (unsigned i = 0; i < 3; ++i) {
+        bank[i] = bank[i + 3] = vertices[i];
+        bank[i + 3].position[0] += 8;
+    }
+    g3::ActorPose poses[] = {{0, 3, 0}, {0, 3, 3}};
+    gpu.loadActors(bank, indices, poses);
+    draws.fill(actor);
+    draws[1].anchor[0] = 64;
+    draws[1].pose = 1;
+    draws[2].anchor[0] = 96;
+    before = gpu.terrainStats();
+    gpu.submitTerrain({}, true, std::span(draws).first(3), g3::TerrainDamage::full());
+    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 3);
+    CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
 }
 
 static void pixels() {
@@ -1202,7 +1262,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                      g3::ColorBuffering::Shared, g3::ActorBatching::Auto),
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced),
         full(scale);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);
@@ -1323,7 +1383,8 @@ int main(int argc, char **argv) {
     rewards();
     changes();
     pixels();
-    sharedActorPixels();
+    sharedActorPixels(g3::ActorBatching::Auto);
+    sharedActorPixels(g3::ActorBatching::Instanced);
     if (argc == 2) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);

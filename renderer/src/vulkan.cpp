@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 #include "compositor.h"
 #include "terrainShader.h"
@@ -58,15 +59,30 @@ struct TerrainView {
 };
 static_assert(sizeof(TerrainView) == 112);
 
-// The upload ring doubles as an indirect stream. Each draw selects the
-// corresponding instance attributes by firstInstance, including the pose's
-// scale and palette. All offsets below are relative to the slot upload.
-struct ActorCommand {
-    vk::DrawIndexedIndirectCommand draw;
+// Each draw addresses a contiguous range of attributes via firstInstance.
+// Individual draws interleave one command and one set of attributes.
+// Instanced batches split the same upload allocation into two streams.
+using ActorDraw = vk::DrawIndexedIndirectCommand;
+struct ActorInstance {
     Vec anchor;
     float scaleY;
     Word paletteShift;
     std::array<std::int16_t, 2> turn;
+};
+static_assert(sizeof(ActorDraw) == 20 && sizeof(ActorInstance) == 28);
+struct ActorCommand {
+    ActorDraw draw;
+    ActorInstance instance;
+};
+static_assert(sizeof(ActorCommand) == sizeof(ActorDraw) + sizeof(ActorInstance));
+ActorInstance attributes(const Actor &a) {
+    Word appearance = a.paletteShift | (Word(a.spring) << 28) | (Word(a.yaw) << 29) | (Word(a.curved) << 30) |
+                      (Word(a.rotateZ) << 31);
+    return {a.anchor, a.scaleY, appearance, a.turn};
+}
+struct ActorRun {
+    ActorDraw draw;
+    Actor::Clip clip;
 };
 // The window work list belongs to the acquired image. Keep it separate
 // from the slot's actor mask and compact list of scenery updates.
@@ -81,10 +97,12 @@ constexpr unsigned cameraBytes = listOffset + sizeof(TileList);
 static_assert(cameraBytes == 1104);
 constexpr unsigned actorOffset = vramSize + cameraBytes;
 constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof(ActorCommand);
+constexpr unsigned instanceOffset = actorOffset + maxActors * sizeof(ActorDraw);
 
 // Append the dispatch dimensions after both upload ranges. Layered
 // presentation also needs an indirect draw and its per-instance tile IDs.
 constexpr unsigned countOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+static_assert(instanceOffset + maxActors * sizeof(ActorInstance) <= countOffset);
 constexpr unsigned dispatchOffset = countOffset + sizeof(uint32_t);
 constexpr unsigned tileOffset = dispatchOffset + sizeof(vk::DispatchIndirectCommand);
 
@@ -102,10 +120,9 @@ struct Target {
     vk::UniqueImage image;
     vk::UniqueImageView view;
 };
-// Every tile the compositor can sample must be cleared in full. Align
-// to 32 output pixels at 1x, 2x and 4x, never below an 8x8 native tile.
-vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
-    int mask = scale >= 4 ? 7 : scale >= 2 ? 15 : 31;
+// Every tile the compositor can sample must be cleared in full.
+vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int step, int margin = 0) {
+    int mask = step - 1;
     int x = std::max(0, region.left - margin) & ~mask;
     int y = std::max(0, region.top - margin) & ~mask;
     int right = std::min(256, region.right + margin + mask) & ~mask;
@@ -113,28 +130,39 @@ vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
     return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
 }
 
-// At high internal scales, reserve more room on expanding edges and
-// none on receding ones. This affects reuse only. The required rectangle
-// always includes every tile that can sample actor color.
-vk::Rect2D movingArea(Actor::Clip region, Actor::Clip previous, unsigned scale) {
+// Reserve room on expanding edges and none on receding ones. The
+// projection is limited to one grid step, or two for small groups.
+vk::Rect2D movingArea(Actor::Clip region, Actor::Clip previous, unsigned scale, int step, bool instanced) {
     bool compact = region.right - region.left <= 64;
-    // Project up to eight ticks of travel, bounded to two native
-    // tiles for nearby actors and half a tile for a spread-out group.
     auto extra = [&](int delta) {
         if (delta <= 0) {
-            return delta == 0 && compact ? 2 : 0;
+            return delta == 0 && compact && (!instanced || scale < 4) ? 2 : 0;
         }
-        return std::min(delta * 8, compact ? 16 : 4);
+        if (!instanced) {
+            return std::min(delta * 8, compact ? 16 : 4);
+        }
+        return compact && delta > 1 ? 2 * step : step;
     };
     region.left -= extra(previous.left - region.left);
     region.top -= extra(previous.top - region.top);
     region.right += extra(region.right - previous.right);
     region.bottom += extra(region.bottom - previous.bottom);
-    return renderArea(region, scale);
+    return renderArea(region, scale, step);
 }
 
 unsigned pixelsIn(vk::Rect2D r) {
     return r.extent.width * r.extent.height;
+}
+
+// A small absolute allowance keeps animated poses from invalidating a
+// recording every few frames. Limit the relative overhead of large clears
+// more tightly as the internal resolution increases.
+unsigned clearLimit(unsigned target, unsigned scale, bool instanced) {
+    if (!instanced) {
+        return target + target / 2;
+    }
+    unsigned extra = scale >= 4 ? target / 8 + 1024 * scale * scale : target / 4 + 8192 * scale;
+    return target + std::min(target, extra);
 }
 
 bool covers(vk::Rect2D old, vk::Rect2D next) {
@@ -170,12 +198,12 @@ struct TerrainCommands {
 
     // Called after both slot fences retire. A miss records into an unused
     // buffer or replaces the least recently submitted one.
-    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const Actor> actors, vk::Rect2D required,
-                vk::Rect2D &area, vk::CommandBuffer &cmd) {
-        // Accept at most 50% extra clear work. Prefer a tighter fit if
-        // the most recent recording would clear more than a fresh one.
+    template <class T>
+    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const T> actors, vk::Rect2D required,
+                vk::Rect2D &area, unsigned limit, vk::CommandBuffer &cmd) {
+        // Prefer a tighter fit if the most recent recording would
+        // clear more than a fresh one.
         unsigned target = pixelsIn(area);
-        unsigned limit = target + target / 2;
         unsigned i = used;
         for (unsigned j = 0; j < used; ++j) {
             const auto &entry = entries[recent[j]];
@@ -183,7 +211,7 @@ struct TerrainCommands {
                 continue;
             }
             if (key.clipped && !std::equal(actors.begin(), actors.end(), entry.clips.begin(),
-                                           [](const Actor &a, Actor::Clip clip) { return a.clip == clip; })) {
+                                           [](const T &a, Actor::Clip clip) { return a.clip == clip; })) {
                 continue;
             }
             i = j;
@@ -317,6 +345,8 @@ struct Vulkan::Impl {
     vk::DeviceSize meshIndexOffset = 0;
     vk::UniquePipeline actorsPipeline;
     ActorCoverage bounds;
+    // Single-producer scratch. Recorded indirect draws read only slot data.
+    std::vector<ActorRun> actorRuns;
     unsigned indirectLimit = 1;
     PFN_vkCmdDrawIndexedIndirectCountKHR drawCount = nullptr;
     TerrainStats stats;
@@ -328,8 +358,9 @@ struct Vulkan::Impl {
         }
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
+    Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
-    void drawFixedBatches(Slot &, std::span<const Actor>);
+    template <class T> void drawFixedBatches(Slot &, std::span<const T>);
     void makeReadable(Slot &);
     std::array<std::byte, vramSize> shadow{};
     std::bitset<vramSize / pageSize> dirty;
@@ -367,7 +398,8 @@ struct Vulkan::Impl {
     void record3D(Slot &slot, const Frame &f);
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
-    const bool sharedColor, predictArea;
+    const bool sharedColor, instanced, predictArea;
+    const int areaStep;
     std::array<RenderTarget, slots> targets;
     std::array<Slot, slots> ring;
     std::unique_ptr<Swapchain<slots>> swapchain;
@@ -429,7 +461,12 @@ struct Vulkan::Impl {
 
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
                    ColorBuffering color, ActorBatching batching)
-    : sharedColor(color == ColorBuffering::Shared), predictArea(batching == ActorBatching::Auto && factor >= 4),
+    : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
+      predictArea(instanced || (batching == ActorBatching::Auto && factor >= 4)),
+      areaStep(instanced ? (factor == 1 ? 16 : 8)
+                         : (factor >= 4   ? 8
+                            : factor >= 2 ? 16
+                                          : 32)),
       scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
@@ -491,7 +528,7 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     // group size are less likely to reuse an oversized clear.
     const unsigned batchLimit = scale >= 4 ? 4u : 8u;
     static_assert(maxActors >= 8);
-    const bool count = batching == ActorBatching::Auto && indirectLimit >= batchLimit;
+    const bool count = batching != ActorBatching::Fixed && indirectLimit >= batchLimit;
     bool incremental = false, counted = false;
     if (window || count) {
         for (const auto &ext : selected.enumerateDeviceExtensionProperties()) {
@@ -730,16 +767,16 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
     const vk::SpecializationMapEntry entry(0, 0, sizeof(hint));
     const vk::SpecializationInfo format(1, &entry, sizeof(hint), &hint);
     stages[1].pSpecializationInfo = &format;
-    vk::VertexInputBindingDescription bindings[] = {{0, sizeof(Vertex)},
-                                                    {1, sizeof(ActorCommand), vk::VertexInputRate::eInstance}};
+    unsigned stride = instanced ? sizeof(ActorInstance) : sizeof(ActorCommand);
+    vk::VertexInputBindingDescription bindings[] = {{0, sizeof(Vertex)}, {1, stride, vk::VertexInputRate::eInstance}};
     vk::VertexInputAttributeDescription attrs[] = {{0, 0, Format::eR32G32B32A32Sfloat, offsetof(Vertex, position)},
                                                    {1, 0, Format::eR32G32Sfloat, offsetof(Vertex, s)},
                                                    {2, 0, Format::eR8G8B8A8Unorm, offsetof(Vertex, rgba)},
                                                    {3, 0, Format::eR32G32Uint, offsetof(Vertex, texture)},
-                                                   {4, 1, Format::eR32G32B32A32Sfloat, offsetof(ActorCommand, anchor)},
-                                                   {5, 1, Format::eR32Sfloat, offsetof(ActorCommand, scaleY)},
-                                                   {6, 1, Format::eR32Uint, offsetof(ActorCommand, paletteShift)},
-                                                   {7, 1, Format::eR16G16Sint, offsetof(ActorCommand, turn)}};
+                                                   {4, 1, Format::eR32G32B32A32Sfloat, offsetof(ActorInstance, anchor)},
+                                                   {5, 1, Format::eR32Sfloat, offsetof(ActorInstance, scaleY)},
+                                                   {6, 1, Format::eR32Uint, offsetof(ActorInstance, paletteShift)},
+                                                   {7, 1, Format::eR16G16Sint, offsetof(ActorInstance, turn)}};
     vk::PipelineVertexInputStateCreateInfo input;
     if (!packed) {
         input = vk::PipelineVertexInputStateCreateInfo({}, actor ? 2u : 1u, bindings, actor ? 8u : 4u, attrs);
@@ -1261,30 +1298,17 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             view.coverage = output.covered;
             std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
-            region = bounds.mask(view.coverage.tiles, actors);
-            required = renderArea(region, scale);
+            region = prepareActors(slot, view, actors, clipped);
+            required = renderArea(region, scale, areaStep);
             if (!required.extent.width) {
                 actors = {};
             } else if (predictArea) {
-                area = movingArea(region, last.output3D->region, scale);
+                area = movingArea(region, last.output3D->region, scale, areaStep, instanced);
             } else {
                 int margin = scale == 1 && !drawCount ? 16 : 8;
-                area = region.right - region.left <= 64 ? renderArea(region, scale, margin) : required;
+                area = region.right - region.left <= 64 ? renderArea(region, scale, areaStep, margin) : required;
             }
             std::memcpy(dst, &view, sizeof(view));
-            for (unsigned i = 0; i < actors.size(); ++i) {
-                const auto &a = actors[i];
-                // Most draws share the full LCD scissor. Only pipe clips
-                // and other custom scissors need a saved list per entry.
-                clipped |= a.clip != Actor::Clip{};
-                // Share the palette attribute so in-plane rotation needs
-                // no extra instance bytes or separate graphics pipeline.
-                Word appearance = a.paletteShift | (Word(a.spring) << 28) | (Word(a.yaw) << 29) |
-                                  (Word(a.curved) << 30) | (Word(a.rotateZ) << 31);
-                ActorCommand instance{
-                    {a.count, 1, a.first, bounds.baseVertex(a), i}, a.anchor, a.scaleY, appearance, a.turn};
-                std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(instance), &instance, sizeof(instance));
-            }
         }
         // Compare with the immediately preceding frame even when the
         // actor attachment happens to match this slot's older draw list.
@@ -1313,8 +1337,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
-        if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && actors.size() <= indirectLimit) {
-            unsigned draws = keep ? 0u : unsigned(actors.size());
+        unsigned draws = keep ? 0u : unsigned(instanced ? actorRuns.size() : actors.size());
+        if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
                 // The recorded command knows only the upper bound. Publish
                 // the live count and instances together after the slot fence.
@@ -1324,7 +1348,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 ++stats.countedActorPasses;
             }
             TerrainCommands::Key key{draws, keep, shading, wiping, capture, clipped};
-            reuse = slot.commands.select(*device, *pool, key, actors, required, area, slot.cmd);
+            unsigned limit = clearLimit(pixelsIn(area), scale, instanced);
+            auto select = [&](auto list) {
+                return slot.commands.select(*device, *pool, key, list, required, area, limit, slot.cmd);
+            };
+            reuse = instanced ? select(std::span<const ActorRun>(actorRuns)) : select(actors);
         }
         if (!keep) {
             output.covered = view.coverage;
@@ -1468,6 +1496,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     }
     ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
+    if (v.instanced) {
+        v.actorRuns.reserve(32);
+    }
     if (!v.normal.combined) {
         v.initCompositor(true, true);
     }
@@ -1510,6 +1541,61 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     v.bounds = std::move(bounds);
 }
 
+Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped) {
+    if (!instanced) {
+        auto region = bounds.mask(view.coverage.tiles, actors);
+        if (region.left == region.right) {
+            stats.culledActors += actors.size();
+            return region;
+        }
+        for (unsigned i = 0; i < actors.size(); ++i) {
+            const auto &a = actors[i];
+            clipped |= a.clip != Actor::Clip{};
+            ActorCommand command{{a.count, 1, a.first, bounds.baseVertex(a), i}, attributes(a)};
+            std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(command), &command, sizeof(command));
+        }
+        stats.actorInstances += actors.size();
+        stats.actorDraws += actors.size();
+        return region;
+    }
+    actorRuns.clear();
+    unsigned instances = 0;
+    auto region = bounds.mask(view.coverage.tiles, actors, [&](const Actor &a, bool visible) {
+        if (!visible) {
+            return;
+        }
+        // Only adjacent draws with identical geometry and scissors
+        // can share a draw. The shader reads the transform, palette
+        // and animation flags independently for every instance.
+        int base = bounds.baseVertex(a);
+        auto matches = [&](const ActorRun &prev) {
+            return prev.draw.firstIndex == a.first && prev.draw.indexCount == a.count &&
+                   prev.draw.vertexOffset == base && prev.clip == a.clip;
+        };
+        if (!actorRuns.empty() && matches(actorRuns.back())) {
+            ++actorRuns.back().draw.instanceCount;
+        } else {
+            clipped |= a.clip != Actor::Clip{};
+            actorRuns.push_back({{a.count, 1, a.first, base, instances}, a.clip});
+        }
+        auto instance = attributes(a);
+        std::memcpy(slot.upload.mapped + instanceOffset + instances * sizeof(instance), &instance, sizeof(instance));
+        ++instances;
+    });
+    // Write each finished command once. The direct path records from
+    // the same runs and needs only the instance stream on the device.
+    if (actorRuns.size() <= indirectLimit) {
+        for (unsigned i = 0; i < actorRuns.size(); ++i) {
+            std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(ActorDraw), &actorRuns[i].draw,
+                        sizeof(ActorDraw));
+        }
+    }
+    stats.culledActors += actors.size() - instances;
+    stats.actorInstances += instances;
+    stats.actorDraws += actorRuns.size();
+    return region;
+}
+
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {
     auto cmd = slot.cmd;
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
@@ -1519,11 +1605,14 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
-    cmd.bindVertexBuffers(1, *slot.upload.buffer, vk::DeviceSize(actorOffset));
+    auto offset = instanced ? instanceOffset : actorOffset + offsetof(ActorCommand, instance);
+    cmd.bindVertexBuffers(1, *slot.upload.buffer, vk::DeviceSize(offset));
     if (slot.counted) {
         cmd.setScissor(0, vk::Rect2D({}, extent));
         drawCount(cmd, *slot.upload.buffer, actorOffset, *slot.upload.buffer, countOffset, stats.actorBatchLimit,
-                  sizeof(ActorCommand));
+                  instanced ? sizeof(ActorDraw) : sizeof(ActorCommand));
+    } else if (instanced) {
+        drawFixedBatches(slot, std::span<const ActorRun>(actorRuns));
     } else {
         drawFixedBatches(slot, actors);
     }
@@ -1531,7 +1620,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     makeReadable(slot);
 }
 
-void Vulkan::Impl::drawFixedBatches(Slot &slot, std::span<const Actor> actors) {
+template <class T> void Vulkan::Impl::drawFixedBatches(Slot &slot, std::span<const T> actors) {
     auto cmd = slot.cmd;
     // A pipe clips just the entering actor. Keep adjacent draws with
     // identical scissors in one indirect batch and preserve depth order.
@@ -1546,12 +1635,19 @@ void Vulkan::Impl::drawFixedBatches(Slot &slot, std::span<const Actor> actors) {
                                {unsigned((c.right - c.left) * scale), unsigned((c.bottom - c.top) * scale)});
             cmd.setScissor(0, scissor);
             if (actors.size() <= indirectLimit) {
-                cmd.drawIndexedIndirect(*slot.upload.buffer, actorOffset + first * sizeof(ActorCommand), end - first,
-                                        sizeof(ActorCommand));
+                constexpr unsigned stride = std::is_same_v<T, Actor> ? sizeof(ActorCommand) : sizeof(ActorDraw);
+                cmd.drawIndexedIndirect(*slot.upload.buffer, actorOffset + first * stride, end - first, stride);
             } else {
                 // Vulkan 1.1 allows devices without multi-draw or indirect firstInstance.
                 for (unsigned i = first; i < end; ++i) {
-                    cmd.drawIndexed(actors[i].count, 1, actors[i].first, bounds.baseVertex(actors[i]), i);
+                    if constexpr (std::is_same_v<T, Actor>) {
+                        const auto &a = actors[i];
+                        cmd.drawIndexed(a.count, 1, a.first, bounds.baseVertex(a), i);
+                    } else {
+                        const auto &draw = actors[i].draw;
+                        cmd.drawIndexed(draw.indexCount, draw.instanceCount, draw.firstIndex, draw.vertexOffset,
+                                        draw.firstInstance);
+                    }
                 }
             }
         }

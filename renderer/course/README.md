@@ -216,7 +216,7 @@ Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fr
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the shared actor image and incremental terrain updates against a full terrain redraw with three independent actor images. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares instanced draws, a shared actor image and incremental terrain updates against individual fixed-count draws, three independent actor images and a full terrain redraw. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
 build/linux/course/g3_course_tests --verify-sky "$rom"
@@ -271,7 +271,7 @@ The broader [portable core benchmark](#portable-core) on `duel` showed a smaller
 | 0 and 4 | 1,130.09 | 1,069.78 | −5.3% | 1,013.78 to 1,039.54 µs |
 | 0, 2 and 4 | 1,311.66 | 1,243.53 | −5.2% | 934.53 to 949.96 µs |
 
-Here the same CPUs run gameplay and execute the Vulkan shaders. The measured reduction in terrain work did not translate to lower overall CPU time in either test. The effect on frame time and energy with a physical GPU is still unknown.
+Here the same CPUs run gameplay and execute the Vulkan shaders. The measured reduction in terrain work did not translate to lower overall CPU time in either test. See [actor instancing](#actor-instancing-on-the-six-course-replay) for the subsequent renderer comparison. The effect on frame time and energy with a physical GPU is still unknown.
 
 To compare release builds on one device, set `previous` to the path of the earlier `g3_course` executable and run
 
@@ -446,6 +446,9 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `recorded_commands` | Fresh scene recordings, calculated by `benchmark.py` as `rendered_frames - reused_commands`. This excludes separate presentation commands |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
+| `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
+| `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
+| `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
 | `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
 | `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
 | `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
@@ -490,14 +493,17 @@ Record joules per completed route and check whether each run sustains 60 Hz. Com
 
 ### Compare actor batching
 
-The standalone player defaults to `--actor-batches auto`. Use `--actor-batches fixed` to restore the earlier command recording and render area rules. The following tests alternate both modes within one executable, checking that the final state and pixels agree.
+The standalone player defaults to `--actor-batches auto`. This keeps individual mesh draws and lets Vulkan read the number of draws on supported devices. The `fixed` mode disables GPU draw counts. Try `--actor-batches instanced` to group consecutive meshes and cull individual instances. This remains opt-in because timing results varied on the software Vulkan driver.
+
+Use `--compare-instancing` to alternate the default and instanced paths in one executable. The benchmark checks the number of actor passes and candidate instances, the final state and the final image. Use `--compare-actor-batches` to compare fixed and automatic counts with individual draws.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route ridge --scale 1 --compare-actor-batches --runs 3
-python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --window-height 720 --compare-actor-batches --runs 3
+python3 renderer/course/benchmark.py --rom "$rom" --route sky --compare-instancing --runs 4
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --window-height 1080 --compare-instancing --runs 2
 ```
 
-Compare `recorded_commands` and `actor_pixels` together. Reusing a recording saves CPU work but can clear a larger rectangle on the GPU. Check the CPU timings and power on the target device. If `actor_batch_limit` is zero, automatic mode still adjusts the clear area at 4× and above.
+Compare `recorded_commands` and `actor_pixels` together. Reusing a recording saves CPU work but can clear a larger rectangle on the GPU. Check the CPU timings and power on the target device. If `actor_batch_limit` is zero, instanced mode still culls hidden meshes, groups adjacent instances and adjusts the clear area.
 
 ### Compare actor image counts
 
@@ -597,19 +603,34 @@ These historical counts isolate the change to byte IDs using the same 1× headle
 | `relay` | 1,567,921 | 2,713,084 | 1,396,006 | 48.5% |
 | `ridge` | 4,465,259 | 6,585,882 | 3,389,493 | 48.5% |
 
-The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+Instanced mode uses the same bounds calculation for tile coverage and visibility. Even one visible strip of a rotating platform retains the whole mesh. The renderer skips fully clipped meshes, then groups consecutive instances with identical indices, base vertex and scissor. It preserves submission order. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale.
 
-In automatic mode, the player checks for `VK_KHR_draw_indirect_count`, multi-draw support, indirect first instances and a sufficient device draw limit. An eligible submission writes a four-byte count after the slot’s geometry storage. The GPU reads that count and the instances from the same upload buffer with `vkCmdDrawIndexedIndirectCountKHR`. The host updates them only after both slot fences retire.
+The [vertex shader](../shaders/actor.vert) reads 28 bytes per instance for the transform, palette and animation flags. In automatic and fixed modes, a 20-byte indirect command precedes each instance in a 48-byte record. Instanced mode writes separate commands with the first instance and instance count. Both streams occupy the same upload allocation. Devices with multi-draw indirect and indirect first instances can issue adjacent draws that share a scissor in one call. Other Vulkan 1.1 devices use a single indirect draw or direct indexed draws with the same instance ranges.
 
-The command records a maximum of eight actors at 1× through 3×, or four at higher scales to limit reuse of oversized clears. A group can grow or shrink within this bound without a new recording. The GPU executes exactly the submitted draws in their original order. Custom scissors, larger groups and devices without the extension use fixed counts.
+For the translated `g3_actorVertex` entry point, a Metal vertex descriptor can read the two streams used by instanced mode. Use a 36-byte stride per vertex and a 28-byte stride per instance, both with step rate one. Offsets are relative to the corresponding stream.
+
+| Attribute | Value | Stream | Byte offset | Metal vertex format |
+| --- | --- | --- | ---: | --- |
+| 0 | Position | Vertex | 0 | `.float4` |
+| 1 | Texture coordinates | Vertex | 16 | `.float2` |
+| 2 | Color | Vertex | 24 | `.uchar4Normalized` |
+| 3 | Texture and palette mode | Vertex | 28 | `.uint2` |
+| 4 | Anchor, horizontal scale and depth | Instance | 0 | `.float4` |
+| 5 | Vertical scale | Instance | 16 | `.float` |
+| 6 | Palette offset and animation flags | Instance | 20 | `.uint` |
+| 7 | Fixed-point cosine and sine | Instance | 24 | `.short2` |
+
+Each indexed draw contains five 32-bit words in order, matching `MTLDrawIndexedPrimitivesIndirectArguments`. Use the index count, instance count, first index in 16-bit elements, signed base vertex and first instance. The Metal vertex formats above describe storage before vertex fetch converts colors and extends the two signed shorts. Apple SDK compilation and device tests are still pending.
+
+In both automatic and instanced modes, the player checks for `VK_KHR_draw_indirect_count`, multi-draw support, indirect first instances and a sufficient device draw limit. An eligible submission writes a four-byte count after the slot’s geometry storage. The GPU reads that count and the instances from the same upload buffer with `vkCmdDrawIndexedIndirectCountKHR`. The host updates them only after both slot fences retire.
+
+The command records a maximum of eight draws at 1× through 3×, or four at higher scales to limit reuse of oversized clears. Each draw can cover multiple instances. A group can grow or shrink within this bound without a new recording. Custom scissors, larger groups and devices without the extension use fixed draw counts.
 
 Each frame slot allocates up to four reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. On a miss, the host uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
 
-The render area aligns to 32 native pixels at 1×, 16 at 2× and 3×, and 8 at higher scales. At 1×, groups up to 64 native pixels wide receive eight pixels of margin when GPU draw counts are available, otherwise 16. At 2× and 3× they receive eight.
+Instanced mode aligns the render area to 16 native pixels at 1× and eight at larger scales. An expanding edge gets one extra grid step. For groups up to 64 native pixels wide, an edge that moved out more than one pixel gets two steps and a stationary edge gets two pixels below 4× and no margin at 4× or above. Receding edges get no margin. The compositor still requires every sampled 8×8 tile to be cleared in full.
 
-At 4× and above, automatic mode compares the current actor bounds with those of the preceding submission. Each expanding edge gets up to eight times its last displacement, capped at 16 native pixels for groups up to 64 pixels wide and four for wider groups. A receding edge gets no margin. A stationary edge gets two pixels for a compact group. Fixed mode keeps the previous eight-pixel margin for compact groups.
-
-These margins affect only the choice of clear rectangle. A cached area must cover every sampled tile and clear at most 50% more pixels than a fresh recording. If the latest match would clear extra pixels, the host looks for a smaller match before using it.
+If the latest matching recording would clear extra pixels, the host looks for a smaller match. Instanced mode allows at most twice the area of a fresh recording. For large rectangles, the extra allowance is capped at 25% plus `8192 × scale` output pixels below 4×, and 12.5% plus `1024 × scale²` at 4× or above. Fixed and automatic modes retain a 50% limit on extra clears. They align to 32 native pixels at 1×, 16 at 2× and 3×, and eight at higher scales. At 4× and above automatic mode pads the expanding edges by up to 16 pixels for compact groups and four for wider groups.
 
 The 16,553-tick headless `ridge` replay submits every tick. The table compares [b812400](https://github.com/Parm-1/nsmbds-remaster/commit/b8124005bcb491c28fdbdb7f3bc16ba4c49c2c2a) and [the four-entry cache](https://github.com/Parm-1/nsmbds-remaster/commit/2ca1666c1b22ee457654007fd5ae2a25ea0c2953) before the background strip optimization. Both issued 14,242 actor passes on Mesa llvmpipe with multi-draw indirect. The table counts CPU recordings and pixels in the actor render areas. Measure execution time and power on the target GPU separately.
 
@@ -617,3 +638,29 @@ The 16,553-tick headless `ridge` replay submits every tick. The table compares [
 | --- | ---: | ---: | ---: | ---: |
 | 1× | 3,938 | 2,613 | 343,467,008 | 342,379,520 |
 | 4× | 6,298 | 5,093 | 4,281,412,608 | 4,205,812,736 |
+
+### Actor instancing on the six-course replay
+
+The `sky` route submits 19,161 ticks through World 1-5. In a 1× offscreen run on Mesa llvmpipe, both batching modes processed 64,308 candidate meshes on actor cache misses. Both dropped 141 meshes in wholly empty passes. Instanced mode skipped another 1,500 clipped meshes and saved 11,712 draws by instancing.
+
+| Work over the replay | Auto (default) | Instanced | Reduction |
+| --- | ---: | ---: | ---: |
+| Indexed draw records | 64,167 | 50,955 | 20.6% |
+| Mesh instances | 64,167 | 62,667 | 2.3% |
+| Draw and instance bytes | 3,080,016 | 2,773,776 | 9.9% |
+| Fresh scene command buffers | 2,471 | 2,316 | 6.3% |
+| Actor pixels cleared | 414,269,440 | 388,646,144 | 6.2% |
+
+This driver supports indirect draw counts. The byte totals use `20 × actor_draws + 28 × actor_instances` and exclude the four-byte count on each counted pass. Actual memory traffic depends on the device.
+
+For a timing check, the same release executable alternated modes on a shared Linux x86-64 VM with two Mesa llvmpipe workers and affinity to logical CPUs 0, 2 and 4. Four uncapped `sky` pairs gave the following medians.
+
+| Measurement at 1× | Auto | Instanced |
+| --- | ---: | ---: |
+| Main-thread CPU time per tick | 23.75 µs | 21.10 µs |
+| Process CPU time per tick | 1,069.81 µs | 966.62 µs |
+| Frames per second | 940.37 | 1,152.63 |
+
+Instancing finished faster in three pairs. Individual runs ranged from 908 to 965 fps in automatic mode and from 934 to 1,303 fps with instancing. An earlier comparison between separate development builds showed a 6.4% throughput loss on the same route. The software driver executes shaders on the CPU, and timing varied substantially on this host. Use the [same-build comparison](#compare-actor-batching) and [energy measurements](#check-power-use-on-hardware) to choose a mode on a physical device.
+
+Two more alternating pairs ran the 3,116-tick `stars` replay at 4× in a 1920×1080 Xvfb window with pacing enabled and timestamp queries disabled. Automatic mode averaged 59.45 fps and instanced mode averaged 59.78 fps. Instancing reduced fresh recordings from 970 to 931 and main-thread CPU time from 211.06 to 207.90 µs per tick. Process CPU time increased from 12.51 to 13.20 ms per tick, and the median number of late ticks rose from 442 to 564. These mixed results are why individual mesh draws remain the default.

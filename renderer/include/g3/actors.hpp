@@ -132,7 +132,15 @@ public:
     // Add to the caller's mask. The returned rectangle covers only this
     // span of validated draws. The transforms can mirror either axis.
     Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors) const {
+        return mask(rows, actors, [](const Actor &, bool) {});
+    }
+
+    // Visit each actor once in submission order. A single visible
+    // strip is sufficient to retain the entire mesh.
+    template <class Visit>
+    Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors, Visit visit) const {
         int left = 256, top = 192, right = 0, bottom = 0;
+        bool visible;
         auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {
             x0 = a.anchor[0] + x0 * a.anchor[2];
             x1 = a.anchor[0] + x1 * a.anchor[2];
@@ -149,6 +157,7 @@ public:
             if (l >= r || t >= b) {
                 return;
             }
+            visible = true;
             std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
             for (int row = t / 8; row <= (b - 1) / 8; ++row) {
                 rows[row] |= bits;
@@ -159,6 +168,7 @@ public:
             bottom = std::max(b, bottom);
         };
         for (const auto &a : actors) {
+            visible = false;
             const auto &box = poses[a.pose].bounds;
             float x0 = box.left, x1 = box.right;
             if (a.rotateZ) {
@@ -188,6 +198,7 @@ public:
                     cover(a, std::min(0.f, mid) - 16, std::max(0.f, mid) + 16, -17, midY + 16);
                     cover(a, std::min(mid, tip) - 16, std::max(mid, tip) + 16, midY - 16, tipY + 16);
                 }
+                visit(a, visible);
                 continue;
             }
             if (a.turn[0] || a.turn[1]) {
@@ -199,6 +210,7 @@ public:
             }
             float bend = a.spring ? std::abs(a.scaleY) : 0.f;
             cover(a, x0, x1, box.top - bend, box.bottom + bend);
+            visit(a, visible);
         }
         if (left >= right) {
             return {0, 0, 0, 0};

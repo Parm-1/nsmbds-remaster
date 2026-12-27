@@ -50,6 +50,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if 'actor_draws' in fields:
+        draws = int(fields['actor_draws'])
+        instances = int(fields['actor_instances'])
+        if (not 0 <= int(fields['actor_passes']) <= draws <= instances or int(fields['culled_actors']) < 0
+                or (actor_batches in ('fixed', 'auto') and draws != instances)):
+            raise SystemExit('Inconsistent actor instance counts')
     if 'actor_batch_limit' in fields:
         limit = int(fields['actor_batch_limit'])
         counted = int(fields['counted_actor_passes'])
@@ -210,8 +216,12 @@ def compare(args, route):
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_batches:
         targets = {'fixed': args.player.resolve(), 'auto': args.player.resolve()}
+    elif args.compare_instancing:
+        targets = {'auto': args.player.resolve(), 'instanced': args.player.resolve()}
+    compare_batches = args.compare_actor_batches or args.compare_instancing
     samples = {name: [] for name in targets}
     expected = None
+    actor_workload = None
     color_size = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
@@ -219,11 +229,20 @@ def compare(args, route):
             tile_mode = name if args.compare_window_tiles or args.compare_window_runs else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      window_tiles=tile_mode, actor_images=count,
-                                     actor_batches=name if args.compare_actor_batches else None)
-            if args.compare_actor_batches and 'actor_batch_limit' not in fields:
+                                     actor_batches=name if compare_batches else None)
+            if compare_batches and 'actor_batch_limit' not in fields:
                 raise SystemExit('Player does not report actor batching support')
+            if args.compare_instancing and 'actor_draws' not in fields:
+                raise SystemExit('Player does not report actor draw counts')
+            if compare_batches and 'actor_draws' in fields:
+                workload = (int(fields['actor_passes']),
+                            int(fields['actor_instances']) + int(fields['culled_actors']))
+                if actor_workload is None:
+                    actor_workload = workload
+                elif workload != actor_workload:
+                    raise SystemExit('Actor passes or candidate instances differ between runs')
             if name == 'auto' and run == 0 and not int(fields['actor_batch_limit']):
-                print('GPU draw counts unavailable. Using the fixed-count fallback.')
+                print('GPU draw counts unavailable. Using fixed draw counts.')
             if count:
                 size = int(fields.get('color_bytes', 0))
                 if color_size is None:
@@ -242,7 +261,8 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
-                'actor_cache_hits', 'actor_passes', 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
+                'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
+                'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
@@ -280,6 +300,8 @@ def main():
                             help='alternate joined and fine background rectangles at 1080p or above')
     comparison.add_argument('--compare-actor-batches', action='store_true',
                             help='alternate fixed and automatic actor batching in the same build')
+    comparison.add_argument('--compare-instancing', action='store_true',
+                            help='alternate automatic single-instance draws and grouped instances in the same build')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
     parser.add_argument('--rom', type=Path, required=True)

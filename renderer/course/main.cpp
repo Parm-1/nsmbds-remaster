@@ -106,8 +106,10 @@ struct Options {
                     batching = g3::ActorBatching::Fixed;
                 } else if (mode == "auto") {
                     batching = g3::ActorBatching::Auto;
+                } else if (mode == "instanced") {
+                    batching = g3::ActorBatching::Instanced;
                 } else {
-                    throw std::invalid_argument("Expected --actor-batches auto or fixed");
+                    throw std::invalid_argument("Expected --actor-batches auto, fixed or instanced");
                 }
             } else if (key == "--actor-images") {
                 std::string_view count = value();
@@ -169,7 +171,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|off] [--actor-images "
                        "1|3]\n"
-                       "          [--actor-batches auto|fixed] "
+                       "          [--actor-batches auto|fixed|instanced] "
                        "[--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
@@ -509,6 +511,9 @@ int main(int argc, char **argv) try {
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses
+                  << " actor_draws=" << stats.actorDraws - warmup.actorDraws
+                  << " actor_instances=" << stats.actorInstances - warmup.actorInstances
+                  << " culled_actors=" << stats.culledActors - warmup.culledActors
                   << " actor_batch_limit=" << stats.actorBatchLimit
                   << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
