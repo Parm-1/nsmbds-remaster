@@ -89,6 +89,63 @@ void checkWindowWork() {
     }
 }
 
+void checkWindowRegions() {
+    using g3::TerrainDamage;
+    using g3::WindowRegions;
+    for (int h : {192, 720, 1080, 1440, 2160}) {
+        // Both axes can have a nonzero origin on a high-DPI surface.
+        auto lcd = g3::firstLCD(h * 16 / 9, h + 2, 1);
+        int pitch = h / 24;
+        auto check = [&](const TerrainDamage &damage, unsigned expected) {
+            unsigned count = 0;
+            TerrainDamage covered;
+            WindowRegions::visit(damage, lcd, [&](g3::LCDRect b) {
+                int x = b.x - lcd.x, y = b.y - lcd.y;
+                CHECK(x >= 0 && y >= 0 && b.w > 0 && b.h > 0);
+                CHECK(x + b.w <= lcd.w && y + b.h <= lcd.h);
+                CHECK(!(x % pitch || y % pitch || b.w % pitch || b.h % pitch));
+                auto bits = (~0u >> (32 - b.w / pitch)) << (x / pitch);
+                for (int row = y / pitch; row < (y + b.h) / pitch; ++row) {
+                    CHECK(!(covered.tiles[row] & bits));
+                    covered.tiles[row] |= bits;
+                }
+                ++count;
+            });
+            CHECK(count <= WindowRegions::capacity && count == expected);
+            for (unsigned row = 0; row < damage.tiles.size(); ++row) {
+                auto bits = damage.tiles[row];
+                CHECK((bits & covered.tiles[row]) == bits);
+                // Only gaps after the second run begins may be filled.
+                unsigned runs = 0;
+                for (int x = 0; x < 32; ++x) {
+                    unsigned bit = 1u << x;
+                    if ((bits & bit) && !(bits & (bit >> 1))) {
+                        ++runs;
+                    }
+                    if (runs < 2 || !(bits >> x)) {
+                        CHECK((bits & bit) == (covered.tiles[row] & bit));
+                    }
+                }
+            }
+        };
+        check({}, 0);
+        check(TerrainDamage::full(), 1);
+        TerrainDamage damage;
+        damage.tiles[0] = damage.tiles[1] = damage.tiles.back() = 0x80000001u;
+        check(damage, 4);
+        for (unsigned i = 0; i < damage.tiles.size(); ++i) {
+            damage.tiles[i] = i % 2 ? 0x55555555u : 0xaaaaaaaau;
+        }
+        check(damage, WindowRegions::capacity);
+        for (int i = 0; i < 32; ++i) {
+            damage.tiles.fill(~0u << i);
+            check(damage, 1);
+            damage.tiles.fill((1u << i) | 1u);
+            check(damage, i < 2 ? 1 : 2);
+        }
+    }
+}
+
 // Scissors must cover the entire footprint of every damaged tile. The
 // two panels need not touch, even at odd or fractional window sizes.
 void checkDamage() {
@@ -281,6 +338,17 @@ void checkSwapchain() {
                 CHECK(compared >= 24 && tiles <= compared * 768);
                 auto groups = restored.windowGroups - flat.windowGroups;
                 CHECK(groups >= compared && groups < 96 * compared);
+                auto regions = restored.presentRegions - flat.presentRegions;
+                auto hinted = restored.presentRegionPixels - flat.presentRegionPixels;
+                if (regions) {
+                    // One rectangle per hint, either the digit or the
+                    // whole view for a newly acquired image or reset.
+                    CHECK(regions == compared);
+                    CHECK(hinted >= regions * tileArea && hinted < regions * 768 * tileArea);
+                    CHECK((hinted - regions * tileArea) % (767 * tileArea) == 0);
+                } else {
+                    CHECK(hinted == 0);
+                }
                 CHECK(tiles % 768 > 0 && tiles % 768 <= 25);
                 // Only texel (0,0) differs. Every partial draw covers
                 // exactly the window samples nearest that one texel.
@@ -385,6 +453,7 @@ void checkSwapchain() {
 
 int main() {
     checkWindowWork();
+    checkWindowRegions();
     checkDamage();
     auto driver = std::getenv("G3_TEST_WSI");
     if (driver) {

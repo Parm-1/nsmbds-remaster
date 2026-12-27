@@ -28,9 +28,10 @@ struct alignas(16) WindowWork {
             }
             for (unsigned i = 0; i < 4; ++i) {
                 auto mask = (bits >> (8 * i)) & 255u;
-                if (mask) {
-                    groups[count++] = std::uint16_t(((row * 4 + i) << 8) | mask);
-                }
+                // At most one entry per group. Overwrite an empty
+                // group's unused slot on the next iteration.
+                groups[count] = std::uint16_t(((row * 4 + i) << 8) | mask);
+                count += mask != 0;
             }
         }
     }
@@ -39,6 +40,40 @@ struct alignas(16) WindowWork {
     }
 };
 static_assert(sizeof(WindowWork) == 208 && offsetof(WindowWork, groups) == 16);
+
+// Presentation hints for integral tile edges. The GPU already clips the
+// draw, so the number of rectangles here does not affect command reuse.
+// Combine identical rows and keep the first gap in each band. Bounding
+// the remaining runs together limits even a checkerboard to 48 rectangles.
+struct WindowRegions {
+    static constexpr unsigned capacity = 24 * 2;
+
+    template <class Emit> static void visit(const TerrainDamage &damage, LCDRect lcd, Emit emit) {
+        int dx = lcd.w / 32, dy = lcd.h / 24;
+        const auto &rows = damage.tiles;
+        for (unsigned row = 0; row < rows.size();) {
+            unsigned top = row;
+            auto bits = rows[row++];
+            if (!bits) {
+                continue;
+            }
+            while (row < rows.size() && rows[row] == bits) {
+                ++row;
+            }
+            auto span = [&](int left, int right) {
+                emit(LCDRect{lcd.x + left * dx, lcd.y + int(top) * dy, (right - left) * dx, int(row - top) * dy});
+            };
+            int left = std::countr_zero(bits);
+            int right = 32 - std::countl_zero(bits);
+            int gap = left + std::countr_one(bits >> left);
+            if (gap < right) {
+                span(left, gap);
+                left = gap + std::countr_zero(bits >> gap);
+            }
+            span(left, right);
+        }
+    }
+};
 
 // A moving actor and a scrolling band near the HUD often leave most of
 // the window untouched. Find the cheapest horizontal split in two linear

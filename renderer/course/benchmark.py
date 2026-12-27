@@ -63,6 +63,14 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if 'window_groups' in fields:
         if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
             raise SystemExit('Inconsistent window comparison group count')
+    if 'present_regions' in fields:
+        regions = int(fields['present_regions'])
+        hinted = int(fields['present_region_pixels'])
+        compared = int(fields['compared_windows'])
+        direct = int(fields['batched_presents']) - compared
+        if (direct < 0 or not 0 <= regions <= 48 * compared + 2 * direct
+                or bool(regions) != bool(hinted) or not regions <= hinted <= int(fields['window_pixels'])):
+            raise SystemExit('Inconsistent incremental presentation hints')
     if window_tiles:
         compared = int(fields['compared_windows'])
         if window_tiles == 'off' and compared:
@@ -205,7 +213,8 @@ def compare(args, route):
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
-                'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'window_groups',
+                'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
+                'window_pixels', 'compared_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs'):
         for name, group in samples.items():

@@ -77,6 +77,7 @@ template <unsigned Slots> class Swapchain {
     WindowTileMode tileMode;
     bool tiled = false;
     uint64_t groups = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
+    uint64_t presentRegions = 0, presentRegionPixels = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -304,6 +305,8 @@ public:
         return tiled;
     }
     void windowStats(TerrainStats &stats) const {
+        stats.presentRegions = presentRegions;
+        stats.presentRegionPixels = presentRegionPixels;
         stats.windowGroups = groups;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
@@ -362,7 +365,36 @@ public:
         pixels = uint64_t(extent.width) * extent.height;
         std::array<vk::Rect2D, 2> clips{};
         auto rect = [](LCDRect b) { return vk::Rect2D({b.x, b.y}, {unsigned(b.w), unsigned(b.h)}); };
-        if (image.terrainReady && r.w) {
+        // Prepare on the first presentation, before timed gameplay.
+        // Captures, fractional tile edges and the dual LCD path use
+        // the ordinary presentation shader.
+        bool eligible = terrain && render && compareWindowTiles(r, tileMode);
+        if (eligible) {
+            history.prepare(device, gpu, *descriptors, *setLayout, images.size());
+        }
+        tiled = eligible && image.terrainReady;
+        if (tiled) {
+            // The GPU selects the quads. Keep the recorded command
+            // independent of the current image's damage and defer the
+            // optional compositor hints until after submission.
+            area = clips[0] = rect(r);
+            pixels = uint64_t(r.w) * r.h;
+            if (image.cached) {
+                WindowWork work(image.damage);
+                std::memcpy(f.work, &work, work.bytes());
+                groups += work.count;
+                if (!incremental && work.count) {
+                    const auto &rows = image.damage.tiles;
+                    partialFrame = !std::all_of(rows.begin(), rows.end(), [](auto row) { return row == ~0u; });
+                }
+            } else {
+                groups += WindowWork::capacity;
+            }
+            variant = image.cached ? 4 : 5;
+            if (f.counter) {
+                f.tilePixels = (r.w / 32) * (r.h / 24);
+            }
+        } else if (image.terrainReady && r.w) {
             WindowDamage plan(image.damage, r);
             area = rect(plan.area);
             draws = plan.count;
@@ -376,33 +408,7 @@ public:
         } else {
             clips[0] = rect({r.x, r.y, r.w, r.h * count});
         }
-        // Compare only at integral tile boundaries. Captures, resizes
-        // and the dual LCD path use the ordinary presentation shader.
-        bool eligible = terrain && render && compareWindowTiles(r, tileMode);
-        if (eligible) {
-            // Prepare on the initial presentation, before timed gameplay.
-            history.prepare(device, gpu, *descriptors, *setLayout, images.size());
-        }
-        tiled = eligible && image.terrainReady;
-        if (tiled) {
-            // The slot fence has retired. Supply exactly the tiles this
-            // image missed, independent of acquisition order. Keep the
-            // partial present hints for the compositor. Only the GPU
-            // selects quads, so the recorded command is reusable.
-            if (image.cached) {
-                WindowWork work(image.damage);
-                std::memcpy(f.work, &work, work.bytes());
-                groups += work.count;
-            } else {
-                groups += WindowWork::capacity;
-            }
-            variant = image.cached ? 4 : 5;
-            area = rect(r);
-            pixels = uint64_t(r.w) * r.h;
-            if (f.counter) {
-                f.tilePixels = (r.w / 32) * (r.h / 24);
-            }
-        } else if (source == Scanout::Layers && f.prepareTiles) {
+        if (!tiled && source == Scanout::Layers && f.prepareTiles) {
             // Only the direct path needs a host-generated list. The
             // same list can repaint this slot until its actors change.
             TileDraw tiles;
@@ -491,16 +497,37 @@ public:
         }
         f.pending = true;
         vk::PresentInfoKHR present(*image.rendered, *chain, index);
-        vk::RectLayerKHR regionsDrawn[2];
-        for (unsigned i = 0; i < draws; ++i) {
-            regionsDrawn[i] = vk::RectLayerKHR(clips[i].offset, clips[i].extent, 0);
-        }
-        vk::PresentRegionKHR region(draws, regionsDrawn);
-        vk::PresentRegionsKHR regions(region);
+        vk::Result result;
         if (incremental && variant) {
+            vk::RectLayerKHR rectangles[WindowRegions::capacity];
+            unsigned n = 0;
+            uint64_t hinted = 0;
+            if (tiled && image.cached) {
+                WindowRegions::visit(image.damage, r, [&](LCDRect b) {
+                    rectangles[n++] = vk::RectLayerKHR({b.x, b.y}, {unsigned(b.w), unsigned(b.h)}, 0);
+                    hinted += uint64_t(b.w) * b.h;
+                });
+                partialFrame = n && hinted < pixels;
+            }
+            // On reset or empty damage, use the viewport. A zero
+            // rectangle count would include the entire swapchain image.
+            if (!n) {
+                for (unsigned i = 0; i < draws; ++i) {
+                    rectangles[n++] = vk::RectLayerKHR(clips[i].offset, clips[i].extent, 0);
+                }
+                hinted = pixels;
+            }
+            if (render) {
+                presentRegions += n;
+                presentRegionPixels += hinted;
+            }
+            vk::PresentRegionKHR region(n, rectangles);
+            vk::PresentRegionsKHR regions(region);
             present.pNext = &regions;
+            result = queue.presentKHR(&present);
+        } else {
+            result = queue.presentKHR(&present);
         }
-        auto result = queue.presentKHR(&present);
         image.damage = {};
         image.terrainReady = terrain;
         image.cached = tiled;

@@ -33,6 +33,8 @@ struct TerrainStats {
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
+    // Optional incremental presentation hints sent to the driver.
+    std::uint64_t presentRegions = 0, presentRegionPixels = 0;
     // Pixels are measured before overlay. The optional skipped count
     // becomes available after a drain when timestamps are requested.
     std::uint64_t comparedWindows = 0, windowGroups = 0, skippedWindowPixels = 0;
