@@ -22,7 +22,7 @@ struct TerrainStats {
     // Render area of actor passes, in scaled pixels, including clears
     // from replayed commands. This excludes cached poses.
     std::uint64_t actorPasses = 0, actorPixels = 0;
-    std::uint64_t atlasBuilds = 0, terrainGroups = 0;
+    std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
     // Pixels are measured before overlay. The optional skipped count

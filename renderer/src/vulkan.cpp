@@ -205,6 +205,7 @@ struct Slot {
     vk::Extent2D lcdSize;
     bool lcdReady = false;
     TerrainDamage covered;
+    TerrainDamage::TileCache tileCache;
     bool shading = false;
     vk::UniqueFramebuffer framebuffer;
     Buffer upload, readback, screens;
@@ -1082,9 +1083,12 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage) {
     vk::DispatchIndirectCommand dispatch{32, prefix, 1};
     if (std::any_of(rows.begin() + prefix, rows.end(), [](auto bits) { return bits != 0; })) {
         TileList ids;
-        unsigned n = damage.packTiles(ids);
-        std::memcpy(slot.upload.mapped + vramSize + windowBytes, ids.data(), n * sizeof(ids[0]));
-        dispatch = vk::DispatchIndirectCommand{1, n, 1};
+        auto list = damage.prepareUpload(ids, slot.tileCache);
+        auto bytes = (list.count - list.first) * sizeof(ids[0]);
+        std::memcpy(slot.upload.mapped + vramSize + windowBytes + list.first * sizeof(ids[0]), ids.data() + list.first,
+                    bytes);
+        stats.terrainIdBytes += bytes;
+        dispatch = vk::DispatchIndirectCommand{1, list.count, 1};
     } else if (!prefix) {
         return false;
     }
@@ -1264,6 +1268,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         slot.lcdReady = true;
     }
     slot.dual = dual;
+    if (slot.terrain && !camera) {
+        // Geometry and packed polygon submissions share this upload range.
+        slot.tileCache = {};
+    }
     slot.terrain = camera != nullptr;
     windowTracked = present;
     slot.captured = capture;

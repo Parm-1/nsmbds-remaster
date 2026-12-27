@@ -421,6 +421,7 @@ int main(int argc, char **argv) try {
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
+                  << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
                   << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents

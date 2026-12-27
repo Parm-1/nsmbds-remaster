@@ -172,7 +172,7 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
-                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'atlas_builds', 'terrain_groups',
+                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
                 'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
                 'drawn_overlay_tiles', 'overlay_runs'):

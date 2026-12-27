@@ -38,9 +38,50 @@ struct TerrainDamage {
     std::array<std::uint32_t, 24> tiles{};
     using TileIds = std::array<std::uint16_t, 32 * 24>;
 
-    // Expand eight bits at a time into raster-ordered IDs for a sparse
-    // dispatch. The consumer reads only the returned prefix.
+    // Per-slot state for a list stored at the front of the upload buffer.
+    struct TileCache {
+        std::array<std::uint32_t, 24> masks{};
+        std::array<std::uint16_t, 24> ends{};
+    };
+    struct Upload {
+        unsigned first, count;
+    };
+
+    // Start at the bottom where ground often covers the same rows.
+    // Keep the resident prefix up to the first changed row. No mapped
+    // memory reads are needed, including on write-combined memory.
+    Upload prepareUpload(TileIds &out, TileCache &slot) const {
+        unsigned rows = tiles.size();
+        while (rows && slot.masks[rows - 1] == tiles[rows - 1]) {
+            --rows;
+        }
+        unsigned first = rows == tiles.size() ? 0 : slot.ends[rows];
+        unsigned count = first;
+        while (rows) {
+            --rows;
+            slot.masks[rows] = tiles[rows];
+            count = packRow(out, count, rows);
+            slot.ends[rows] = count;
+        }
+        return {first, count};
+    }
+
     unsigned packTiles(TileIds &out) const {
+        unsigned count = 0;
+        for (unsigned y = 0; y < tiles.size(); ++y) {
+            count = packRow(out, count, y);
+        }
+        return count;
+    }
+
+private:
+    // Expand eight bits at a time into raster-ordered IDs.
+    unsigned packRow(TileIds &out, unsigned count, unsigned y) const {
+        auto bits = tiles[y];
+        if (!bits) {
+            return count;
+        }
+
         static constexpr auto table = [] {
             struct Lookup {
                 std::array<std::uint16_t, 8> offsets[256];
@@ -53,29 +94,23 @@ struct TerrainDamage {
             }
             return t;
         }();
-        unsigned count = 0;
-        for (unsigned y = 0; y < tiles.size(); ++y) {
-            auto bits = tiles[y];
-            if (!bits) {
-                continue;
-            }
-            for (unsigned x = 0; x < 32; x += 8) {
-                unsigned mask = (bits >> x) & 255;
-                // Each 16-bit ID is its aligned base plus a 3-bit offset.
-                // Broadcast the base to four lanes without carries.
-                auto base = std::uint64_t(y * 32 + x) * 0x0001000100010001ull;
-                auto ids = std::bit_cast<std::array<std::uint64_t, 2>>(table.offsets[mask]);
-                ids[0] |= base;
-                ids[1] |= base;
-                // At most y*32+x IDs precede this group, so all eight
-                // lanes fit. The next store overwrites the unused tail.
-                std::memcpy(out.data() + count, ids.data(), sizeof(ids));
-                count += table.counts[mask];
-            }
+        for (unsigned x = 0; x < 32; x += 8) {
+            unsigned mask = (bits >> x) & 255;
+            // Each 16-bit ID is its aligned base plus a 3-bit offset.
+            // Broadcast the base to four lanes without carries.
+            auto base = std::uint64_t(y * 32 + x) * 0x0001000100010001ull;
+            auto ids = std::bit_cast<std::array<std::uint64_t, 2>>(table.offsets[mask]);
+            ids[0] |= base;
+            ids[1] |= base;
+            // Even with previous rows full, all eight lanes fit
+            // in the 768 IDs. The next store overwrites the unused tail.
+            std::memcpy(out.data() + count, ids.data(), sizeof(ids));
+            count += table.counts[mask];
         }
         return count;
     }
 
+public:
     static TerrainDamage full() {
         TerrainDamage result;
         result.tiles.fill(~0u);

@@ -459,6 +459,37 @@ static void pixels() {
     }
     CHECK(gpu.terrainStats().terrainGroups - reuse.terrainGroups == 32 * 12);
     CHECK(gpu.terrainStats().reusedCommands >= reuse.reusedCommands + 9);
+    // Three slots retain a full bottom row and a sparse row above it.
+    // Only the changed HUD row needs another upload on the next lap.
+    g3::TerrainDamage ground;
+    ground.tiles[0] = 1;
+    ground.tiles[22] = 0x80000001u;
+    ground.tiles[23] = ~0u;
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain(hud, true, {}, ground);
+    }
+    auto bytes = gpu.terrainStats().terrainIdBytes;
+    ground.tiles[0] = 3;
+    for (int i = 0; i < 6; ++i) {
+        hud.setCounters(i % 2 ? 27 : 28, 400);
+        gpu.submitTerrain(hud, true, {}, ground);
+        CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+    }
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 2 * sizeof(std::uint16_t));
+    // A geometry submission overwrites the same upload range. Returning
+    // to terrain must repopulate all three lists after the full redraw.
+    std::array<g3::Vertex, 24> unrelated{};
+    for (int i = 0; i < 3; ++i) {
+        gpu.submit({unrelated, {}, {}, 0, 0});
+    }
+    gpu.submitTerrain(hud, true);
+    bytes = gpu.terrainStats().terrainIdBytes;
+    for (int i = 0; i < 6; ++i) {
+        hud.setCounters(i % 2 ? 27 : 28, 400);
+        gpu.submitTerrain(hud, true, {}, ground);
+        CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+    }
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 36 * sizeof(std::uint16_t));
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.
     for (int i = 0; i < 3; ++i) {

@@ -123,7 +123,9 @@ When a room loads, the tracker stores the animation type of each panel in one by
 
 When the camera rests and a background scrolls, the tracker checks the edges of the sampled tiles in each moving layer. A flat strip of sky can stay on screen while a cloud moves across it. The tracker advances the scroll position even when every pixel stays the same, so the next check covers just the latest step. A jump of more than eight background pixels redraws the affected band. Foreground animations and map edits still mark their own tiles.
 
-For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. It caches nearby cell coverage in 272 bytes and invalidates it on a map edit. Larger jumps, vertical changes in background sampling, screen wipes, debug tinting and edits during motion trigger a full update.
+For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. It caches nearby cell coverage in 272 bytes and invalidates it on a map edit. Larger jumps, screen wipes, debug tinting and edits during motion trigger a full update.
+
+During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels refreshes the full view.
 
 At room load, the tracker records which neighboring background tiles have identical horizontal scanlines. A repeating vertical gradient qualifies because each line has a constant color across both tiles. The test includes palette and flip flags. The two maps need 1 KiB of masks in total. During a horizontal pan, the tracker shifts these masks to match the old and new views. It checks up to three source columns and two source rows per 8 × 8 output tile. Vulkan can reuse the tile when both backgrounds are unchanged and both foreground views are clear. Animated foreground cells, counters and actors retain their own update masks.
 
@@ -192,16 +194,17 @@ At 1× and 4×, `--verify-ridge` matched the full RGBA redraw on all 16,553 tick
 
 | Full redraw baseline | Full workgroups | Incremental workgroups | Reduction |
 | --- | ---: | ---: | ---: |
-| All 16,553 ticks | 12,712,704 | 4,802,149 | 62.2% |
-| Only the 14,987 submitted frames | 11,510,016 | 4,802,149 | 58.3% |
+| All 16,553 ticks | 12,712,704 | 4,649,003 | 63.4% |
+| Only the 14,987 submitted frames | 11,510,016 | 4,649,003 | 59.6% |
 
-Reusing uniform background strips while the camera rests saves more work in rooms with long pauses. The table compares terrain workgroups with [1703688](https://github.com/Parm-1/nsmbds-remaster/commit/17036881ae65022141e40d51880ddacf20d83a0c), which already reused strips during camera motion.
+The table compares terrain workgroups with [175711a](https://github.com/Parm-1/nsmbds-remaster/commit/175711ab68c0b5d9869dcb2198268fd704245046), which reused uniform horizontal strips. The longer route includes climbs in World 1-3 and the first tower.
 
 | Route | Ticks | Previous | Current | Reduction |
 | --- | ---: | ---: | ---: | ---: |
-| `idle` at the start of World 1-1 | 450 | 45,848 | 13,164 | 71.3% |
-| `stars` through World 1-1 | 3,116 | 731,720 | 667,539 | 8.8% |
-| `ridge` through World 1-4 | 16,553 | 4,940,186 | 4,802,149 | 2.8% |
+| `idle` at the start of World 1-1 | 450 | 13,164 | 13,164 | 0.0% |
+| `stars` through World 1-1 | 3,116 | 667,539 | 658,955 | 1.3% |
+| `relay` through World 1-2 | 6,072 | 1,733,932 | 1,712,811 | 1.2% |
+| `ridge` through World 1-4 | 16,553 | 4,802,149 | 4,649,003 | 3.2% |
 
 These counts cover the terrain compute pass. The display, actor draws and CPU simulation have separate costs.
 
@@ -365,6 +368,7 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
 | `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
+| `terrain_id_bytes` | Bytes the CPU copied into the Vulkan terrain tile lists. A retained list can issue workgroups with zero new ID bytes |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | High-resolution actor frames and total occupied tiles before checking window damage. Includes frames without a comparison. At 1× both layers share one compute pass |
 | `drawn_overlay_tiles`, `overlay_runs` | With `--timestamps`, tiles and instanced quads in the GPU-selected actor draws. These counters cover only `compared_windows` and exclude direct presentation |
@@ -449,7 +453,9 @@ The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 
 
 On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
-Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 1.5 KiB for terrain tile IDs and 48 bytes per actor for its draw command and transform. For scattered updates the host [expands eight mask bits](../include/g3/terrain.hpp) at a time. A shared 4,352-byte lookup table supplies the offsets and a count. Two 64-bit operations combine those offsets with the base tile ID, then the host copies two bytes per changed tile. The shader reads two IDs per 32-bit word and selects the appropriate half. This works on Vulkan 1.1 without a 16-bit storage extension. Complete rows starting at the top of the screen need no list.
+Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 1.5 KiB for terrain tile IDs and 48 bytes per actor for its draw command and transform. For scattered updates the host [expands eight mask bits](../include/g3/terrain.hpp) at a time. A shared 4,352-byte lookup table supplies the offsets and a count. Two 64-bit operations combine those offsets with the base tile ID. The shader reads two IDs per 32-bit word and selects the appropriate half. This works on Vulkan 1.1 without a 16-bit storage extension. Complete rows starting at the top of the screen need no list.
+
+The host builds sparse lists from the bottom row up. Each frame slot keeps 144 bytes of row masks and end positions in CPU memory. When the slot comes back, the host skips matching rows from the bottom, then rewrites the list from the first differing row onward. The shader still processes every listed tile. Only the IDs are reused, so a change of color within a tile is visible even when its ID stays the same. Geometry submissions invalidate the corresponding slot because they share the upload buffer.
 
 The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 

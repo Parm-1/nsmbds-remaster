@@ -58,6 +58,40 @@ static void packedTiles() {
         damage.tiles[23] = 0x00ffffffu | (mask << 24);
         check();
     }
+
+    // Simulate a mapped frame slot. Only the returned range is copied.
+    g3::TerrainDamage::TileCache cache;
+    g3::TerrainDamage::TileIds resident{};
+    auto upload = [&] {
+        auto list = damage.prepareUpload(ids, cache);
+        CHECK(list.first <= list.count && list.count <= ids.size());
+        std::copy(ids.begin() + list.first, ids.begin() + list.count, resident.begin() + list.first);
+        unsigned count = 0;
+        for (unsigned r = 24; r; --r) {
+            for (auto bits = damage.tiles[r - 1]; bits; bits &= bits - 1) {
+                CHECK(count < list.count && resident[count] == (r - 1) * 32 + std::countr_zero(bits));
+                ++count;
+            }
+        }
+        CHECK(count == list.count);
+        return list.first;
+    };
+    damage = g3::TerrainDamage::full();
+    CHECK(upload() == 0 && upload() == 768);
+    damage.tiles[0] = 1;
+    CHECK(upload() == 736);
+    damage.tiles[23] = 0x80000001u;
+    CHECK(upload() == 0);
+    damage.tiles[22] = 0;
+    CHECK(upload() == 2);
+    for (unsigned r = 0; r < 24; ++r) {
+        for (unsigned mask = 0; mask < 256; ++mask) {
+            damage.tiles[r] = mask * 0x01010101u;
+            upload();
+        }
+    }
+    cache = {};
+    CHECK(upload() == 0);
 }
 
 static void coverage() {
@@ -666,7 +700,10 @@ static void parallaxSteps() {
     wanted.tiles[1] = wanted.tiles[23] = 3;
     CHECK(track.sceneryDamage().tiles == wanted.tiles);
     CHECK(track.updateScene({2, 2, 2}, {}, false));
-    CHECK(track.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
+    // The vertical step wraps the top of the map. Both axes move and
+    // the delayed rates now straddle different scanlines.
+    wanted.tiles[2] = 1;
+    CHECK(track.sceneryDamage().tiles == wanted.tiles);
 
     // A nonempty character zero makes even all-zero map rows visible.
     t->characters[32768] = 3;
@@ -675,6 +712,40 @@ static void parallaxSteps() {
     ink.updateScene({}, {}, false);
     CHECK(ink.updateScene({1, 0, 1}, {}, false));
     CHECK(ink.sceneryDamage().tiles[2] == ~0u);
+}
+
+static void verticalParallax() {
+    auto t = std::make_unique<g3::Terrain>();
+    auto &layer = t->layers[0];
+    layer.verticalRate = 4096;
+    auto pixels = t->characters + 32768 + 64;
+    for (unsigned n = 0; n < 64; ++n) {
+        pixels[n] = 1 + n % 8;
+    }
+    std::fill_n(t->distant, 4096, 1);
+    auto check = [&](unsigned top, unsigned bottom, g3::TerrainDamage wanted) {
+        FrameChanges track(*t);
+        CHECK(track.updateScene({0, top}, {}, false));
+        for (unsigned y : {bottom, top}) {
+            CHECK(track.updateScene({0, y}, {}, false));
+            CHECK(track.sceneryDamage().tiles == wanted.tiles);
+        }
+    };
+    // The stripe pattern is constant along Y. A change of palette or
+    // orientation at either end of the sample must break that match.
+    check(6, 14, {});
+    t->distant[0] |= 0x1000;
+    t->distant[25 * 64 + 31] |= 0x400;
+    g3::TerrainDamage wanted;
+    wanted.tiles[0] = 1;
+    check(7, 8, wanted);
+    wanted.tiles[23] = 1u << 31;
+    check(7, 9, wanted);
+    wanted.tiles[23] = 0;
+    wanted.tiles[1] = 1;
+    check(511, 512, wanted);
+    layer.verticalRate = 9 * 4096;
+    check(24, 25, g3::TerrainDamage::full());
 }
 
 static void parallaxStrips() {
@@ -1766,6 +1837,7 @@ int main(int argc, char **argv) {
     panelDamage();
     cameraSteps();
     parallaxSteps();
+    verticalParallax();
     parallaxStrips();
     stationaryParallax();
     counterDamage();
