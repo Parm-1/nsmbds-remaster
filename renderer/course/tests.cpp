@@ -463,6 +463,22 @@ static void pixels() {
     CHECK(rgb(0) != 251);
     gpu.submitTerrain({16, 16, 2, 0}, true);
     CHECK(rgb(2) == (251 << 16) && rgb(4) == (251 << 8));
+    // The same byte ID can refer to three different vertical positions.
+    // Change the camera so the red pixel lands in the selected band.
+    // On row zero, 512 lower tiles precede the single top tile.
+    for (unsigned y : {0u, 8u, 16u, 7u, 15u, 23u, 0u}) {
+        gpu.submitTerrain({256, 256}, true);
+        g3::TerrainDamage band;
+        unsigned x = y & 1 ? 31 : 0;
+        band.tiles[y] = 1u << x;
+        if (!y) {
+            std::fill(band.tiles.begin() + 8, band.tiles.end(), ~0u);
+        }
+        auto pixel = (y * 512 + x) * 16;
+        CHECK(rgb(pixel) == 0);
+        gpu.submitTerrain({(16 - x * 8) & 8191, (16 - y * 8) & 4095}, true, {}, band);
+        CHECK(rgb(pixel) == 251);
+    }
     gpu.updateCell(1, 1, 0);
     gpu.submitTerrain({16, 16, 0, 0}, true);
     CHECK(rgb(0) == 0);
@@ -590,9 +606,9 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
-    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 2 * sizeof(std::uint16_t));
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 2);
     // A geometry submission overwrites the same upload range. Returning
-    // to terrain must repopulate all three lists after the full redraw.
+    // to terrain must restore all three lists and their band boundaries.
     std::array<g3::Vertex, 24> unrelated{};
     for (int i = 0; i < 3; ++i) {
         gpu.submit({unrelated, {}, {}, 0, 0});
@@ -604,7 +620,7 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
-    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 36 * sizeof(std::uint16_t));
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (36 + sizeof(g3::TerrainDamage::BandEnds)));
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.
     for (int i = 0; i < 3; ++i) {

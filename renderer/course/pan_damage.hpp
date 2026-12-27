@@ -25,9 +25,9 @@ class PanDamage {
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
-    // One bit per fully opaque near tile. Only this layer can hide
-    // the distant map across a whole 8x8 sample.
-    std::array<std::uint64_t, 64> opaque;
+    // One bit per fully opaque near tile. Repeat 24 rows at the map
+    // seam so an unaligned 192-pixel view can touch a 25th row.
+    Map::Edges opaque;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
     PanelMasks ink;
@@ -126,7 +126,8 @@ class PanDamage {
 
     // A diagonal pan is safe only when both legs preserve the sampled
     // colors. Check Y at the old X, then X at the new Y. The HBlank rate
-    // can come from different map lines on the two frames.
+    // can come from different map lines on the two frames. When panning,
+    // a zero return means that no band needed a mask update.
     template <bool stationary, bool vertical>
     unsigned project(unsigned i, unsigned top, g3::Camera before, g3::Camera after, g3::TerrainDamage &damage) const {
         const auto &layer = terrain.layers[i];
@@ -157,12 +158,15 @@ class PanDamage {
                 return;
             }
             if constexpr (vertical) {
+                bottom = end;
                 mark<false>(m.down, old, upper, old & 7, (upper & 7) + dy > 8, y, end, damage);
             }
             if (dx) {
                 unsigned changed = mark<stationary>(m.across, left, top, (left & 7) + dx > 8, top & 7, y, end, damage);
                 if constexpr (stationary) {
                     bottom = std::max(bottom, changed);
+                } else {
+                    bottom = end;
                 }
             }
         };
@@ -186,28 +190,26 @@ class PanDamage {
     void hideDistant(g3::Camera view, g3::TerrainDamage &damage) const {
         const auto &layer = terrain.layers[1];
         unsigned top = firstLine(layer, view.y);
-        // Leave the first row alone. Its top line precedes HBlank.
-        for (unsigned r = 1; r < 24; ++r) {
-            unsigned line = (top + 8 * r) & 511, j = (line - 1) & 511;
-            if (!damage.tiles[r] || maps[1].run[j] < 8) {
-                continue;
-            }
-            // Every source character touched by the sample must be
-            // opaque. Intersect neighbors where either axis straddles.
-            auto bits = opaque[line / 8];
-            if (top & 7) {
-                bits &= opaque[(line / 8 + 1) & 63];
-            }
-            if (!bits) {
+        // The top scanline precedes HBlank. Keep its tile row.
+        for (unsigned r = 1; r < 24;) {
+            unsigned j = (top + 8 * r - 1) & 511;
+            // Reuse the horizontal shift across complete rows in the
+            // same scrolling band. A row crossing a boundary stays dirty.
+            unsigned rows = maps[1].run[j] / 8;
+            if (!rows) {
+                ++r;
                 continue;
             }
             auto rate = layer.rows[j];
             unsigned left = ((view.x - layer.left) * rate.horizontalRate + (view.frame + 1) * rate.velocity) >> 12;
-            bits = std::rotr(bits, (left / 8) & 63);
-            if (left & 7) {
-                bits &= bits >> 1;
+            const auto *mask = opaque.data() + top / 8;
+            unsigned end = std::min(24u, r + rows);
+            for (; r < end; ++r) {
+                // Intersect neighbors if the sample straddles two
+                // characters. Only the low 32 bits cover the display.
+                auto bits = std::rotr(mask[r] & mask[r + bool(top & 7)], (left / 8) & 63);
+                damage.tiles[r] &= ~std::uint32_t(bits & (bits >> bool(left & 7)));
             }
-            damage.tiles[r] &= ~std::uint32_t(bits);
         }
     }
 
@@ -215,13 +217,19 @@ class PanDamage {
         for (unsigned y = 0; y < 17; ++y) {
             const auto &cells = terrain.cells[(row + y) & 255];
             std::uint64_t upper = 0, lower = 0;
-            for (unsigned x = 0; x < 32; ++x) {
-                auto id = cells[(column + x) & 511];
-                if (id) {
-                    // Match the shader's clamp for malformed panel IDs.
-                    auto mask = ink[std::min<unsigned>(id, ink.size() - 1)];
-                    upper |= std::uint64_t(mask & 3) << (2 * x);
-                    lower |= std::uint64_t(mask >> 2) << (2 * x);
+            // The cache starts on an eight-cell boundary, so a group
+            // of four cannot straddle the right edge of the cell map.
+            for (unsigned x = 0; x < 32; x += 4) {
+                const auto *p = cells + ((column + x) & 511);
+                std::uint64_t four;
+                std::memcpy(&four, p, sizeof(four));
+                if (four) {
+                    for (unsigned j = 0; j < 4; ++j) {
+                        // Match the shader's clamp for malformed panel IDs.
+                        auto mask = ink[std::min<unsigned>(p[j], ink.size() - 1)];
+                        upper |= std::uint64_t(mask & 3) << (2 * (x + j));
+                        lower |= std::uint64_t(mask >> 2) << (2 * (x + j));
+                    }
                 }
             }
             occupancy[2 * y] = upper;
@@ -266,6 +274,7 @@ public:
                 }
                 opaque[y] = bits;
             }
+            std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
             for (unsigned id = 0; id < ink.size(); ++id) {
                 unsigned mask = 0;
                 for (unsigned i = 0; i < 4; ++i) {
@@ -310,14 +319,15 @@ public:
         for (unsigned i = 0; i < 2; ++i) {
             const auto &layer = terrain.layers[i];
             unsigned line = firstLine(layer, after.y);
+            unsigned touched;
             if (before.y != after.y && firstLine(layer, before.y) != line) {
-                project<false, true>(i, line, before, after, changed);
+                touched = project<false, true>(i, line, before, after, changed);
             } else if (dx || (scrolling & (1u << i))) {
-                project<false, false>(i, line, before, after, changed);
+                touched = project<false, false>(i, line, before, after, changed);
             } else {
                 continue;
             }
-            if (i == 0) {
+            if (i == 0 && touched) {
                 hideDistant(after, changed);
             }
         }

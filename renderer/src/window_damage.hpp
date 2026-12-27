@@ -14,7 +14,7 @@ inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
 
 // The first three words are also the indirect dispatch command. Each
 // active group carries its raster index and the eight tiles to inspect.
-// Pack eight entries per std140 vector, like the terrain tile list.
+// Pack eight 16-bit window entries per std140 vector.
 struct alignas(16) WindowWork {
     static constexpr unsigned capacity = 24 * 4;
     std::uint32_t count = 0, y = 1, z = 1, reserved = 0;

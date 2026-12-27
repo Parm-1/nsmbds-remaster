@@ -46,7 +46,8 @@ layout(std140,binding=4) uniform Camera {
     uint frame, options;
     uvec4 rows[6];
     uvec4 windowWork[13]; // Dispatch header and 96 packed groups
-    uvec4 tileIds[96]; // Eight little-endian 16-bit IDs per vector
+    uvec4 bandEnds; // Exclusive ends of rows 23..16 and 15..8
+    uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
 } view;
 
 #endif
@@ -165,8 +166,12 @@ void main() {
     uvec2 tile=gl_WorkGroupID.xy;
     uvec2 p=gl_GlobalInvocationID.xy;
     if (gl_NumWorkGroups.x==1u) {
-        uint id=halfAt(view.tileIds[tile.y>>3][(tile.y>>1)&3u],tile.y);
-        tile=uvec2(id&31u,id>>5);
+        // One group shades one tile. All lanes share the two
+        // comparisons that identify its eight-row band.
+        uint word=view.tileIds[tile.y>>4][(tile.y>>2)&3u];
+        uint id=(word>>((tile.y&3u)*8u))&255u;
+        uint band=uint(tile.y<view.bandEnds.x)+uint(tile.y<view.bandEnds.y);
+        tile=uvec2(id&31u,(id>>5)+(band<<3));
         p=tile*8u+gl_LocalInvocationID.xy;
     }
     uint fade=255u;

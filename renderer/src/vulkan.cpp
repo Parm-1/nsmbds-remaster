@@ -70,11 +70,15 @@ struct ActorCommand {
 };
 // The window work list belongs to the acquired image. Keep it separate
 // from the slot's actor mask and compact list of scenery updates.
-using TileList = TerrainDamage::TileIds;
-static_assert(sizeof(TileList) == 96 * 16); // std140 uvec4 tileIds[96]
+using TileList = TerrainDamage::BandIds;
+static_assert(sizeof(TileList) == 48 * 16); // std140 uvec4 tileIds[48]
+static_assert(sizeof(TerrainDamage::BandEnds) == 8);
 constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(WindowWork);
 static_assert(windowBytes == 320);
-constexpr unsigned cameraBytes = windowBytes + sizeof(TileList);
+// The two boundaries occupy the first half of a std140 uvec4.
+constexpr unsigned listOffset = windowBytes + 16;
+constexpr unsigned cameraBytes = listOffset + sizeof(TileList);
+static_assert(cameraBytes == 1104);
 constexpr unsigned actorOffset = vramSize + cameraBytes;
 constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof(ActorCommand);
 
@@ -1154,10 +1158,19 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage) {
     vk::DispatchIndirectCommand dispatch{32, prefix, 1};
     if (std::any_of(rows.begin() + prefix, rows.end(), [](auto bits) { return bits != 0; })) {
         TileList ids;
+        auto *base = slot.upload.mapped + vramSize;
+        auto previous = slot.tileCache.bandEnds();
+        // Only nonempty lists use this slot. A zero total also covers
+        // its first use after geometry overwrote the uniform data.
+        bool fresh = slot.tileCache.ends[0] == 0;
         auto list = damage.prepareUpload(ids, slot.tileCache);
-        auto bytes = (list.count - list.first) * sizeof(ids[0]);
-        std::memcpy(slot.upload.mapped + vramSize + windowBytes + list.first * sizeof(ids[0]), ids.data() + list.first,
-                    bytes);
+        auto bands = slot.tileCache.bandEnds();
+        if (fresh || previous != bands) {
+            std::memcpy(base + windowBytes, bands.data(), sizeof(bands));
+            stats.terrainIdBytes += sizeof(bands);
+        }
+        auto bytes = list.count - list.first;
+        std::memcpy(base + listOffset + list.first, ids.data() + list.first, bytes);
         stats.terrainIdBytes += bytes;
         dispatch = vk::DispatchIndirectCommand{1, list.count, 1};
     } else if (!prefix) {

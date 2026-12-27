@@ -60,16 +60,26 @@ static void packedTiles() {
     }
 
     // Simulate a mapped frame slot. Only the returned range is copied.
-    g3::TerrainDamage::TileCache cache;
+    g3::TerrainDamage::TileCache cache, byteCache;
     g3::TerrainDamage::TileIds resident{};
+    g3::TerrainDamage::BandIds packed, bytes{};
     auto upload = [&] {
         auto list = damage.prepareUpload(ids, cache);
+        auto compact = damage.prepareUpload(packed, byteCache);
+        CHECK(compact.first == list.first && compact.count == list.count);
+        std::copy(packed.begin() + compact.first, packed.begin() + compact.count, bytes.begin() + compact.first);
+        auto [lower, middle] = byteCache.bandEnds();
+        CHECK(lower <= 256 && lower <= middle && middle <= 512 && middle <= list.count);
         CHECK(list.first <= list.count && list.count <= ids.size());
         std::copy(ids.begin() + list.first, ids.begin() + list.count, resident.begin() + list.first);
         unsigned count = 0;
         for (unsigned r = 24; r; --r) {
             for (auto bits = damage.tiles[r - 1]; bits; bits &= bits - 1) {
                 CHECK(count < list.count && resident[count] == (r - 1) * 32 + std::countr_zero(bits));
+                // Decode in dispatch order, including identical low bytes
+                // from rows in different bands and any retained prefix.
+                unsigned band = unsigned(count < lower) + unsigned(count < middle);
+                CHECK(resident[count] == bytes[count] + band * 256);
                 ++count;
             }
         }
@@ -90,7 +100,16 @@ static void packedTiles() {
             upload();
         }
     }
+    // Exercise both zero and coincident boundaries and the maximum
+    // exclusive ends of 256 and 512, even after an empty list.
+    for (unsigned bands = 0; bands < 8; ++bands) {
+        for (unsigned y = 0; y < 24; ++y) {
+            damage.tiles[y] = (bands & (1u << (y / 8))) ? ~0u : 0;
+        }
+        upload();
+    }
     cache = {};
+    byteCache = {};
     CHECK(upload() == 0);
 }
 

@@ -38,19 +38,30 @@ struct TerrainDamage {
     std::array<std::uint32_t, 24> tiles{};
     using TileIds = std::array<std::uint16_t, 32 * 24>;
 
+    // A band of eight rows fits exactly in a byte. Two
+    // boundaries recover the high bits of all 768 bottom-up IDs.
+    using BandIds = std::array<std::uint8_t, 32 * 24>;
+    using BandEnds = std::array<std::uint32_t, 2>;
+
     // Per-slot state for a list stored at the front of the upload buffer.
     struct TileCache {
         std::array<std::uint32_t, 24> masks{};
         std::array<std::uint16_t, 24> ends{};
+
+        BandEnds bandEnds() const {
+            return {ends[16], ends[8]};
+        }
     };
     struct Upload {
         unsigned first, count;
     };
 
+    // Use a separate cache per destination. BandIds store the low
+    // byte, while TileIds preserve full coordinates for CPU callers.
     // Start at the bottom where ground often covers the same rows.
     // Keep the resident prefix up to the first changed row. No mapped
     // memory reads are needed, including on write-combined memory.
-    Upload prepareUpload(TileIds &out, TileCache &slot) const {
+    template <class Id> Upload prepareUpload(std::array<Id, 32 * 24> &out, TileCache &slot) const {
         unsigned rows = tiles.size();
         while (rows && slot.masks[rows - 1] == tiles[rows - 1]) {
             --rows;
@@ -76,7 +87,7 @@ struct TerrainDamage {
 
 private:
     // Expand eight bits at a time into raster-ordered IDs.
-    unsigned packRow(TileIds &out, unsigned count, unsigned y) const {
+    template <class Id> unsigned packRow(std::array<Id, 32 * 24> &out, unsigned count, unsigned y) const {
         auto bits = tiles[y];
         if (!bits) {
             return count;
@@ -84,7 +95,7 @@ private:
 
         static constexpr auto table = [] {
             struct Lookup {
-                std::array<std::uint16_t, 8> offsets[256];
+                std::array<Id, 8> offsets[256];
                 std::uint8_t counts[256];
             } t{};
             for (unsigned mask = 0; mask < 256; ++mask) {
@@ -94,17 +105,24 @@ private:
             }
             return t;
         }();
+        constexpr auto repeat = std::uint64_t{0x0101010101010101};
+        auto row = repeat * ((y & 7) * 32);
         for (unsigned x = 0; x < 32; x += 8) {
             unsigned mask = (bits >> x) & 255;
-            // The low three bits select a tile in this aligned group.
-            // A fixed eight-lane loop lets the compiler broadcast the base.
+            // A whole group fits even with all preceding rows full.
+            // The next store overwrites any unused lanes.
             auto ids = table.offsets[mask];
-            for (auto &id : ids) {
-                id |= y * 32 + x;
+            if constexpr (sizeof(Id) == 1) {
+                // Row, group and lookup occupy disjoint bits in each
+                // byte. Broadcast the row just once for all four groups.
+                auto packed = row | (repeat * x) | std::bit_cast<std::uint64_t>(ids);
+                std::memcpy(out.data() + count, &packed, sizeof(packed));
+            } else {
+                for (auto &id : ids) {
+                    id |= y * 32 + x;
+                }
+                std::memcpy(out.data() + count, ids.data(), sizeof(ids));
             }
-            // Even with previous rows full, all eight lanes fit
-            // in the 768 IDs. The next store overwrites the unused tail.
-            std::memcpy(out.data() + count, ids.data(), sizeof(ids));
             count += table.counts[mask];
         }
         return count;
