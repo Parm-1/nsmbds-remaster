@@ -117,8 +117,14 @@ public:
         }
         cmd.pipelineBarrier(transfer | compute, draw, {}, indirect, {}, {});
         if (pitch) {
-            // Timed runs read the counts after the usual slot fence.
             cmd.copyBuffer(*buffer, upload, vk::BufferCopy(offset, at, sizeof(Batch)));
+            // The counters rotate with the producer slot, independently
+            // of the history image. Publish them for the host after the
+            // slot fence and order the next copy to the same 44 bytes.
+            vk::BufferMemoryBarrier counters(Access::eTransferWrite, Access::eHostRead | Access::eTransferWrite,
+                                              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, upload, at,
+                                              sizeof(Batch));
+            cmd.pipelineBarrier(transfer, Stage::eHost | transfer, {}, {}, counters, {});
         }
     }
 

@@ -62,6 +62,6 @@ jobs:
           set -o pipefail
           SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" \
             build/linux/g3_window_pixels 2>&1 | tee build/linux/window-validation.log
-          if grep -E 'Validation Error|SYNC-HAZARD-|VUID-' build/linux/window-validation.log; then
+          if grep -Eq 'Validation Error|SYNC-HAZARD-|VUID-' build/linux/window-validation.log; then
             exit 1
           fi
