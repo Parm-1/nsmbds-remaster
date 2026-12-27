@@ -1,4 +1,4 @@
-#include "models.hpp"
+#include "test_scene.hpp"
 #include "frame_changes.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -716,6 +716,61 @@ static void atlasPixels(g3::TerrainThreads threads) {
             CHECK(unsigned(pixel[3]) == 255);
         }
     }
+}
+
+static void projectionPixels(unsigned scale) {
+    ProjectionFixture scene;
+    auto &terrain = scene.room->terrain;
+    FrameChanges changes(terrain);
+    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
+                      g3::ActorClears::Spans, g3::NearMask::On);
+    g3::Vulkan full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                    g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single,
+                    g3::ActorClears::Bounds, g3::NearMask::Off);
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{12, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{0, -12, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0}};
+    g3::Index indices[] = {0, 1, 2};
+    std::uint8_t pixel = 1;
+    std::uint16_t palette[10]{};
+    palette[1] = 31 | (31 << 5);
+    palette[9] = 31 | (31 << 10);
+    for (auto gpu : {&sparse, &full}) {
+        gpu->loadTerrain(terrain);
+        gpu->writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+        gpu->writePalette(0, std::as_bytes(std::span(palette)));
+        gpu->loadActors(vertices, indices);
+    }
+    CHECK(sparse.terrainStats().nearMask && !full.terrainStats().nearMask);
+
+    // Walk all 64 near-layer alignments, reversing direction each row.
+    // On every other tick the distant layer moves alone. The actors
+    // still uncover tiles on both sides of the previous silhouette.
+    unsigned frame = 0;
+    for (unsigned y = 504; y < 512; ++y) {
+        for (unsigned i = 0; i < 16; ++i) {
+            unsigned x = (y & 1) ? 1023 - i : 1008 + i;
+            g3::Camera view{x, y, frame++, 0};
+            auto actors = scene.models.draw(scene.stage, view);
+            CHECK(actors.size() == 4 && changes.updateScene(view, actors, false));
+            sparse.submitTerrain(view, true, actors, changes.sceneryDamage(), changes.emptyForeground(),
+                                 changes.projection());
+            full.submitTerrain(view, true, actors);
+            auto got = sparse.pixels(), expected = full.pixels();
+            CHECK(got.size() == 256 * 192 * 4 * scale * scale);
+            CHECK(std::ranges::equal(got, expected));
+            if (frame == 1) {
+                // A red texel in the mixed tile and a blue distant texel
+                // through the transparent tile across the horizontal seam.
+                CHECK(unsigned(got[0]) == 251 && unsigned(got[2]) == 0);
+                CHECK(unsigned(got[8 * scale * 4 + 2]) == 251);
+            }
+        }
+    }
+    auto stats = sparse.terrainStats();
+    CHECK(stats.actorPasses == frame && stats.actorInstances == 4 * frame);
+    CHECK(stats.terrainGroups < frame * 768 && full.terrainStats().terrainGroups == frame * 768);
 }
 
 static void pixels() {
@@ -1656,6 +1711,8 @@ int main(int argc, char **argv) {
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);
     pixels();
+    projectionPixels(1);
+    projectionPixels(4);
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);

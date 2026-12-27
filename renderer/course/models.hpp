@@ -6,6 +6,10 @@ namespace native {
 // Immutable pose ranges in the resident mesh buffer. The draw list reuses
 // storage reserved at stage load.
 class Models {
+    // Only the synthetic rendering tests construct a bank without cartridge data.
+    friend struct ProjectionFixture;
+    Models() = default;
+
     struct Character {
         g3::Actor idle{}, jump{}, fall{}, spin{}, wall{}, shoot{};
         std::array<g3::Actor, 12> run{};

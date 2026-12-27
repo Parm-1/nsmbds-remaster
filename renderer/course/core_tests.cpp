@@ -1,4 +1,4 @@
-#include "models.hpp"
+#include "test_scene.hpp"
 #include "frame_changes.hpp"
 #include "frame_clock.hpp"
 #include "stone_textures.hpp"
@@ -1348,24 +1348,9 @@ static void nearCoverage() {
 }
 
 static void nearFootprints() {
-    // The distant image always changes in a one-pixel pan. Half-speed
-    // near scenery holds its position from even to odd camera X.
-    auto t = std::make_unique<g3::Terrain>();
-    std::fill_n(t->distant, 4096, 1);
-    t->characters[32768 + 64] = 1;
-    std::fill_n(t->characters + 32768 + 128, 64, 1);
-    t->layers[1].verticalRate = 4096;
-    for (unsigned j = 0; j < 512; ++j) {
-        t->layers[0].rows[j].horizontalRate = 4096;
-        t->layers[1].rows[j].horizontalRate = 2048;
-    }
-    // Characters 0, 1 and 2 are blank, mixed and opaque respectively.
-    for (unsigned y = 0; y < 64; ++y) {
-        for (unsigned x = 0; x < 64; ++x) {
-            t->near[64 * y + x] = ((x ^ (3 * y)) + x / 4) % 3;
-        }
-    }
-    FrameChanges masked(*t), direct(*t, false);
+    auto room = ProjectionFixture::makeRoom();
+    auto &t = room->terrain;
+    FrameChanges masked(t), direct(t, false);
     for (unsigned top = 504; top < 512; ++top) {
         for (unsigned left = 504; left < 512; ++left) {
             for (auto *changes : {&masked, &direct}) {
@@ -1383,7 +1368,7 @@ static void nearFootprints() {
                         for (unsigned x : {0u, 7u}) {
                             auto i = ((left + col * 8 + x) & 511) / 8;
                             auto j = ((top + row * 8 + y) & 511) / 8;
-                            auto tile = t->near[j * 64 + i];
+                            auto tile = t.near[j * 64 + i];
                             blank &= tile == 0;
                             opaque &= tile == 2;
                         }
@@ -1966,6 +1951,49 @@ static void starCoinVisibility(Stage &stage, Models &models) {
     check(128, 240 * unit, true);
     check(128, 240 * unit + 1, false);
     stage.starCoins.swap(saved);
+}
+
+static void actorProjection() {
+    ProjectionFixture scene;
+    auto &stage = scene.stage;
+    auto &models = scene.models;
+    starCoinVisibility(stage, models);
+
+    g3::Camera view{1024, 512};
+    CHECK(stage.activeStones.size() == 1);
+    auto &stone = stage.stones[0];
+    auto &shape = scene.room->stones[0];
+    auto check = [&](int x, int y, bool visible) {
+        stone.x = int(view.x) * Body::unit + x;
+        stone.y = int(view.y) * Body::unit + y;
+        auto actors = models.draw(stage, view);
+        CHECK(actors.size() == 3 + unsigned(visible));
+        if (visible) {
+            CHECK(actors[1].anchor[0] == float((x + 2048) >> 12));
+            CHECK(actors[1].anchor[1] == float((y + 2047) >> 12));
+        }
+    };
+    // X rounds an exact half up and Y rounds it down.
+    int left = -shape.width * Body::unit + 2048, right = 256 * Body::unit - 2048;
+    int top = -shape.height * Body::unit + 2048, bottom = 192 * Body::unit - 2048;
+    check(left - 1, 0, false);
+    check(left, 0, true);
+    check(right - 1, 0, true);
+    check(right, 0, false);
+    check(0, top, false);
+    check(0, top + 1, true);
+    check(0, bottom, true);
+    check(0, bottom + 1, false);
+
+    // The sprite uses a local palette shift as well as the room bank.
+    // Drawing repeatedly must leave the source pose unchanged.
+    for (unsigned bank : {0u, 1u, 1u, 0u}) {
+        scene.room->paletteIndex = bank;
+        auto actors = models.draw(stage, view);
+        CHECK(actors.size() == 3);
+        CHECK(actors[0].paletteShift == 0 && actors[1].paletteShift == 0);
+        CHECK(actors[2].paletteShift == 1 + bank * 128);
+    }
 }
 
 static void route(const Cartridge &cart, bool stars) {
@@ -2840,6 +2868,7 @@ int main(int argc, char **argv) {
     scrollOffsets();
     nearCoverage();
     nearFootprints();
+    actorProjection();
     fractionalScroll();
     retainedBackdrop();
     stationaryParallax();
