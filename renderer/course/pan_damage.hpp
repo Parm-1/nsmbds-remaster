@@ -16,7 +16,13 @@ class PanDamage {
     const g3::Terrain &terrain;
     bool enabled = false;
     bool maskNear;
+    bool hasOpaque = false;
+    enum class Cover : std::uint8_t { Unknown, Partial, Complete };
+    Cover cover = Cover::Unknown;
     unsigned scrolling = 0;
+    // While only the distant layer moves, the same near tiles occlude
+    // it on every tick. Rebuild lazily after the camera moves.
+    g3::TerrainDamage visible;
 
     // A bit marks a tile whose samples could change when shifted.
     // Repeat the first 24 rows so a whole LCD view fits across the seam.
@@ -182,20 +188,24 @@ class PanDamage {
             std::copy_n(a.begin(), 24, a.begin() + 64);
         }
         std::copy_n(m.down.begin(), 24, m.down.begin() + 64);
-        // Equal scroll rates can share a single projection, including
-        // across the map seam for a completely uniform layer.
+        // Join matching rates across the map seam. The scanlines on
+        // either side can form one complete tile row, even on a layer
+        // with a different rate elsewhere.
         const auto &rates = terrain.layers[layerIndex].rows;
-        if (std::ranges::all_of(rates, [&](auto scanline) {
-                return scanline.horizontalRate == rates[0].horizontalRate && !scanline.velocity;
-            })) {
+        auto same = [&](unsigned a, unsigned b) {
+            return rates[a].horizontalRate == rates[b].horizontalRate && rates[a].velocity == rates[b].velocity;
+        };
+        unsigned prefix = 1;
+        while (prefix < 512 && same(0, prefix)) {
+            ++prefix;
+        }
+        if (prefix == 512) {
             m.run.fill(512);
             return;
         }
-        m.run[511] = 1;
+        m.run[511] = same(511, 0) ? 1 + prefix : 1;
         for (int j = 510; j >= 0; --j) {
-            bool match =
-                rates[j].horizontalRate == rates[j + 1].horizontalRate && rates[j].velocity == rates[j + 1].velocity;
-            m.run[j] = match ? m.run[j + 1] + 1 : 1;
+            m.run[j] = same(j, j + 1) ? m.run[j + 1] + 1 : 1;
         }
     }
 
@@ -382,23 +392,29 @@ class PanDamage {
 
     // Before adding near-layer changes, drop distant tiles hidden in
     // the new view. If their cover changed, the near pass restores them.
-    void hideDistant(g3::Camera view, g3::TerrainDamage &damage) const {
+    void hideDistant(g3::Camera view, g3::TerrainDamage &damage, unsigned limit) const {
         const auto &layer = terrain.layers[1];
         unsigned top = firstLine(layer, view.y);
-        // The top scanline precedes HBlank. Keep its tile row.
-        for (unsigned r = 1; r < 24;) {
-            unsigned j = (top + 8 * r - 1) & 511;
-            // Reuse the horizontal shift across complete rows in the
-            // same scrolling band. A row crossing a boundary stays dirty.
-            unsigned rows = maps[1].run[j] / 8;
+        for (unsigned r = 0; r < limit;) {
+            // LCD lines 0 and 1 both use the first rate entry. The
+            // first tile row therefore needs seven matching entries.
+            unsigned first = r == 0;
+            unsigned j = (top + 8 * r + first - 1) & 511;
+            unsigned rows = (maps[1].run[j] + first) / 8;
             if (!rows) {
                 ++r;
                 continue;
             }
             auto rate = layer.rows[j];
-            unsigned left = ((view.x - layer.left) * rate.horizontalRate + (view.frame + 1) * rate.velocity) >> 12;
-            Coverage solid(opaque, left, top);
-            unsigned end = std::min(24u, r + rows);
+            unsigned phase = (view.x - layer.left) * rate.horizontalRate + (view.frame + 1) * rate.velocity;
+            // Line zero precedes HBlank. Keep its row if the two
+            // phases sample different columns of the wrapping map.
+            if (first && ((phase ^ (phase - rate.velocity)) & (511u << 12))) {
+                ++r;
+                continue;
+            }
+            Coverage solid(opaque, phase >> 12, top);
+            unsigned end = std::min(limit, r + rows);
             for (; r < end; ++r) {
                 damage.tiles[r] &= ~solid(r);
             }
@@ -470,7 +486,10 @@ public:
         }
         build<0>(terrain.distant, profiles);
         build<1>(terrain.near, profiles);
-        opaque.prepare();
+        hasOpaque = std::any_of(opaque.single.begin(), opaque.single.begin() + 64, [](auto row) { return row != 0; });
+        if (hasOpaque) {
+            opaque.prepare();
+        }
         if (maskNear) {
             blank.prepare();
         }
@@ -478,7 +497,8 @@ public:
 
     // A full refresh has no previous view to project against. A single
     // static band covers the display when entries 0 through 190 match.
-    void resetScroll(g3::Camera view, g3::TerrainScroll &scroll) const {
+    void resetScroll(g3::Camera view, g3::TerrainScroll &scroll) {
+        cover = Cover::Unknown;
         scroll = {};
         if (!enabled && !scrolling) {
             return;
@@ -495,14 +515,47 @@ public:
     }
 
     unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
-                        g3::TerrainScroll &scroll) const {
+                        g3::TerrainScroll &scroll) {
+        if (before.frame == after.frame || !scrolling) {
+            return 0;
+        }
         unsigned bottom = 0;
-        if (before.frame != after.frame) {
-            for (auto layers = scrolling; layers; layers &= layers - 1) {
-                unsigned i = std::countr_zero(layers);
-                unsigned top = firstLine(terrain.layers[i], after.y);
-                bottom = std::max(bottom, project<true, false>(i, top, before, after, damage, scroll));
+        if (scrolling & 1) {
+            if (hasOpaque && !(scrolling & 2) && cover == Cover::Unknown) {
+                visible = g3::TerrainDamage::full();
+                hideDistant(after, visible, 24);
+                cover = Cover::Partial;
+                if (visible.tiles == g3::TerrainDamage{}.tiles) {
+                    // No distant samples until the next camera move.
+                    // Retire the old offsets before skipping projection.
+                    scroll.rows[0] = {};
+                    cover = Cover::Complete;
+                }
             }
+            if (cover == Cover::Complete) {
+                return 0;
+            }
+            unsigned top = firstLine(terrain.layers[0], after.y);
+            bottom = project<true, false>(0, top, before, after, damage, scroll);
+            if (bottom && hasOpaque) {
+                unsigned limit = (bottom + 7) / 8;
+                if (cover == Cover::Partial) {
+                    for (unsigned r = 0; r < limit; ++r) {
+                        damage.tiles[r] &= visible.tiles[r];
+                    }
+                } else {
+                    hideDistant(after, damage, limit);
+                }
+                // Preserve a partial last scanline band when it survives.
+                while (bottom && !damage.tiles[(bottom - 1) / 8]) {
+                    bottom = (bottom - 1) & ~7u;
+                }
+            }
+        }
+        if (scrolling & 2) {
+            // Moving near scenery can reveal an unchanged distant tile.
+            unsigned top = firstLine(terrain.layers[1], after.y);
+            bottom = std::max(bottom, project<true, false>(1, top, before, after, damage, scroll));
         }
         return bottom;
     }
@@ -519,6 +572,7 @@ public:
             resetScroll(after, scroll);
             return;
         }
+        cover = Cover::Unknown;
         g3::TerrainDamage changed;
         for (unsigned i = 0; i < 2; ++i) {
             const auto &layer = terrain.layers[i];
@@ -533,8 +587,8 @@ public:
                 // on its previous map lines. Its offsets still apply.
                 continue;
             }
-            if (i == 0 && touched) {
-                hideDistant(after, changed);
+            if (i == 0 && touched && hasOpaque) {
+                hideDistant(after, changed, (touched + 7) / 8);
             }
         }
 

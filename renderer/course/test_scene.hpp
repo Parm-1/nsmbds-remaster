@@ -41,6 +41,21 @@ struct ProjectionFixture {
         return room;
     }
 
+    static std::unique_ptr<Course> makeDriftRoom() {
+        auto room = makeRoom();
+        auto &t = room->terrain;
+        // A static wall covers the left half of the map. Behind it
+        // the gradient advances one texel every frame, even at rest.
+        for (unsigned i = 0; i < 4096; ++i) {
+            t.near[i] = i % 64 < 32 ? 2 : 0;
+        }
+        for (unsigned j = 0; j < 512; ++j) {
+            t.layers[0].rows[j] = {0, 4096};
+            t.layers[1].rows[j] = {4096, 0};
+        }
+        return room;
+    }
+
     std::unique_ptr<Course> room = makeRoom();
     Stage stage{*room};
     Models models;

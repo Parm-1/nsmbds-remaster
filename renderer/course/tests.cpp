@@ -773,6 +773,39 @@ static void projectionPixels(unsigned scale) {
     CHECK(stats.terrainGroups < frame * 768 && full.terrainStats().terrainGroups == frame * 768);
 }
 
+static void coveredPixels(unsigned scale) {
+    auto room = ProjectionFixture::makeDriftRoom();
+    FrameChanges changes(room->terrain);
+    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
+                      g3::ActorClears::Spans, g3::NearMask::On);
+    g3::Vulkan full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                    g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single,
+                    g3::ActorClears::Bounds, g3::NearMask::Off);
+    sparse.loadTerrain(room->terrain);
+    full.loadTerrain(room->terrain);
+    unsigned skipped = 0;
+    // Hold for 32 frames behind the wall, then expose eight columns.
+    for (unsigned frame = 0; frame < 64; ++frame) {
+        g3::Camera view{frame < 32 ? 0u : 64u, 0, frame};
+        if (changes.updateScene(view, {}, false)) {
+            sparse.submitTerrain(view, true, {}, changes.sceneryDamage(), changes.emptyForeground(),
+                                 changes.projection());
+        } else {
+            ++skipped;
+        }
+        full.submitTerrain(view, true);
+        auto got = sparse.pixels(), expected = full.pixels();
+        CHECK(got.size() == 256 * 192 * 4 * scale * scale);
+        CHECK(std::ranges::equal(got, expected));
+        // The top-right pixel turns from green to a blue gradient.
+        CHECK(unsigned(got[255 * scale * 4 + 2]) == (frame < 32 ? 0u : 251u));
+    }
+    CHECK(skipped == 31);
+    CHECK(sparse.terrainStats().terrainGroups == 2 * 768 + 31 * 8 * 24);
+    CHECK(full.terrainStats().terrainGroups == 64 * 768);
+}
+
 static void pixels() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
@@ -1713,6 +1746,8 @@ int main(int argc, char **argv) {
     pixels();
     projectionPixels(1);
     projectionPixels(4);
+    coveredPixels(1);
+    coveredPixels(4);
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);

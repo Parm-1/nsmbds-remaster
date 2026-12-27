@@ -1051,13 +1051,12 @@ static void hiddenBackground() {
         }
     };
     g3::TerrainDamage expected;
-    expected.tiles[0] = ~0u; // The first line uses a separate HBlank phase.
     check(expected);
     // A hole in column zero can expose both neighboring output tiles.
     for (unsigned y = 0; y < 64; ++y) {
         t->near[64 * y] = 0xfc03;
     }
-    std::fill(expected.tiles.begin() + 1, expected.tiles.end(), 3u);
+    expected.tiles.fill(3u);
     check(expected);
     // A mid-tile rate change prevents a whole-row opacity proof.
     t->layers[1].rows[17].horizontalRate = 0;
@@ -1375,8 +1374,7 @@ static void nearFootprints() {
                     }
                     auto bit = 1u << col;
                     CHECK(bool(masked.projection().emptyNear[row] & bit) == blank);
-                    // The first line precedes the horizontal blank update.
-                    CHECK(bool(masked.sceneryDamage().tiles[row] & bit) == (!row || !opaque));
+                    CHECK(bool(masked.sceneryDamage().tiles[row] & bit) == !opaque);
                 }
             }
         }
@@ -1566,6 +1564,77 @@ static void stationaryParallax() {
     CHECK(split.sceneryRows() == 0);
     CHECK(split.updateScene({0, 0, 3}, {}, false));
     CHECK(split.sceneryDamage().tiles[0] == 1);
+}
+
+static void coveredScroll() {
+    auto room = ProjectionFixture::makeDriftRoom();
+    auto &t = room->terrain;
+    for (bool mask : {false, true}) {
+        FrameChanges changes(t, mask);
+        auto check = [&](g3::Camera view, unsigned columns) {
+            CHECK(changes.updateScene(view, {}, false) == bool(columns));
+            CHECK(changes.sceneryRows() == (columns ? 192u : 0u));
+            for (auto bits : changes.sceneryDamage().tiles) {
+                CHECK(bits == columns);
+            }
+            checkProjection(t, changes.projection(), view);
+        };
+        check({}, ~0u);
+        check({0, 0, 1}, 0);
+        check({0, 0, 2}, 0);
+        // A one-pixel pan reveals the right edge after two retained
+        // frames. Both the wall and the animated layer must be current.
+        check({1, 0, 3}, 1u << 31);
+        check({1, 0, 4}, 1u << 31);
+        check({1, 0, 5}, 1u << 31);
+        check({0, 0, 6}, 1u << 31);
+        check({0, 0, 7}, 0);
+        check({64, 0, 8}, ~0u);
+        check({64, 0, 9}, 0xff000000u);
+        check({64, 0, ~0u}, 0xff000000u);
+        check({64, 0, 0}, 0xff000000u);
+    }
+
+    // The lower 23 rows are hidden. Drop those rows, keeping the top
+    // tile row where the first two lines can still change.
+    std::fill_n(t.near, 32, 0);
+    for (unsigned j = 1; j < 7; ++j) {
+        t.layers[0].rows[j] = {};
+    }
+    FrameChanges band(t);
+    CHECK(band.updateScene({}, {}, false));
+    CHECK(band.updateScene({0, 0, 1}, {}, false));
+    CHECK(band.sceneryDamage().tiles[0] == ~0u);
+    CHECK(band.sceneryRows() == 8);
+    // When the final moving band itself remains visible, its original
+    // scanline bound survives the masking step.
+    for (unsigned j = 7; j < 512; ++j) {
+        t.layers[0].rows[j] = {};
+    }
+    FrameChanges partial(t);
+    CHECK(partial.updateScene({}, {}, false));
+    CHECK(partial.updateScene({0, 0, 1}, {}, false));
+    CHECK(partial.sceneryRows() == 2);
+
+    // A half-texel near scroll alternates between sharing the first
+    // line's phase and sampling a different column after HBlank.
+    std::fill_n(t.near, 32, 2);
+    for (auto &rate : t.layers[0].rows) {
+        rate = {0, 4096};
+    }
+    for (auto &rate : t.layers[1].rows) {
+        rate = {0, 2048};
+    }
+    FrameChanges moving(t);
+    CHECK(moving.updateScene({}, {}, false));
+    for (unsigned tick = 1; tick < 40; ++tick) {
+        CHECK(moving.updateScene({0, 0, tick}, {}, false));
+        unsigned columns = (tick + 15) / 16;
+        unsigned edge = ~0u << (32 - columns);
+        CHECK(moving.sceneryDamage().tiles[0] == ((tick & 1) ? ~0u : edge));
+        CHECK(moving.sceneryDamage().tiles[1] == (~0u << (32 - (tick + 16) / 16)));
+        checkProjection(t, moving.projection(), {0, 0, tick});
+    }
 }
 
 static void counterDamage() {
@@ -2874,6 +2943,7 @@ int main(int argc, char **argv) {
     fractionalScroll();
     retainedBackdrop();
     stationaryParallax();
+    coveredScroll();
     counterDamage();
     coinContacts();
     coinProbeOrder();
