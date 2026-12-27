@@ -145,8 +145,8 @@ struct TerrainCommands {
 
     // Called after both slot fences retire. A miss records into an unused
     // buffer or replaces the least recently submitted one.
-    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const Actor> actors,
-                vk::Rect2D required, vk::Rect2D &area, vk::CommandBuffer &cmd) {
+    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const Actor> actors, vk::Rect2D required,
+                vk::Rect2D &area, vk::CommandBuffer &cmd) {
         // Accept at most 50% extra clear work. Prefer a tighter fit if
         // the most recent recording would clear more than a fresh one.
         unsigned target = pixelsIn(area);
@@ -200,24 +200,29 @@ struct TerrainCommands {
     }
 };
 
+// Keep the actor history with the pixels that were actually drawn.
+// Only the upload buffers, descriptors and commands rotate in shared mode.
+struct RenderTarget {
+    Target color;
+    vk::UniqueFramebuffer framebuffer;
+    TerrainDamage covered;
+    unsigned tileCount = 0;
+    std::vector<Actor> lastActors;
+};
+
 struct Slot {
-    Target color, lcd;
+    RenderTarget *output3D = nullptr;
+    Target lcd;
     vk::Extent2D lcdSize;
     bool lcdReady = false;
-    TerrainDamage covered;
     TerrainDamage::TileCache tileCache;
     bool shading = false;
-    vk::UniqueFramebuffer framebuffer;
     Buffer upload, readback, screens;
     Buffer *output = nullptr;
     vk::Image lcdImage;
     vk::DescriptorSet graphics, composite;
     bool dual = false, terrain = false;
-    // Each slot has its own persistent color attachment. Its image is
-    // readable in GENERAL until replaced by another render pass.
     bool keepActors = false;
-    unsigned tileCount = 0;
-    std::vector<Actor> lastActors;
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
@@ -233,7 +238,7 @@ struct Slot {
 // An edit affects the old and new footprints of the changed draws, even
 // when they overlap an unchanged actor. Keep the full mask for rendering
 // the actor attachment. Only the subsequent composite can skip those tiles.
-void includeActorChanges(TerrainDamage &damage, const ActorCoverage &bounds, const Slot &old,
+void includeActorChanges(TerrainDamage &damage, const ActorCoverage &bounds, const RenderTarget &old,
                          std::span<const Actor> next, const TerrainDamage &covered) {
     if (damage.tiles == TerrainDamage::full().tiles) {
         return;
@@ -291,8 +296,8 @@ struct Vulkan::Impl {
     bool windowTracked = false;
     void invalidateActors() {
         windowTracked = false;
-        for (auto &slot : ring) {
-            slot.lastActors.clear();
+        for (auto &image : targets) {
+            image.lastActors.clear();
         }
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
@@ -333,13 +338,16 @@ struct Vulkan::Impl {
     void record3D(Slot &slot, const Frame &f);
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
+    const bool sharedColor;
+    std::array<RenderTarget, slots> targets;
     std::array<Slot, slots> ring;
     std::unique_ptr<Swapchain<slots>> swapchain;
     unsigned current = slots - 1;
     unsigned scale;
     vk::Extent2D extent;
 
-    Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode);
+    Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
+         ColorBuffering color);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -384,8 +392,9 @@ struct Vulkan::Impl {
     }
 };
 
-Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode)
-    : scale(factor), extent(256 * factor, 192 * factor) {
+Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
+                   ColorBuffering color)
+    : sharedColor(color == ColorBuffering::Shared), scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
     }
@@ -483,12 +492,13 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     }
     for (unsigned i = 0; i < slots; ++i) {
         ring[i].query = i * 2;
+        ring[i].output3D = &targets[sharedColor ? 0 : i];
         initSlot(ring[i]);
         if (swapchain) {
             auto &slot = ring[i];
             vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, windowBytes);
-            swapchain->attach(i, *slot.color.view, camera, tileOffset, uploadBytes(scale > 1), slot.upload.mapped,
-                              timestamps);
+            swapchain->attach(i, *slot.output3D->color.view, camera, tileOffset, uploadBytes(scale > 1),
+                              slot.upload.mapped, timestamps);
         }
     }
 }
@@ -554,6 +564,9 @@ Target Vulkan::Impl::target(Format format, vk::ImageUsageFlags usage, vk::ImageA
     if (usage & vk::ImageUsageFlagBits::eTransientAttachment) {
         preferred = Memory::eLazilyAllocated;
     }
+    if (usage & vk::ImageUsageFlagBits::eColorAttachment) {
+        stats.colorBytes += req.size;
+    }
     out.memory = allocate(req, Memory::eDeviceLocal, preferred);
     device->bindImageMemory(*out.image, *out.memory, 0);
     out.view =
@@ -585,28 +598,36 @@ void Vulkan::Impl::initPass() {
                                                 Layout::eDepthStencilAttachmentOptimal}};
     vk::AttachmentReference color(0, Layout::eColorAttachmentOptimal), depth(1, Layout::eDepthStencilAttachmentOptimal);
     vk::SubpassDescription subpass({}, vk::PipelineBindPoint::eGraphics, 0, nullptr, 1, &color, nullptr, &depth);
-    // All three slots clear and discard the same depth attachment. Order
-    // overlapping depth tests on the graphics queue, leaving compute and
-    // the other slot's color sampling independent. The explicit dependency
-    // must also cover the transition and clear of the slot's own color.
+    // Depth reuse only needs framebuffer-local ordering. For shared
+    // color, also finish all earlier samples and capture reads before
+    // the next clear and its implicit layout transition. A scaled
+    // window can sample the same actor texel at unrelated coordinates.
     auto tests = Stage::eEarlyFragmentTests | Stage::eLateFragmentTests;
     auto writes = Access::eDepthStencilAttachmentWrite;
     vk::SubpassDependency reuse(VK_SUBPASS_EXTERNAL, 0, tests, tests | Stage::eColorAttachmentOutput, writes,
                                 writes | Access::eDepthStencilAttachmentRead | Access::eColorAttachmentWrite,
                                 vk::DependencyFlagBits::eByRegion);
-    pass = device->createRenderPassUnique({{}, attachments, subpass, reuse});
+    vk::SubpassDependency reuseColor(
+        VK_SUBPASS_EXTERNAL, 0,
+        Stage::eColorAttachmentOutput | Stage::eComputeShader | Stage::eFragmentShader | Stage::eTransfer,
+        Stage::eColorAttachmentOutput, Access::eColorAttachmentWrite, Access::eColorAttachmentWrite);
+    vk::SubpassDependency dependencies[] = {reuse, reuseColor};
+    pass = device->createRenderPassUnique({{}, attachments, subpass, {sharedColor ? 2u : 1u, dependencies}});
 }
 
 void Vulkan::Impl::initSlot(Slot &slot) {
     using Image = vk::ImageUsageFlagBits;
     using Aspect = vk::ImageAspectFlagBits;
-    auto usage = Image::eColorAttachment | Image::eTransferSrc | Image::eStorage;
-    if (swapchain) {
-        usage |= Image::eSampled;
+    auto &output = *slot.output3D;
+    if (!output.framebuffer) {
+        auto usage = Image::eColorAttachment | Image::eTransferSrc | Image::eStorage;
+        if (swapchain) {
+            usage |= Image::eSampled;
+        }
+        output.color = target(colorFormat, usage, Aspect::eColor, extent);
+        vk::ImageView views[] = {*output.color.view, *depth.view};
+        output.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
     }
-    slot.color = target(colorFormat, usage, Aspect::eColor, extent);
-    vk::ImageView views[] = {*slot.color.view, *depth.view};
-    slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
     // A timed window copies the draw counts to the end of the staging slot.
     // Interactive play needs neither the copy nor a GPU-to-host transfer.
     auto measure = swapchain && queries;
@@ -806,7 +827,7 @@ void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
             slot.composite = device->allocateDescriptorSets({*compositePool, *compositeSet}).front();
             vk::DescriptorBufferInfo camera(*slot.upload.buffer, vramSize, cameraBytes);
             vk::DescriptorBufferInfo state(*vram.buffer, textureRegion, coverageOffset + sizeof(masks));
-            vk::DescriptorImageInfo image({}, *slot.color.view, Layout::eGeneral);
+            vk::DescriptorImageInfo image({}, *slot.output3D->color.view, Layout::eGeneral);
             vk::WriteDescriptorSet writes[] = {{slot.composite, 0, 0, 1, Type::eStorageBuffer, nullptr, &state},
                                                {slot.composite, 1, 0, 1, Type::eStorageImage, &image},
                                                {slot.composite, 4, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
@@ -881,7 +902,7 @@ void Vulkan::Impl::makeReadable(Slot &slot) {
     auto cmd = slot.cmd;
     vk::ImageMemoryBarrier readable(Access::eColorAttachmentWrite, Access::eShaderRead, Layout::eColorAttachmentOptimal,
                                     Layout::eGeneral, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
-                                    *slot.color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
+                                    *slot.output3D->color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
     cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eComputeShader | Stage::eFragmentShader, {}, {}, {},
                         readable);
 }
@@ -958,7 +979,7 @@ void Vulkan::Impl::record3D(Slot &slot, const Frame &f) {
     auto channel = [&](unsigned shift) { return float((f.clearColor >> shift) & 31) / 31; };
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array{channel(0), channel(5), channel(10), channel(16)}),
                               vk::ClearDepthStencilValue(f.clearDepth / 32767.f, 0)};
-    cmd.beginRenderPass({*pass, *slot.framebuffer, {{0, 0}, extent}, clear}, vk::SubpassContents::eInline);
+    cmd.beginRenderPass({*pass, *slot.output3D->framebuffer, {{0, 0}, extent}, clear}, vk::SubpassContents::eInline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     constexpr vk::DeviceSize vertexOffset = vramSize;
     if (!packed) {
@@ -1059,12 +1080,13 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
         } else {
             vk::ImageMemoryBarrier toCopy(Access::eColorAttachmentWrite, Access::eTransferRead,
                                           Layout::eColorAttachmentOptimal, Layout::eTransferSrcOptimal,
-                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *slot.color.image,
+                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, *slot.output3D->color.image,
                                           {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
             cmd.pipelineBarrier(Stage::eColorAttachmentOutput, Stage::eTransfer, {}, {}, {}, toCopy);
             vk::BufferImageCopy copy(0, 0, 0, {vk::ImageAspectFlagBits::eColor, 0, 0, 1}, {},
                                      {extent.width, extent.height, 1});
-            cmd.copyImageToBuffer(*slot.color.image, Layout::eTransferSrcOptimal, *slot.readback.buffer, copy);
+            cmd.copyImageToBuffer(*slot.output3D->color.image, Layout::eTransferSrcOptimal, *slot.readback.buffer,
+                                  copy);
         }
         vk::MemoryBarrier toHost(Access::eTransferWrite, Access::eHostRead);
         cmd.pipelineBarrier(Stage::eTransfer, Stage::eHost, {}, toHost, {}, {});
@@ -1144,8 +1166,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 windowDamage.add(x, y, x + 16, y + 16);
             }
         }
-        bool keep = slot.terrain && !actors.empty() &&
-                    std::equal(actors.begin(), actors.end(), slot.lastActors.begin(), slot.lastActors.end());
+        auto &output = *slot.output3D;
+        bool keep = !actors.empty() && std::ranges::equal(actors, output.lastActors);
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
         TerrainView view{*camera};
@@ -1156,13 +1178,13 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         vk::Rect2D area{}, required{};
         bool clipped = false;
         if (keep) {
-            // The slot's mask follows its camera in the same persistent upload.
-            // Identical actors reuse both the mask and the rendered attachment.
             ++stats.reusedActors;
-            std::memcpy(dst, &view.camera, sizeof(Camera));
+            // A shared image can have been drawn from a different upload
+            // slot. Republish its coverage with this slot's new camera.
+            view.coverage = output.covered;
+            std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
             auto region = bounds.mask(view.coverage.tiles, actors);
-            slot.covered = view.coverage;
             required = renderArea(region, scale);
             // Give nearby actors a tile of travel in each direction when
             // recording. Reuse needs only the actual bounds. Avoid growing
@@ -1190,20 +1212,26 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // Compare with the immediately preceding frame even when the
         // actor attachment happens to match this slot's older draw list.
         auto sceneryDamage = windowDamage;
-        includeActorChanges(windowDamage, bounds, last, actors, slot.covered);
+        if (!sharedColor || !keep) {
+            includeActorChanges(windowDamage, bounds, *last.output3D, actors, view.coverage);
+        }
         bool shading = prepareTiles(slot, layered ? sceneryDamage : windowDamage);
+        if (!keep) {
+            output.tileCount = 0;
+        }
         if (layered && !actors.empty()) {
             // Preserve coverage for direct repaints. On tiled windows
             // the GPU selects the visible runs from the existing mask.
-            if (!keep || slot.captured || slot.wiping != wiping) {
-                swapchain->setOverlay(next, slot.covered, wiping);
-                slot.tileCount = 0;
-                for (auto bits : slot.covered.tiles) {
-                    slot.tileCount += std::popcount(bits);
+            if (sharedColor || !keep || slot.captured || slot.wiping != wiping) {
+                swapchain->setOverlay(next, view.coverage, wiping);
+            }
+            if (!output.tileCount) {
+                for (auto bits : view.coverage.tiles) {
+                    output.tileCount += std::popcount(bits);
                 }
             }
             ++stats.overlayFrames;
-            stats.overlayTiles += slot.tileCount;
+            stats.overlayTiles += output.tileCount;
         }
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
@@ -1212,10 +1240,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             reuse = slot.commands.select(*device, *pool, key, actors, required, area, slot.cmd);
         }
         if (!keep) {
+            output.covered = view.coverage;
             if (actors.empty()) {
-                slot.lastActors.clear();
+                output.lastActors.clear();
             } else {
-                slot.lastActors.assign(actors.begin(), actors.end());
+                output.lastActors.assign(actors.begin(), actors.end());
             }
         }
         slot.shading = shading;
@@ -1268,9 +1297,13 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         slot.lcdReady = true;
     }
     slot.dual = dual;
-    if (slot.terrain && !camera) {
-        // Geometry and packed polygon submissions share this upload range.
-        slot.tileCache = {};
+    if (!camera) {
+        // A geometry pass replaces the image even when the submitting
+        // slot had no terrain commands. Its upload range is also reused.
+        slot.output3D->lastActors.clear();
+        if (slot.terrain) {
+            slot.tileCache = {};
+        }
     }
     slot.terrain = camera != nullptr;
     windowTracked = present;
@@ -1279,8 +1312,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     current = next;
 }
 
-Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode)) {}
+Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
+               ColorBuffering color)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
@@ -1388,7 +1422,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {
     auto cmd = slot.cmd;
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
-    cmd.beginRenderPass({*pass, *slot.framebuffer, area, clear}, vk::SubpassContents::eInline);
+    cmd.beginRenderPass({*pass, *slot.output3D->framebuffer, area, clear}, vk::SubpassContents::eInline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
     cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
@@ -1489,9 +1523,9 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
         if (!slot.dual && !(slot.terrain && !dual && !bottom)) {
             throw std::logic_error("No composed frame to present");
         }
-        auto source = slot.dual                                                           ? Scanout::Screens
-                      : v.normal.background && !slot.captured && !slot.lastActors.empty() ? Scanout::Layers
-                                                                                          : Scanout::Terrain;
+        auto source = slot.dual                                                                     ? Scanout::Screens
+                      : v.normal.background && !slot.captured && !slot.output3D->lastActors.empty() ? Scanout::Layers
+                                                                                                    : Scanout::Terrain;
         v.swapchain->draw(index, source, dual, bottom);
     }
 }

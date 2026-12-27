@@ -171,7 +171,7 @@ Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `-
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares the full RGBA image against a complete redraw on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares the shared actor image and incremental terrain updates against a full terrain redraw with three independent actor images. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
 build/linux/course/g3_course_tests --verify-ridge "$rom"
@@ -367,6 +367,7 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
 | `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
+| `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `terrain_id_bytes` | Bytes the CPU copied into the Vulkan terrain tile lists. A retained list can issue workgroups with zero new ID bytes |
 | `batched_presents` | Combined render and display submissions |
@@ -394,6 +395,17 @@ python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power 
 ```
 
 Record joules per completed route and check whether each run sustains 60 Hz. Compare `process_cpu_us` alongside `main_cpu_us` to include driver workers. A software Vulkan device such as llvmpipe runs the graphics work on the CPU. Use a physical GPU for power measurements representative of hardware rendering.
+
+### Compare actor image counts
+
+Use `--actor-images 1` (default) or `--actor-images 3` with `g3_course`. The benchmark alternates both settings within the same build, checks the final game state and image, and verifies the allocation ratio. The first command measures uncapped throughput. The second includes a paced 720p window.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route ridge --scale 1 --compare-actor-images --runs 3
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --window-height 720 --scale 4 --compare-actor-images --runs 3
+```
+
+One shared image saves two allocations and lets consecutive frames reuse a pose. Three images allow the next actor pass to overlap earlier sampling. Check `actor_passes`, `color_bytes`, frame time and energy per run on your target device. Total memory and timing depend on the GPU.
 
 ## Measure uncapped throughput
 
@@ -441,13 +453,24 @@ For cross-screen pipes, the renderer reads the 16×32 transition texture from th
 
 [The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Poses with the same triangle order share their 16-bit index sequence. Each draw adds the pose's base vertex, so the combined mesh can exceed 65,535 vertices. Identical poses also share vertex data. Both direct and indirect Vulkan draws use these offsets. A pose ID selects precomputed bounds in constant time.
 
-Item and Koopa sprites share the same buffer. The loader builds cropped quads for emerging items, reads [Koopa frame geometry and durations](../../src/ov011/file_table_slot_oam_entries.cpp) and shares texture data between mirrored poses. Four 256-color palettes expand once to RGBA8 using the LCD color conversion. The [actor shader](../shaders/g3.frag) looks up the texture index and the expanded color. Index zero stays transparent. The graphics pass rasterizes the current poses within a bounded area. If the same poses, transforms and materials are already in a frame slot, the compositor reuses its actor image and 96-byte coverage mask. The host can then leave the coverage mask in place when it updates the 16-byte camera. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The boss and both door leaves use poses prepared once when an arena is reachable. No skeletal animation runs on the CPU during play.
+Item and Koopa sprites share the same buffer. The loader builds cropped quads for emerging items, reads [Koopa frame geometry and durations](../../src/ov011/file_table_slot_oam_entries.cpp) and shares texture data between mirrored poses. Four 256-color palettes expand once to RGBA8 using the LCD color conversion. The [actor shader](../shaders/g3.frag) looks up the texture index and the expanded color. Index zero stays transparent. The graphics pass rasterizes the current poses within a bounded area. If poses, transforms and materials match the last draw into the actor image, the compositor reuses the pixels. With a shared image, the host copies the corresponding 96-byte coverage mask alongside the 16-byte camera into the next upload slot. With three images the matching mask stays in that slot. A change to the mesh, texture or palette invalidates all retained actors. Each pose has its own bounds computed from its indices. The boss and both door leaves use poses prepared once when an arena is reachable. No skeletal animation runs on the CPU during play.
 
 When only part of the draw list changes, the compositor omits matching draws at the start and end of the list from the damage calculation. Both the old and new bounds of the edited range count, so moving away from a stationary actor reveals it correctly. The host clips the transformed bounds to the screen and pipe edges, then tracks coverage using one bit per 8×8 block at native resolution. The compositor skips reads of the actor layer outside those blocks.
 
 When device-local memory is also CPU-visible, cached and coherent, the loader writes the complete mesh bank directly to its destination. This avoids a mesh-sized staging allocation, a buffer copy and a queue drain on the first load. Other devices use a staging buffer and one transfer. Replacing meshes waits for earlier draws to finish on either path.
 
-The three frame slots share a single transient D32 depth image. A render pass clears its region, discards depth on completion and keeps its own slot’s color image. A framebuffer-local dependency orders overlapping depth accesses on the graphics queue. At 4× detail the depth attachment requires 3 MiB of image data instead of 9 MiB for three copies. At 8× it requires 12 MiB instead of 36 MiB. Allocation alignment, compression and lazy device memory can change the physical cost.
+The standalone player rotates three CPU upload buffers and command sets. By default they point to one persistent RGBA8 actor image. On the same graphics queue, a render pass dependency orders the next clear after earlier color writes, compute and fragment samples, and capture reads. This also covers scaled windows where a display pixel reads an actor texel at a different coordinate. The CPU still waits only when reusing a busy slot. The full DS player keeps its three independent color images.
+
+| Actor scale | One image | Three images | Saved |
+| --- | ---: | ---: | ---: |
+| 1× | 192 KiB | 576 KiB | 384 KiB |
+| 4× | 3 MiB | 9 MiB | 6 MiB |
+| 8× | 12 MiB | 36 MiB | 24 MiB |
+| 12× | 27 MiB | 81 MiB | 54 MiB |
+
+The table counts uncompressed color data at 256 × 192 times the internal scale on each axis. On the headless `ridge` replay, one image reduced actor passes from 14,242 to 13,738 across 16,553 ticks. The savings depend on how often a pose repeats.
+
+All slots share a single transient D32 depth image. A render pass clears its region and discards depth on completion. A framebuffer-local dependency orders overlapping depth accesses. Allocation alignment, compression and lazy device memory can change the physical cost.
 
 The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 64 angles separately would take 18,558 vertices and 55,296 indices. The host selects one pair of fixed-point values from the original sine table. The vertex shader uses the pair to rotate positions and normals, generate texture coordinates and evaluate the lighting. Coverage accounts for depth as the model turns.
 

@@ -14,10 +14,12 @@ ROUTE_TICKS = {
 }
 
 
-def measure(executable, args, route, full_redraw=False, window_tiles=None):
+def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
+    if actor_images:
+        options.extend(['--actor-images', actor_images])
     if window_tiles:
         options.extend(['--window-tiles', window_tiles])
     if args.window_height:
@@ -154,12 +156,22 @@ def compare(args, route):
         targets = {'full': args.player.resolve(), **targets}
     elif args.compare_window_tiles:
         targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
+    elif args.compare_actor_images:
+        targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     samples = {name: [] for name in targets}
     expected = None
+    color_size = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
+            count = {'per-slot': '3', 'shared': '1'}.get(name)
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
-                                     window_tiles=name if args.compare_window_tiles else None)
+                                     window_tiles=name if args.compare_window_tiles else None, actor_images=count)
+            if count:
+                size = int(fields.get('color_bytes', 0))
+                if color_size is None:
+                    color_size = size // int(count)
+                if not size or size != color_size * int(count):
+                    raise SystemExit('Inconsistent actor image memory allocation')
             if name == 'full' and int(fields['terrain_groups']) != 768 * int(fields['rendered_frames']):
                 raise SystemExit('Full redraw did not dispatch every terrain tile')
             if expected is None:
@@ -172,7 +184,7 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
-                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
+                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
                 'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
                 'drawn_overlay_tiles', 'overlay_runs'):
@@ -201,6 +213,8 @@ def main():
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',
                             help='alternate direct and GPU tile presentation in an aligned window')
+    comparison.add_argument('--compare-actor-images', action='store_true',
+                            help='alternate three independent actor images and one shared image')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),

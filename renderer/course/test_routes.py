@@ -12,6 +12,11 @@ def route(name, *options):
 
 run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
+for count in ('1', '3'):
+    assert route('run', '--actor-images', count) == run
+result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--actor-images', '2'],
+                        capture_output=True, text=True)
+assert result.returncode != 0 and '--actor-images' in result.stderr
 # The window selection cannot change simulation inputs. Reject
 # contradictory requests before reading a ROM or creating a window.
 for mode in ('auto', 'on', 'off'):

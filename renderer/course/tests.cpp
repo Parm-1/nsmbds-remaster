@@ -318,6 +318,78 @@ static void changes() {
     CHECK(stable.sceneryDamage().tiles[2] == 0x18 && stable.sceneryDamage().tiles[3] == 0x18);
 }
 
+// The previous image can be sampled by a different slot, even before the
+// producer's fence signals. Exercise changes and cache hits without a drain.
+static void sharedActorPixels() {
+    g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::Shared);
+    auto terrain = std::make_unique<g3::Terrain>();
+    gpu.loadTerrain(*terrain);
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{6, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
+                             {{0, -6, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0}};
+    g3::Index indices[] = {0, 1, 2};
+    g3::Actor actor{0, 3, {32, 32, 1, .5f}};
+    std::uint8_t pixel = 1;
+    std::uint16_t palette[] = {0, 31, 31 << 5};
+    gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+    gpu.writePalette(0, std::as_bytes(std::span(palette)));
+    gpu.loadActors(vertices, indices);
+    auto draw = [&](int x, bool capture, bool full) {
+        actor.anchor[0] = float(x);
+        gpu.submitTerrain({}, capture, std::span(&actor, 1), full ? g3::TerrainDamage::full() : g3::TerrainDamage{});
+    };
+    auto rgb = [&](int x) {
+        auto p = gpu.pixels().subspan(4 * (64 * 512 + 2 * x), 3);
+        return unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16);
+    };
+
+    for (int i = 0; i < 3; ++i) {
+        int x = 32 + 32 * i;
+        draw(x, false, false);
+        draw(x, false, true);
+        draw(x, true, true);
+        CHECK(rgb(x) == 0xff);
+        if (i) {
+            CHECK(rgb(x - 32) == 0);
+        }
+    }
+    CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
+
+    // An A, B, C, A sequence must redraw A even though the upload slot
+    // still has A's transforms. Only the preceding image is resident.
+    for (int x : {32, 64, 96, 32}) {
+        draw(x, x == 32, false);
+    }
+    CHECK(rgb(32) == 0xff && rgb(96) == 0 && gpu.terrainStats().actorPasses == 7);
+
+    // Keep the mesh and pose constant when changing the sampled colors.
+    draw(32, false, true);
+    pixel = 2;
+    gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
+    draw(32, true, false);
+    CHECK(rgb(32) == 0xff00 && gpu.terrainStats().actorPasses == 8);
+    palette[2] = 31 << 10;
+    gpu.writePalette(0, std::as_bytes(std::span(palette)));
+    draw(32, true, false);
+    CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 9);
+
+    // A raw capture reads the shared target in TRANSFER_SRC_OPTIMAL.
+    // A DS submission replaces both the color image and terrain bindings.
+    gpu.submit({}, true);
+    draw(32, true, false);
+    CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 10);
+    auto screen = std::make_unique<g3::Display>();
+    gpu.submitScreens({}, *screen);
+    gpu.loadTerrain(*terrain);
+    draw(32, true, false);
+    CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 11);
+    gpu.submitTerrain({}, true, {}, {});
+    CHECK(rgb(32) == 0);
+    draw(32, true, false);
+    CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 12);
+}
+
 static void pixels() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
@@ -1059,7 +1131,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     level.preloadNext(cart, ridge ? 4 : tower ? 3 : third ? 2 : 1);
     Stage stage(level);
     auto *room = &stage.room();
-    g3::Vulkan sparse(scale), full(scale);
+    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                      g3::ColorBuffering::Shared),
+        full(scale);
+    CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
@@ -1170,6 +1245,7 @@ int main(int argc, char **argv) {
     rewards();
     changes();
     pixels();
+    sharedActorPixels();
     if (argc == 2) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);

@@ -16,7 +16,11 @@ using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, 
 
 enum class DevicePreference { Performance, LowPower };
 enum class WindowTileMode { Auto, On, Off };
+// The standalone player can keep one actor image across all upload slots.
+// Independent color images allow the DS path to overlap multiple 3D frames.
+enum class ColorBuffering { PerSlot, Shared };
 struct TerrainStats {
+    std::uint64_t colorBytes = 0; // Bound color attachment memory, excluding the LCD and depth.
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
     // Render area of actor passes, in scaled pixels, including clears
@@ -39,7 +43,7 @@ class Vulkan final : public ActorUpload {
 public:
     explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
                     DevicePreference preference = DevicePreference::Performance,
-                    WindowTileMode mode = WindowTileMode::Auto);
+                    WindowTileMode mode = WindowTileMode::Auto, ColorBuffering color = ColorBuffering::PerSlot);
     ~Vulkan() override;
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;
