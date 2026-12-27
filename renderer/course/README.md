@@ -119,8 +119,8 @@ The optional ROM run checks all five tower routes, the boss positions, fireball 
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `finish` | 2,725 | `6f01d306` | 87,468 | 1 | 18,050 |
-| `stars` | 3,116 | `a99615d5` | 101,565 | 3 | 17,600 |
+| `finish` | 2,725 | `6f01d306` | 73,564 | 1 | 18,050 |
+| `stars` | 3,116 | `a99615d5` | 85,950 | 3 | 17,600 |
 
 ### Moving walls on Vulkan
 
@@ -241,7 +241,7 @@ The tracker shares a horizontal scroll offset with the [terrain shader](../shade
 
 When the incremental renderer refreshes the whole screen, the tracker can fill all 24 offsets at once for a layer with a single static scroll rate. A vertical camera step can leave one layer on the same map lines. The tracker keeps that layer’s offsets if its horizontal position also stays fixed. For a layer that changes lines, it clears the old offsets before checking the new rate boundaries. When building the map masks at room load, it checks a pair of uniform tile rows once for all 64 columns, including the seam between the last and first rows.
 
-On the 21,149-tick headless `castle` replay at 1×, both builds dispatched 6,469,335 terrain tiles. Each tile can use a shared offset independently for the distant and near layers.
+Before the [actor coverage change](#actor-tile-coverage), both builds in the scroll comparison dispatched 6,469,335 terrain tiles on the 21,149-tick headless `castle` replay at 1×. Each tile can use a shared offset independently for the distant and near layers.
 
 | Shared offset coverage | [6b07438](https://github.com/Parm-1/nsmbds-remaster/commit/6b0743826b238b687a983baa22d45101221a47d3) | With retained offsets |
 |---|---:|---:|
@@ -342,9 +342,9 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-With the corrected tower camera, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,469,335 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 60.2% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 56.9%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+With the corrected tower camera and tighter actor bounds, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,338,485 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 61.0% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 57.7%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
 
-The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,154,786 of those 6,469,335 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 305,052 of 601,024 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
+The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,066,725 of 6,338,485 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 301,131 of 593,837 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route castle --timestamps --runs 1
@@ -373,9 +373,9 @@ The World 1-5 window checks sample 42 ticks each at the springs, pulley lifts, r
 
 Before the tower camera change, `--verify-ridge` at 1× matched all 16,553 full redraws through World 1-4 and reused 1,570 images. The two-course `--verify-tiles` check matched all 6,072 ticks and reused 481 images.
 
-The following comparison counts terrain workgroups before and after tracking the horizontal starting offset within each source tile. The baseline [99b6cb9](https://github.com/Parm-1/nsmbds-remaster/commit/99b6cb949f01ea5306f815f1a04fb2fd7100d657) already skips hidden background tiles and reuses a shared actor image.
+The following comparison counts terrain workgroups before and after tracking the horizontal starting offset within each source tile. Both builds used the older padded actor bounds. The baseline [99b6cb9](https://github.com/Parm-1/nsmbds-remaster/commit/99b6cb949f01ea5306f815f1a04fb2fd7100d657) already skips hidden background tiles and reuses a shared actor image.
 
-| Route | Ticks | Previous | Current | Reduction |
+| Route | Ticks | Before | After | Reduction |
 | --- | ---: | ---: | ---: | ---: |
 | `idle` at the start of World 1-1 | 450 | 13,164 | 12,625 | 4.1% |
 | `stars` through World 1-1 | 3,116 | 626,306 | 601,024 | 4.0% |
@@ -722,6 +722,34 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --wind
 
 Compare `recorded_commands` and `actor_pixels` together. Reusing a recording saves CPU work but can clear a larger rectangle on the GPU. Check the CPU timings and power on the target device. If `actor_batch_limit` is zero, instanced mode still culls hidden meshes, groups adjacent instances and adjusts the clear area.
 
+### Actor tile coverage
+
+The [portable coverage code](../include/g3/actors.hpp) projects each visible mesh into a rectangle or a set of strips. A rectangle includes its left and top edges and excludes its right and bottom edges. An 8 × 8 sprite aligned to the grid therefore occupies one tile. Moving it half a native pixel down and right makes it overlap four tiles. The compositor must restore the old footprint as well as draw the new one.
+
+The CPU clips each edge to the scissor, then rounds the lower coordinates down and the upper coordinates up. Subtracting the screen width or height before truncating an upper coordinate gives the outward rounding on the negative side of zero. Even at the renderer’s 16× limit, the nearest sample center is 1/32 of a native pixel from an integer boundary. The mask stays at 96 bytes for all scales. The Vulkan compositor, the optional row clears and the high-resolution window overlay all use it.
+
+Over all 21,149 ticks of `castle`, the two coverage functions processed the same 86,331 actor entries. Counting each covered tile once per tick, the new bounds marked 2,279,918 tiles compared with 2,602,220 previously. Terrain dispatches fell by 130,850 groups (2.0%). Moving scenery already required many of those tiles. In a separate window check at 4×, the overlay drew 10,974 tiles compared with 11,871 across four 42-frame samples at 720p, 1080p, 1440p and 2160p. Each output matched the centered full redraw.
+
+The previous build also supplied an independent reference for the new bounds. All 21,149 RGBA frame digests matched the previous full redraw at both 1× and 4×. The 1× test used rectangular clears and the 4× test used GPU row clears. Both used an incremental terrain pass.
+
+The 1× headless `castle` replay cleared fewer pixels in both modes. It also needed more command recordings. The table compares each mode with the same mode in the previous build.
+
+| Actor clear mode | Previous pixels | Current pixels | Reduction | Previous recordings | Current recordings |
+|---|---:|---:|---:|---:|---:|
+| `bounds` | 468,009,152 | 459,686,848 | 1.78% | 1,847 | 1,890 |
+| `rows` | 188,124,992 | 170,116,160 | 9.57% | 333 | 338 |
+
+On Linux x86-64 with Mesa llvmpipe, rectangular clears used less process CPU time in four of four pairs. The median paired reduction was 8.88%. Elapsed time fell by 3.5% to 34.2% across those pairs, with an 8.34% median. These offscreen timings include software graphics and vary with VM load. The row counts came from a separate instrumented pair. Use hardware measurements to choose a clear mode for a device.
+
+On the 4× `walls` climb with row clears, the actor pass cleared 1,190,688,768 pixels instead of 1,289,767,936 (7.68% fewer). The compositor dispatched 1,213,736 terrain groups instead of 1,270,510 (4.47% fewer). Both builds recorded 134 command buffers. Across four alternating pairs in the same VM, the median paired reductions in process CPU time and elapsed time were 13.00% and 13.89%, respectively.
+
+To compare two players, build [4287770](https://github.com/Parm-1/nsmbds-remaster/commit/4287770671ef1bc165a4022cfee451077b7ea312) separately and set `previous` to its `g3_course` executable. Use `--actor-clears` to hold the mode constant across both builds. Use `--compare-actor-clears` to alternate the modes within one build.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route castle --scale 1 --actor-clears bounds --gpu low-power --runs 4
+python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route walls --scale 4 --actor-clears rows --gpu low-power --runs 4
+```
+
 ### Compare actor clears
 
 The default `--actor-clears bounds` uses the render pass to clear color and depth in a rectangle. With `--actor-clears rows`, one instanced Vulkan draw clears only the span between the first and last occupied tile in each native tile row. This helps when a wide surface such as lava and a few distant actors occupy opposite edges of the screen. The extra draw and changes in attachment storage can cost more than a driver's fast clear. Check the timings and energy use on the target device.
@@ -738,7 +766,7 @@ The [clear vertex shader](../shaders/clear.vert) consumes the same 24 occupancy 
 
 For a Metal implementation, bind the 96 bytes of occupancy data immediately after the 16-byte camera as attribute 0 with format `MTLVertexFormatUInt`, stride 4 and step function `perInstance`. Pair `g3_clearVertex` with `g3_clearFragment`, disable blending and enable depth writes with comparison `always`. Draw four triangle-strip vertices for each of 24 instances before switching to the actor pipeline. Use the same viewport orientation as the actor geometry. These shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
 
-Four alternating pairs per case ran offscreen on a Linux x86-64 VM with Mesa llvmpipe, LLVM 19.1.7, two driver workers and three logical CPUs available to the process. The table shows the change from bounds to rows. Each time column gives the median of the four pairwise percentage changes. Negative values mean less time.
+Before the actor coverage change, four alternating pairs per case ran offscreen on a Linux x86-64 VM with Mesa llvmpipe, LLVM 19.1.7, two driver workers and three logical CPUs available to the process. The table shows the change from bounds to rows. Each time column gives the median of the four pairwise percentage changes. Negative values mean less time.
 
 | Route and scale | Command recordings | Cleared pixels | Main thread CPU | Process CPU | Elapsed |
 | --- | ---: | ---: | ---: | ---: | ---: |

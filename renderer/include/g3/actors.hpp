@@ -153,13 +153,19 @@ public:
             float scale = a.curved || a.spring ? 1.f : a.scaleY;
             y0 = a.anchor[1] - y0 * scale;
             y1 = a.anchor[1] - y1 * scale;
-            // Round outwards, allowing a native pixel for subpixel snapping.
-            auto clip = [](float v, int lo, int hi) { return int(std::clamp(v, float(lo), float(hi))); };
+            // Scissors and tile ranges are half-open. A mesh that ends
+            // exactly at x=8 cannot hit a sample in the next tile. Even
+            // at 16x, its nearest sample center is 1/32 native pixel away.
+            // Truncate relative to opposite edges of the 256x192 screen
+            // to round down on the left/top and up on the right/bottom.
+            auto edge = [](float v, int lo, int hi, int origin) {
+                return origin + int(std::clamp(v, float(lo), float(hi)) - float(origin));
+            };
             auto c = a.clip;
-            int l = clip(std::min(x0, x1) - 1, c.left, c.right);
-            int r = clip(std::max(x0, x1) + 2, c.left, c.right);
-            int t = clip(std::min(y0, y1) - 1, c.top, c.bottom);
-            int b = clip(std::max(y0, y1) + 2, c.top, c.bottom);
+            int l = edge(std::min(x0, x1), c.left, c.right, 0);
+            int r = edge(std::max(x0, x1), c.left, c.right, 256);
+            int t = edge(std::min(y0, y1), c.top, c.bottom, 0);
+            int b = edge(std::max(y0, y1), c.top, c.bottom, 192);
             if (l >= r || t >= b) {
                 return;
             }

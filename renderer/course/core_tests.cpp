@@ -174,11 +174,11 @@ static void coverage() {
     std::uint32_t ids[32 * 24]{};
     CHECK(!g3::ActorCoverage::listTiles(rows, ids));
     auto box = coverage.mask(rows, draw);
-    CHECK(rows[0] == 1 && rows[1] == 0 && box.right == 8);
+    CHECK(rows[0] == 1 && rows[1] == 0 && box.right == 6);
     std::uint32_t rotated[24]{};
     draw[0].turn = {0, 4096};
     box = coverage.mask(rotated, draw);
-    CHECK(rotated[0] == 3 && rotated[1] == 0 && box.left == 0 && box.right == 14);
+    CHECK(rotated[0] == 3 && rotated[1] == 0 && box.left == 0 && box.right == 12);
     draw[0].turn = {};
     draw[0].anchor = {254, 188, -1, 0.5f};
     draw[0].scaleY = -1;
@@ -192,7 +192,7 @@ static void coverage() {
     coverage.mask(rows, draw);
     CHECK(rows[23] != 0x80000000u);
 
-    CHECK(coverage.mask(rows, draw).left == 133);
+    CHECK(coverage.mask(rows, draw).left == 134);
     draw[0].clip.left = 256;
     CHECK(coverage.mask(rows, draw).right == 0);
     std::fill_n(rows, 24, ~0u);
@@ -214,6 +214,43 @@ static void coverage() {
     poses[0] = {0, 3, 0};
     indices[0] = 99;
     expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(vertices, indices, poses); });
+}
+
+static void actorEdges() {
+    g3::Vertex mesh[] = {{{0, 0}}, {{8, 0}}, {{0, -8}}, {{8, -8}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    g3::Actor draw{0, 6, {8, 8, 1, .5f}};
+    auto check = [&](g3::Actor::Clip wanted, unsigned first, unsigned end, std::uint32_t mask) {
+        std::uint32_t rows[24]{};
+        bool visible = false;
+        auto box = bounds.mask(rows, {&draw, 1}, [&](const auto &, bool hit) { visible = hit; });
+        CHECK(box == wanted && visible == (mask != 0));
+        for (unsigned y = 0; y < 24; ++y) {
+            CHECK(rows[y] == (first <= y && y < end ? mask : 0u));
+        }
+    };
+    // Aligned edges occupy exactly one tile even after both axes flip.
+    check({8, 8, 16, 16}, 1, 2, 2);
+    draw.anchor = {16, 16, -1, .5f};
+    draw.scaleY = -1;
+    check({8, 8, 16, 16}, 1, 2, 2);
+    // Include the first and last possible sample centers at 16x.
+    draw.anchor = {16 + 1.f / 32, 16 - 1.f / 32, -1, .5f};
+    check({8, 7, 17, 16}, 0, 2, 6);
+    draw.anchor = {16 - 1.f / 32, 16 + 1.f / 32, -1, .5f};
+    check({7, 8, 16, 17}, 1, 3, 3);
+    draw.clip = {8, 8, 16, 16};
+    check({8, 8, 16, 16}, 1, 2, 2);
+    draw.anchor[0] = 8;
+    check({0, 0, 0, 0}, 0, 0, 0);
+    draw.clip = {};
+    draw.anchor = {0, 8, -1, .5f};
+    check({0, 0, 0, 0}, 0, 0, 0);
+    draw.anchor[0] = 1.f / 32;
+    check({0, 0, 1, 8}, 0, 1, 1);
+    draw.anchor = {264 - 1.f / 32, 200 - 1.f / 32, -1, .5f};
+    check({255, 191, 256, 192}, 23, 24, 1u << 31);
 }
 
 static void boardCoverage() {
@@ -257,8 +294,11 @@ static void curvedCoverage() {
             draw.scaleY = h;
             std::uint32_t rows[24]{};
             auto box = bounds.mask(rows, {&draw, 1});
-            auto check = [&](float x, float y) {
-                int u = int(128 + x), v = int(180 - y);
+            auto check = [&](float x, float y, float centerX, float centerY) {
+                // Test each edge from the inside. At the pinned end the
+                // right edge is exactly x=144, outside the half-open span.
+                int u = int(std::nextafter(128 + x, 128 + centerX));
+                int v = int(std::nextafter(180 - y, 180 - centerY));
                 if (u >= 0 && u < 256 && v >= 0 && v < 192) {
                     CHECK(u >= box.left && u < box.right && v >= box.top && v < box.bottom);
                     CHECK(rows[v / 8] & (1u << (u / 8)));
@@ -268,7 +308,7 @@ static void curvedCoverage() {
             float dx = -s * h / 2, dy = (1 + c) * h / 2;
             for (int i = -80; i <= 80; ++i) {
                 for (int edge : {-12, 12}) {
-                    check(dx + c * i - s * edge, dy + s * i + c * edge);
+                    check(dx + c * i - s * edge, dy + s * i + c * edge, dx, dy);
                 }
             }
             // Sample both ribbon edges along the quadratic centreline.
@@ -278,7 +318,7 @@ static void curvedCoverage() {
                 float vx = -a * dx, vy = a * (h / 2 - dy) - t * (h / 2 + 1);
                 for (int side : {-16, 16}) {
                     float k = side / std::hypot(vx, vy);
-                    check(x - k * vy, y + k * vx);
+                    check(x - k * vy, y + k * vx, x, y);
                 }
             }
         }
@@ -2516,6 +2556,7 @@ int main(int argc, char **argv) {
     pacing();
     packedTiles();
     coverage();
+    actorEdges();
     boardCoverage();
     curvedCoverage();
     mushrooms();

@@ -1,4 +1,5 @@
 """Check controller masks and paired timing summaries for native replays."""
+from pathlib import Path
 import subprocess
 import sys
 
@@ -13,6 +14,11 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# A fixed clear mode cannot also be the setting that alternates per pair.
+result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',
+                         '--actor-clears', 'rows', '--compare-actor-clears'], capture_output=True, text=True)
+assert result.returncode == 2 and '--actor-clears cannot be combined' in result.stderr
 
 
 def route(name, *options):

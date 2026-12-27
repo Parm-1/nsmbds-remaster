@@ -310,7 +310,7 @@ def compare(args, route):
                                      window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name),
-                                     actor_clears=name if args.compare_actor_clears else None)
+                                     actor_clears=name if args.compare_actor_clears else args.actor_clears)
             if args.compare_terrain_threads or args.compare_actor_clears:
                 workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'],
                             fields.get('empty_foreground_groups'), fields.get('projected_distant_groups'),
@@ -416,6 +416,8 @@ def main():
                             help='alternate three independent actor images and one shared image')
     comparison.add_argument('--compare-actor-clears', action='store_true',
                             help='alternate bounding box and GPU tile row clears with the same actor draws')
+    parser.add_argument('--actor-clears', choices=('bounds', 'rows'),
+                        help='use the same actor clear mode in every run, including --previous')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),
@@ -430,6 +432,8 @@ def main():
     parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
+    if args.compare_actor_clears and args.actor_clears:
+        parser.error('--actor-clears cannot be combined with --compare-actor-clears')
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.compare_window_tiles and not (args.fullscreen or args.window_height):
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')

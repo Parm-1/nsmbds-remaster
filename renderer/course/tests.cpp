@@ -539,6 +539,32 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     gpu.submitTerrain({}, true, std::span(draws).first(3), g3::TerrainDamage::full());
     CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 3);
     CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
+
+    // Cross a tile boundary by one sample at 2x, then return to the
+    // aligned tile. Check both entering and vacated pixels on every side.
+    g3::Vertex quad[] = {vertices[0], vertices[0], vertices[0], vertices[0]};
+    quad[1].position[0] = quad[3].position[0] = 8;
+    quad[2].position[1] = quad[3].position[1] = -8;
+    g3::Index face[] = {0, 1, 2, 1, 2, 3};
+    gpu.loadActors(quad, face);
+    gpu.submitTerrain({}, true);
+    for (int offset : {0, 1, 0, -1, 0}) {
+        float left = 8 + .5f * offset;
+        g3::Actor tile{0, 6, {left, left, 1, .5f}};
+        auto start = gpu.terrainStats();
+        gpu.submitTerrain({}, true, std::span(&tile, 1), {});
+        auto image = gpu.pixels();
+        for (int y = 0; y < 48; ++y) {
+            for (int x = 0; x < 48; ++x) {
+                bool inside = x >= 16 + offset && x < 32 + offset && y >= 16 + offset && y < 32 + offset;
+                auto p = image.subspan(4 * (y * 512 + x), 3);
+                CHECK((p[0] != std::byte{} || p[1] != std::byte{} || p[2] != std::byte{}) == inside);
+            }
+        }
+        if (rows) {
+            CHECK(gpu.terrainStats().actorPixels - start.actorPixels == (offset ? 4u : 1u) * 16 * 16);
+        }
+    }
 }
 
 // A flat wave maps two horizontal repeats and the clamped bottom edge.
@@ -931,7 +957,8 @@ static void pixels() {
         CHECK(rgb(2 * (120 * 512 + 16)) == 0x123456);
         CHECK(rgb(2 * (120 * 512 + 30)) != 0x123456);
     }
-    CHECK(gpu.terrainStats().actorPixels - wide.actorPixels == 3 * 32 * 48 * 4);
+    // At y=120 the eight-pixel margin now starts at the 112 boundary.
+    CHECK(gpu.terrainStats().actorPixels - wide.actorPixels == 3 * 32 * 32 * 4);
     // A cell edit reaches the retained output once. Duplicate and
     // offscreen writes add no dispatches.
     auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {
