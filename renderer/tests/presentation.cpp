@@ -272,8 +272,9 @@ void checkSwapchain() {
         CHECK(after.terrainGroups - before.terrainGroups == 32 * (24 + 4 * 2 + 5 * 12));
         CHECK(after.windowPixels > before.windowPixels && after.partialPresents <= after.batchedPresents);
         CHECK(after.overlayFrames == before.overlayFrames + 10);
-        // The small triangle reaches just four tiles including the guard.
-        CHECK(after.overlayTiles == before.overlayTiles + 40);
+        // The half-open 12x8 bounds touch two tiles per frame.
+        // No sample falls in the row starting at y=8.
+        CHECK(after.overlayTiles == before.overlayTiles + 10 * 2);
         gpu.presentTerrain({});
         gpu.present(false, false);
         CHECK(gpu.terrainStats().overlayTiles == after.overlayTiles);
@@ -398,7 +399,7 @@ void checkSwapchain() {
                 gpu.wait();
                 auto still = gpu.terrainStats();
                 auto active = still.drawnOverlayTiles - held.drawnOverlayTiles;
-                CHECK(active > 0 && active < 4 * (still.comparedWindows - held.comparedWindows));
+                CHECK(active > 0 && active < 2 * (still.comparedWindows - held.comparedWindows));
                 CHECK(active == 2 * (still.overlayRuns - held.overlayRuns));
             }
         }
