@@ -44,6 +44,8 @@ struct TerrainStats {
     // issue no clear. Clear draws are separate from geometry draws.
     std::uint64_t actorPasses = 0, actorPixels = 0, rowClears = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
+    // Bytes written to mapped draw, instance and indirect count buffers.
+    std::uint64_t actorUploadBytes = 0;
     // Per-draw CPU work on actor image misses, including offscreen draws.
     std::uint64_t actorProjections = 0, reusedActorBounds = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;

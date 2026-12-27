@@ -642,13 +642,26 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
     };
     check();
     auto start = sparse.terrainStats();
+    auto warm = start;
+    auto lit = [&](unsigned x, unsigned y) {
+        auto rgb = sparse.pixels().subspan(4 * scale * (y * 256 * scale + x), 3);
+        return rgb[0] != std::byte{} || rgb[1] != std::byte{} || rgb[2] != std::byte{};
+    };
     for (unsigned tick = 1; tick <= 24; ++tick) {
         float dx = (tick % 2) * 8;
         draws.front().anchor[0] = dx;
         draws.back().anchor[0] = 248 - dx;
         check();
+        CHECK(lit(unsigned(dx), 0) && !lit(8 - unsigned(dx), 0));
+        CHECK(lit(248 - unsigned(dx), 184) && !lit(240 + unsigned(dx), 184));
+        if (tick == 6) {
+            warm = sparse.terrainStats();
+        }
     }
     auto end = sparse.terrainStats();
+    // After two trips through the three slots, each pass updates only
+    // two XY pairs. Commands and the optional count stay in place.
+    CHECK(end.actorUploadBytes - warm.actorUploadBytes == 18 * 2 * 8);
     CHECK(end.actorInstances - start.actorInstances == 24 * 18);
     CHECK(end.terrainGroups - start.terrainGroups == 24 * 4);
     CHECK(end.actorProjections - start.actorProjections == 24 * 2);
@@ -692,6 +705,35 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
     sparse.writePalette(256, std::as_bytes(std::span(&revision, 1)));
     check();
     CHECK(sparse.terrainStats().actorProjections - invalidated.actorProjections == draws.size());
+
+    // Keep drawing beyond the slot's 32 cached records. Exercise the
+    // untracked tail in a single instanced run and in the fixed layout.
+    draws.assign(40, {0, 3, {0, 80, 1, .5f}});
+    for (unsigned i = 0; i < draws.size(); ++i) {
+        draws[i].anchor[0] = float(i % 20 * 8);
+        draws[i].anchor[1] += float(i / 20 * 8);
+    }
+    for (unsigned i = 0; i < 7; ++i) {
+        draws.front().anchor[0] = i % 2 ? 160 : 0;
+        auto before = sparse.terrainStats();
+        check();
+        CHECK(lit(152, 88) && lit(i % 2 ? 160 : 0, 80));
+        if (i >= 3) {
+            auto bytes = sparse.terrainStats().actorUploadBytes - before.actorUploadBytes;
+            // Direct draws on limited Vulkan devices omit indirect commands.
+            CHECK(bytes == 8 + 8 * 28 || (batches == g3::ActorBatching::Fixed && bytes == 8 + 8 * 48));
+        }
+    }
+    // Replace every slot's draw data with raw vertex bytes. The next
+    // pass must publish all instances even though the actors are identical.
+    std::array<g3::Vertex, 128> unrelated{};
+    for (int i = 0; i < 3; ++i) {
+        sparse.submit({unrelated, {}, {}, 0, 0});
+    }
+    auto bytes = sparse.terrainStats().actorUploadBytes;
+    check();
+    CHECK(sparse.terrainStats().actorUploadBytes - bytes >= 40 * 28);
+    CHECK(lit(0, 80) && lit(152, 88));
     draws.clear();
     check();
 }

@@ -67,6 +67,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if (not 0 <= int(fields['actor_passes']) <= draws <= instances or int(fields['culled_actors']) < 0
                 or (actor_batches in ('fixed', 'auto') and draws != instances)):
             raise SystemExit('Inconsistent actor instance counts')
+        if 'actor_upload_bytes' in fields:
+            uploaded = int(fields['actor_upload_bytes'])
+            total = 20 * draws + 28 * instances + 4 * int(fields['counted_actor_passes'])
+            if uploaded % 4 or not 0 <= uploaded <= total:
+                raise SystemExit('Inconsistent actor upload bytes')
         if 'actor_projections' in fields:
             projected = int(fields['actor_projections'])
             retained = int(fields['reused_actor_bounds'])
@@ -356,6 +361,7 @@ def compare(args, route):
             if args.compare_actor_clears or args.compare_near_mask:
                 workload = tuple(fields[k] for k in ('actor_passes', 'actor_draws', 'actor_instances',
                                                       'actor_cache_hits', 'culled_actors', 'counted_actor_passes'))
+                workload += (fields.get('actor_upload_bytes'),)
                 if actor_workload is not None and workload != actor_workload:
                     raise SystemExit('Actor workloads differ between modes. Discarding timing.')
                 actor_workload = workload
@@ -391,7 +397,7 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
-                'actor_projections', 'reused_actor_bounds',
+                'actor_upload_bytes', 'actor_projections', 'reused_actor_bounds',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',

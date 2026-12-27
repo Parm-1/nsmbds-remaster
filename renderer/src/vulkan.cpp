@@ -121,6 +121,55 @@ ActorInstance attributes(const Actor &a) {
                       (Word(a.curved) << 30) | (Word(a.rotateZ) << 31);
     return {a.anchor, a.scaleY, appearance, a.turn};
 }
+// Uploads rotate independently of the color image. Compare against
+// cached host bytes only, never read back write-combined device memory.
+// Both streams start at index zero on every write. A shorter pass leaves
+// the old tail intact. Large crowds still use the full upload allocation.
+struct ActorUploads {
+    static constexpr unsigned capacity = 32;
+    std::array<ActorDraw, capacity> draws;
+    std::array<ActorInstance, capacity> instances;
+    unsigned validDraws = 0, validInstances = 0, count = 0;
+
+    void invalidate() {
+        validDraws = validInstances = count = 0;
+    }
+
+    unsigned writeDraw(std::byte *dst, unsigned i, const ActorDraw &draw) {
+        if (i < capacity) {
+            if (i < validDraws && draws[i] == draw) {
+                return 0;
+            }
+            draws[i] = draw;
+            validDraws = std::max(validDraws, i + 1);
+        }
+        std::memcpy(dst, &draw, sizeof(draw));
+        return sizeof(draw);
+    }
+
+    unsigned writeInstance(std::byte *dst, unsigned i, const ActorInstance &instance) {
+        if (i < capacity) {
+            // Position changes frequently while depth, scale, material
+            // and rotation stay fixed. Compare the exact packed bits.
+            constexpr unsigned xy = 2 * sizeof(float);
+            static_assert(offsetof(ActorInstance, anchor) == 0);
+            auto *old = reinterpret_cast<std::byte *>(&instances[i]);
+            auto *src = reinterpret_cast<const std::byte *>(&instance);
+            if (i < validInstances && std::memcmp(old + xy, src + xy, sizeof(instance) - xy) == 0) {
+                if (std::memcmp(old, src, xy) == 0) {
+                    return 0;
+                }
+                std::memcpy(old, src, xy);
+                std::memcpy(dst, src, xy);
+                return xy;
+            }
+            instances[i] = instance;
+            validInstances = std::max(validInstances, i + 1);
+        }
+        std::memcpy(dst, &instance, sizeof(instance));
+        return sizeof(instance);
+    }
+};
 struct ActorRun {
     ActorDraw draw;
     Actor::Clip clip;
@@ -344,6 +393,7 @@ struct Slot {
     vk::Extent2D lcdSize;
     bool lcdReady = false;
     TerrainDamage::TileCache tileCache;
+    ActorUploads actorUploads;
     bool shading = false;
     Buffer upload, readback, screens;
     Buffer *output = nullptr;
@@ -1543,7 +1593,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
                 // The recorded command knows only the upper bound. Publish
                 // the live count and instances together after the slot fence.
-                std::memcpy(slot.upload.mapped + countOffset, &draws, sizeof(draws));
+                if (slot.actorUploads.count != draws) {
+                    std::memcpy(slot.upload.mapped + countOffset, &draws, sizeof(draws));
+                    slot.actorUploads.count = draws;
+                    stats.actorUploadBytes += sizeof(draws);
+                }
                 draws = stats.actorBatchLimit;
                 slot.counted = true;
                 ++stats.countedActorPasses;
@@ -1570,13 +1624,17 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         slot.wiping = wiping;
         slot.keepActors = keep;
         slot.area = area;
-    } else if (packed) {
-        std::memcpy(dst, f.polygons.data(), f.polygons.size_bytes());
-    } else if (!f.vertices.empty()) {
-        std::memcpy(dst, f.vertices.data(), f.vertices.size_bytes());
-    }
-    if (!f.indices.empty()) {
-        std::memcpy(dst + vertexBytes, f.indices.data(), f.indices.size_bytes());
+    } else {
+        // Raw geometry and packed polygons share the actor upload range.
+        slot.actorUploads.invalidate();
+        if (packed) {
+            std::memcpy(dst, f.polygons.data(), f.polygons.size_bytes());
+        } else if (!f.vertices.empty()) {
+            std::memcpy(dst, f.vertices.data(), f.vertices.size_bytes());
+        }
+        if (!f.indices.empty()) {
+            std::memcpy(dst + vertexBytes, f.indices.data(), f.indices.size_bytes());
+        }
     }
 
     if (camera && !actors.empty() && !slot.keepActors) {
@@ -1712,7 +1770,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
     if (v.instanced) {
-        v.actorRuns.reserve(32);
+        v.actorRuns.reserve(ActorUploads::capacity);
     }
     if (!v.normal.combined) {
         v.initCompositor(true, true);
@@ -1767,6 +1825,8 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         auto reuse = [&](unsigned i) { return edits.lookup(previous, i, unsigned(actors.size())); };
         return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
     };
+    auto &uploads = slot.actorUploads;
+    unsigned bytes = 0;
     if (!instanced) {
         auto region = project([](const Actor &, bool) {});
         if (region.left == region.right) {
@@ -1776,9 +1836,13 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         for (unsigned i = 0; i < actors.size(); ++i) {
             const auto &a = actors[i];
             clipped |= a.clip != Actor::Clip{};
-            ActorCommand command{{a.count, 1, a.first, bounds.baseVertex(a), i}, attributes(a)};
-            std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(command), &command, sizeof(command));
+            auto *dst = slot.upload.mapped + actorOffset + i * sizeof(ActorCommand);
+            if (actors.size() <= indirectLimit) {
+                bytes += uploads.writeDraw(dst, i, {a.count, 1, a.first, bounds.baseVertex(a), i});
+            }
+            bytes += uploads.writeInstance(dst + offsetof(ActorCommand, instance), i, attributes(a));
         }
+        stats.actorUploadBytes += bytes;
         stats.actorInstances += actors.size();
         stats.actorDraws += actors.size();
         return region;
@@ -1803,18 +1867,19 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
             clipped |= a.clip != Actor::Clip{};
             actorRuns.push_back({{a.count, 1, a.first, base, instances}, a.clip});
         }
-        auto instance = attributes(a);
-        std::memcpy(slot.upload.mapped + instanceOffset + instances * sizeof(instance), &instance, sizeof(instance));
+        auto *dst = slot.upload.mapped + instanceOffset + instances * sizeof(ActorInstance);
+        bytes += uploads.writeInstance(dst, instances, attributes(a));
         ++instances;
     });
     // Write each finished command once. The direct path records from
     // the same runs and needs only the instance stream on the device.
     if (actorRuns.size() <= indirectLimit) {
         for (unsigned i = 0; i < actorRuns.size(); ++i) {
-            std::memcpy(slot.upload.mapped + actorOffset + i * sizeof(ActorDraw), &actorRuns[i].draw,
-                        sizeof(ActorDraw));
+            auto *dst = slot.upload.mapped + actorOffset + i * sizeof(ActorDraw);
+            bytes += uploads.writeDraw(dst, i, actorRuns[i].draw);
         }
     }
+    stats.actorUploadBytes += bytes;
     stats.culledActors += actors.size() - instances;
     stats.actorInstances += instances;
     stats.actorDraws += actorRuns.size();

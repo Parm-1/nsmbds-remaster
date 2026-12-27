@@ -749,6 +749,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `row_clears` | Non-indexed instanced draws used to clear the actor layer. One per actor pass in row mode, zero in bounds mode |
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
 | `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
+| `actor_upload_bytes` | Host bytes written to the mapped draw, instance and indirect count buffers. Excludes resident mesh data and camera uniforms |
 | `actor_projections` | Draws whose screen bounds were computed on a CPU pass, including draws that ended up offscreen |
 | `reused_actor_bounds` | Draws that reused their previous screen rectangles during an actor pass. Together with `actor_projections` this counts all submitted and culled instances on actor image misses |
 | `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
@@ -1065,6 +1066,10 @@ Instanced mode uses the same bounds calculation for tile coverage and visibility
 
 The [vertex shader](../shaders/actor.vert) reads 28 bytes per instance for the transform, palette and animation flags. In automatic and fixed modes, a 20-byte indirect command precedes each instance in a 48-byte record. Instanced mode writes separate commands with the first instance and instance count. Both streams occupy the same upload allocation. Devices with multi-draw indirect and indirect first instances can issue adjacent draws that share a scissor in one call. Other Vulkan 1.1 devices use a single indirect draw or direct indexed draws with the same instance ranges.
 
+Each of the three upload slots keeps a CPU copy of its first 32 commands and 32 instances, plus the last indirect count. The host compares packed records at their final indices after clipping and grouping. Identical records need no writes. A change confined to X and Y needs eight bytes. Later records always pass through, so this cache places no limit on the number of actors. The three copies use 4,608 bytes for records plus their counters. A raw geometry submission invalidates the slot before overwriting the same memory.
+
+In the generated scene with 16 stationary actors and two moving actors, the test lets all three slots warm up for six ticks. Over the next 18 passes, the host writes 288 bytes in either layout. Rewriting all records would take 9,432 bytes with instancing or 15,552 bytes with 18 indirect draws per pass, before any optional count writes. These figures describe host stores to the upload buffers. Measure CPU time and energy on the target device to account for the cost of the comparisons and the memory system.
+
 For the translated `g3_actorVertex` entry point, a Metal vertex descriptor can read the two streams used by instanced mode. Use a 36-byte stride per vertex and a 28-byte stride per instance, both with step rate one. Offsets are relative to the corresponding stream.
 
 | Attribute | Value | Stream | Byte offset | Metal vertex format |
@@ -1140,7 +1145,7 @@ The `sky` route submits 19,161 ticks through World 1-5. In a 1× offscreen run o
 | Fresh scene command buffers | 2,471 | 2,316 | 6.3% |
 | Actor pixels cleared | 414,269,440 | 388,646,144 | 6.2% |
 
-This driver supports indirect draw counts. The byte totals use `20 × actor_draws + 28 × actor_instances` and exclude the four-byte count on each counted pass. Actual memory traffic depends on the device.
+This driver supports indirect draw counts. These historical totals use `20 × actor_draws + 28 × actor_instances` and exclude the four-byte count on each counted pass. Current builds report actual host writes in `actor_upload_bytes`, including changed counts. Actual memory traffic depends on the device.
 
 For a timing check, the same release executable alternated modes on a shared Linux x86-64 VM with two Mesa llvmpipe workers and affinity to logical CPUs 0, 2 and 4. Four uncapped `sky` pairs gave the following medians.
 
