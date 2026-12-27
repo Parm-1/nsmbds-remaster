@@ -13,16 +13,25 @@ layout(std430,set=1,binding=0) buffer History {
     uint vertices, count, first, instance;
     uint actorVertices, actorCount, actorFirst, actorInstance;
     uint drawn, shaded, actorTiles;
-    // Each eight-tile group has at most four runs of either kind.
-    uint runs[384], actors[384];
+    // Backgrounds may split at any tile edge. Actor runs still join
+    // adjacent tiles, with at most four runs per eight-tile group.
+    uint runs[768], actors[384];
     uint overlaid[96];
     uint pixels[49152];
 } prev;
 // When measuring, pitch is the on-screen size of an 8x8 tile in pixels.
-layout(push_constant) uniform Mode { uint reset, layered, pitch; } mode;
+layout(push_constant) uniform Mode { uint reset, layered, pitch, fine; } mode;
 shared uint former;
 shared uint changes[64];
 shared uint dirty[8];
+
+// At large output sizes avoid filling the gap between two changes.
+// Join only if both touch the shared edge and agree on whether the
+// first and last rows changed. Empty tiles never meet these tests.
+bool joined(uint a,uint b) {
+    if (mode.fine==0u) return a!=0u && b!=0u;
+    return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&0x81u)==0u;
+}
 
 void main() {
     uint lane=gl_LocalInvocationIndex;
@@ -91,12 +100,17 @@ void main() {
     barrier();
     // Keep one draw per run. Only the first and last tiles can trim
     // columns. A row must be unchanged across the entire run to skip it.
-    if (lane>=8u || dirty[lane]==0u || (lane>0u && dirty[lane-1u]!=0u)) return;
-    uint end=lane+1u, rows=dirty[lane];
-    while (end<8u && dirty[end]!=0u) rows|=dirty[end++];
+    if (lane>=8u) return;
+    uint head=dirty[lane];
+    if (head==0u || (lane>0u && joined(dirty[lane-1u],head))) return;
+    uint end=lane+1u, rows=head, tail=head;
+    while (end<8u && joined(tail,dirty[end])) {
+        tail=dirty[end++];
+        rows|=tail;
+    }
     rows&=255u;
-    uvec2 lo=uvec2((first+lane)*8u+uint(findLSB(dirty[lane]>>8)),y+uint(findLSB(rows)));
-    uvec2 hi=uvec2((first+end-1u)*8u+uint(findMSB(dirty[end-1u]>>8)),y+uint(findMSB(rows)));
+    uvec2 lo=uvec2((first+lane)*8u+uint(findLSB(head>>8)),y+uint(findLSB(rows)));
+    uvec2 hi=uvec2((first+end-1u)*8u+uint(findMSB(tail>>8)),y+uint(findMSB(rows)));
     // Inclusive native coordinates fit four bytes, even at (255,191).
     uint at=atomicAdd(prev.count,1u);
     prev.runs[at]=lo.x|(lo.y<<8)|(hi.x<<16)|(hi.y<<24);

@@ -9,7 +9,14 @@ namespace g3 {
 // Keep the rectangle path on fractional tile edges at every resolution.
 inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
     return rect.w > 0 && rect.h > 0 && !(rect.w % 32) && !(rect.h % 24) &&
-           (mode == WindowTileMode::On || (mode == WindowTileMode::Auto && rect.h >= 720));
+           (mode == WindowTileMode::On || mode == WindowTileMode::Joined ||
+            (mode == WindowTileMode::Auto && rect.h >= 720));
+}
+
+// On eligible views at 1080p and above each native tile covers at
+// least 45 x 45 pixels. Keep the wider runs on smaller views.
+inline bool fineWindowRuns(LCDRect rect, WindowTileMode mode) {
+    return rect.h >= 1080 && mode != WindowTileMode::Joined && compareWindowTiles(rect, mode);
 }
 
 // The first three words are also the indirect dispatch command. Each

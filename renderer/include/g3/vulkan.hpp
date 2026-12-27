@@ -15,7 +15,7 @@ constexpr unsigned tilePageSize = 4096;
 using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, bgA)) / tilePageSize>;
 
 enum class DevicePreference { Performance, LowPower };
-enum class WindowTileMode { Auto, On, Off };
+enum class WindowTileMode { Auto, On, Off, Joined };
 // The standalone player can keep one actor image across all upload slots.
 // Independent color images allow the DS path to overlap multiple 3D frames.
 enum class ColorBuffering { PerSlot, Shared };
@@ -37,11 +37,14 @@ struct TerrainStats {
     std::uint64_t presentRegions = 0, presentRegionPixels = 0;
     // Pixels are measured before overlay. The optional skipped count
     // becomes available after a drain when timestamps are requested.
-    std::uint64_t comparedWindows = 0, windowGroups = 0, skippedWindowPixels = 0;
+    std::uint64_t comparedWindows = 0, fineWindows = 0, windowGroups = 0, skippedWindowPixels = 0;
     std::uint64_t backgroundTiles = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
     // Timed window comparisons only. Direct repaints are excluded.
     std::uint64_t drawnOverlayTiles = 0, overlayRuns = 0;
+    // Device time between scene completion and the end of the batched
+    // window pass. Includes any waiting on the acquired image.
+    double windowTailUs = 0;
 };
 
 // One graphics queue, three asynchronous frame slots. Single producer.

@@ -160,9 +160,15 @@ void checkDamage() {
         auto lcd = g3::firstLCD(h * 16 / 9, h, 1);
         CHECK(g3::compareWindowTiles(lcd, Mode::Auto));
         CHECK(g3::compareWindowTiles(lcd, Mode::On));
+        CHECK(g3::compareWindowTiles(lcd, Mode::Joined));
         CHECK(!g3::compareWindowTiles(lcd, Mode::Off));
+        CHECK(g3::fineWindowRuns(lcd, Mode::Auto) == (h >= 1080));
+        CHECK(g3::fineWindowRuns(lcd, Mode::On) == (h >= 1080));
+        CHECK(!g3::fineWindowRuns(lcd, Mode::Off));
+        CHECK(!g3::fineWindowRuns(lcd, Mode::Joined));
     }
     CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::On));
+    CHECK(!g3::fineWindowRuns(g3::firstLCD(1920, 1093, 1), Mode::On));
     CHECK(!g3::compareWindowTiles({}, Mode::On));
 
     g3::TerrainDamage damage;
@@ -292,6 +298,7 @@ void checkSwapchain() {
             auto compared = end.comparedWindows - start.comparedWindows;
             CHECK(compared > 0 && compared <= 36);
             CHECK(end.windowGroups - start.windowGroups == 96 * compared);
+            CHECK(measure ? end.windowTailUs > start.windowTailUs : end.windowTailUs == 0);
             if (measure) {
                 auto saved = end.skippedWindowPixels - start.skippedWindowPixels;
                 auto tileArea = uint64_t(rect.w / 32) * (rect.h / 24);
@@ -357,8 +364,7 @@ void checkSwapchain() {
                 CHECK(restored.backgroundRuns - flat.backgroundRuns == (tiles / 768) * 96 + tiles % 768);
 
                 // Alternating columns use every slot in the overlay
-                // list. Revealing the other half of the image can fill
-                // the background list on the very same dispatch.
+                // list and can restore 384 separate background tiles.
                 auto runPattern = [&](unsigned step) {
                     auto before = gpu.terrainStats();
                     for (unsigned i = 0; i < 12; ++i) {
@@ -448,6 +454,50 @@ void checkSwapchain() {
         }
     }
     gpu.wait();
+    if (!measure) {
+        return;
+    }
+
+    // Shift a single lit texel from column 3 to column 2 in every
+    // tile. At 1080p this needs all 768 background instances. Check
+    // both the list capacity and the fractional nearest-sample edges.
+    SDL_SetWindowSize(window.window.handle(), 1440, 1080);
+    SDL_PumpEvents();
+    auto lcd = window.drawable();
+    auto rect = g3::firstLCD(lcd.width, lcd.height, 1);
+    if (g3::fineWindowRuns(rect, g3::WindowTileMode::On)) {
+        terrain->characters[3] = 1;
+        terrain->palette[8193] = 31;
+        gpu.loadTerrain(*terrain);
+        for (int i = 0; i < 24; ++i) {
+            gpu.presentTerrain({});
+        }
+        gpu.wait();
+        auto before = gpu.terrainStats();
+        g3::Camera shifted{};
+        shifted.x = 1;
+        for (int i = 0; i < 12; ++i) {
+            gpu.presentTerrain(shifted);
+        }
+        gpu.wait();
+        auto after = gpu.terrainStats();
+        auto compared = after.comparedWindows - before.comparedWindows;
+        auto tiles = after.backgroundTiles - before.backgroundTiles;
+        auto runs = after.backgroundRuns - before.backgroundRuns;
+        CHECK(after.fineWindows - before.fineWindows == compared);
+        // A late first acquisition may still seed the whole view
+        // using 96 runs. All remaining changed images use 768 runs.
+        CHECK(tiles % 768 == 0 && tiles / 768 <= compared && runs <= tiles);
+        CHECK((tiles - runs) % (768 - 96) == 0);
+        auto seeds = (tiles - runs) / (768 - 96);
+        CHECK(tiles / 768 > seeds);
+        auto changed = tiles / 768 - seeds;
+        auto pitch = uint64_t(rect.w / 32);
+        auto edge = [pitch](unsigned pixel) { return (pixel * pitch + 3) / 8; };
+        auto area = (edge(4) - edge(2)) * edge(1);
+        auto skipped = after.skippedWindowPixels - before.skippedWindowPixels;
+        CHECK(skipped == 768 * ((compared - seeds) * pitch * pitch - changed * area));
+    }
 }
 } // namespace
 

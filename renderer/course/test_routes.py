@@ -29,10 +29,11 @@ result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--actor-i
 assert result.returncode != 0 and '--actor-images' in result.stderr
 # The window selection cannot change simulation inputs. Reject
 # contradictory requests before reading a ROM or creating a window.
-for mode in ('auto', 'on', 'off'):
+for mode in ('auto', 'on', 'joined', 'off'):
     assert route('run', '--window-tiles', mode) == run
 for options in (['--window-tiles', 'unknown'], ['--window-tiles', 'on', '--headless'],
-                ['--window-tiles', 'on', '--full-redraw']):
+                ['--window-tiles', 'on', '--full-redraw'], ['--window-tiles', 'joined', '--headless'],
+                ['--window-tiles', 'joined', '--full-redraw']):
     result = subprocess.run([*player, '--print-inputs', '--route', 'run', *options], capture_output=True, text=True)
     assert result.returncode != 0 and '--window-tiles' in result.stderr
 assert route('idle', '--frames', '3') == [4095] * 3

@@ -18,14 +18,13 @@ public:
         uint32_t tiles = 0, shaded = 0, actorTiles = 0;
     };
     static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, tiles) == 32 && sizeof(Batch) == 44);
+    static constexpr uint32_t maxRuns = WindowWork::capacity * 8;
+    static constexpr uint32_t maxActorRuns = WindowWork::capacity * 4;
 
 private:
     static_assert(offsetof(WindowWork, reserved) == sizeof(vk::DispatchIndirectCommand));
-    // Alternating bits give four runs per eight tiles. Both lists
-    // together occupy the same space as one uncompressed tile list.
-    static constexpr uint32_t listBytes = WindowWork::capacity * 4 * sizeof(uint32_t);
     static constexpr uint32_t bytes =
-        sizeof(Batch) + listBytes * 2 + (WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
+        sizeof(Batch) + (maxRuns + maxActorRuns + WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
     static constexpr uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
@@ -54,7 +53,7 @@ public:
             historyLayout = device.createDescriptorSetLayoutUnique({{}, state});
             set = device.allocateDescriptorSets({pool, *historyLayout}).front();
             vk::DescriptorSetLayout sets[] = {frameLayout, *historyLayout};
-            vk::PushConstantRange mode(stage, 0, 12);
+            vk::PushConstantRange mode(stage, 0, 16);
             layout = device.createPipelineLayoutUnique({{}, sets, mode});
             auto module = device.createShaderModuleUnique({{}, sizeof(changes), changes});
             pipeline = device.createComputePipelineUnique({}, {{}, {{}, stage, *module, "main"}, *layout}).value;
@@ -80,7 +79,7 @@ public:
     }
 
     void select(vk::CommandBuffer cmd, vk::DescriptorSet frame, unsigned index, bool reset, bool layered,
-                vk::Buffer upload, vk::DeviceSize workOffset, vk::DeviceSize at, unsigned pitch) {
+                vk::Buffer upload, vk::DeviceSize workOffset, vk::DeviceSize at, unsigned pitch, bool fine) {
         using Stage = vk::PipelineStageFlagBits;
         using Access = vk::AccessFlagBits;
         using Point = vk::PipelineBindPoint;
@@ -102,7 +101,7 @@ public:
         cmd.bindPipeline(Point::eCompute, *pipeline);
         vk::DescriptorSet sets[] = {frame, set};
         cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
-        uint32_t mode[] = {reset, layered, pitch};
+        uint32_t mode[] = {reset, layered, pitch, fine};
         cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
         if (reset) {
             cmd.dispatch(WindowWork::capacity, 1, 1);
@@ -125,7 +124,7 @@ public:
 
     void draw(vk::CommandBuffer cmd, unsigned index, bool actors = false) {
         vk::DeviceSize offset = index * stride;
-        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(Batch) + (actors ? listBytes : 0));
+        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(Batch) + (actors ? maxRuns * sizeof(uint32_t) : 0));
         cmd.drawIndirect(*buffer, offset + (actors ? offsetof(Batch, actors) : 0), 1, sizeof(vk::DrawIndirectCommand));
     }
 };

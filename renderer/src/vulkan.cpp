@@ -257,8 +257,8 @@ struct Slot {
     vk::CommandBuffer cmd;
     vk::UniqueFence fence;
     bool pending = false;
-    bool captured = false, timed = false, wiping = false;
-    unsigned query = 0;
+    bool captured = false, wiping = false;
+    unsigned query = 0, queryCount = 0;
 };
 
 // An edit affects the old and new footprints of the changed draws, even
@@ -407,16 +407,22 @@ struct Vulkan::Impl {
             }
             slot.pending = false;
         }
-        if (slot.timed) {
-            std::uint64_t ticks[2];
-            auto result = device->getQueryPoolResults(*queries, slot.query, 2, sizeof(ticks), ticks, sizeof(ticks[0]),
-                                                      vk::QueryResultFlagBits::e64);
+        if (slot.queryCount) {
+            std::uint64_t ticks[3];
+            auto result = device->getQueryPoolResults(*queries, slot.query, slot.queryCount, sizeof(ticks), ticks,
+                                                      sizeof(ticks[0]), vk::QueryResultFlagBits::e64);
             if (result != vk::Result::eSuccess) {
                 throw std::runtime_error("timestamp query failed");
             }
-            totalUs += double((ticks[1] - ticks[0]) & timestampMask) * properties.limits.timestampPeriod / 1000;
+            auto us = [&](unsigned end) {
+                return double((ticks[end] - ticks[end - 1]) & timestampMask) * properties.limits.timestampPeriod / 1000;
+            };
+            totalUs += us(1);
+            if (slot.queryCount == 3) {
+                stats.windowTailUs += us(2);
+            }
             ++timedFrames;
-            slot.timed = false;
+            slot.queryCount = 0;
         }
     }
 };
@@ -541,10 +547,10 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
             throw std::runtime_error("graphics queue has no timestamp support");
         }
         timestampMask = UINT64_MAX >> (64 - bits);
-        queries = device->createQueryPoolUnique({{}, vk::QueryType::eTimestamp, slots * 2});
+        queries = device->createQueryPoolUnique({{}, vk::QueryType::eTimestamp, slots * 3});
     }
     for (unsigned i = 0; i < slots; ++i) {
-        ring[i].query = i * 2;
+        ring[i].query = i * 3;
         ring[i].output3D = &targets[sharedColor ? 0 : i];
         initSlot(ring[i]);
         if (swapchain) {
@@ -1068,7 +1074,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
     bool firstUse = swapchain && (camera || dual) && !slot.lcdReady;
     cmd.begin({cmd == *slot.oneShot ? vk::CommandBufferUsageFlagBits::eOneTimeSubmit : vk::CommandBufferUsageFlags{}});
     if (queries) {
-        cmd.resetQueryPool(*queries, slot.query, 2);
+        cmd.resetQueryPool(*queries, slot.query, 3);
         cmd.writeTimestamp(Stage::eTopOfPipe, *queries, slot.query);
     }
     if (firstUse) {
@@ -1352,7 +1358,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         record(slot, f, capture, dual, camera != nullptr, actors);
     }
     auto source = normal.background && !actors.empty() ? Scanout::Layers : Scanout::Terrain;
-    if (present && swapchain->draw(next, source, false, false, slot.cmd, windowDamage)) {
+    bool batched =
+        present && swapchain->draw(next, source, false, false, slot.cmd, windowDamage, queries.get(), slot.query + 2);
+    if (batched) {
         stats.partialPresents += swapchain->partial();
         stats.comparedWindows += swapchain->compared();
         stats.windowPixels += swapchain->drawnPixels();
@@ -1391,7 +1399,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     slot.terrain = camera != nullptr;
     windowTracked = present;
     slot.captured = capture;
-    slot.timed = bool(queries);
+    slot.queryCount = queries ? (batched ? 3u : 2u) : 0u;
     current = next;
 }
 

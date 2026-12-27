@@ -123,10 +123,12 @@ struct Options {
                     windowTiles = g3::WindowTileMode::Off;
                 } else if (mode == "on") {
                     windowTiles = g3::WindowTileMode::On;
+                } else if (mode == "joined") {
+                    windowTiles = g3::WindowTileMode::Joined;
                 } else if (mode == "auto") {
                     windowTiles = g3::WindowTileMode::Auto;
                 } else {
-                    throw std::invalid_argument("Expected --window-tiles auto, on or off");
+                    throw std::invalid_argument("Expected --window-tiles auto, on, joined or off");
                 }
             } else if (key == "--full-redraw") {
                 fullRedraw = true;
@@ -164,7 +166,8 @@ struct Options {
                 std::cout
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
-                       "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--actor-images 1|3]\n"
+                       "          [--gpu low-power|performance] [--window-tiles auto|on|joined|off] [--actor-images "
+                       "1|3]\n"
                        "          [--actor-batches auto|fixed] "
                        "[--headless] [--realtime]"
                        "\n          [--route "
@@ -185,8 +188,9 @@ struct Options {
         if ((!rom && !printInputs) || (headless && fullscreen) || (size.height && (headless || fullscreen))) {
             throw std::invalid_argument("Supply --rom GAME.nds and choose one display mode");
         }
-        if (windowTiles == g3::WindowTileMode::On && (headless || fullRedraw)) {
-            throw std::invalid_argument("--window-tiles on needs a window with incremental rendering");
+        if ((windowTiles == g3::WindowTileMode::On || windowTiles == g3::WindowTileMode::Joined) &&
+            (headless || fullRedraw)) {
+            throw std::invalid_argument("--window-tiles on and joined need a window with incremental rendering");
         }
         if (fullRedraw) {
             windowTiles = g3::WindowTileMode::Off;
@@ -517,6 +521,7 @@ int main(int argc, char **argv) try {
                       << " present_region_pixels=" << stats.presentRegionPixels - warmup.presentRegionPixels
                       << " window_pixels=" << stats.windowPixels - warmup.windowPixels
                       << " compared_windows=" << stats.comparedWindows - warmup.comparedWindows
+                      << " fine_windows=" << stats.fineWindows - warmup.fineWindows
                       << " window_groups=" << stats.windowGroups - warmup.windowGroups
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
@@ -555,7 +560,12 @@ int main(int argc, char **argv) try {
                       << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
         }
         if (opt.timestamps) {
-            std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);
+            double scene = device * rendered / frames;
+            std::cout << " device_us=" << device << " device_us_per_tick=" << scene;
+            if (window) {
+                double tail = (stats.windowTailUs - warmup.windowTailUs) / frames;
+                std::cout << " window_tail_us_per_tick=" << tail << " device_to_window_us_per_tick=" << scene + tail;
+            }
         }
         std::cout << '\n';
     }

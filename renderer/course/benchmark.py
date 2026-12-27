@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare native course runs on the same Vulkan device."""
 import argparse
+import math
 from pathlib import Path
 import statistics
 import subprocess
@@ -63,6 +64,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if 'window_groups' in fields:
         if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
             raise SystemExit('Inconsistent window comparison group count')
+        if not 0 <= int(fields.get('fine_windows', 0)) <= int(fields['compared_windows']):
+            raise SystemExit('Inconsistent fine window count')
     if 'late_ticks' in fields:
         late = int(fields['late_ticks'])
         worst = int(fields['worst_late_us'])
@@ -85,9 +88,21 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         compared = int(fields['compared_windows'])
         if window_tiles == 'off' and compared:
             raise SystemExit('Disabled window comparison still dispatched')
-        if window_tiles == 'on' and not compared:
+        if window_tiles != 'off' and not compared:
             raise SystemExit('No eligible window frames. Try --window-height 1080 --route run.')
+        if args.compare_window_runs:
+            expected = compared if window_tiles == 'on' else 0
+            if int(fields.get('fine_windows', -1)) != expected:
+                raise SystemExit('Run comparison needs a supported player and an aligned 1080p or larger game view.')
     if args.timestamps and 'window_pixels' in fields:
+        if 'device_to_window_us_per_tick' in fields:
+            scene = float(fields['device_us_per_tick'])
+            tail = float(fields['window_tail_us_per_tick'])
+            total = float(fields['device_to_window_us_per_tick'])
+            # The player prints six significant digits per value.
+            if not (scene >= 0 and tail >= 0 and math.isfinite(total)
+                    and math.isclose(total, scene + tail, rel_tol=1e-5)):
+                raise SystemExit('Inconsistent window timestamp intervals')
         skipped = int(fields['skipped_window_pixels'])
         available = int(fields['window_pixels'])
         if skipped < 0 or skipped > available or (not int(fields['compared_windows']) and skipped):
@@ -186,6 +201,8 @@ def compare(args, route):
         targets = {'full': args.player.resolve(), **targets}
     elif args.compare_window_tiles:
         targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
+    elif args.compare_window_runs:
+        targets = {'joined': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_batches:
@@ -196,8 +213,9 @@ def compare(args, route):
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
             count = {'per-slot': '3', 'shared': '1'}.get(name)
+            tile_mode = name if args.compare_window_tiles or args.compare_window_runs else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
-                                     window_tiles=name if args.compare_window_tiles else None, actor_images=count,
+                                     window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if args.compare_actor_batches else None)
             if args.compare_actor_batches and 'actor_batch_limit' not in fields:
                 raise SystemExit('Player does not report actor batching support')
@@ -224,7 +242,7 @@ def compare(args, route):
                 'actor_cache_hits', 'actor_passes', 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
-                'window_pixels', 'compared_windows', 'window_groups',
+                'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs',
                 'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us'):
@@ -237,6 +255,8 @@ def compare(args, route):
         metrics += ['main_core_pct', 'process_core_pct']
     if args.timestamps:
         metrics.append('device_us_per_tick')
+        if all('device_to_window_us_per_tick' in group[0] for group in samples.values()):
+            metrics += ['window_tail_us_per_tick', 'device_to_window_us_per_tick']
     for key in metrics:
         values = [statistics.median(float(row[key]) for row in group) for group in samples.values()]
         line = '  '.join(f'{name} {value:.2f}' for name, value in zip(samples, values))
@@ -253,6 +273,8 @@ def main():
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',
                             help='alternate direct and GPU tile presentation in an aligned window')
+    comparison.add_argument('--compare-window-runs', action='store_true',
+                            help='alternate joined and fine background rectangles at 1080p or above')
     comparison.add_argument('--compare-actor-batches', action='store_true',
                             help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-actor-images', action='store_true',
@@ -274,6 +296,8 @@ def main():
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.compare_window_tiles and not (args.fullscreen or args.window_height):
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')
+    if args.compare_window_runs and not (args.fullscreen or (args.window_height or 0) >= 1080):
+        parser.error('--compare-window-runs requires --window-height 1080 or larger, or --fullscreen')
     if args.runs < 1:
         parser.error('--runs must be positive')
     print('Native course playtest starting in World 1-1. ' +

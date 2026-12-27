@@ -77,7 +77,7 @@ template <unsigned Slots> class Swapchain {
     WindowTileMode tileMode;
     bool tiled = false;
     uint64_t groups = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
-    uint64_t presentRegions = 0, presentRegionPixels = 0;
+    uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -249,10 +249,11 @@ public:
         if (f.tilePixels) {
             WindowHistory::Batch batch;
             std::memcpy(&batch, f.counter + f.counterOffset, sizeof(batch));
-            auto valid = [](uint32_t count, uint32_t runs) {
-                return runs <= 384 && runs <= count && count <= 8 * runs;
+            auto valid = [](uint32_t count, uint32_t runs, uint32_t limit) {
+                return runs <= limit && runs <= count && count <= 8 * runs;
             };
-            if (!valid(batch.tiles, batch.draw.instanceCount) || !valid(batch.actorTiles, batch.actors.instanceCount) ||
+            if (!valid(batch.tiles, batch.draw.instanceCount, WindowHistory::maxRuns) ||
+                !valid(batch.actorTiles, batch.actors.instanceCount, WindowHistory::maxActorRuns) ||
                 batch.tiles + batch.actorTiles > 768 || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
@@ -307,6 +308,7 @@ public:
     void windowStats(TerrainStats &stats) const {
         stats.presentRegions = presentRegions;
         stats.presentRegionPixels = presentRegionPixels;
+        stats.fineWindows = fineWindows;
         stats.windowGroups = groups;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
@@ -323,7 +325,7 @@ public:
     // An optional render command runs before the window pass. Return
     // false before submission if the surface cannot accept an image.
     bool draw(unsigned slot, Scanout source, bool dual, bool bottom, vk::CommandBuffer render = {},
-              const TerrainDamage &damage = TerrainDamage::full()) {
+              const TerrainDamage &damage = TerrainDamage::full(), vk::QueryPool queries = {}, uint32_t endQuery = 0) {
         bool terrain = source == Scanout::Terrain || source == Scanout::Layers;
         // Acquired images need not follow presentation order. Each must
         // catch up with all changes since its own previous presentation,
@@ -373,6 +375,8 @@ public:
             history.prepare(device, gpu, *descriptors, *setLayout, images.size());
         }
         tiled = eligible && image.terrainReady;
+        bool fine = tiled && fineWindowRuns(r, tileMode);
+        fineWindows += fine;
         if (tiled) {
             // The GPU selects the quads. Keep the recorded command
             // independent of the current image's damage and defer the
@@ -418,7 +422,9 @@ public:
             f.prepareTiles = false;
         }
         auto &rec = image.recordings[slot][variant];
-        unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
+        // Standalone repaints can reuse the same slot without a scene
+        // submission. Only a paired scene resets the timestamp queries.
+        unsigned key = (queries ? 16u : 0u) | (unsigned(source) << 2) | (dual << 1) | bottom;
         if (!rec.cmd) {
             rec.cmd =
                 std::move(device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1}).front());
@@ -436,7 +442,7 @@ public:
             }
             if (tiled) {
                 history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers, f.upload, f.workOffset,
-                               f.counterOffset, f.counter ? unsigned(r.w / 32) : 0u);
+                               f.counterOffset, f.counter ? unsigned(r.w / 32) : 0u, fine);
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
             cmd.beginRenderPass({draws == 2 || tiled ? *split
@@ -480,6 +486,9 @@ public:
                 }
             }
             cmd.endRenderPass();
+            if (queries) {
+                cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, queries, endQuery);
+            }
             cmd.end();
             rec.key = key;
             rec.clips = clips;
