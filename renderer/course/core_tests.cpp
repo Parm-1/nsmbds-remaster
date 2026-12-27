@@ -1987,12 +1987,14 @@ static void actorProjection() {
 
     // The sprite uses a local palette shift as well as the room bank.
     // Drawing repeatedly must leave the source pose unchanged.
+    // Four 256-entry RGBA8 palettes, addressed in 16-byte units.
+    constexpr unsigned bankUnits = 4 * 256 * 4 / 16;
     for (unsigned bank : {0u, 1u, 1u, 0u}) {
         scene.room->paletteIndex = bank;
         auto actors = models.draw(stage, view);
         CHECK(actors.size() == 3);
         CHECK(actors[0].paletteShift == 0 && actors[1].paletteShift == 0);
-        CHECK(actors[2].paletteShift == 1 + bank * 128);
+        CHECK(actors[2].paletteShift == 1 + bank * bankUnits);
     }
 }
 

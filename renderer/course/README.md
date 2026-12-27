@@ -159,7 +159,9 @@ The draw list checks the screen bounds before copying a pose into the list. Spri
 
 An 8 × 8 screen tile can overlap one map character, two side by side, two vertically, or a square of four. The room loader records those four cases for opaque and transparent near scenery. It intersects neighboring bits across the horizontal map seam and repeats rows for the vertical seam. During a pan, each scroll band selects the matching case and rotates one row of bits for the visible columns. A mixed character prevents both shortcuts. Direct sampling skips construction of the extra transparency masks.
 
-The six extra 88-row masks take 4,224 bytes per active scene tracker. The Vulkan upload layout and shader interfaces are unchanged. The `nearFootprints` test uses an independent corner lookup at all 64 offsets across both seams. The ROM test checks Star Coin visibility at each clipping boundary and one fixed-point step outside the vertical limits.
+The six extra 88-row masks take 4,224 bytes per active scene tracker. The Vulkan upload layout and shader interfaces are unchanged. The `nearFootprints` test uses an independent corner lookup at all 64 offsets across both seams. The portable tests check Star Coin visibility at each clipping boundary, the distinct X and Y rounding rules for moving stones and repeated draws from two sprite palette banks.
+
+The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime branch with x86-64 and ARM64 runners. The Vulkan test builds a scene from four triangle poses and two background layers. It compares 128 frames at each of 1× and 4× with a full redraw. The optimized path uses instancing, split-span clears, paired terrain pixels and the near-layer mask. The reference uses fixed draws, rectangular clears, one terrain pixel per invocation and direct sampling. These tests need no ROM. The full gameplay replay still requires a local cartridge dump.
 
 ### Native route coverage
 
