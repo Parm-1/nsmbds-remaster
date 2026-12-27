@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 using native::Controls;
@@ -47,7 +48,7 @@ constexpr Route routes[] = {
 };
 
 struct Options {
-    const char *rom = nullptr, *dump = nullptr;
+    const char *rom = nullptr, *dump = nullptr, *frameTimes = nullptr;
     const Route *route = nullptr;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
     g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
@@ -145,6 +146,8 @@ struct Options {
                 headless = true;
             } else if (key == "--timestamps") {
                 timestamps = true;
+            } else if (key == "--frame-times") {
+                frameTimes = value();
             } else if (key == "--scale") {
                 std::string_view n = value();
                 auto [p, err] = std::from_chars(n.data(), n.data() + n.size(), scale);
@@ -168,7 +171,8 @@ struct Options {
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|duel|ridge]"
                        "\n"
-                       "          [--frames N] [--timestamps] [--full-redraw] [--dump NEW.ppm]\n"
+                       "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
+                       "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
             } else {
@@ -197,8 +201,42 @@ struct Options {
         if ((headless || route) && !frames) {
             frames = route ? route->ticks : play ? 450 : 600;
         }
+        if (frameTimes && (printInputs || !frames || !realtime)) {
+            throw std::invalid_argument("--frame-times needs a paced run with a finite frame count");
+        }
     }
 };
+
+// Optional host trace. Allocate once before the timer starts and defer
+// formatting and disk I/O until after the final queue drain.
+struct FrameTiming {
+    using Time = std::chrono::steady_clock::time_point;
+    Time begin, input, scene, ready, deadline, end;
+    bool rendered;
+};
+
+void saveTimings(const char *path, FrameTiming::Time start, std::span<const FrameTiming> samples) {
+    auto file = std::fopen(path, "wbx");
+    if (!file) {
+        throw std::runtime_error("Cannot create new frame timing file");
+    }
+    std::fputs("tick,start_us,events_us,simulation_us,render_us,wait_us,deadline_us,end_us,late,rendered\n", file);
+    auto us = [](auto duration) -> long long {
+        return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+    };
+    unsigned tick = 0;
+    for (const auto &sample : samples) {
+        std::fprintf(file, "%u,%lld,%lld,%lld,%lld,%lld,%lld,%lld,%d,%d\n", tick++, us(sample.begin - start),
+                     us(sample.input - sample.begin), us(sample.scene - sample.input), us(sample.ready - sample.scene),
+                     us(sample.end - sample.ready), us(sample.deadline - start), us(sample.end - start),
+                     sample.ready > sample.deadline, sample.rendered);
+    }
+    bool failed = std::ferror(file);
+    if (std::fclose(file) || failed) {
+        throw std::runtime_error("Failed to write frame timings");
+    }
+}
+
 void save(const char *path, std::span<const std::byte> pixels, unsigned scale) {
     auto f = std::fopen(path, "wbx");
     if (!f) {
@@ -289,6 +327,7 @@ int main(int argc, char **argv) try {
     }
     std::cout << std::endl;
     using Clock = std::chrono::steady_clock;
+    std::vector<FrameTiming> timings(opt.frameTimes ? opt.frames : 0);
     auto warmup = renderer.terrainStats();
     auto start = Clock::now();
     native::FrameClock schedule(start);
@@ -297,6 +336,10 @@ int main(int argc, char **argv) try {
     bool paused = false;
     unsigned frames = 0, rendered = 0;
     while (!opt.frames || frames < opt.frames) {
+        auto *sample = opt.frameTimes ? &timings[frames] : nullptr;
+        if (sample) {
+            sample->begin = Clock::now();
+        }
         auto input = opt.route               ? opt.route->read(frames)
                      : opt.headless && stage ? Controls::benchmark(frames)
                                              : Controls{};
@@ -313,7 +356,11 @@ int main(int argc, char **argv) try {
                 if (!SDL_WaitEvent(&e)) {
                     throw std::runtime_error(SDL_GetError());
                 }
-                schedule = native::FrameClock(Clock::now());
+                auto resumed = Clock::now();
+                schedule.resume(resumed);
+                if (sample) {
+                    sample->begin = resumed;
+                }
             }
             while (waiting || SDL_PollEvent(&e)) {
                 waiting = false;
@@ -380,6 +427,9 @@ int main(int argc, char **argv) try {
             unsigned phase = frames * 3 % (distance * 2);
             x = course->left + std::min(phase, 2 * distance - phase);
         }
+        if (sample) {
+            sample->input = Clock::now();
+        }
         bool dirty = false;
         if (stage) {
             if (opt.route && opt.route->exits && stage->cleared()) {
@@ -413,6 +463,10 @@ int main(int argc, char **argv) try {
         // Throughput benchmarks always submit. During play, preserve the
         // current swapchain image while simulation and input continue at 60 Hz.
         bool changed = changes->updateScene(camera, opt.realtime ? actors : std::span<const g3::Actor>{}, dirty);
+        if (sample) {
+            sample->scene = Clock::now();
+            sample->rendered = changed;
+        }
         if (changed || !opt.realtime) {
             auto damage = repaint || opt.fullRedraw ? g3::TerrainDamage::full() : changes->sceneryDamage();
             if (window) {
@@ -425,7 +479,16 @@ int main(int argc, char **argv) try {
             renderer.present(false, false);
         }
         if (opt.realtime) {
-            std::this_thread::sleep_until(schedule.advance(Clock::now()));
+            auto now = Clock::now();
+            auto deadline = schedule.advance(now);
+            if (deadline > now) {
+                std::this_thread::sleep_until(deadline);
+            }
+            if (sample) {
+                sample->ready = now;
+                sample->deadline = deadline;
+                sample->end = Clock::now();
+            }
         }
         ++frames;
     }
@@ -466,7 +529,14 @@ int main(int argc, char **argv) try {
             }
         }
         if (opt.realtime) {
-            std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed;
+            auto us = [](Clock::duration d) {
+                return std::chrono::duration_cast<std::chrono::microseconds>(d).count();
+            };
+            const auto &timing = schedule.stats();
+            std::cout << " main_core_pct=" << cpu * 100 / elapsed << " process_core_pct=" << process * 100 / elapsed
+                      << " late_ticks=" << timing.lateTicks << " worst_late_us=" << us(timing.worstLate)
+                      << " pacing_recovered_us=" << us(timing.recovered) << " pacing_pending_us=" << us(timing.pending)
+                      << " pacing_dropped_us=" << us(timing.dropped);
         }
         if (stage) {
             auto form = stage->form == native::Form::Fire    ? "fire"
@@ -488,6 +558,9 @@ int main(int argc, char **argv) try {
             std::cout << " device_us=" << device << " device_us_per_tick=" << (device * rendered / frames);
         }
         std::cout << '\n';
+    }
+    if (opt.frameTimes) {
+        saveTimings(opt.frameTimes, start, std::span(timings).first(frames));
     }
     if (opt.dump) {
         // Read back the last camera state outside the timed interval.

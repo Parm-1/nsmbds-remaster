@@ -31,6 +31,10 @@ for options in (['--window-tiles', 'unknown'], ['--window-tiles', 'on', '--headl
     result = subprocess.run([*player, '--print-inputs', '--route', 'run', *options], capture_output=True, text=True)
     assert result.returncode != 0 and '--window-tiles' in result.stderr
 assert route('idle', '--frames', '3') == [4095] * 3
+for args in (['--print-inputs', '--route', 'run'], ['--rom', 'unused.nds', '--headless'],
+             ['--rom', 'unused.nds', '--play']):
+    result = subprocess.run([*player, *args, '--frame-times', 'unused.csv'], capture_output=True, text=True)
+    assert result.returncode != 0 and '--frame-times' in result.stderr
 hill = route('hill')
 damage = route('damage')
 triple = route('triple')

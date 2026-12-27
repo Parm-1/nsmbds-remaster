@@ -115,7 +115,19 @@ The optional ROM run checks all five tower routes, the boss positions, fireball 
 
 ## Measure work at gameplay speed
 
-Input and simulation target 60 Hz. A short stall leaves the next tick on its original schedule. The player can recover up to two ticks of delay without dropping inputs. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window resets the deadline.
+Input and simulation target 60 Hz. Each tick consumes one input and advances the simulation by one fixed step. The [frame clock](frame_clock.hpp) keeps the original deadline through short stalls, allowing up to two ticks of immediate recovery. If the player falls further behind, it can retain up to 100 ms of additional delay. It shortens subsequent sleeps by at most 1/16 of a tick (about 1.04 ms) and always leaves at least half the available sleep. It never schedules a tick ahead of the original timeline. There is no busy wait.
+
+A deadline miss of 15 ticks (about 250 ms) or more clears the pending correction. Pausing or minimizing suspends simulation and waits for an SDL event. Restoring the window starts a fresh schedule. The timing counters distinguish time recovered from time still outstanding. Neither a late tick nor a discarded delay removes an input, changes the simulation step or skips a changed image.
+
+To locate stalls on your device, supply a new CSV path for a finite paced run. A route supplies the frame count automatically. For a live session add `--frames N`. Headless tracing also needs `--realtime`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route run --window-height 720 --scale 4 --frame-times sprint.csv
+```
+
+Each row records a zero-based tick. `start_us`, `deadline_us` and `end_us` are relative to the start of the run. `events_us` includes input polling. `simulation_us` covers gameplay, scene preparation and damage tracking. `render_us` is host time inside rendering and presentation, including any waits on the driver. `wait_us` covers the pacing call and wake-up delay. `late` marks a missed deadline before sleep. `rendered` marks a new game image, excluding repaints of a retained frame. Times are rounded down to whole microseconds. Use `--timestamps` separately to inspect GPU work.
+
+The player allocates trace storage before timing and writes the file after the queue drains. It refuses to overwrite an existing file. Without `--frame-times` it skips the extra clock samples and per-tick storage.
 
 The [camera tracker](frame_changes.hpp) marks 8 × 8 tiles affected by animated panels, moving background bands, the counters and the moving edge of a pipe transition. During a door transition Vulkan samples a 128 × 128 mask decoded at load time. The camera tracker includes the old and new mask bounds so the black area outside them stays untouched. During paced play the window keeps its last image if both scenery and actors are unchanged. In a combined image, moving or removing an actor also marks its old and new tiles. At higher window scales the actors have their own layer, so they can move without repainting the scenery.
 
@@ -392,6 +404,10 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `background_tiles` | With `--timestamps`, native background tiles touched by the indirect draw, including partially shaded tiles |
 | `background_runs` | With `--timestamps`, quads drawn for those tiles. One quad covers the changed rectangle within one to eight consecutive tiles |
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
+| `late_ticks`, `worst_late_us` | Paced ticks that finished their work past the scheduled deadline, including catch-up ticks, and the largest such delay |
+| `pacing_recovered_us` | Total time reclaimed by shortening subsequent sleeps |
+| `pacing_pending_us` | Delay still available for gradual recovery at the end of the run |
+| `pacing_dropped_us` | Delay discarded when the recovery limit was reached or the schedule reset |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
 With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands, the background and actor tile counts and the shaded background pixel count. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass.

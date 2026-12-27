@@ -15,6 +15,7 @@ using namespace native;
 static void pacing() {
     using Time = std::chrono::steady_clock::time_point;
     constexpr auto tick = FrameClock::period;
+    constexpr auto zero = Time::duration::zero();
     auto origin = Time{} + 10 * tick;
     FrameClock clock(origin);
     CHECK(clock.advance(origin) == origin + tick);
@@ -27,8 +28,54 @@ static void pacing() {
     CHECK(clock.advance(stall) == stall - tick);
     CHECK(clock.advance(stall) == stall);
     CHECK(clock.advance(stall) == stall + tick);
-    clock = FrameClock(stall);
+    CHECK(clock.stats().pending == zero);
+    clock.resume(stall);
     CHECK(clock.advance(stall) == stall + tick);
+
+    // A seven-tick stall leaves two immediate ticks and four to
+    // recover gradually. No deadline can precede the original timeline.
+    clock = FrameClock(origin);
+    auto now = origin + 7 * tick;
+    CHECK(clock.advance(now) == now - 2 * tick);
+    CHECK(clock.stats().pending == 4 * tick && clock.stats().worstLate == 6 * tick);
+    CHECK(clock.advance(now) == now - tick);
+    CHECK(clock.advance(now) == now);
+    CHECK(clock.stats().lateTicks == 2);
+    for (unsigned i = 4; i <= 80; ++i) {
+        auto deadline = clock.advance(now + tick / 2);
+        CHECK(deadline >= now + tick - FrameClock::maxCorrection && deadline <= now + tick);
+        CHECK(deadline == origin + i * tick + clock.stats().pending);
+        CHECK(clock.stats().pending + clock.stats().recovered == 4 * tick);
+        now = deadline;
+    }
+    CHECK(now == origin + 80 * tick && clock.stats().recovered == 4 * tick);
+
+    // Near the deadline leave at least half the idle time available.
+    clock = FrameClock(origin);
+    now = origin + 11 * tick;
+    CHECK(clock.advance(now) == now - 2 * tick);
+    CHECK(clock.stats().pending == 6 * tick && clock.stats().dropped == 2 * tick);
+    clock.advance(now);
+    clock.advance(now);
+    auto spare = FrameClock::maxCorrection / 2;
+    CHECK(clock.advance(now + tick - spare) == now + tick - spare / 2);
+    CHECK(clock.stats().recovered == spare / 2);
+    clock.resume(stall);
+    CHECK(clock.stats().dropped == 8 * tick - spare / 2);
+    CHECK(clock.advance(stall) == stall + tick);
+
+    // Sustained overload cannot increase the backlog indefinitely.
+    clock = FrameClock(origin);
+    for (unsigned i = 1; i <= 120; ++i) {
+        now = origin + 2 * i * tick;
+        auto target = clock.advance(now);
+        CHECK(target >= now - 2 * tick && target <= now);
+        CHECK(clock.stats().pending <= FrameClock::maxPending);
+        CHECK(target == origin + i * tick + clock.stats().pending + clock.stats().dropped);
+    }
+    CHECK(clock.stats().lateTicks == 120 && clock.stats().recovered == zero);
+    CHECK(clock.advance(now + 20 * tick) == now + 18 * tick);
+    CHECK(clock.stats().pending == zero);
 }
 
 static void packedTiles() {

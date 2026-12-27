@@ -63,6 +63,16 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if 'window_groups' in fields:
         if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
             raise SystemExit('Inconsistent window comparison group count')
+    if 'late_ticks' in fields:
+        late = int(fields['late_ticks'])
+        worst = int(fields['worst_late_us'])
+        recovered = int(fields['pacing_recovered_us'])
+        pending = int(fields['pacing_pending_us'])
+        dropped = int(fields['pacing_dropped_us'])
+        if (not args.realtime or not 0 <= late <= int(ticks) or min(worst, recovered, pending, dropped) < 0
+                or pending > 100_000 or recovered > (int(ticks) - late) * 1042
+                or (not late and (worst or recovered or pending or dropped))):
+            raise SystemExit('Inconsistent frame pacing counters')
     if 'present_regions' in fields:
         regions = int(fields['present_regions'])
         hinted = int(fields['present_region_pixels'])
@@ -216,7 +226,8 @@ def compare(args, route):
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
-                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs'):
+                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs',
+                'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us')
         for name, group in samples.items():
             if key in group[0]:
                 n = statistics.median(int(row[key]) for row in group)
