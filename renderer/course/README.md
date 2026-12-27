@@ -132,7 +132,22 @@ The [fragment shader](../shaders/g3.frag) reads one word per surface sample. It 
 
 The surface phases, particle effects and timing of individual Lava Bubbles can differ from the DS. The port uses its own deterministic random sequence for those actors. The gameplay and camera checks below cover one route through the hall.
 
-In a release build on a shared x86-64 Linux VM, `--benchmark-castle` measured 0.42 microseconds of CPU time per tick for simulation alone and 1.03 microseconds with scene preparation across all seven sections. The castle section alone took 0.34 and 0.93 microseconds respectively. These 11-run medians exclude the graphics driver. They cannot predict device power consumption.
+#### Cost of the surface texture
+
+Six alternating pairs compared [the indexed texture](https://github.com/Parm-1/nsmbds-remaster/commit/82124d46cb0d82027ed4acc6782e679dbe81b7ec) with [the resident RGBA8 texture](https://github.com/Parm-1/nsmbds-remaster/commit/82a9ae0b6afc9955650ca664356c8f433f4db239) on the same 1,988-tick `hall` route. Both builds used the same input reader. Each submitted 12,687 actor draws and 1,134,309 terrain workgroups. The x86-64 Linux VM used Mesa llvmpipe, two software graphics workers and three logical CPUs. The tests ran headless without timestamp queries. The times below are median microseconds per tick. The change column gives the median of the six paired percentage changes.
+
+| Scale | Measurement | Indexed | RGBA8 | Paired change |
+| --- | --- | ---: | ---: | ---: |
+| 1× | Main thread | 43.05 | 43.75 | +7.8% |
+| 1× | Process CPU | 3,180.55 | 2,746.61 | −12.8% |
+| 1× | Elapsed | 2,654.62 | 2,280.06 | −10.2% |
+| 4× | Main thread | 76.54 | 80.12 | +1.4% |
+| 4× | Process CPU | 17,058.20 | 17,165.45 | −1.8% |
+| 4× | Elapsed | 10,828.50 | 11,080.55 | −2.0% |
+
+At 1×, process CPU fell in five pairs and elapsed time fell in four. At 4×, elapsed time fell in three pairs. The separate 4× medians rose slightly. A second test with the surface alone over a fixed background took 6.4% longer at 4× in the median pair. The 4× results are inconclusive. These software graphics runs include the driver in process CPU time. [Measure power on hardware](#check-power-use-on-hardware) before drawing conclusions about battery life.
+
+The portable `--benchmark-castle` test excludes the driver and asset loading. Across all seven sections, simulation plus scene preparation took 615 ns per tick, compared with 612 ns before the change. The hall alone took 691 ns per tick, compared with 685 ns before. These figures are medians of six runs on one logical CPU. Each run measured eleven repetitions.
 
 ### World 1-5 CPU time
 
@@ -502,7 +517,21 @@ The `sky` replay adds DS frames 26,397 through 29,004 inclusive after 1,106 map 
 
 The `castle` replay adds DS frames 30,229 through 32,216 inclusive after 1,224 map and entry ticks. Its native input checksum is `4f32eabd`. The port matched the clean boot on all 1,988 castle samples for fixed-point X and Y, velocity on both axes, form, regular coins, local Star Coin count and time remaining (`adacbbef`). The camera's left and top coordinates in pixels also matched (`8f371c9a`). These checks include the horizontal push from a descending spike and the bounce off the final Dry Bones. The earlier tower differences still apply.
 
-The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames. At the castle boss door, 41,549 of the 49,152 RGB pixels in one native 1× capture exactly matched a DS capture from the same route. Most of the differences were in the bottom 22 rows around the lava.
+The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241.
+
+#### Castle hall image comparison
+
+The simulation and camera checks above compare game state. The DS and native player can display that state at different times. To compare the visible images, a separate test captured the top LCD from a clean boot of the USA game in melonDS software mode on each of the 1,988 hall ticks. Native playback used the same controls and the 41 coins carried over from World 1-5. The isolated `hall` benchmark starts with fresh counters, so its HUD differs.
+
+The table counts exact RGB matches at 256 × 192. The last DS frame is 32,216, with top and bottom screen checksums `ade723c3` and `7c7657df`. Verifying the endpoint matters because the lava keeps moving while the player stands still.
+
+| Samples | Indexed texture | RGBA8 texture |
+| --- | ---: | ---: |
+| Same tick, all 1,988 frames | 37.71% | 39.07% |
+| Native image two ticks earlier, all 1,986 overlapping frames | 73.03% | 77.70% |
+| Last frame, same tick | 42,390 / 49,152 | 44,748 / 49,152 |
+
+Across the same 1,976 interior DS frames, comparing offsets from six ticks earlier through six later gave the most matches at two ticks earlier. The offset is only for analysis. The player continues to render the current simulation tick. At the same tick, the new texture increased the exact match count on every frame. All 9,161,259 changed pixels fell in the bottom 22 rows. Wave positions, particle effects and counters still differ from the DS.
 
 ### Read the counters
 
