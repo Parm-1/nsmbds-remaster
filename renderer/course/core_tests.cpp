@@ -1629,10 +1629,13 @@ static void coveredScroll() {
     CHECK(moving.updateScene({}, {}, false));
     for (unsigned tick = 1; tick < 40; ++tick) {
         CHECK(moving.updateScene({0, 0, tick}, {}, false));
-        unsigned columns = (tick + 15) / 16;
+        // Truncate to whole pixels before rounding up to tiles. At
+        // tick 16 the delayed shift is 8.5 pixels, still one column.
+        unsigned pixels = (tick + 1) / 2;
+        unsigned columns = (pixels + 7) / 8;
         unsigned edge = ~0u << (32 - columns);
         CHECK(moving.sceneryDamage().tiles[0] == ((tick & 1) ? ~0u : edge));
-        CHECK(moving.sceneryDamage().tiles[1] == (~0u << (32 - (tick + 16) / 16)));
+        CHECK(moving.sceneryDamage().tiles[1] == edge);
         checkProjection(t, moving.projection(), {0, 0, tick});
     }
 }
