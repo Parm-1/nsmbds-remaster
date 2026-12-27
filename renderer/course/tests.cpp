@@ -322,7 +322,7 @@ static void changes() {
 // producer's fence signals. Exercise changes and cache hits without a drain.
 static void sharedActorPixels() {
     g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                   g3::ColorBuffering::Shared);
+                   g3::ColorBuffering::Shared, g3::ActorBatching::Auto);
     auto terrain = std::make_unique<g3::Terrain>();
     gpu.loadTerrain(*terrain);
     g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
@@ -388,6 +388,49 @@ static void sharedActorPixels() {
     CHECK(rgb(32) == 0);
     draw(32, true, false);
     CHECK(rgb(32) == 0xff0000 && gpu.terrainStats().actorPasses == 12);
+
+    // Every slot alternates between two and three draws with the same
+    // outer bounds. A stale count leaves a hole or a ghost in the middle.
+    std::array<g3::Actor, 9> draws;
+    draws.fill(actor);
+    draws[1].anchor[0] = 160;
+    for (unsigned i = 2; i < draws.size(); ++i) {
+        draws[i].anchor[0] = float(16 * (i + 1));
+    }
+    auto group = [&](unsigned n) {
+        gpu.submitTerrain({}, true, std::span(draws).first(n), g3::TerrainDamage::full());
+        CHECK(rgb(32) == 0xff0000 && rgb(160) == 0xff0000);
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        group(2 + i % 2);
+    }
+    auto ready = gpu.terrainStats();
+    for (unsigned i = 0; i < 12; ++i) {
+        group(3 - i % 2);
+        CHECK(rgb(48) == (i % 2 ? 0u : 0xff0000u));
+    }
+    auto hot = gpu.terrainStats();
+    CHECK(hot.actorPasses == ready.actorPasses + 12);
+    if (hot.actorBatchLimit) {
+        CHECK(hot.actorBatchLimit == 8);
+        CHECK(hot.reusedCommands == ready.reusedCommands + 12);
+        CHECK(hot.countedActorPasses == ready.countedActorPasses + 12);
+    } else {
+        CHECK(hot.countedActorPasses == 0);
+    }
+
+    // Neither an oversized batch nor a custom scissor can reuse
+    // an unrestricted counted command. Restore counted mode afterwards.
+    group(9);
+    CHECK(rgb(144) == 0xff0000);
+    draws[2].clip.left = 56;
+    group(3);
+    CHECK(rgb(48) == 0 && rgb(144) == 0);
+    CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses);
+    draws[2].clip = {};
+    group(8);
+    CHECK(rgb(48) == 0xff0000 && rgb(128) == 0xff0000 && rgb(144) == 0);
+    CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses + (hot.actorBatchLimit ? 1 : 0));
 }
 
 static void pixels() {
@@ -1132,9 +1175,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                      g3::ColorBuffering::Shared),
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Auto),
         full(scale);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
+    CHECK(full.terrainStats().actorBatchLimit == 0);
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;

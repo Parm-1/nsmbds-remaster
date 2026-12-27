@@ -80,7 +80,8 @@ constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof
 
 // Append the dispatch dimensions after both upload ranges. Layered
 // presentation also needs an indirect draw and its per-instance tile IDs.
-constexpr unsigned dispatchOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+constexpr unsigned countOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
+constexpr unsigned dispatchOffset = countOffset + sizeof(uint32_t);
 constexpr unsigned tileOffset = dispatchOffset + sizeof(vk::DispatchIndirectCommand);
 
 constexpr unsigned uploadBytes(bool layered) {
@@ -106,6 +107,26 @@ vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
     int right = std::min(256, region.right + margin + mask) & ~mask;
     int bottom = std::min(192, region.bottom + margin + mask) & ~mask;
     return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
+}
+
+// At high internal scales, reserve more room on expanding edges and
+// none on receding ones. This affects reuse only. The required rectangle
+// always includes every tile that can sample actor color.
+vk::Rect2D movingArea(Actor::Clip region, Actor::Clip previous, unsigned scale) {
+    bool compact = region.right - region.left <= 64;
+    // Project up to eight ticks of travel, bounded to two native
+    // tiles for nearby actors and half a tile for a spread-out group.
+    auto extra = [&](int delta) {
+        if (delta <= 0) {
+            return delta == 0 && compact ? 2 : 0;
+        }
+        return std::min(delta * 8, compact ? 16 : 4);
+    };
+    region.left -= extra(previous.left - region.left);
+    region.top -= extra(previous.top - region.top);
+    region.right += extra(region.right - previous.right);
+    region.bottom += extra(region.bottom - previous.bottom);
+    return renderArea(region, scale);
 }
 
 unsigned pixelsIn(vk::Rect2D r) {
@@ -206,6 +227,7 @@ struct RenderTarget {
     Target color;
     vk::UniqueFramebuffer framebuffer;
     TerrainDamage covered;
+    Actor::Clip region{0, 0, 0, 0};
     unsigned tileCount = 0;
     std::vector<Actor> lastActors;
 };
@@ -222,7 +244,7 @@ struct Slot {
     vk::Image lcdImage;
     vk::DescriptorSet graphics, composite;
     bool dual = false, terrain = false;
-    bool keepActors = false;
+    bool keepActors = false, counted = false;
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
@@ -292,6 +314,7 @@ struct Vulkan::Impl {
     vk::UniquePipeline actorsPipeline;
     ActorCoverage bounds;
     unsigned indirectLimit = 1;
+    PFN_vkCmdDrawIndexedIndirectCountKHR drawCount = nullptr;
     TerrainStats stats;
     bool windowTracked = false;
     void invalidateActors() {
@@ -302,6 +325,7 @@ struct Vulkan::Impl {
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
+    void drawFixedBatches(Slot &, std::span<const Actor>);
     void makeReadable(Slot &);
     std::array<std::byte, vramSize> shadow{};
     std::bitset<vramSize / pageSize> dirty;
@@ -338,7 +362,7 @@ struct Vulkan::Impl {
     void record3D(Slot &slot, const Frame &f);
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
-    const bool sharedColor;
+    const bool sharedColor, predictArea;
     std::array<RenderTarget, slots> targets;
     std::array<Slot, slots> ring;
     std::unique_ptr<Swapchain<slots>> swapchain;
@@ -347,7 +371,7 @@ struct Vulkan::Impl {
     vk::Extent2D extent;
 
     Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-         ColorBuffering color);
+         ColorBuffering color, ActorBatching batching);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -393,8 +417,9 @@ struct Vulkan::Impl {
 };
 
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-                   ColorBuffering color)
-    : sharedColor(color == ColorBuffering::Shared), scale(factor), extent(256 * factor, 192 * factor) {
+                   ColorBuffering color, ActorBatching batching)
+    : sharedColor(color == ColorBuffering::Shared), predictArea(batching == ActorBatching::Auto && factor >= 4),
+      scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
     }
@@ -449,16 +474,39 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         indirectLimit = properties.limits.maxDrawIndirectCount;
         spec.pEnabledFeatures = &enable;
     }
-    const char *windowExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME};
-    bool incremental = false;
-    if (window) {
+    // Vulkan 1.1 devices can expose draw count separately from multi-draw.
+    // Bound the maximum even on hardware with very large indirect limits.
+    // High-resolution draws use a narrower range so changes of
+    // group size are less likely to reuse an oversized clear.
+    const unsigned batchLimit = scale >= 4 ? 4u : 8u;
+    static_assert(maxActors >= 8);
+    const bool count = batching == ActorBatching::Auto && indirectLimit >= batchLimit;
+    bool incremental = false, counted = false;
+    if (window || count) {
         for (const auto &ext : selected.enumerateDeviceExtensionProperties()) {
-            incremental |= std::strcmp(ext.extensionName, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME) == 0;
+            incremental |= window && std::strcmp(ext.extensionName, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME) == 0;
+            counted |= count && std::strcmp(ext.extensionName, VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME) == 0;
         }
-        spec.enabledExtensionCount = incremental ? 2 : 1;
-        spec.ppEnabledExtensionNames = windowExtensions;
     }
+    const char *extensionsToEnable[3]{};
+    if (window) {
+        extensionsToEnable[spec.enabledExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    }
+    if (incremental) {
+        extensionsToEnable[spec.enabledExtensionCount++] = VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME;
+    }
+    if (counted) {
+        extensionsToEnable[spec.enabledExtensionCount++] = VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME;
+    }
+    spec.ppEnabledExtensionNames = extensionsToEnable;
     device = selected.createDeviceUnique(spec);
+    if (counted) {
+        drawCount = reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(
+            device->getProcAddr("vkCmdDrawIndexedIndirectCountKHR"));
+        if (drawCount) {
+            stats.actorBatchLimit = batchLimit;
+        }
+    }
     queue = device->getQueue(family, 0);
     pool = device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, family});
     if (window) {
@@ -1177,6 +1225,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         }
         vk::Rect2D area{}, required{};
         bool clipped = false;
+        Actor::Clip region{0, 0, 0, 0};
         if (keep) {
             ++stats.reusedActors;
             // A shared image can have been drawn from a different upload
@@ -1184,15 +1233,15 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             view.coverage = output.covered;
             std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
-            auto region = bounds.mask(view.coverage.tiles, actors);
+            region = bounds.mask(view.coverage.tiles, actors);
             required = renderArea(region, scale);
-            // Give nearby actors a tile of travel in each direction when
-            // recording. Reuse needs only the actual bounds. Avoid growing
-            // wide clears when actors are already spread across the screen.
-            area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, scale == 1 ? 16 : 8)
-                                                                    : required;
             if (!required.extent.width) {
                 actors = {};
+            } else if (predictArea) {
+                area = movingArea(region, last.output3D->region, scale);
+            } else {
+                int margin = scale == 1 && !drawCount ? 16 : 8;
+                area = region.right - region.left <= 64 ? renderArea(region, scale, margin) : required;
             }
             std::memcpy(dst, &view, sizeof(view));
             for (unsigned i = 0; i < actors.size(); ++i) {
@@ -1235,12 +1284,23 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         }
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
+        slot.counted = false;
         if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && actors.size() <= indirectLimit) {
-            TerrainCommands::Key key{keep ? 0u : unsigned(actors.size()), keep, shading, wiping, capture, clipped};
+            unsigned draws = keep ? 0u : unsigned(actors.size());
+            if (draws && !clipped && draws <= stats.actorBatchLimit) {
+                // The recorded command knows only the upper bound. Publish
+                // the live count and instances together after the slot fence.
+                std::memcpy(slot.upload.mapped + countOffset, &draws, sizeof(draws));
+                draws = stats.actorBatchLimit;
+                slot.counted = true;
+                ++stats.countedActorPasses;
+            }
+            TerrainCommands::Key key{draws, keep, shading, wiping, capture, clipped};
             reuse = slot.commands.select(*device, *pool, key, actors, required, area, slot.cmd);
         }
         if (!keep) {
             output.covered = view.coverage;
+            output.region = region;
             if (actors.empty()) {
                 output.lastActors.clear();
             } else {
@@ -1313,8 +1373,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
 }
 
 Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-               ColorBuffering color)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color)) {}
+               ColorBuffering color, ActorBatching batching)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
@@ -1429,6 +1489,19 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     cmd.bindVertexBuffers(1, *slot.upload.buffer, vk::DeviceSize(actorOffset));
+    if (slot.counted) {
+        cmd.setScissor(0, vk::Rect2D({}, extent));
+        drawCount(cmd, *slot.upload.buffer, actorOffset, *slot.upload.buffer, countOffset, stats.actorBatchLimit,
+                  sizeof(ActorCommand));
+    } else {
+        drawFixedBatches(slot, actors);
+    }
+    cmd.endRenderPass();
+    makeReadable(slot);
+}
+
+void Vulkan::Impl::drawFixedBatches(Slot &slot, std::span<const Actor> actors) {
+    auto cmd = slot.cmd;
     // A pipe clips just the entering actor. Keep adjacent draws with
     // identical scissors in one indirect batch and preserve depth order.
     for (unsigned first = 0; first < actors.size();) {
@@ -1453,8 +1526,6 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
         }
         first = end;
     }
-    cmd.endRenderPass();
-    makeReadable(slot);
 }
 
 TerrainStats Vulkan::terrainStats() const {

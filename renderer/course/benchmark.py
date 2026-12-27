@@ -14,12 +14,14 @@ ROUTE_TICKS = {
 }
 
 
-def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None):
+def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
     if actor_images:
         options.extend(['--actor-images', actor_images])
+    if actor_batches:
+        options.extend(['--actor-batches', actor_batches])
     if window_tiles:
         options.extend(['--window-tiles', window_tiles])
     if args.window_height:
@@ -46,6 +48,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if 'actor_batch_limit' in fields:
+        limit = int(fields['actor_batch_limit'])
+        counted = int(fields['counted_actor_passes'])
+        if (limit not in (0, 4, 8) or not 0 <= counted <= int(fields['actor_passes'])
+                or (not limit and counted) or (actor_batches == 'fixed' and limit)):
+            raise SystemExit('Inconsistent indirect draw counts')
     if 'reused_commands' in fields and 'rendered_frames' in fields:
         rendered = int(fields['rendered_frames'])
         reused = int(fields['reused_commands'])
@@ -158,6 +166,8 @@ def compare(args, route):
         targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
+    elif args.compare_actor_batches:
+        targets = {'fixed': args.player.resolve(), 'auto': args.player.resolve()}
     samples = {name: [] for name in targets}
     expected = None
     color_size = None
@@ -165,7 +175,12 @@ def compare(args, route):
         for name in (reversed(targets) if run % 2 else targets):
             count = {'per-slot': '3', 'shared': '1'}.get(name)
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
-                                     window_tiles=name if args.compare_window_tiles else None, actor_images=count)
+                                     window_tiles=name if args.compare_window_tiles else None, actor_images=count,
+                                     actor_batches=name if args.compare_actor_batches else None)
+            if args.compare_actor_batches and 'actor_batch_limit' not in fields:
+                raise SystemExit('Player does not report actor batching support')
+            if name == 'auto' and run == 0 and not int(fields['actor_batch_limit']):
+                print('GPU draw counts unavailable. Using the fixed-count fallback.')
             if count:
                 size = int(fields.get('color_bytes', 0))
                 if color_size is None:
@@ -184,7 +199,8 @@ def compare(args, route):
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
-                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
+                'actor_cache_hits', 'actor_passes', 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
+                'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
                 'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
                 'drawn_overlay_tiles', 'overlay_runs'):
@@ -213,6 +229,8 @@ def main():
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',
                             help='alternate direct and GPU tile presentation in an aligned window')
+    comparison.add_argument('--compare-actor-batches', action='store_true',
+                            help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
     parser.add_argument('--rom', type=Path, required=True)

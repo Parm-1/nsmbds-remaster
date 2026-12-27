@@ -366,6 +366,8 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `recorded_commands` | Fresh scene recordings, calculated by `benchmark.py` as `rendered_frames - reused_commands`. This excludes separate presentation commands |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
+| `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
+| `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
 | `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
@@ -395,6 +397,17 @@ python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power 
 ```
 
 Record joules per completed route and check whether each run sustains 60 Hz. Compare `process_cpu_us` alongside `main_cpu_us` to include driver workers. A software Vulkan device such as llvmpipe runs the graphics work on the CPU. Use a physical GPU for power measurements representative of hardware rendering.
+
+### Compare actor batching
+
+The standalone player defaults to `--actor-batches auto`. Use `--actor-batches fixed` to restore the earlier command recording and render area rules. The following tests alternate both modes within one executable, checking that the final state and pixels agree.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route ridge --scale 1 --compare-actor-batches --runs 3
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --window-height 720 --compare-actor-batches --runs 3
+```
+
+Compare `recorded_commands` and `actor_pixels` together. Reusing a recording saves CPU work but can clear a larger rectangle on the GPU. Check the CPU timings and power on the target device. If `actor_batch_limit` is zero, automatic mode still adjusts the clear area at 4× and above.
 
 ### Compare actor image counts
 
@@ -482,9 +495,17 @@ The host builds sparse lists from the bottom row up. Each frame slot keeps 144 b
 
 The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
-Each frame slot allocates up to four reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. When drawing actors, the draw count and scissors must also match. Only draws with custom scissors need a saved list of rectangles. On a miss, the host uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
+In automatic mode, the player checks for `VK_KHR_draw_indirect_count`, multi-draw support, indirect first instances and a sufficient device draw limit. An eligible submission writes a four-byte count after the slot’s geometry storage. The GPU reads that count and the instances from the same upload buffer with `vkCmdDrawIndexedIndirectCountKHR`. The host updates them only after both slot fences retire.
 
-The render area aligns to 32 native pixels at 1×, 16 at 2× and 3×, and 8 at higher scales. When actors fit within a 64-pixel horizontal span, the host reserves 16 native pixels of motion at 1× or eight at higher scales before alignment. A cached area must cover every sampled tile and clear at most 50% more pixels than a fresh recording. If the latest match would clear extra pixels, the host looks for a smaller match before using it.
+The command records a maximum of eight actors at 1× through 3×, or four at higher scales to limit reuse of oversized clears. A group can grow or shrink within this bound without a new recording. The GPU executes exactly the submitted draws in their original order. Custom scissors, larger groups and devices without the extension use fixed counts.
+
+Each frame slot allocates up to four reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. On a miss, the host uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
+
+The render area aligns to 32 native pixels at 1×, 16 at 2× and 3×, and 8 at higher scales. At 1×, groups up to 64 native pixels wide receive eight pixels of margin when GPU draw counts are available, otherwise 16. At 2× and 3× they receive eight.
+
+At 4× and above, automatic mode compares the current actor bounds with those of the preceding submission. Each expanding edge gets up to eight times its last displacement, capped at 16 native pixels for groups up to 64 pixels wide and four for wider groups. A receding edge gets no margin. A stationary edge gets two pixels for a compact group. Fixed mode keeps the previous eight-pixel margin for compact groups.
+
+These margins affect only the choice of clear rectangle. A cached area must cover every sampled tile and clear at most 50% more pixels than a fresh recording. If the latest match would clear extra pixels, the host looks for a smaller match before using it.
 
 The 16,553-tick headless `ridge` replay submits every tick. The table compares [b812400](https://github.com/Parm-1/nsmbds-remaster/commit/b8124005bcb491c28fdbdb7f3bc16ba4c49c2c2a) and [the four-entry cache](https://github.com/Parm-1/nsmbds-remaster/commit/2ca1666c1b22ee457654007fd5ae2a25ea0c2953) before the background strip optimization. Both issued 14,242 actor passes on Mesa llvmpipe with multi-draw indirect. The table counts CPU recordings and pixels in the actor render areas. Measure execution time and power on the target GPU separately.
 

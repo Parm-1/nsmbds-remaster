@@ -52,6 +52,7 @@ struct Options {
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
     g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
     g3::ColorBuffering color = g3::ColorBuffering::Shared;
+    g3::ActorBatching batching = g3::ActorBatching::Auto;
     bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
@@ -96,6 +97,15 @@ struct Options {
                     gpu = g3::DevicePreference::Performance;
                 } else {
                     throw std::invalid_argument("Expected --gpu low-power or performance");
+                }
+            } else if (key == "--actor-batches") {
+                std::string_view mode = value();
+                if (mode == "fixed") {
+                    batching = g3::ActorBatching::Fixed;
+                } else if (mode == "auto") {
+                    batching = g3::ActorBatching::Auto;
+                } else {
+                    throw std::invalid_argument("Expected --actor-batches auto or fixed");
                 }
             } else if (key == "--actor-images") {
                 std::string_view count = value();
@@ -151,7 +161,8 @@ struct Options {
                 std::cout
                     << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
-                       "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--actor-images 1|3] "
+                       "          [--gpu low-power|performance] [--window-tiles auto|on|off] [--actor-images 1|3]\n"
+                       "          [--actor-batches auto|fixed] "
                        "[--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
@@ -243,7 +254,7 @@ int main(int argc, char **argv) try {
                                                  size.height, false, opt.fullscreen, opt.scale, false,
                                                  g3::Presenter::Vulkan);
     }
-    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles, opt.color);
+    g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles, opt.color, opt.batching);
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
@@ -430,6 +441,8 @@ int main(int argc, char **argv) try {
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses
+                  << " actor_batch_limit=" << stats.actorBatchLimit
+                  << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
                   << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
