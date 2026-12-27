@@ -28,10 +28,25 @@ class PanDamage {
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
-    // Separate masks for fully opaque and fully transparent near tiles.
-    // Mixed tiles belong to neither mask. Repeat 24 rows at the map
-    // seam so an unaligned 192-pixel view can touch a 25th row.
-    Map::Edges opaque, blank;
+    // A screen tile touches one, two or four map characters. Intersect
+    // their bits once per room. A rotation joins column 63 to column 0,
+    // and the repeated rows cover a view that crosses the vertical seam.
+    struct Footprints {
+        Map::Edges single, across, down, square;
+        void prepare() {
+            std::copy_n(single.begin(), 24, single.begin() + 64);
+            for (unsigned i = 0; i < single.size(); ++i) {
+                across[i] = single[i] & std::rotr(single[i], 1);
+            }
+            // The last possible starting row is 63 + 23.
+            for (unsigned i = 0; i + 1 < single.size(); ++i) {
+                down[i] = single[i] & single[i + 1];
+                square[i] = across[i] & across[i + 1];
+            }
+        }
+    };
+    // Mixed characters belong to neither set.
+    Footprints opaque, blank;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
     PanelMasks ink;
@@ -101,8 +116,8 @@ class PanDamage {
                 }
                 m.down[y] = changesDown(row[0], next[0], tile) ? ~std::uint64_t{} : 0;
                 if constexpr (layerIndex == 1) {
-                    opaque[y] = tile.opaque ? ~std::uint64_t{} : 0;
-                    blank[y] = tile.blank ? ~std::uint64_t{} : 0;
+                    opaque.single[y] = tile.opaque ? ~std::uint64_t{} : 0;
+                    blank.single[y] = tile.blank ? ~std::uint64_t{} : 0;
                 }
                 continue;
             }
@@ -158,8 +173,8 @@ class PanDamage {
 
             m.down[y] = down;
             if constexpr (layerIndex == 1) {
-                opaque[y] = solid;
-                blank[y] = empty;
+                opaque.single[y] = solid;
+                blank.single[y] = empty;
             }
         }
 
@@ -211,16 +226,15 @@ class PanDamage {
         }
     };
 
-    // Every character touched by the 8x8 footprint must agree. Intersect
-    // adjacent rows and columns when the camera is off the tile grid.
     struct Coverage {
         const std::uint64_t *row;
-        unsigned shift, extraX, extraY;
-        Coverage(const Map::Edges &edges, unsigned x, unsigned y)
-            : row(edges.data() + y / 8), shift((x / 8) & 63), extraX(bool(x & 7)), extraY(bool(y & 7)) {}
+        unsigned shift;
+        Coverage(const Footprints &edges, unsigned x, unsigned y) : shift((x / 8) & 63) {
+            auto &mask = (y & 7) ? ((x & 7) ? edges.square : edges.down) : ((x & 7) ? edges.across : edges.single);
+            row = mask.data() + y / 8;
+        }
         std::uint32_t operator()(unsigned r) const {
-            auto bits = std::rotr(row[r] & row[r + extraY], shift);
-            return std::uint32_t(bits & (bits >> extraX));
+            return std::uint32_t(std::rotr(row[r], shift));
         }
     };
 
@@ -456,8 +470,10 @@ public:
         }
         build<0>(terrain.distant, profiles);
         build<1>(terrain.near, profiles);
-        std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
-        std::copy_n(blank.begin(), 24, blank.begin() + 64);
+        opaque.prepare();
+        if (maskNear) {
+            blank.prepare();
+        }
     }
 
     // A full refresh has no previous view to project against. A single

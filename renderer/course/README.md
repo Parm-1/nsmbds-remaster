@@ -153,6 +153,14 @@ The full replay took longer with software Vulkan. Four uncapped pairs per settin
 
 On this VM, median CPU time for simulation and scene preparation together was under 0.7 µs per tick. Software Vulkan took about 800 µs per tick on the complete route. The isolated CPU savings are small compared with the variation in those runs. A [paced hardware test](#check-power-use-on-hardware) is needed to measure energy per route.
 
+### Actor visibility and background coverage
+
+The draw list checks the screen bounds before copying a pose into the list. Sprite palette offsets apply to the visible copy, keeping the shared pose available for other instances. Star Coins keep their horizontal position throughout the vertical animation, so an offscreen coin can skip the vertical calculation. Moving stones keep the separate fixed-point rounding rules on each axis.
+
+An 8 × 8 screen tile can overlap one map character, two side by side, two vertically, or a square of four. The room loader records those four cases for opaque and transparent near scenery. It intersects neighboring bits across the horizontal map seam and repeats rows for the vertical seam. During a pan, each scroll band selects the matching case and rotates one row of bits for the visible columns. A mixed character prevents both shortcuts. Direct sampling skips construction of the extra transparency masks.
+
+The six extra 88-row masks take 4,224 bytes per active scene tracker. The Vulkan upload layout and shader interfaces are unchanged. The `nearFootprints` test uses an independent corner lookup at all 64 offsets across both seams. The ROM test checks Star Coin visibility at each clipping boundary and one fixed-point step outside the vertical limits.
+
 ### Native route coverage
 
 The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.

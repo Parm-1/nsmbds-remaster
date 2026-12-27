@@ -1347,6 +1347,57 @@ static void nearCoverage() {
     CHECK(update(257, 321) == expected);
 }
 
+static void nearFootprints() {
+    // The distant image always changes in a one-pixel pan. Half-speed
+    // near scenery holds its position from even to odd camera X.
+    auto t = std::make_unique<g3::Terrain>();
+    std::fill_n(t->distant, 4096, 1);
+    t->characters[32768 + 64] = 1;
+    std::fill_n(t->characters + 32768 + 128, 64, 1);
+    t->layers[1].verticalRate = 4096;
+    for (unsigned j = 0; j < 512; ++j) {
+        t->layers[0].rows[j].horizontalRate = 4096;
+        t->layers[1].rows[j].horizontalRate = 2048;
+    }
+    // Characters 0, 1 and 2 are blank, mixed and opaque respectively.
+    for (unsigned y = 0; y < 64; ++y) {
+        for (unsigned x = 0; x < 64; ++x) {
+            t->near[64 * y + x] = ((x ^ (3 * y)) + x / 4) % 3;
+        }
+    }
+    FrameChanges masked(*t), direct(*t, false);
+    for (unsigned top = 504; top < 512; ++top) {
+        for (unsigned left = 504; left < 512; ++left) {
+            for (auto *changes : {&masked, &direct}) {
+                changes->updateScene({2 * left, top}, {}, false);
+                CHECK(changes->updateScene({2 * left + 1, top}, {}, false));
+            }
+            CHECK(masked.sceneryDamage().tiles == direct.sceneryDamage().tiles);
+            for (unsigned row = 0; row < 24; ++row) {
+                CHECK(!direct.projection().emptyNear[row]);
+                for (unsigned col = 0; col < 32; ++col) {
+                    // The four corners visit every character touched by
+                    // an 8x8 tile, including across either map seam.
+                    bool blank = true, opaque = true;
+                    for (unsigned y : {0u, 7u}) {
+                        for (unsigned x : {0u, 7u}) {
+                            auto i = ((left + col * 8 + x) & 511) / 8;
+                            auto j = ((top + row * 8 + y) & 511) / 8;
+                            auto tile = t->near[j * 64 + i];
+                            blank &= tile == 0;
+                            opaque &= tile == 2;
+                        }
+                    }
+                    auto bit = 1u << col;
+                    CHECK(bool(masked.projection().emptyNear[row] & bit) == blank);
+                    // The first line precedes the horizontal blank update.
+                    CHECK(bool(masked.sceneryDamage().tiles[row] & bit) == (!row || !opaque));
+                }
+            }
+        }
+    }
+}
+
 static void scrollOffsets() {
     auto t = std::make_unique<g3::Terrain>();
     auto &distant = t->layers[0];
@@ -1886,6 +1937,37 @@ static void damageRoute(const Cartridge &cart) {
     CHECK(hash == 0x15870318u && s.pipe() == Pipe::Up && !s.transfers && !s.deaths);
 }
 
+static void starCoinVisibility(Stage &stage, Models &models) {
+    // Draw around all four clipping limits without advancing gameplay.
+    // The vertical position keeps the full fractional part of the rise.
+    constexpr int unit = Body::unit;
+    g3::Camera view{512, 256};
+    std::vector<StarCoin> saved;
+    stage.starCoins.swap(saved);
+    auto base = models.draw(stage, view).size();
+    auto &coin = stage.starCoins.emplace_back();
+    auto check = [&](int x, int y, bool visible) {
+        coin.spawn.x = int(view.x) + x;
+        coin.y = int(view.y) * unit + y;
+        auto actors = models.draw(stage, view);
+        CHECK(actors.size() == base + unsigned(visible));
+        if (visible) {
+            CHECK(std::ranges::any_of(actors, [&](const auto &actor) {
+                return actor.anchor[0] == float(x) && actor.anchor[1] == float(y) / unit && actor.anchor[3] == 0.55f;
+            }));
+        }
+    };
+    check(-21, 0, false);
+    check(-20, 0, true);
+    check(276, unit / 2, true);
+    check(277, unit / 2, false);
+    check(128, -16 * unit - 1, false);
+    check(128, -16 * unit, true);
+    check(128, 240 * unit, true);
+    check(128, 240 * unit + 1, false);
+    stage.starCoins.swap(saved);
+}
+
 static void route(const Cartridge &cart, bool stars) {
     Level level(cart, {1, 1, 1});
     Stage stage(level);
@@ -1974,6 +2056,7 @@ static void route(const Cartridge &cart, bool stars) {
         stage.restart();
         CHECK(!stage.starCoinMask && stage.starCoins.size() == 2);
         CHECK(cells[27][183] == 0x50 && cells[27][184] == 0x50);
+        starCoinVisibility(stage, models);
     }
     std::cout << "frames=" << length << " state_hash=" << std::hex << hash << std::dec << " actor_tiles=" << tiles
               << " vertices=" << resources.vertexCount << " indices=" << resources.indexCount << '\n';
@@ -2756,6 +2839,7 @@ int main(int argc, char **argv) {
     parallaxOffsets();
     scrollOffsets();
     nearCoverage();
+    nearFootprints();
     fractionalScroll();
     retainedBackdrop();
     stationaryParallax();

@@ -1153,11 +1153,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (view.wipePhase() == g3::Camera::blackPhase) {
         return visible;
     }
-    auto add = [&](g3::Actor pose, const Body &b, int sign, float depth, int reach = 20) {
+    auto add = [&](const g3::Actor &pose, const Body &b, int sign, float depth, int reach = 20,
+                   unsigned palette = 0) {
         float x = float(b.x) / Body::unit - view.x, y = float(b.y) / Body::unit - view.y;
         if (x >= -reach && x <= 256 + reach && y >= -16 && y <= 240) {
-            pose.anchor = {x, y, float(sign), depth};
-            visible.push_back(pose);
+            auto &draw = visible.emplace_back(pose);
+            draw.anchor = {x, y, float(sign), depth};
+            draw.paletteShift += palette;
         }
     };
     auto &p = stage.player;
@@ -1309,13 +1311,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             for (unsigned i : stage.activeStones) {
                 auto &m = stage.stones[i];
                 auto &s = set.room->stones[i];
-                int x = ((m.x + 2048) >> 12) - int(view.x), y = ((m.y + 2047) >> 12) - int(view.y);
-                if (x >= 256 || y >= 192 || x + s.width <= 0 || y + s.height <= 0) {
+                int x = ((m.x + 2048) >> 12) - int(view.x);
+                if (x >= 256 || x + s.width <= 0) {
                     continue;
                 }
-                auto draw = set.poses[i];
+                int y = ((m.y + 2047) >> 12) - int(view.y);
+                if (y >= 192 || y + s.height <= 0) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(set.poses[i]);
                 draw.anchor = {float(x), float(y), 1, 0.65f};
-                visible.push_back(draw);
             }
             break;
         }
@@ -1394,16 +1399,23 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
 #include "spin.inc"
         };
         static_assert(std::size(turns) == 64);
-        auto draw = starCoin;
-        draw.turn = turns[coin.turn];
-        add(draw, {coin.spawn.x * Body::unit, coin.y}, 1, 0.55f);
+        // The coin moves only along Y. Test its fixed X before copying a pose.
+        int x = coin.spawn.x - int(view.x);
+        if (x < -20 || x > 276) {
+            continue;
+        }
+        float y = float(coin.y) / Body::unit - view.y;
+        if (y >= -16 && y <= 240) {
+            auto &draw = visible.emplace_back(starCoin);
+            draw.anchor = {float(x), y, 1, 0.55f};
+            draw.turn = turns[coin.turn];
+        }
     }
     // Select the preloaded bank in the same instance word as the
     // Koopa colour. A pipe or course switch needs no sprite upload.
     unsigned shift = stage.room().paletteIndex * (Cache::paletteStride / 16);
-    auto sprite = [&](g3::Actor draw, const Body &body, int direction, float depth) {
-        draw.paletteShift += shift;
-        add(draw, body, direction, depth);
+    auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
+        add(draw, body, direction, depth, 20, shift);
     };
     if (auto lava = stage.room().lava) {
         int left = (int(view.x) - 1) & ~15;
