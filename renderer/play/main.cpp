@@ -248,7 +248,7 @@ int play(const Options &opt) {
         input.apply(*nds);
         video.begin();
         nds->RunFrame();
-        video.finish(*nds);
+        video.finish(*nds, opt.headless || opt.sync);
         if (opt.sync) {
             video.pixels(0);
         }

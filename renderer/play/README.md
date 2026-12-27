@@ -63,6 +63,12 @@ Normal play writes a separate `<filename>.nds.g3.sav` alongside the ROM after th
 
 The player uses FreeBIOS, generated firmware and a fixed initial clock for repeatability. Use `--mute` to silence audio, `--unlimited` for uncapped silent playback and `--interpreter` to diagnose JIT issues. Only single-player DS mode is supported. Multiplayer, microphone, DSi, add-ons and host storage for homebrew are unavailable.
 
+### Software display cost
+
+The full ROM player converts each software LCD to RGBA only when SDL or a capture requests it. A single-screen window normally converts one LCD, a dual-screen window converts both, and fast-forward can skip conversion between refreshes. Tab and final screenshots can still read the other LCD. Both screens continue to run in the DS core. Direct Vulkan presentation samples the native software buffers in the window shader.
+
+For software captures above 1×, the player converts each source pixel once and repeats the expanded row vertically. At 4×, a pair of LCDs needs 98,304 color conversions to produce 1,572,864 output pixels. Headless and synchronous runs still prepare both software outputs on every frame. When comparing performance, use the same revision of the player for the software and Vulkan backends.
+
 ## Benchmark on a Linux GPU
 
 Run the following with the USA A2DE release listed in the project README. The preset starts a temporary new game, enters World 1-1 and times 450 frames of running and jumping after 4,200 frames of boot, intro and navigation. It only generates controller inputs and uses your own ROM.

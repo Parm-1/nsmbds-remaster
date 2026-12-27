@@ -21,9 +21,11 @@ class Video {
     bool geometryChanged = false;
     std::exception_ptr renderError;
     void submit(melonDS::GPU &g, bool textureChanged, bool paletteChanged) noexcept;
-    bool ready = false, direct, capture, hasFrame = false;
+    bool ready = false, capture, hasFrame = false;
+    // The console owns both front buffers until the next RunFrame.
     const g3::Word *softwareLCD[2]{};
-    std::vector<std::byte> rgba;
+    std::vector<g3::Word> rgba[2];
+    bool converted[2]{};
     unsigned scale;
 
 public:
@@ -43,7 +45,7 @@ public:
     void begin() {
         ready = false;
     }
-    void finish(melonDS::NDS &nds);
+    void finish(melonDS::NDS &nds, bool readBoth);
     double drain() {
         return gpu ? gpu->wait() : 0;
     }

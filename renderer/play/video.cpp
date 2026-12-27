@@ -3,9 +3,39 @@
 #include "GPU2D_Soft.h"
 #include "GPU3D_Soft.h"
 #include "../capture/extract.hpp"
+#include <algorithm>
+#include <bit>
+#include <cstring>
 
 namespace player {
 namespace {
+// Convert the packed BGR channels once per native pixel. Each larger
+// row is expanded horizontally once and copied to its vertical repeats.
+void expandLCD(const g3::Word *src, g3::Word *dst, unsigned scale) {
+    auto convert = [](g3::Word p) {
+        if constexpr (std::endian::native == std::endian::little) {
+            return 0xff000000u | (p & 0xff00u) | ((p >> 16) & 255u) | (p << 16);
+        } else {
+            return (p << 8) | 255u;
+        }
+    };
+    if (scale == 1) {
+        std::transform(src, src + 256 * 192, dst, convert);
+        return;
+    }
+    const unsigned pitch = 256 * scale;
+    for (unsigned y = 0; y < 192; ++y) {
+        auto *row = dst;
+        for (unsigned x = 0; x < 256; ++x) {
+            dst = std::fill_n(dst, scale, convert(*src++));
+        }
+        for (unsigned i = 1; i < scale; ++i) {
+            std::memcpy(dst, row, pitch * sizeof(*dst));
+            dst += pitch;
+        }
+    }
+}
+
 // Keep the core's synchronous software engine available for DS display
 // capture (which writes back to VRAM). Ordinary frames skip CPU rasterization.
 struct GeometrySource final : melonDS::SoftRenderer {
@@ -160,7 +190,7 @@ struct Video::Planes final : melonDS::GPU2D::SoftRenderer {
 };
 
 Video::Video(bool vulkan, unsigned scale, bool timestamps, g3::Surface *surface, bool readback)
-    : direct(surface != nullptr), capture(!direct || readback), scale(scale) {
+    : capture(!surface || readback), scale(scale) {
     if (vulkan) {
         gpu = std::make_unique<g3::Vulkan>(scale, timestamps, surface);
         display = std::make_unique<g3::Display>();
@@ -197,7 +227,7 @@ void Video::submit(melonDS::GPU &g, bool textureChanged, bool paletteChanged) no
         renderError = std::current_exception();
     }
 }
-void Video::finish(melonDS::NDS &nds) {
+void Video::finish(melonDS::NDS &nds, bool readBoth) {
     if (renderError) {
         std::rethrow_exception(renderError);
     }
@@ -209,45 +239,28 @@ void Video::finish(melonDS::NDS &nds) {
     }
     ++softwareFrames;
     auto &buffers = nds.GPU.Framebuffer[nds.GPU.FrontBuffer];
-    if (direct) {
-        for (unsigned i = 0; i < 2; ++i) {
-            softwareLCD[i] = buffers[i].get();
-        }
-        if (!capture) {
-            return;
-        }
-    }
-    if (rgba.empty()) {
-        rgba.resize(2 * 256 * 192 * scale * scale * 4);
-    }
     for (unsigned i = 0; i < 2; ++i) {
-        if (scale == 1) {
-            auto *out = rgba.data() + i * 256 * 192 * 4;
-            for (unsigned j = 0; j < 256 * 192; ++j) {
-                auto pixel = buffers[i][j];
-                auto rgbaPixel = 0xff000000u | (pixel & 0xff00) | ((pixel >> 16) & 255) | (pixel << 16);
-                std::memcpy(out + 4 * j, &rgbaPixel, 4);
-            }
-            continue;
-        }
-        for (unsigned y = 0; y < 192 * scale; ++y) {
-            auto *out = rgba.data() + (i * 192 * scale + y) * 256 * scale * 4;
-            auto *src = buffers[i].get() + (y / scale) * 256;
-            for (unsigned x = 0; x < 256 * scale; ++x) {
-                auto p = src[x / scale];
-                out[x * 4] = std::byte(p >> 16);
-                out[x * 4 + 1] = std::byte(p >> 8);
-                out[x * 4 + 2] = std::byte(p);
-                out[x * 4 + 3] = std::byte{255};
-            }
-        }
+        softwareLCD[i] = buffers[i].get();
+        converted[i] = false;
+    }
+    // Headless and synchronous tests include both CPU-visible outputs.
+    // A window converts only the LCDs it actually needs this frame.
+    if (readBoth) {
+        pixels(0);
+        pixels(1);
     }
 }
 std::span<const std::byte> Video::pixels(unsigned screen) {
     if (ready) {
         return screen ? gpu->secondaryPixels() : gpu->pixels();
     }
-    return std::span(rgba).subspan(screen * rgba.size() / 2, rgba.size() / 2);
+    auto &out = rgba[screen];
+    if (!converted[screen]) {
+        out.resize(256 * 192 * scale * scale);
+        expandLCD(softwareLCD[screen], out.data(), scale);
+        converted[screen] = true;
+    }
+    return std::as_bytes(std::span(out));
 }
 std::string_view Video::device() const {
     return gpu ? gpu->deviceName() : std::string_view("melonDS software");

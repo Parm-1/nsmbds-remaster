@@ -139,8 +139,10 @@ public:
         }
         if (surface()) {
             video.present(native, bottom);
+        } else if (native) {
+            window->present(video.pixels(0), video.pixels(1));
         } else {
-            window->present(video.pixels(bottom ? 1 : 0), video.pixels(1));
+            window->present(video.pixels(bottom ? 1 : 0), {});
         }
     }
 };

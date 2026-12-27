@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-def test_cartridge(lower=False):
+def test_cartridge(lower=False, pattern=False):
     code = []
     pool = []
 
@@ -19,9 +19,20 @@ def test_cartridge(lower=False):
         literal(0, 0x04000304)  # POWCNT1
         literal(1, 0x020F)      # route engine A to the bottom LCD
         code.append(0xE1C010B0)  # STRH r1,[r0]
+    if pattern:
+        # Direct VRAM display exercises the Vulkan renderer's software
+        # fallback. Put distinct colors at row boundaries on LCD A.
+        literal(0, 0x04000240)
+        literal(1, 0x80)  # VRAM A in LCDC mode
+        code.append(0xE5C01000)  # STRB r1,[r0]
+        for pixel, colors in [(0, 0x03E0001F), (254, 0x7C0003E0), (256, 0x001F7FFF),
+                              (192 * 256 - 2, 0x7FFF7C00)]:
+            literal(0, 0x06800000 + 2 * pixel)
+            literal(1, colors)
+            code.append(0xE5801000)
     for display in (0x04000000, 0x04001000):
         literal(0, display)
-        literal(1, 0x10000)
+        literal(1, 0x20000 if pattern and display == 0x04000000 else 0x10000)
         code.append(0xE5801000)  # STR r1,[r0]
     literal(0, 0x05000400)
     literal(1, 0x3E0)  # green backdrop on engine B
@@ -138,3 +149,22 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
                     '--skip', '4', '--frames', '4', '--dump', name)
         assert 'lower_frames=4' in stats
         assert Path(name).read_bytes().split(b'\n', 3)[-1] == idle[screen:] + idle[:screen]
+
+    rom.write_bytes(test_cartridge(pattern=True))
+    run('--headless', '--renderer', 'software', '--frames', '8', '--dump', 'pattern.ppm')
+    reference = Path('pattern.ppm').read_bytes().split(b'\n', 3)[-1]
+    assert len(set(reference[i:i + 3] for i in range(0, screen, 3))) >= 5
+    assert reference[screen:] == idle[screen:]
+    for scale, options in [(2, ['--headless', '--renderer', 'software', '--sync']),
+                           (3, ['--mode', 'main', '--renderer', 'software', '--unlimited']),
+                           (4, ['--mode', 'main', '--renderer', 'vulkan', '--unlimited',
+                                '--present', 'vulkan' if window_driver else 'sdl'])]:
+        name = f'pattern-{scale}.ppm'
+        stats = run(*options, '--skip', '4', '--frames', '4', '--scale', str(scale), '--dump', name)
+        assert 'software_frames=4' in stats
+        pixels = Path(name).read_bytes().split(b'\n', 3)[-1]
+        assert len(pixels) == len(reference) * scale * scale
+        for y in range(384):
+            row = reference[y * 768:(y + 1) * 768]
+            expected = b''.join(row[i:i + 3] * scale for i in range(0, 768, 3)) * scale
+            assert pixels[y * len(expected):(y + 1) * len(expected)] == expected
