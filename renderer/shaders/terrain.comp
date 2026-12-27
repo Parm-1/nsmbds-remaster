@@ -80,15 +80,25 @@ uint lookup(uint bank, uint index) {
 }
 uvec4 bake(uint tile, uvec2 p, uint base, uint slot) {
     uint character=tile&1023u;
-    if(base==0u && character<38u) {
-        uint pair=character>>1;
-        if ((pair>=1u && pair<=4u) || pair==7u || pair==8u || pair>=17u)
-            return uvec4(animated | tile);
-    }
     // A horizontal flip exchanges both words and reverses their byte order.
     bool flip=(tile&1024u)!=0u;
     uint col=(p.x&1u)^uint(flip);
     uint row=(p.y&7u)^((tile&2048u)!=0u ? 7u : 0u);
+    if(base==0u && character<38u) {
+        uint pair=character>>1;
+        bool question=pair==1u || pair==2u;
+        bool brick=pair==3u || pair==4u || pair==17u || pair==18u;
+        if(question || brick || pair==7u || pair==8u) {
+            // Resolve flips and bank once. A 1 KiB block contains two
+            // rows of four 128-byte frames. Leave frame bits 7..8 clear.
+            uint block=question ? 2u : uint(brick);
+            uint bottom=(pair-1u)&1u;
+            uint offset=block*1024u+bottom*512u+(character&1u)*64u+row*8u+col*4u;
+            uint tag=animated|(tile&0xf000u)|offset;
+            uvec4 refs=tag+uvec4(0,1,2,3);
+            return flip ? refs.wzyx : refs;
+        }
+    }
     uint packed=characters[base+character*16u+row*2u+col];
     if (packed==0u) return uvec4(0);
     uvec4 idx=(uvec4(packed)>>uvec4(0,8,16,24))&255u;
@@ -113,29 +123,22 @@ void main() {
     }
 }
 #else
-uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
-    uvec2 p = (pos & 7u) ^ uvec2((tile & 1024u)!=0 ? 7 : 0, (tile & 2048u)!=0 ? 7 : 0);
-    uint character = tile & 1023u;
-    // The course's shared animation atlas starts at byte 0x16000.
-    // Each frame holds two adjacent tiles, with its lower row eight tiles later.
-    {
-        uint pair = character>>1;
-        uint column = character&1u;
-        if(pair==7u || pair==8u) {
-            character=1408u+(pair-7u)*8u+(view.options&6u)+column;
-        } else if(pair==3u || pair==4u || pair==17u || pair==18u) {
-            character=1424u+((pair+1u)&1u)*8u+((view.options>>2)&6u)+column;
-        } else if((pair==1u || pair==2u) && view.frame>=11u) {
-            // The original shared tiles remain until the first quarter tick.
-            character=1440u+(pair-1u)*8u+((view.options>>4)&6u)+column;
-        }
+uint sampleAnimated(uint tag) {
+    // The block number also selects the pair of frame bits in options.
+    uint offset=tag&4095u;
+    uint shift=(offset>>10)*2u;
+    uint frame=(view.options>>(shift+1u))&3u;
+    uint addr=0x16000u+offset+frame*128u;
+    if (shift==4u && view.frame<11u) {
+        // Before the first question-block update the two source rows
+        // are contiguous at characters 2..5, with no intervening frames.
+        uint bottom=(offset>>9)&1u;
+        addr=128u+bottom*128u+(offset&127u);
     }
-    uint addr = base + character*64u + p.y*8u + p.x;
     uint idx = (characters[addr>>2] >> ((addr&3u)*8u)) & 255u;
     if (idx==0) return 0;
-    uint entry = slot + (tile>>12)*256u + idx;
-    uint c = halfAt(palette[entry>>1],entry);
-    return rgba555(c);
+    uint entry=8192u+((tag&0xf000u)>>4)+idx;
+    return rgba555(halfAt(palette[entry>>1],entry));
 }
 // Resolve the 8x16 digits and 16x16 symbols directly from resident OBJ
 // tiles. Five digit slots select nibbles in the existing camera uniform.
@@ -222,7 +225,7 @@ void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
         id=min(halfAt(cells[index>>1],index),1535u);
         color=panelPixels[id*256u+(world.y&15u)*16u+(world.x&15u)];
         if((color&0xff000000u)==animated)
-            color=sampleTile(color&65535u,world,0,8192);
+            color=sampleAnimated(color);
     }
     if(color==0 && nearLayer) color=backdrop[1][scroll(1,p)];
     if(color==0) color=backdrop[0][scroll(0,p)];

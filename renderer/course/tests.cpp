@@ -718,6 +718,68 @@ static void atlasPixels(g3::TerrainThreads threads) {
     }
 }
 
+static void animatedPixels(g3::TerrainThreads threads) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    // Explicit source and frame-zero character IDs keep the reference
+    // independent of the tag layout and animation lookup in the shader.
+    constexpr unsigned source[]{2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 34, 35, 36, 37};
+    constexpr unsigned first[]{1440, 1441, 1448, 1449, 1424, 1425, 1432, 1433,
+                               1408, 1409, 1416, 1417, 1424, 1425, 1432, 1433};
+    for (unsigned y = 0; y < 32; ++y) {
+        for (unsigned x = 0; x < 32; ++x) {
+            unsigned panel = 1 + (y / 2) * 16 + x / 2;
+            t.cells[y / 2][x / 2] = panel;
+            unsigned flips = x / 16 + 2 * (y / 16);
+            t.panels[panel][(y % 2) * 2 + x % 2] = source[x % 16] | (flips << 10) | ((y % 16) << 12);
+        }
+    }
+    for (unsigned id = 0; id < 1456; ++id) {
+        if (id < 38 || id >= 1408) {
+            for (unsigned i = 0; i < 64; ++i) {
+                t.characters[id * 64 + i] = (id * 37 + i * 11 + i / 8) & 255;
+            }
+        }
+    }
+    // Every bank and byte has a distinct color. Transparent indices
+    // reveal a blue background even when palette entry zero has ink.
+    for (unsigned i = 0; i < 4096; ++i) {
+        t.palette[8192 + i] = 4096 + i;
+    }
+    std::fill_n(t.characters + 32768, 64, 255);
+    t.palette[12288 + 255] = 31 << 10;
+    g3::Vulkan gpu(1, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, threads);
+    gpu.loadTerrain(t);
+    for (unsigned tick = 10; tick <= 14; ++tick) {
+        unsigned coin = tick % 4, brick = (tick + 1) % 4, question = (tick + 2) % 4;
+        unsigned options = (coin << 1) | (brick << 3) | (question << 5);
+        for (unsigned half = 0; half < 2; ++half) {
+            gpu.submitTerrain({0, half * 128, tick, options}, true);
+            auto pixels = gpu.pixels();
+            CHECK(pixels.size() == 256 * 192 * 4);
+            for (unsigned y = 0; y < 128; ++y) {
+                for (unsigned x = 0; x < 256; ++x) {
+                    unsigned i = (x / 8) % 16;
+                    unsigned frame = i < 4 ? question : (i >= 8 && i < 12 ? coin : brick);
+                    unsigned id = i < 4 && tick < 11 ? source[i] : first[i] + 2 * frame;
+                    unsigned u = x < 128 ? x % 8 : 7 - x % 8;
+                    unsigned v = half ? 7 - y % 8 : y % 8;
+                    unsigned index = t.characters[id * 64 + v * 8 + u];
+                    unsigned color = index ? t.palette[8192 + y / 8 * 256 + index] : 31 << 10;
+                    auto pixel = pixels.subspan((y * 256 + x) * 4, 4);
+                    for (unsigned channel = 0; channel < 3; ++channel) {
+                        unsigned c = (color >> (5 * channel)) & 31;
+                        CHECK(unsigned(pixel[channel]) == c * 8 + c / 8);
+                    }
+                    CHECK(unsigned(pixel[3]) == 255);
+                }
+            }
+        }
+    }
+    CHECK(gpu.terrainStats().atlasBuilds == 1);
+}
+
 static void projectionPixels(unsigned scale) {
     ProjectionFixture scene;
     auto &terrain = scene.room->terrain;
@@ -1743,6 +1805,8 @@ int main(int argc, char **argv) {
     stonePixels();
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);
+    animatedPixels(g3::TerrainThreads::Single);
+    animatedPixels(g3::TerrainThreads::Paired);
     pixels();
     projectionPixels(1);
     projectionPixels(4);
