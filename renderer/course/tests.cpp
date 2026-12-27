@@ -1,5 +1,6 @@
 #include "models.hpp"
 #include "frame_changes.hpp"
+#include "wave_texture.hpp"
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
 #include <algorithm>
@@ -517,6 +518,42 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     gpu.submitTerrain({}, true, std::span(draws).first(3), g3::TerrainDamage::full());
     CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 3);
     CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
+}
+
+// A flat wave maps two horizontal repeats and the clamped bottom edge.
+// Only the frame offset changes between draws, including the wrap to zero.
+static void surfacePixels() {
+    g3::Vulkan gpu;
+    gpu.loadTerrain(*std::make_unique<g3::Terrain>());
+    std::array<g3::Word, WaveTexture::frames * WaveTexture::texels> frames;
+    for (unsigned i = 0; i < frames.size(); ++i) {
+        unsigned alpha = i % 13 == 0 ? 0 : 255 - (i % 8) * 24;
+        frames[i] = (alpha << 24) | (i + 1);
+    }
+    gpu.writeTexture(WaveTexture::base, std::as_bytes(std::span(frames)));
+    auto corner = [](float x, float y) {
+        return g3::Vertex{{x, y, 0, 0}, 0, 0, 0xffffffff, WaveTexture::base / 8, WaveTexture::material};
+    };
+    g3::Vertex strip[] = {corner(0, 4), corner(0, -32), corner(32, 4), corner(32, -32)};
+    g3::Index indices[] = {0, 1, 2, 2, 1, 3};
+    gpu.loadActors(strip, indices);
+    g3::Actor surface{0, 6, {16, 32, 1, 0.08f}};
+    surface.effect = g3::Actor::Effect::Lava;
+    for (unsigned i = 0; i <= WaveTexture::frames; ++i) {
+        unsigned frame = i % WaveTexture::frames;
+        surface.paletteShift = frame * WaveTexture::stride;
+        gpu.submitTerrain({}, true, std::span(&surface, 1), {});
+        auto pixels = gpu.pixels();
+        for (unsigned y = 0; y < 32; ++y) {
+            unsigned row = std::min(15u, (2 * y + 1) * 3 / 8);
+            for (unsigned x = 0; x < 32; ++x) {
+                auto color = frames[frame * 256 + row * 16 + x % 16];
+                g3::Word actual;
+                std::memcpy(&actual, pixels.data() + 4 * ((32 + y) * 256 + 16 + x), 4);
+                CHECK(actual == (color >> 24 ? color : 0xff000000u));
+            }
+        }
+    }
 }
 
 static void atlasPixels(g3::TerrainThreads threads) {
@@ -1329,6 +1366,7 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode, unsigned scale) {
+    bool hall = mode == "--verify-hall";
     bool castle = mode == "--verify-castle";
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
@@ -1338,10 +1376,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
-    bool third = mode != "--verify-tiles";
+    bool third = !hall && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, castle ? 6 : sky ? 5 : ridge ? 4 : tower ? 3 : third ? 2 : 1);
+    Level level(cart, {1, hall ? 8u : 1u, 1});
+    if (!hall) {
+        level.preloadNext(cart, castle ? 6 : sky ? 5 : ridge ? 4 : tower ? 3 : third ? 2 : 1);
+    }
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
@@ -1354,7 +1394,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = castle   ? Controls::castleTicks
+    auto ticks = hall     ? Controls::hallTicks
+                 : castle ? Controls::castleTicks
                  : sky    ? Controls::skyTicks
                  : ridge  ? Controls::ridgeTicks
                  : duel   ? Controls::duelTicks
@@ -1365,16 +1406,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit ? Controls::summitTicks
                  : third  ? Controls::canopyTicks
                           : Controls::relayTicks;
+    auto controls = hall ? Controls::hall : vault ? Controls::castle : summit ? Controls::ascent : Controls::canopy;
     for (unsigned i = 0; i < ticks; ++i) {
-        if (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks ||
-            i == Controls::duelTicks || i == Controls::ridgeTicks || i == Controls::skyTicks) {
+        if (!hall && (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks ||
+                      i == Controls::duelTicks || i == Controls::ridgeTicks || i == Controls::skyTicks)) {
             CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::skyTicks     ? 3u
                                                             : i == Controls::ridgeTicks ? 0u
                                                             : i == Controls::relayTicks ? 1u
                                                                                         : 7u));
             CHECK(stage.advance());
         }
-        stage.step(vault ? Controls::castle(i) : summit ? Controls::ascent(i) : Controls::canopy(i));
+        stage.step(controls(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
@@ -1409,11 +1451,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     }
     auto groups = sparse.terrainStats().terrainGroups;
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
-    CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
-    if (castle) {
-        CHECK(!stage.cleared() && stage.room().address.course == 8 && stage.atCheckpoint() &&
-              stage.completedStars == 12 && stage.starCoinMask == 2 && stage.coins == 57 && stage.stomps == 2 &&
-              stage.extraLives == 2 && stage.player.column() == 4280 && stage.player.row() == 432 && !stage.player.vx);
+    CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
+    // Every frame of the hall changes the phase of the surface mesh.
+    CHECK(hall ? skipped == 0 : skipped > 0);
+    if (castle || hall) {
+        CHECK(!stage.cleared() && stage.room().address.course == 8 && stage.atCheckpoint() && stage.starCoinMask == 2 &&
+              stage.stomps == 2 && stage.player.column() == 4280 && stage.player.row() == 432 && !stage.player.vx &&
+              stage.seconds() == 456);
+        CHECK(stage.completedStars == (hall ? 0u : 12u) && stage.coins == (hall ? 16u : 57u) &&
+              stage.extraLives == (hall ? 0u : 2u));
     } else if (sky) {
         CHECK(stage.cleared() && stage.starCoinMask == 3 && stage.completedStars == 10 && stage.coins == 41 &&
               stage.room().address.course == 5 && stage.atCheckpoint() && stage.goal.points == 1000 &&
@@ -1454,7 +1500,7 @@ int main(int argc, char **argv) {
         (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
          mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge" || mode == "--verify-sky" ||
-         mode == "--verify-castle")) {
+         mode == "--verify-castle" || mode == "--verify-hall")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -1469,13 +1515,14 @@ int main(int argc, char **argv) {
     }
     if (argc > 2) {
         throw std::invalid_argument(
-            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge,sky,castle} ROM "
+            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge,sky,castle,hall} ROM "
             "[--scale N]");
     }
     parser();
     movement();
     rewards();
     changes();
+    surfacePixels();
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);
     pixels();

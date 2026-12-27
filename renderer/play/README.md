@@ -177,6 +177,15 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 The `castle` route measures 21,149 gameplay ticks in seven segments. It skips 6,868 ticks of map navigation and entry animations in the timing calculation. The last 1,988 ticks cover the castle hall up to the red door. The standalone player must arrive with 57 coins, thirteen Star Coins, two bonus lives, the checkpoint active, 456 seconds remaining and no deaths. This comparison stops before the castle boss. The two players still run different sets of game systems.
 
+To time only the first castle hall, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route hall --native-gpu low-power --runs 2
+```
+
+The DS player starts from a temporary clean save and replays the earlier courses on each run. Allow time for the first 30,229 frames before measurement starts. The benchmark measures DS frames 30,229 through 32,216 inclusive and checks that all 1,988 button masks match the standalone hall route. The standalone player starts directly in World 1-8 with fresh counters. It must reach the same door with 16 coins, one Star Coin and no bonus lives. Both tests finish before the boss fight. To include display and pacing costs, add `--window-height 1080`.
+
 To stop at World 1-5, run
 
 ```sh

@@ -273,18 +273,19 @@ struct Controls {
     }
     // Cross the castle ropes, stomp Dry Bones and reach the red
     // door. Leave the Up press out until the arena is playable.
-    static constexpr unsigned castleTicks = skyTicks + 1988;
-    static Controls castle(unsigned tick) {
-        if (tick < skyTicks) {
-            return sky(tick);
-        }
+    static constexpr unsigned hallTicks = 1988;
+    static Controls hall(unsigned tick) {
         static constexpr Run inputs[] = {
             {24, 1},  {15, 1, true}, {33, 1}, {5, 1, true},  {99, 1}, {38, 1, true}, {90, 1},  {32, 1, true},
             {39, 1},  {32, 1, true}, {35, 1}, {28, 1, true}, {50, 1}, {6, 1, true},  {30, 1},  {32, 1, true},
             {525, 1}, {27, 1, true}, {37, 1}, {3, 1, true},  {62, 1}, {4, 1, true},  {101, 1}, {35, 1, true},
             {50, 1},  {32, 1, true}, {48, 1}, {28, 1, true}, {46, 1}, {34, 1, true}, {158, 1}, {34, 1, true},
             {56, 1},  {32, 1, true}, {8, 1},  {27, -1},      {53, 0}};
-        return sprint(tick - skyTicks, inputs);
+        return sprint(tick, inputs);
+    }
+    static constexpr unsigned castleTicks = skyTicks + hallTicks;
+    static Controls castle(unsigned tick) {
+        return tick < skyTicks ? sky(tick) : hall(tick - skyTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.

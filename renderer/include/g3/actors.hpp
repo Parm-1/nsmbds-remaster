@@ -18,7 +18,9 @@ struct Actor {
     unsigned first, count;
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
     float scaleY = 1;
-    Word paletteShift = 0; // 16-byte units for indexed character textures
+    // Indexed materials shift palettes in 16-byte units. The lava
+    // vertex path shifts the texture address in eight-byte units.
+    Word paletteShift = 0;
     // Half-open scissor in native screen coordinates, before internal scaling.
     struct Clip {
         std::int16_t left = 0, top = 0, right = 256, bottom = 192;

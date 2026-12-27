@@ -66,6 +66,12 @@ ridge = route('ridge')
 sky = route('sky')
 castle = route('castle')
 assert len(castle) == 21149 and castle[:len(sky)] == sky
+hall = route('hall')
+assert len(hall) == 1988 and hall == castle[len(sky):]
+assert route('hall', '--course', '1-8-1') == hall
+for options in (['--course', '1-1'], ['--course', '1-8-2'], ['--entrance', '0']):
+    result = subprocess.run([*player, '--route', 'hall', '--print-inputs', *options], capture_output=True, text=True)
+    assert result.returncode != 0 and 'World 1-8' in result.stderr
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
 assert len(ridge) == 16553 and ridge[:len(duel)] == duel
 assert len(duel) == 14517 and duel[:len(spire)] == spire

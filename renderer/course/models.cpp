@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "wave_texture.hpp"
 #include "main/file_ids.h"
 #include <algorithm>
 #include <bit>
@@ -855,8 +856,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         castle = std::make_unique<Castle>();
         auto data = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
         Resource root{data};
-        TextureBank bank(gpu, root.at(root.word(16)), 0x5d000, 0x6600);
-        castle->surface = cache.lava(bank.material(0, 0x10000, 0));
+        auto tex = root.at(root.word(16));
+        auto entries = tex.at(tex.u16(14));
+        for (unsigned frame = 0; frame < WaveTexture::frames; ++frame) {
+            unsigned attr = entries.entry(frame).word(0);
+            if (((attr >> 26) & 7) != 1 || ((attr >> 20) & 7) != 1 || ((attr >> 23) & 7) != 1 ||
+                (attr & 65535) * 8 != frame * WaveTexture::texels) {
+                throw std::runtime_error("Expected consecutive 16x16 A3I5 surface frames");
+            }
+        }
+        WaveTexture surface(tex.range(tex.word(20), tex.u16(12) * 8), tex.range(tex.word(56), tex.u16(48) * 8));
+        gpu.writeTexture(WaveTexture::base, std::as_bytes(std::span(surface.pixels)));
+        castle->surface = cache.lava({WaveTexture::base / 8, WaveTexture::material});
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
             TextureBank rope(gpu, cord.at(cord.word(16)), 0x5d800, 0x6640);
@@ -1371,7 +1382,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             surface.anchor = {float(left - int(view.x)), float(y), 1, 0.08f};
             surface.turn = {std::int16_t(left * lavaWave.firstX - tick * lavaWave.firstRate),
                             std::int16_t(left * lavaWave.secondX - tick * lavaWave.secondRate)};
-            surface.paletteShift = ((tick / lavaWave.delay) & 7) * (256 / 8);
+            surface.paletteShift = (tick / lavaWave.delay % WaveTexture::frames) * WaveTexture::stride;
             visible.push_back(surface);
         }
         for (size_t i = 0; i < stage.ropes.size(); ++i) {

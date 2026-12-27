@@ -126,6 +126,10 @@ The hall has eight tightropes, sixteen moving stone blocks, eight Lava Bubble sp
 
 The surface uses a single resident mesh with 137 pairs of vertices at two-pixel intervals. The vertex shader adds the two waves from [SurfaceWaves](../../src/ov054/surface_waves.cpp). Each tick the host sends two phases and the texture frame in one 28-byte actor instance. The 9,864 bytes of vertex data and 1,632 bytes of indices stay on the device. The ropes use the same instance layout. Their pins stay fixed and the shader moves the bend under the player. Both effects use the normal actor pass.
 
+The [surface texture loader](wave_texture.hpp) expands eight 16 × 16 A3I5 frames into 8,192 bytes of RGBA8 once when loading the castle. The original texture and palette took 2,112 bytes in the same fixed allocation. Each eight-bit input encodes a five-bit palette index and three bits of opacity. The decoder expands each nonzero five-bit color to an odd six-bit value, then replicates the high bits for eight-bit output. The 3D color rule differs from the 2D background palette rule. Index zero can be opaque.
+
+The [fragment shader](../shaders/g3.frag) reads one word per surface sample. It skips the dependent palette read and color conversion. Native actor materials with texture format zero and palette bit 14 set select this path. The texture starts at byte `0x70000`. Each frame adds 128 eight-byte units. X repeats every 16 texels and Y clamps to the last row. The same addressing and color data apply to the translated Metal shaders.
+
 The surface phases, particle effects and timing of individual Lava Bubbles can differ from the DS. The port uses its own deterministic random sequence for those actors. The gameplay and camera checks below cover one route through the hall.
 
 In a release build on a shared x86-64 Linux VM, `--benchmark-castle` measured 0.42 microseconds of CPU time per tick for simulation alone and 1.03 microseconds with scene preparation across all seven sections. The castle section alone took 0.34 and 0.93 microseconds respectively. These 11-run medians exclude the graphics driver. They cannot predict device power consumption.
@@ -322,7 +326,7 @@ To compare release builds on one device, set `previous` to the path of the earli
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" --rom "$rom" --route sky --runs 3
 ```
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge`, `sky` or `castle`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge`, `sky`, `castle` or `hall`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -444,11 +448,21 @@ python3 renderer/course/benchmark.py --rom "$rom" --route castle --gpu low-power
 
 The `castle` route appends 1,988 inputs to `sky`. After 21,149 gameplay ticks the player stands still at (4280, 432) with 57 coins, thirteen Star Coins, two bonus lives, 456 seconds remaining and no deaths. The benchmark checks that the checkpoint is active and the castle remains uncleared.
 
+To measure the hall alone, use `--route hall`. It starts at the default World 1-8 entrance with a fresh inventory. The controller inputs are identical to the final 1,988 ticks of `castle`. The player collects 16 coins and one Star Coin, activates the checkpoint and reaches the same door with 456 seconds left. A paced run takes about 33 seconds. Use the verification command separately from timing runs because it reads back every frame.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route hall --window-height 1080 --scale 4
+build/linux/course/g3_course_tests --verify-hall "$rom" --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route hall --gpu low-power --scale 1 --runs 5
+```
+
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
 
 ### Compare with the original game
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
+
+Use `--native-route hall` in the paired benchmark to measure the castle hall separately. The DS player still replays the preceding courses before timing starts at DS frame 30,229. The native player starts at the hall entrance with fresh counters.
 
 | Route | Ticks | Final position | Form | Regular coins | Stomps | State checksum |
 | --- | ---: | --- | --- | ---: | ---: | --- |

@@ -1,6 +1,7 @@
 #include "models.hpp"
 #include "frame_changes.hpp"
 #include "frame_clock.hpp"
+#include "wave_texture.hpp"
 #include "../tests/check.hpp"
 #include <algorithm>
 #include <array>
@@ -582,6 +583,31 @@ struct Resources final : g3::ActorUpload {
         indexCount = indices.size();
     }
 };
+
+static void surfaceColors() {
+    // Exercise all eight opacity codes and all 32 indices, including
+    // opaque index zero and nonzero colors with zero opacity.
+    std::array<std::uint8_t, 64> palette;
+    for (unsigned i = 0; i < 32; ++i) {
+        unsigned rgb = i | ((31 - i) << 5) | (((i + 1) & 31) << 10) | 0x8000;
+        palette[2 * i] = std::uint8_t(rgb);
+        palette[2 * i + 1] = std::uint8_t(rgb >> 8);
+    }
+    std::array<std::uint8_t, 2048> indices;
+    for (unsigned i = 0; i < indices.size(); ++i) {
+        indices[i] = std::uint8_t(i + i / 256);
+    }
+    WaveTexture wave(indices, palette);
+    static constexpr unsigned alpha[] = {0, 33, 74, 107, 148, 181, 222, 255};
+    auto expand = [](unsigned n) { return n ? 8 * n + 4 + n / 8 : 0u; };
+    for (unsigned i = 0; i < indices.size(); ++i) {
+        unsigned value = indices[i], c = value & 31;
+        CHECK(wave.pixels[i] ==
+              (expand(c) | (expand(31 - c) << 8) | (expand((c + 1) & 31) << 16) | (alpha[value >> 5] << 24)));
+    }
+    expectError<std::runtime_error>([&] { WaveTexture bad{std::span(indices).first(2047), palette}; });
+    expectError<std::runtime_error>([&] { WaveTexture bad{indices, std::span(palette).first(63)}; });
+}
 
 static void overhang() {
     constexpr int u = Body::unit;
@@ -2393,6 +2419,7 @@ int main(int argc, char **argv) {
     springWindowAndRing();
     launchers();
     movingStones();
+    surfaceColors();
     boards();
     overhang();
     shells();

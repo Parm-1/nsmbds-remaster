@@ -23,30 +23,31 @@ struct Route {
     std::string_view name;
     Controls (*read)(unsigned);
     unsigned ticks;
-    bool worldOne = false;
+    std::string_view start{};
     unsigned exits = 0;
 };
 constexpr Route routes[] = {
     {"run", Controls::benchmark, 450},
     {"mushroom", Controls::mushroom, 450},
     {"idle", [](unsigned) { return Controls{}; }, 450},
-    {"hill", Controls::damageRoute, Controls::hillTicks, true},
-    {"damage", Controls::damageRoute, Controls::contactTicks, true},
-    {"triple", Controls::pipeRoute, Controls::contactTicks, true},
-    {"pipe", Controls::pipeRoute, Controls::pipeTicks, true},
-    {"finish", Controls::finishRoute, Controls::finishTicks, true},
-    {"stars", Controls::starRoute, Controls::starTicks, true},
-    {"relay", Controls::relay, Controls::relayTicks, true, 1},
-    {"canopy", Controls::canopy, Controls::canopyTicks, true, 2},
-    {"summit", Controls::summit, Controls::summitTicks, true, 2},
-    {"tower", Controls::tower, Controls::towerTicks, true, 3},
-    {"ascent", Controls::ascent, Controls::ascentTicks, true, 3},
-    {"vault", Controls::vault, Controls::vaultTicks, true, 3},
-    {"spire", Controls::spire, Controls::spireTicks, true, 3},
-    {"duel", Controls::duel, Controls::duelTicks, true, 3},
-    {"ridge", Controls::ridge, Controls::ridgeTicks, true, 4},
-    {"sky", Controls::sky, Controls::skyTicks, true, 5},
-    {"castle", Controls::castle, Controls::castleTicks, true, 6},
+    {"hill", Controls::damageRoute, Controls::hillTicks, "1-1"},
+    {"damage", Controls::damageRoute, Controls::contactTicks, "1-1"},
+    {"triple", Controls::pipeRoute, Controls::contactTicks, "1-1"},
+    {"pipe", Controls::pipeRoute, Controls::pipeTicks, "1-1"},
+    {"finish", Controls::finishRoute, Controls::finishTicks, "1-1"},
+    {"stars", Controls::starRoute, Controls::starTicks, "1-1"},
+    {"relay", Controls::relay, Controls::relayTicks, "1-1", 1},
+    {"canopy", Controls::canopy, Controls::canopyTicks, "1-1", 2},
+    {"summit", Controls::summit, Controls::summitTicks, "1-1", 2},
+    {"tower", Controls::tower, Controls::towerTicks, "1-1", 3},
+    {"ascent", Controls::ascent, Controls::ascentTicks, "1-1", 3},
+    {"vault", Controls::vault, Controls::vaultTicks, "1-1", 3},
+    {"spire", Controls::spire, Controls::spireTicks, "1-1", 3},
+    {"duel", Controls::duel, Controls::duelTicks, "1-1", 3},
+    {"ridge", Controls::ridge, Controls::ridgeTicks, "1-1", 4},
+    {"sky", Controls::sky, Controls::skyTicks, "1-1", 5},
+    {"castle", Controls::castle, Controls::castleTicks, "1-1", 6},
+    {"hall", Controls::hall, Controls::hallTicks, "1-8"},
 };
 
 struct Options {
@@ -64,6 +65,7 @@ struct Options {
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
     Options(int argc, char **argv) {
+        bool courseSelected = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view key = argv[i];
             auto value = [&]() {
@@ -76,6 +78,7 @@ struct Options {
                 rom = value();
             } else if (key == "--course") {
                 address = native::Address::parse(value());
+                courseSelected = true;
             } else if (key == "--entrance") {
                 std::string_view n = value();
                 unsigned id;
@@ -89,7 +92,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                                                 "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "duel, ridge, sky or castle");
+                                                "duel, ridge, sky, castle or hall");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -188,7 +191,7 @@ struct Options {
                        "[--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|duel|ridge|sky|castle]"
+                       "spire|duel|ridge|sky|castle|hall]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -214,8 +217,13 @@ struct Options {
         if (route && !play && !printInputs) {
             throw std::invalid_argument("--route requires --play");
         }
-        if (route && route->worldOne && (address.index() != 0 || entrance)) {
-            throw std::invalid_argument("This route starts at the default entrance in World 1-1");
+        if (route && !route->start.empty()) {
+            auto start = native::Address::parse(route->start);
+            if (entrance || (courseSelected && address.index() != start.index())) {
+                throw std::invalid_argument("This route starts at the default entrance in World " +
+                                            std::string(route->start));
+            }
+            address = start;
         }
         realtime |= !headless;
         if ((headless || route) && !frames) {

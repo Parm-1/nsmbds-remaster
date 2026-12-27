@@ -20,6 +20,7 @@ class CourseBenchmark(unittest.TestCase):
             'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
             'sky': 19161,
             'castle': 21149,
+            'hall': 1988,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
         tower_results = {
@@ -30,11 +31,14 @@ class CourseBenchmark(unittest.TestCase):
             'ridge': (0, 10, 2, 0),
             'sky': (0, 12, 2, 0),
             'castle': (456, 13, 2, 0),
+            'hall': (456, 1, 0, 0),
             'spire': (406, 10, 2, 2),
         }
         tower = route in tower_results
         segments = [(4200, ticks)]
-        if tower or route in ('relay', 'canopy', 'summit'):
+        if route == 'hall':
+            segments = [(30229, 1988)]
+        elif tower or route in ('relay', 'canopy', 'summit'):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
@@ -71,6 +75,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
+                self.assertEqual(command[command.index('--course') + 1], '1-8' if route == 'hall' else '1-1')
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
                 info = 'device=GPU'
@@ -96,6 +101,7 @@ class CourseBenchmark(unittest.TestCase):
                         'ridge': ('3816,480', 27, 'small', 2, 0, 0, 18250),
                         'sky': ('6376,752', 41, 'small', 4, 3, 0, 17600),
                         'castle': ('4280,432', 57, 'small', 2, 2, 0, 0),
+                        'hall': ('4280,432', 16, 'small', 2, 2, 0, 0),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
                         'ascent': ('430,1040', 99, 'small', 1, 5, 0, 0),
@@ -107,12 +113,12 @@ class CourseBenchmark(unittest.TestCase):
                         mask = 0
                     if fault == 'goal':
                         bonus = 0
-                    one_up = int(len(segments) == 1 or fault == 'one_up')
+                    one_up = int(route in ('finish', 'stars') or fault == 'one_up')
                     checkpoint = tower and route != 'tower' and fault != 'checkpoint'
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=1-8 final_area=1 goal_points=0' if route == 'castle' else
+                    end = ('final_course=1-8 final_area=1 goal_points=0' if route in ('castle', 'hall') else
                            'final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
                            'final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
                            'final_course=1-7 final_area=2 goal_points=0' if route == 'duel' else
@@ -219,6 +225,24 @@ class CourseBenchmark(unittest.TestCase):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
                     self.compare('state', route)
+
+    def test_hall(self):
+        self.compare(route='hall')
+        self.compare(route='hall', window=1080)
+        for fault in ('checkpoint', 'view', 'state', 'star', 'one_up'):
+            with self.subTest(fault=fault), self.assertRaises(SystemExit):
+                self.compare(fault, 'hall')
+
+        hall = [2030, 2031] * 994
+        castle = [4095] * 19161 + hall
+        with patch.object(benchmark, 'course_inputs', side_effect=[hall, castle]):
+            movie = benchmark.course_movie('course', 'hall')
+        self.assertEqual(movie, benchmark.relay_movie(castle))
+        self.assertEqual(movie[30229 - 4200:], hall)
+        castle[-1] ^= 1
+        with patch.object(benchmark, 'course_inputs', side_effect=[hall, castle]):
+            with self.assertRaisesRegex(SystemExit, 'hall inputs'):
+                benchmark.course_movie('course', 'hall')
 
     def test_castle_bonus(self):
         for route in ('finish', 'stars', 'relay', 'canopy', 'summit'):

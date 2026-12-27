@@ -14,6 +14,7 @@ ROUTE_TICKS = {
     'ridge': 16553,
     'sky': 19161,
     'castle': 21149,
+    'hall': 1988,
 }
 
 
@@ -46,7 +47,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'end.ppm'
         output = subprocess.check_output([
-            executable, '--rom', args.rom, '--course', '1-1', '--play',
+            executable, '--rom', args.rom, '--course', '1-8' if route == 'hall' else '1-1', '--play',
             '--route', route, '--frames', ticks, '--scale', str(scale), '--dump', path, *options,
         ], text=True)
         pixels = path.read_bytes()
@@ -203,7 +204,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if fields.get('star_coins') != '3' or fields.get('star_mask') != '7':
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
-    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'duel', 'ridge', 'sky', 'castle'):
+    if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'duel', 'ridge', 'sky', 'castle', 'hall'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -213,6 +214,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'ridge': ('3816,480', '27', '2', '0', 'small', '2', '1', '1-4', '1', '0', '10', '0', '8000', '0'),
             'sky': ('6376,752', '41', '4', '0', 'small', '2', '1', '1-5', '1', '0', '12', '3', '1000', '0'),
             'castle': ('4280,432', '57', '2', '0', 'small', '2', '0', '1-8', '1', '0', '13', '2', '0', '0'),
+            'hall': ('4280,432', '16', '2', '0', 'small', '0', '0', '1-8', '1', '0', '1', '2', '0', '0'),
             'duel': ('353,496', '17', '4', '0', 'small', '2', '1', '1-7', '2', '0', '10', '7', '0', '0'),
             'spire': ('327,224', '17', '1', '0', 'small', '2', '0', '1-7', '1', '0', '10', '7', '0', '0'),
             'vault': ('472,1344', '7', '1', '0', 'small', '2', '0', '1-7', '1', '0', '9', '3', '0', '0'),
@@ -226,7 +228,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         bonus = '17600' if route == 'sky' else '18250'
         if status != ('1', '0', bonus, '0', '0'):
             raise SystemExit(f'Unexpected World {target[7]} finish or time bonus')
-    if route == 'castle':
+    if route in ('castle', 'hall'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         if status != ('1', '456', '0', '0', '0'):
             raise SystemExit('Unexpected first castle door result')
@@ -395,7 +397,8 @@ def main():
         parser.error('--compare-window-runs requires --window-height 1080 or larger, or --fullscreen')
     if args.runs < 1:
         parser.error('--runs must be positive')
-    print('Native course playtest starting in World 1-1. ' +
+    start = '1-8' if args.route == 'hall' else '1-1'
+    print(f'Native course playtest starting in World {start}. ' +
           ('Includes presentation.' if args.window_height or args.fullscreen else 'Offscreen.'))
     for route in [args.route] if args.route else ['run', 'mushroom']:
         compare(args, route)

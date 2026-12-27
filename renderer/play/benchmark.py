@@ -12,7 +12,7 @@ import tempfile
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
-                'sky': 19161, 'castle': 21149}
+                'sky': 19161, 'castle': 21149, 'hall': 1988}
 # Native tick and number of intervening DS world-map ticks at each exit.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
@@ -64,7 +64,22 @@ def relay_movie(inputs):
     return movie
 
 
+def course_movie(course, route):
+    inputs = course_inputs(course, route)
+    if route == 'hall':
+        # A clean DS save must reach the castle through all earlier levels.
+        # Verify the isolated replay before seeking to the timed segment.
+        castle = course_inputs(course, 'castle')
+        if castle[COURSE_TICKS['sky']:] != inputs:
+            raise SystemExit('Standalone hall inputs differ from the castle replay')
+        inputs = castle
+    return relay_movie(inputs)
+
+
 def gameplay_segments(route):
+    if route == 'hall':
+        yield list(gameplay_segments('castle'))[-1]
+        return
     skip, start = 4200, 0
     for tick, length in HANDOFFS:
         if tick >= COURSE_TICKS[route]:
@@ -181,6 +196,7 @@ def compare_course(args, player, movie):
               'ridge': 'World 1-1 through the World 1-4 flagpole',
               'sky': 'World 1-1 through the World 1-5 flagpole',
               'castle': 'World 1-1 to the first castle boss door',
+              'hall': 'First castle hall to the boss door',
               'duel': 'World 1-1 through the first tower fight',
               'spire': 'World 1-1 to the first tower boss door',
               'vault': 'World 1-1 through both tower doors',
@@ -189,7 +205,10 @@ def compare_course(args, player, movie):
     mode = f'paced {window}p window' if window else 'headless'
     print(f'{levels} ({route}), {mode}, same {ticks} inputs. Workloads differ.')
     excluded = sum(length for tick, length in HANDOFFS if tick < int(ticks))
-    if excluded:
+    if route == 'hall':
+        skip, _ = next(gameplay_segments(route))
+        print(f'DS timing excludes the first {skip} frames. The standalone hall starts with fresh counters.')
+    elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
@@ -209,7 +228,8 @@ def compare_course(args, player, movie):
             else:
                 # Read the final native image once, after draining the measured queue.
                 image = movie.parent / f'course-{index}.ppm'
-                cmd = [args.native_course.resolve(), '--course', '1-1', '--play', '--route', route, '--dump', image]
+                start = '1-8' if route == 'hall' else '1-1'
+                cmd = [args.native_course.resolve(), '--course', start, '--play', '--route', route, '--dump', image]
                 if args.native_gpu:
                     cmd.extend(['--gpu', args.native_gpu])
                 if args.timestamps:
@@ -245,6 +265,7 @@ def compare_course(args, player, movie):
                     'ridge': ('3816,480', '27', '0', 'small', '2', '0', '0'),
                     'sky': ('6376,752', '41', '0', 'small', '4', '3', '0'),
                     'castle': ('4280,432', '57', '0', 'small', '2', '2', '0'),
+                    'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'duel': ('353,496', '17', '0', 'small', '4', '7', '0'),
                     'spire': ('327,224', '17', '0', 'small', '1', '7', '0'),
                     'vault': ('472,1344', '7', '0', 'small', '1', '3', '0'),
@@ -257,7 +278,7 @@ def compare_course(args, player, movie):
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
-                if COURSE_TICKS[route] > HANDOFFS[0][0]:
+                if route == 'hall' or COURSE_TICKS[route] > HANDOFFS[0][0]:
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
                     castle = {
@@ -267,6 +288,7 @@ def compare_course(args, player, movie):
                         'ridge': ('1', '1-4', '1', '10', '2', '18250', '8000', '0', '0'),
                         'sky': ('1', '1-5', '1', '12', '2', '17600', '1000', '0', '0'),
                         'castle': ('0', '1-8', '1', '13', '2', '0', '0', '0', '456'),
+                        'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'spire': ('0', '1-7', '1', '10', '2', '0', '0', '0', '406'),
                         'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
                         'ascent': ('0', '1-7', '1', '9', '1', '0', '0', '0', '438'),
@@ -277,10 +299,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('ascent', 'vault', 'spire', 'duel', 'ridge', 'sky', 'castle') and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault', 'spire', 'duel', 'ridge', 'sky', 'castle', 'hall') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
-                if route in ('vault', 'spire', 'duel', 'ridge', 'sky', 'castle'):
-                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0'}.get(route, '2')
+                if route in ('vault', 'spire', 'duel', 'ridge', 'sky', 'castle', 'hall'):
+                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
                         raise SystemExit('Unexpected final room or door count')
                 pixels = image.read_bytes()
@@ -312,7 +334,7 @@ def main():
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
-                        help=f'replay up to {max(COURSE_TICKS.values())} ticks from World 1-1 through the tower side room')
+                        help=f'replay up to {max(COURSE_TICKS.values())} ticks through the first castle hall')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
                         help='run the standalone g3_course and melonDS software on the World 1-1 preset')
     parser.add_argument('--previous-vulkan', type=Path, help='compare against Vulkan in an older g3_play build')
@@ -352,9 +374,7 @@ def main():
         if args.world_1_1:
             movie = Path(temp) / 'world.g3input'
             # Keep the original 450-tick preset compatible with earlier binaries.
-            inputs = course_inputs(args.native_course, args.native_route) if args.native_route else None
-            if inputs is not None:
-                inputs = relay_movie(inputs)
+            inputs = course_movie(args.native_course, args.native_route) if args.native_route else None
             world_one(player, args.rom, movie, inputs)
             if args.native_course:
                 return compare_course(args, player, movie)

@@ -89,6 +89,12 @@ void main() {
         vec4 texel = sampleDS(material.x, fmt);
         if ((material.y >> 16) == 1u) result.rgb = mix(color.rgb, texel.rgb, texel.a);
         else result *= texel;
+    } else if (formatHint == 9u && (material.y & 0x4000u) != 0u) {
+        // Native surface frames use format zero and a reserved palette
+        // bit. The vertex shader has already selected the animation frame.
+        ivec2 st = ivec2(floor(uv));
+        uint pixel = uint(clamp(st.y, 0, 15)) * 16u + (uint(st.x) & 15u);
+        result = unpackUnorm4x8(data[(material.x * 2u + pixel) & 0x1ffffu]);
     }
     if (result.a == 0.0) discard;
 }
