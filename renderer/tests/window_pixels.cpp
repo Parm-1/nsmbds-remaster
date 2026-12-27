@@ -11,11 +11,17 @@
 namespace {
 // Repeat a 16x16 panel. The second frame changes two adjacent
 // columns on different inner rows of each horizontal pair of tiles.
-unsigned indexAt(unsigned x, unsigned y, bool moved) {
+unsigned indexAt(unsigned x, unsigned y, unsigned frame) {
     x %= 16;
     y %= 16;
     unsigned index = 1 + (x + y * 16) % 255;
-    if (moved && ((x == 7 && y % 8 == 1) || (x == 8 && y % 8 == 6))) {
+    if (frame == 1 && ((x == 7 && y % 8 == 1) || (x == 8 && y % 8 == 6))) {
+        index ^= 128;
+    }
+    // Frame two changes alternating tile columns on alternating
+    // rows. Frame three holds the same columns down the whole view.
+    bool change = frame == 2 ? (x < 8) == (y < 8) : frame == 3 && x < 8;
+    if (change && x % 8 == 3 && y % 8 == 4) {
         index ^= 128;
     }
     return index;
@@ -36,7 +42,7 @@ std::unique_ptr<g3::Terrain> pattern() {
     }
     for (unsigned y = 0; y < 16; ++y) {
         for (unsigned x = 0; x < 16; ++x) {
-            for (unsigned frame = 0; frame < 2; ++frame) {
+            for (unsigned frame = 0; frame < 4; ++frame) {
                 unsigned id = 1408 + y / 8 * 8 + frame * 2 + x / 8;
                 terrain->characters[id * 64 + (y % 8) * 8 + x % 8] = indexAt(x, y, frame);
             }
@@ -47,7 +53,7 @@ std::unique_ptr<g3::Terrain> pattern() {
 
 // Read only this test window, on an isolated 24-bit Xvfb display.
 // The window server may still be processing a queued presentation.
-void verify(SDL_Window *window, unsigned width, unsigned height, bool moved) {
+void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame) {
     SDL_SysWMinfo info{};
     SDL_VERSION(&info.version);
     CHECK(SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11);
@@ -67,7 +73,7 @@ void verify(SDL_Window *window, unsigned width, unsigned height, bool moved) {
                 unsigned expected = 0;
                 if (x >= left && x < left + view) {
                     unsigned u = (2 * (x - left) + 1) * 256 / (2 * view);
-                    unsigned c = rgb(indexAt(u, v, moved));
+                    unsigned c = rgb(indexAt(u, v, frame));
                     expected = (channel(c & 31) << 16) | (channel((c >> 5) & 31) << 8) | channel(c >> 10);
                 }
                 unsigned actual = XGetPixel(image.get(), x, y) & 0xffffff;
@@ -96,19 +102,21 @@ void checkWindow(unsigned height) {
     g3::Vulkan gpu(1, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto);
     auto terrain = pattern();
     gpu.loadTerrain(*terrain);
-    auto show = [&](bool moved) {
+    auto show = [&](unsigned frame, const g3::TerrainDamage &damage = g3::TerrainDamage::full()) {
         // Give each swapchain image time to acquire the new pattern.
         for (unsigned i = 0; i < 12; ++i) {
-            gpu.presentTerrain({0, 0, i, moved ? 2u : 0u});
+            gpu.presentTerrain({0, 0, i, frame * 2}, {}, damage);
         }
         gpu.wait();
-        verify(window.handle(), width, height, moved);
+        verify(window.handle(), width, height, frame);
         return gpu.terrainStats();
     };
-    auto before = show(false);
-    auto after = show(true);
+    auto before = show(0);
+    auto after = show(1);
     auto comparisons = after.comparedWindows - before.comparedWindows;
     CHECK(comparisons && after.fineWindows - before.fineWindows == (height >= 1080 ? comparisons : 0));
+    auto uploads = after.windowWorkBytes - before.windowWorkBytes;
+    CHECK(uploads && uploads % 16 == 0 && uploads <= 16 * comparisons);
     auto tiles = after.backgroundTiles - before.backgroundTiles;
     auto runs = after.backgroundRuns - before.backgroundRuns;
     CHECK(tiles >= 768 && tiles % 768 == 0);
@@ -117,13 +125,14 @@ void checkWindow(unsigned height) {
     uint64_t area = 96 * (edge(57) - edge(7)) * (edge(7) - edge(1));
     if (height >= 1080) {
         // A late first acquisition seeds the entire view in 96 rectangles.
-        // Every other changed image updates 384 pairs of tiles.
-        constexpr unsigned rectangles = 384;
+        // Separate vertical extents need one rectangle per tile.
+        constexpr unsigned rectangles = 768;
         auto frames = tiles / 768;
         CHECK(runs <= frames * rectangles);
         auto seeds = (frames * rectangles - runs) / (rectangles - 96);
         CHECK(frames > seeds && runs == seeds * 96 + (frames - seeds) * rectangles);
-        area = 384 * (edge(9) - edge(7)) * (edge(7) - edge(1));
+        area = 384 * ((edge(8) - edge(7)) * (edge(2) - edge(1)) +
+                      (edge(9) - edge(8)) * (edge(7) - edge(6)));
         auto saved = after.skippedWindowPixels - before.skippedWindowPixels;
         CHECK(saved == (comparisons - seeds) * 768 * pitch * pitch - (frames - seeds) * area);
     } else {
@@ -133,8 +142,30 @@ void checkWindow(unsigned height) {
         auto extra = comparisons * 768 * pitch * pitch - saved - (tiles / 768) * area;
         CHECK(extra % (768 * pitch * pitch - area) == 0 && extra / (768 * pitch * pitch - area) < tiles / 768);
     }
-    show(false);
-    std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height, width * height * 3,
+    auto start = show(0);
+    // Exercise all three dispatch encodings on the same swapchain.
+    g3::TerrainDamage alternating, sparse, repeated;
+    for (unsigned row = 0; row < 24; ++row) {
+        alternating.tiles[row] = row & 1 ? 0xaaaaaaaau : 0x55555555u;
+        sparse.tiles[row] = row & 1 ? ~0u : 0;
+        repeated.tiles[row] = 0x55555555u;
+    }
+    auto mixed = show(2, alternating);
+    auto bands = show(3, sparse);
+    auto end = show(0, repeated);
+    // Pending damage can make the first update on a reacquired image
+    // denser. Late first acquisitions can also initialize a snapshot
+    // without a host upload.
+    auto count = mixed.comparedWindows - start.comparedWindows;
+    auto bytes = mixed.windowWorkBytes - start.windowWorkBytes;
+    CHECK(bytes > 16 * count && bytes <= 112 * count);
+    count = bands.comparedWindows - mixed.comparedWindows;
+    bytes = bands.windowWorkBytes - mixed.windowWorkBytes;
+    CHECK(bytes > 16 * count && bytes <= 112 * count);
+    count = end.comparedWindows - bands.comparedWindows;
+    bytes = end.windowWorkBytes - bands.windowWorkBytes;
+    CHECK(bytes > 0 && bytes < 112 * count);
+    std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height, width * height * 6,
                 static_cast<unsigned long long>(area));
 }
 } // namespace

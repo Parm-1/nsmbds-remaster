@@ -143,8 +143,14 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 and math.isclose(total, atlas * builds + regular * (rendered - builds), rel_tol=1e-5)):
             raise SystemExit('Inconsistent terrain atlas frame times')
     if 'window_groups' in fields:
-        if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
+        groups = int(fields['window_groups'])
+        compared = int(fields['compared_windows'])
+        if not 0 <= groups <= 96 * compared:
             raise SystemExit('Inconsistent window comparison group count')
+        if 'window_work_bytes' in fields:
+            uploaded = int(fields['window_work_bytes'])
+            if uploaded % 2 or not 0 <= uploaded <= min(206 * compared, 16 * compared + 2 * groups):
+                raise SystemExit('Inconsistent window comparison upload size')
         if not 0 <= int(fields.get('fine_windows', 0)) <= int(fields['compared_windows']):
             raise SystemExit('Inconsistent fine window count')
     if 'late_ticks' in fields:
@@ -385,7 +391,7 @@ def compare(args, route):
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
-                'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
+                'window_pixels', 'compared_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs',
                 'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us'):

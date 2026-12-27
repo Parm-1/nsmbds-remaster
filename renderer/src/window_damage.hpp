@@ -3,6 +3,7 @@
 #include "g3/vulkan.hpp"
 #include <bit>
 #include <cstddef>
+#include <cstring>
 
 namespace g3 {
 // A 720p view already shades 30 x 30 pixels per native 8 x 8 tile.
@@ -19,15 +20,41 @@ inline bool fineWindowRuns(LCDRect rect, WindowTileMode mode) {
     return rect.h >= 1080 && mode != WindowTileMode::Joined && compareWindowTiles(rect, mode);
 }
 
-// The first three words are also the indirect dispatch command. Each
-// active group carries its raster index and the eight tiles to inspect.
-// Pack eight 16-bit window entries per std140 vector.
+// The first three words also drive the indirect dispatch. A full
+// dispatch visits the 96 groups in raster order, so their indices are
+// implicit. Sparse dispatches keep an index and mask per active group.
 struct alignas(16) WindowWork {
     static constexpr unsigned capacity = 24 * 4;
-    std::uint32_t count = 0, y = 1, z = 1, reserved = 0;
+    std::uint32_t count = 0, y = 1, z = 1, repeated = 0;
     std::array<std::uint16_t, capacity> groups;
 
     explicit WindowWork(const TerrainDamage &damage) {
+        // Each byte covers one eight-tile group. As soon as a row has
+        // an empty group, use the sparse list so it never launches.
+        auto first = damage.tiles[0];
+        std::uint32_t difference = 0;
+        for (auto bits : damage.tiles) {
+            if ((bits - 0x01010101u) & ~bits & 0x80808080u) {
+                pack(damage);
+                return;
+            }
+            difference |= bits ^ first;
+        }
+        count = capacity;
+        if (!difference) {
+            // The header alone describes all rows, including full redraws.
+            repeated = first;
+        } else {
+            std::memcpy(groups.data(), damage.tiles.data(), sizeof(damage.tiles));
+        }
+    }
+    std::size_t bytes() const {
+        auto payload = count < capacity ? count * sizeof(groups[0]) : repeated ? 0 : sizeof(TerrainDamage::tiles);
+        return offsetof(WindowWork, groups) + payload;
+    }
+
+private:
+    void pack(const TerrainDamage &damage) {
         for (unsigned row = 0; row < damage.tiles.size(); ++row) {
             auto bits = damage.tiles[row];
             if (!bits) {
@@ -41,9 +68,6 @@ struct alignas(16) WindowWork {
                 count += mask != 0;
             }
         }
-    }
-    std::size_t bytes() const {
-        return offsetof(WindowWork, groups) + count * sizeof(groups[0]);
     }
 };
 static_assert(sizeof(WindowWork) == 208 && offsetof(WindowWork, groups) == 16);

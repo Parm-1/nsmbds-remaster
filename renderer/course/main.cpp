@@ -586,6 +586,7 @@ int main(int argc, char **argv) try {
                       << " compared_windows=" << stats.comparedWindows - warmup.comparedWindows
                       << " fine_windows=" << stats.fineWindows - warmup.fineWindows
                       << " window_groups=" << stats.windowGroups - warmup.windowGroups
+                      << " window_work_bytes=" << stats.windowWorkBytes - warmup.windowWorkBytes
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
             if (opt.timestamps) {

@@ -64,17 +64,50 @@ void checkWindowWork() {
     auto check = [](const g3::TerrainDamage &damage) {
         g3::WindowWork work(damage);
         CHECK(work.y == 1 && work.z == 1 && work.count <= 96);
-        CHECK(work.bytes() == 16 + 2 * work.count && work.bytes() <= sizeof(work));
+        CHECK(work.bytes() <= sizeof(work));
         g3::TerrainDamage decoded;
-        for (unsigned i = 0; i < work.count; ++i) {
-            unsigned id = work.groups[i] >> 8, mask = work.groups[i] & 255;
-            CHECK(id < 96 && mask && (!i || id > unsigned(work.groups[i - 1] >> 8)));
-            decoded.tiles[id / 4] |= mask << (8 * (id % 4));
+        unsigned active = 0;
+        for (auto bits : damage.tiles) {
+            for (unsigned i = 0; i < 4; ++i) {
+                active += ((bits >> (8 * i)) & 255) != 0;
+            }
+        }
+        CHECK(work.count == active);
+        if (active == 96) {
+            CHECK(work.bytes() == (work.repeated ? 16u : 112u));
+            for (unsigned i = 0; i < active; ++i) {
+                std::uint32_t word = work.repeated;
+                if (!word) {
+                    std::memcpy(&word, work.groups.data() + 2 * (i / 4), sizeof(word));
+                }
+                unsigned shift = (i % 4) * 8;
+                decoded.tiles[i / 4] |= word & (255u << shift);
+            }
+        } else {
+            CHECK(!work.repeated && work.bytes() == 16 + 2 * work.count);
+            for (unsigned i = 0; i < work.count; ++i) {
+                unsigned id = work.groups[i] >> 8, mask = work.groups[i] & 255;
+                CHECK(id < 96 && mask && (!i || id > unsigned(work.groups[i - 1] >> 8)));
+                decoded.tiles[id / 4] |= mask << (8 * (id % 4));
+            }
         }
         CHECK(decoded.tiles == damage.tiles);
+        return work.bytes();
     };
     check({});
-    check(g3::TerrainDamage::full());
+    CHECK(check(g3::TerrainDamage::full()) == 16);
+    g3::TerrainDamage dense;
+    dense.tiles.fill(0x80ff0101u);
+    CHECK(check(dense) == 16);
+    for (unsigned row = 0; row < 24; ++row) {
+        dense.tiles[row] = 0x8001ff80u ^ ((row + 1) << 24);
+    }
+    CHECK(check(dense) == 112);
+    for (unsigned group = 0; group < 96; ++group) {
+        auto hole = dense;
+        hole.tiles[group / 4] &= ~(255u << (8 * (group % 4)));
+        CHECK(check(hole) == 206);
+    }
     for (unsigned mask = 1; mask <= 255; ++mask) {
         g3::TerrainDamage combined;
         for (unsigned group = 0; group < 96; ++group) {

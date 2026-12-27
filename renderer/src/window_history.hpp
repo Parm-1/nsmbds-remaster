@@ -22,7 +22,7 @@ public:
     static constexpr uint32_t maxActorRuns = WindowWork::capacity * 4;
 
 private:
-    static_assert(offsetof(WindowWork, reserved) == sizeof(vk::DispatchIndirectCommand));
+    static_assert(offsetof(WindowWork, repeated) == sizeof(vk::DispatchIndirectCommand));
     static constexpr uint32_t bytes =
         sizeof(Batch) + (maxRuns + maxActorRuns + WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
     static constexpr uint32_t stride = (bytes + 255) & ~255u;

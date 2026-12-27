@@ -26,11 +26,11 @@ shared uint changes[64];
 shared uint dirty[8];
 
 // At large output sizes avoid filling the gap between two changes.
-// Join only if both touch the shared edge and agree on whether the
-// first and last rows changed. Empty tiles never meet these tests.
+// Join only if both touch the shared edge and have matching vertical
+// bounds. Empty tiles never meet these tests.
 bool joined(uint a,uint b) {
     if (mode.fine==0u) return a!=0u && b!=0u;
-    return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&0x81u)==0u;
+    return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&255u)==0u;
 }
 
 void main() {
@@ -38,10 +38,18 @@ void main() {
     uint group=gl_WorkGroupID.x;
     uint bits=255u;
     if (mode.reset==0u) {
-        uint pair=camera.groups[group>>3][(group>>1)&3u];
-        uint entry=(pair>>((group&1u)*16u))&65535u;
-        bits=entry&255u;
-        group=entry>>8;
+        if (camera.windowGrid.x==96u) {
+            // Dense work keeps the group index implicit. A zero
+            // header mask selects the array of 24 distinct row masks.
+            uint masks=camera.windowGrid.w;
+            if (masks==0u) masks=camera.groups[group>>4][(group>>2)&3u];
+            bits=(masks>>((group&3u)*8u))&255u;
+        } else {
+            uint pair=camera.groups[group>>3][(group>>1)&3u];
+            uint entry=(pair>>((group&1u)*16u))&65535u;
+            bits=entry&255u;
+            group=entry>>8;
+        }
     }
     uint row=group>>2, first=(group&3u)*8u;
     uint x=first*8u+lane;
@@ -93,6 +101,13 @@ void main() {
                 uint changed=0u;
                 if (mode.reset!=0u || (former&bit)!=0u) changed=65535u;
                 for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
+                if (mode.fine!=0u && changed!=0u) {
+                    // Keep just the lowest and highest set row bits.
+                    // Interior differences cannot change a rectangle.
+                    uint rows=changed&255u;
+                    uint edges=(rows&(0u-rows))|(1u<<uint(findMSB(rows)));
+                    changed=(changed&0xff00u)|edges;
+                }
                 dirty[lane]=changed;
             }
         }

@@ -388,11 +388,21 @@ On the tiled path, the CPU skips the search for two scissor rectangles. It submi
 
 Use `present_regions` and `present_region_pixels` together when comparing drivers. Smaller regions can reduce the area the compositor copies, while processing more rectangles can cost CPU time. Drivers can also ignore the hints. The GPU independently compares the actual pixels and determines what to draw. Enable `--timestamps` to measure that work separately.
 
-For later comparisons the host [packs the active groups](../src/window_damage.hpp) into the frame slot. Each entry holds a group index and an eight-bit mask. Vulkan reads the count directly from the 16-byte header with `vkCmdDispatchIndirect`, so the recorded command can handle anything from zero to 96 groups. For example, a change confined to one group needs an 18-byte upload and launches one workgroup of 64 threads. Each group in the [compute shader](../shaders/changes.comp) preserves the overlay state of any unchanged tiles in its mask. The shader compares all four channels of the selected background pixels, updates the snapshot and joins adjacent changed tiles into runs. It trims each run to the smallest rectangle containing its changes and packs its native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw.
+For later comparisons the host [packs the active groups](../src/window_damage.hpp) into the frame slot. Vulkan reads the count directly from the 16-byte header with `vkCmdDispatchIndirect`. The same recorded command handles zero through 96 groups.
+
+| Active groups | Window comparison upload |
+| --- | --- |
+| Fewer than 96 | 16 bytes plus a group index and an eight-bit mask per active group |
+| All 96, varying rows | 112 bytes including the 24 row masks in raster order |
+| All 96, identical rows | 16 bytes with the shared row mask in the header |
+
+Every group of a full dispatch has a known index. Its mask comes from the shared row when the last header word is nonzero, or from the row array when it is zero. This avoids constructing and copying 96 indexed entries. The allocation stays at 208 bytes to preserve the camera layout. The largest sparse upload is 206 bytes. A single changed group still needs 18 bytes and launches 64 threads.
+
+Each group in the [compute shader](../shaders/changes.comp) preserves the overlay state of unchanged tiles. The shader compares all four channels of the selected background pixels, updates the snapshot and joins adjacent changed tiles into runs. It trims each run to the smallest rectangle containing its changes and packs its native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw.
 
 At higher actor scales the same dispatch intersects each group with the actor coverage mask. Unchanged tiles retain their displayed pixels. A second indirect draw samples the detailed actors and the scenery visible through them. Covered tiles can skip background comparison after the initial snapshot. The first frame after a tile becomes uncovered restores its entire background, even when it matches the earlier snapshot.
 
-At 1080p and above, each native tile covers at least 45 × 45 output pixels. Vulkan now joins adjacent background tiles only if their changes touch the shared edge and agree about which outer rows changed. For example, shifting one lit texel in every tile leaves a gap between each pair of changes. A separate rectangle for each tile preserves that gap. The same compute dispatch generates the rectangles and one indirect draw consumes them. Smaller views keep contiguous tiles together.
+At 1080p and above, each native tile covers at least 45 × 45 output pixels. Vulkan joins adjacent background tiles only when the changes touch the shared edge and have the same top and bottom bounds. The compute shader keeps the first and last set bits of each tile’s row mask. This lets tiles with different interior patterns share a rectangle when their bounds match. Smaller views keep contiguous tiles together. One indirect draw consumes all the background rectangles.
 
 The two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. The actor list needs at most 384 runs because it always joins neighboring occupied tiles within each group. An actor run packs the starting tile, width minus one and screen transition flag into bits 0–9, 10–12 and 13 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
 
@@ -411,6 +421,30 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 ```
 
 Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fragment work but can generate more vertices. Use `device_to_window_us_per_tick` to see the combined device cost. Then repeat without `--timestamps` to measure CPU time and pacing under normal playback.
+
+#### Test the displayed window without a ROM
+
+The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six images per resolution, with 12 presentations of each to exercise swapchain reuse. The generated pattern covers repeated, varying and sparse row masks. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) also runs the existing actor and swapchain tests with presentation timestamps enabled.
+
+With X11 development headers, Xvfb and xauth installed, run the following from the repository root.
+
+```sh
+cmake -S renderer -B build/linux -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=ON -DG3_TEST_X11=ON
+cmake --build build/linux --target g3_presentation g3_window_pixels
+G3_TEST_WSI=x11 G3_TEST_TIMESTAMPS=1 xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" build/linux/g3_presentation
+SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" build/linux/g3_window_pixels
+```
+
+In the first transition two adjacent columns change on different interior rows in every pair of tiles. The test verifies the background area against GPU counters for each changed image, excluding snapshot initialization. At 1080p and above the tighter bounds replace 384 background rectangles with 768 in the same indirect draw. The earlier comparison checked only whether the first and last scanlines changed.
+
+| Window | [Previous area](https://github.com/Parm-1/nsmbds-remaster/commit/feab3486cdf879add3801d44ce8584cfece45e94) | Current area | Reduction |
+| --- | ---: | ---: | ---: |
+| 1280 × 720 | 397,056 | 397,056 | 0% |
+| 1920 × 1080 | 152,064 | 23,040 | 84.8% |
+| 2560 × 1440 | 259,200 | 43,392 | 83.3% |
+| 3840 × 2160 | 574,464 | 97,152 | 83.1% |
+
+These are window pixels for one synthetic pattern on Mesa software Vulkan. The extra vertices can cost time too. Use the gameplay benchmark above to measure the combined cost and check energy on the target device.
 
 ### Verify incremental rendering
 
@@ -740,6 +774,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
 | `fine_windows` | Comparisons using the fine background rule. A subset of `compared_windows` |
 | `window_groups` | Eight-tile workgroups dispatched for presentation, including 96 for each new snapshot. The number avoided is `96 × compared_windows − window_groups` |
+| `window_work_bytes` | Bytes the CPU writes for comparison headers and group masks. Snapshot initialization uses a direct dispatch and contributes zero. Excludes other camera data and driver traffic |
 | `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including trimmed edges and regions covered by the detailed actor overlay |
 | `background_pixels` | With `--timestamps`, the benchmark subtracts `skipped_window_pixels` from `window_pixels`. Includes clears and excludes the separate actor draw |
 | `background_tiles` | With `--timestamps`, native background tiles touched by the indirect draw, including partially shaded tiles |

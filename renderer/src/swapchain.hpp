@@ -77,7 +77,7 @@ template <unsigned Slots> class Swapchain {
     WindowTileMode tileMode;
     bool tiled = false;
     uint64_t groups = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
-    uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0;
+    uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0, workBytes = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -310,6 +310,7 @@ public:
         stats.presentRegionPixels = presentRegionPixels;
         stats.fineWindows = fineWindows;
         stats.windowGroups = groups;
+        stats.windowWorkBytes = workBytes;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
         stats.backgroundRuns = runs;
@@ -385,11 +386,12 @@ public:
             pixels = uint64_t(r.w) * r.h;
             if (image.cached) {
                 WindowWork work(image.damage);
-                std::memcpy(f.work, &work, work.bytes());
+                auto bytes = work.bytes();
+                std::memcpy(f.work, &work, bytes);
+                workBytes += bytes;
                 groups += work.count;
                 if (!incremental && work.count) {
-                    const auto &rows = image.damage.tiles;
-                    partialFrame = !std::all_of(rows.begin(), rows.end(), [](auto row) { return row == ~0u; });
+                    partialFrame = work.repeated != ~0u;
                 }
             } else {
                 groups += WindowWork::capacity;
