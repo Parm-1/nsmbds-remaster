@@ -6,7 +6,8 @@ layout(binding=0) uniform sampler2D lcd;
 layout(std140,binding=3) uniform Camera {
     uvec4 view;
     uvec4 rows[6];
-    uvec4 damage[6];
+    uvec4 windowGrid;
+    uvec4 groups[12];
 } camera;
 layout(std430,set=1,binding=0) buffer History {
     uint vertices, count, first, instance;
@@ -14,30 +15,41 @@ layout(std430,set=1,binding=0) buffer History {
     uint drawn, shaded, actorTiles;
     // Each eight-tile group has at most four runs of either kind.
     uint runs[384], actors[384];
-    uint overlaid[768];
+    uint overlaid[96];
     uint pixels[49152];
 } prev;
 // When measuring, pitch is the on-screen size of an 8x8 tile in pixels.
 layout(push_constant) uniform Mode { uint reset, layered, pitch; } mode;
+shared uint former;
 shared uint changes[64];
 shared uint dirty[8];
 
 void main() {
-    uint x=gl_GlobalInvocationID.x;
-    uint row=gl_WorkGroupID.y;
-    // Eight tiles share a workgroup. Only a uniform branch may skip
-    // the barrier. A new snapshot must initialize the whole LCD.
-    uint bits=mode.reset!=0u ? ~0u : camera.damage[row>>2][row&3u];
-    uint first=gl_WorkGroupID.x*8u;
-    if (((bits>>first)&255u)==0u) return;
-    // Retain actor pixels on this particular swapchain image when
-    // neither the scenery nor the actor changed since it was acquired.
-    uint covered=mode.layered!=0u ? bits & camera.rows[row>>2][row&3u] : 0u;
+    uint lane=gl_LocalInvocationIndex;
+    uint group=gl_WorkGroupID.x;
+    uint bits=255u;
+    if (mode.reset==0u) {
+        uint pair=camera.groups[group>>3][(group>>1)&3u];
+        uint entry=(pair>>((group&1u)*16u))&65535u;
+        bits=entry&255u;
+        group=entry>>8;
+    }
+    uint row=group>>2, first=(group&3u)*8u;
+    uint x=first*8u+lane;
+    uint covered=mode.layered!=0u ? bits & (camera.rows[row>>2][row&3u]>>first) : 0u;
+    // One owner per group. Keep the overlay state of undamaged tiles
+    // until this particular swapchain image needs them again.
+    if (lane==0u) {
+        uint old=mode.reset!=0u ? 0u : prev.overlaid[group];
+        former=old;
+        uint next=(old&~bits)|covered;
+        if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
+    }
     uint y=row*8u;
     uint delta=0u;
     // Seed the entire snapshot on reset. Later, covered tiles can
     // leave the old background in place until it is visible again.
-    if (mode.reset!=0u || ((bits & ~covered) & (1u<<(x>>3)))!=0u) {
+    if (mode.reset!=0u || ((bits & ~covered) & (1u<<(lane>>3)))!=0u) {
         for (uint i=0u;i<8u;i++) {
             uint index=(y+i)*256u+x;
             uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
@@ -47,37 +59,32 @@ void main() {
             }
         }
     }
-    uint lane=gl_LocalInvocationIndex;
     // Low byte marks changed rows, high byte marks changed columns.
     // One OR reduction per tile gives both extents without atomics.
     changes[lane]=delta==0u ? 0u : delta|(256u<<(lane&7u));
     barrier();
     if (lane<8u) {
-        uint column=first+lane;
+        uint bit=1u<<lane;
         dirty[lane]=0u;
-        if ((bits & (1u<<column))!=0u) {
-            uint id=row*32u+column;
-            uint mask=(covered>>first)&255u;
-            uint bit=1u<<lane;
-            if ((mask&bit)!=0u) {
+        if ((bits&bit)!=0u) {
+            uint id=row*32u+first+lane;
+            if ((covered&bit)!=0u) {
                 // The actor pass samples both layers, so it replaces
                 // the background pass over this entire horizontal run.
-                if ((mask&(bit>>1))==0u) {
-                    uint length=uint(findLSB(~(mask>>lane)));
+                if ((covered&(bit>>1))==0u) {
+                    uint length=uint(findLSB(~(covered>>lane)));
                     bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
                     uint at=atomicAdd(prev.actorCount,1u);
                     prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13);
                     if (mode.pitch!=0u) atomicAdd(prev.actorTiles,length);
                 }
-                prev.overlaid[id]=1u;
             } else {
                 // An uncovered tile must be restored even if its
                 // current background happens to match the snapshot.
                 uint changed=0u;
-                if (mode.reset!=0u || prev.overlaid[id]!=0u) changed=65535u;
+                if (mode.reset!=0u || (former&bit)!=0u) changed=65535u;
                 for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
                 dirty[lane]=changed;
-                prev.overlaid[id]=0u;
             }
         }
     }

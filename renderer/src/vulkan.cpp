@@ -68,12 +68,12 @@ struct ActorCommand {
     Word paletteShift;
     std::array<std::int16_t, 2> turn;
 };
-// The window mask belongs to the acquired image. Keep it separate
+// The window work list belongs to the acquired image. Keep it separate
 // from the slot's actor mask and compact list of scenery updates.
 using TileList = TerrainDamage::TileIds;
 static_assert(sizeof(TileList) == 96 * 16); // std140 uvec4 tileIds[96]
-constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(TerrainDamage);
-static_assert(windowBytes == 208);
+constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(WindowWork);
+static_assert(windowBytes == 320);
 constexpr unsigned cameraBytes = windowBytes + sizeof(TileList);
 constexpr unsigned actorOffset = vramSize + cameraBytes;
 constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof(ActorCommand);

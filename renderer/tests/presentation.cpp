@@ -60,6 +60,35 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
     CHECK(scale > 1 || seen.all());
 }
 
+void checkWindowWork() {
+    auto check = [](const g3::TerrainDamage &damage) {
+        g3::WindowWork work(damage);
+        CHECK(work.y == 1 && work.z == 1 && work.count <= 96);
+        CHECK(work.bytes() == 16 + 2 * work.count && work.bytes() <= sizeof(work));
+        g3::TerrainDamage decoded;
+        for (unsigned i = 0; i < work.count; ++i) {
+            unsigned id = work.groups[i] >> 8, mask = work.groups[i] & 255;
+            CHECK(id < 96 && mask && (!i || id > unsigned(work.groups[i - 1] >> 8)));
+            decoded.tiles[id / 4] |= mask << (8 * (id % 4));
+        }
+        CHECK(decoded.tiles == damage.tiles);
+    };
+    check({});
+    check(g3::TerrainDamage::full());
+    for (unsigned mask = 1; mask <= 255; ++mask) {
+        g3::TerrainDamage combined;
+        for (unsigned group = 0; group < 96; ++group) {
+            g3::TerrainDamage single;
+            single.tiles[group / 4] = mask << (8 * (group % 4));
+            check(single);
+            if ((mask + group) % 3) {
+                combined.include(single);
+            }
+        }
+        check(combined);
+    }
+}
+
 // Scissors must cover the entire footprint of every damaged tile. The
 // two panels need not touch, even at odd or fractional window sizes.
 void checkDamage() {
@@ -205,6 +234,7 @@ void checkSwapchain() {
             auto end = gpu.terrainStats();
             auto compared = end.comparedWindows - start.comparedWindows;
             CHECK(compared > 0 && compared <= 36);
+            CHECK(end.windowGroups - start.windowGroups == 96 * compared);
             if (measure) {
                 auto saved = end.skippedWindowPixels - start.skippedWindowPixels;
                 auto tileArea = uint64_t(rect.w / 32) * (rect.h / 24);
@@ -216,7 +246,7 @@ void checkSwapchain() {
                 // seed all 768 tiles once and then draw zero tiles.
                 gpu.present(true, false, software.data(), software.data());
                 for (int i = 0; i < 24; ++i) {
-                    gpu.presentTerrain(hud);
+                    gpu.presentTerrain(hud, {}, g3::TerrainDamage{});
                 }
                 gpu.wait();
                 auto flat = gpu.terrainStats();
@@ -227,6 +257,8 @@ void checkSwapchain() {
                 auto tiles = flat.backgroundTiles - end.backgroundTiles;
                 CHECK(tiles + saved / tileArea == compared * 768);
                 CHECK(tiles == 8 * (flat.backgroundRuns - end.backgroundRuns));
+                // Empty comparisons dispatch zero groups after the initial snapshot.
+                CHECK(tiles == 8 * (flat.windowGroups - end.windowGroups));
 
                 // Change one digit, hold it, then restore it. Partial
                 // frames must keep each acquired image's history valid.
@@ -247,6 +279,8 @@ void checkSwapchain() {
                 compared = restored.comparedWindows - flat.comparedWindows;
                 saved = restored.skippedWindowPixels - flat.skippedWindowPixels;
                 CHECK(compared >= 24 && tiles <= compared * 768);
+                auto groups = restored.windowGroups - flat.windowGroups;
+                CHECK(groups >= compared && groups < 96 * compared);
                 CHECK(tiles % 768 > 0 && tiles % 768 <= 25);
                 // Only texel (0,0) differs. Every partial draw covers
                 // exactly the window samples nearest that one texel.
@@ -350,6 +384,7 @@ void checkSwapchain() {
 } // namespace
 
 int main() {
+    checkWindowWork();
     checkDamage();
     auto driver = std::getenv("G3_TEST_WSI");
     if (driver) {

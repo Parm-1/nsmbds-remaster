@@ -1,5 +1,6 @@
 #pragma once
 #include "changes.h"
+#include "window_damage.hpp"
 #include <vulkan/vulkan.hpp>
 #include <cstdint>
 #include <cstddef>
@@ -19,10 +20,12 @@ public:
     static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, tiles) == 32 && sizeof(Batch) == 44);
 
 private:
+    static_assert(offsetof(WindowWork, reserved) == sizeof(vk::DispatchIndirectCommand));
     // Alternating bits give four runs per eight tiles. Both lists
     // together occupy the same space as one uncompressed tile list.
-    static constexpr uint32_t listBytes = 4 * 24 * 4 * sizeof(uint32_t);
-    static constexpr uint32_t bytes = sizeof(Batch) + listBytes * 2 + (768 + 256 * 192) * sizeof(uint32_t);
+    static constexpr uint32_t listBytes = WindowWork::capacity * 4 * sizeof(uint32_t);
+    static constexpr uint32_t bytes =
+        sizeof(Batch) + listBytes * 2 + (WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
     static constexpr uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
@@ -77,7 +80,7 @@ public:
     }
 
     void select(vk::CommandBuffer cmd, vk::DescriptorSet frame, unsigned index, bool reset, bool layered,
-                vk::Buffer counter, vk::DeviceSize at, unsigned pitch) {
+                vk::Buffer upload, vk::DeviceSize workOffset, vk::DeviceSize at, unsigned pitch) {
         using Stage = vk::PipelineStageFlagBits;
         using Access = vk::AccessFlagBits;
         using Point = vk::PipelineBindPoint;
@@ -99,19 +102,24 @@ public:
         cmd.bindPipeline(Point::eCompute, *pipeline);
         vk::DescriptorSet sets[] = {frame, set};
         cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
-        uint32_t mode[] = {reset, layered, counter ? pitch : 0u};
+        uint32_t mode[] = {reset, layered, pitch};
         cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
-        cmd.dispatch(4, 24, 1);
+        if (reset) {
+            cmd.dispatch(WindowWork::capacity, 1, 1);
+        } else {
+            // A zero count leaves both draw counts at their initialized zero.
+            cmd.dispatchIndirect(upload, workOffset);
+        }
         vk::MemoryBarrier indirect(Access::eShaderWrite | Access::eTransferWrite,
                                    Access::eIndirectCommandRead | Access::eVertexAttributeRead);
-        if (counter) {
+        if (pitch) {
             draw |= transfer;
             indirect.dstAccessMask |= Access::eTransferRead;
         }
         cmd.pipelineBarrier(transfer | compute, draw, {}, indirect, {}, {});
-        if (counter) {
+        if (pitch) {
             // Timed runs read the counts after the usual slot fence.
-            cmd.copyBuffer(*buffer, counter, vk::BufferCopy(offset, at, sizeof(Batch)));
+            cmd.copyBuffer(*buffer, upload, vk::BufferCopy(offset, at, sizeof(Batch)));
         }
     }
 

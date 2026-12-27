@@ -38,7 +38,8 @@ template <unsigned Slots> class Swapchain {
         std::byte *tileData = nullptr;
         TerrainDamage coverage;
         bool wiping = false, prepareTiles = false;
-        std::byte *damage = nullptr;
+        std::byte *work = nullptr;
+        vk::DeviceSize workOffset = 0;
         const std::byte *counter = nullptr;
         vk::DeviceSize counterOffset = 0;
         uint32_t tilePixels = 0;
@@ -75,7 +76,7 @@ template <unsigned Slots> class Swapchain {
     WindowHistory history;
     WindowTileMode tileMode;
     bool tiled = false;
-    uint64_t skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
+    uint64_t groups = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -267,7 +268,8 @@ public:
                 vk::DeviceSize counterOffset, std::byte *mapped, bool timestamps) {
         auto &frame = frames[slot];
         frame.upload = camera.buffer;
-        frame.damage = mapped + camera.offset + camera.range - sizeof(TerrainDamage);
+        frame.workOffset = camera.offset + camera.range - sizeof(WindowWork);
+        frame.work = mapped + frame.workOffset;
         frame.counter = timestamps ? mapped : nullptr;
         frame.counterOffset = counterOffset;
         frame.tiles = tileOffset;
@@ -302,6 +304,7 @@ public:
         return tiled;
     }
     void windowStats(TerrainStats &stats) const {
+        stats.windowGroups = groups;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
         stats.backgroundRuns = runs;
@@ -386,7 +389,13 @@ public:
             // image missed, independent of acquisition order. Keep the
             // partial present hints for the compositor. Only the GPU
             // selects quads, so the recorded command is reusable.
-            std::memcpy(f.damage, &image.damage, sizeof(image.damage));
+            if (image.cached) {
+                WindowWork work(image.damage);
+                std::memcpy(f.work, &work, work.bytes());
+                groups += work.count;
+            } else {
+                groups += WindowWork::capacity;
+            }
             variant = image.cached ? 4 : 5;
             area = rect(r);
             pixels = uint64_t(r.w) * r.h;
@@ -420,8 +429,8 @@ public:
                 cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, consumers, {}, readable, {}, {});
             }
             if (tiled) {
-                history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers,
-                               f.counter ? f.upload : vk::Buffer{}, f.counterOffset, unsigned(r.w / 32));
+                history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers, f.upload, f.workOffset,
+                               f.counterOffset, f.counter ? unsigned(r.w / 32) : 0u);
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
             cmd.beginRenderPass({draws == 2 || tiled ? *split

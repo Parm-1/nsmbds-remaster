@@ -60,6 +60,9 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if not 0 <= reused <= rendered <= int(ticks):
             raise SystemExit('Inconsistent command buffer reuse count')
         fields['recorded_commands'] = str(rendered - reused)
+    if 'window_groups' in fields:
+        if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
+            raise SystemExit('Inconsistent window comparison group count')
     if window_tiles:
         compared = int(fields['compared_windows'])
         if window_tiles == 'off' and compared:
@@ -78,7 +81,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             if 'drawn_overlay_tiles' in fields:
                 drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
                 if (not 0 <= quads <= drawn <= 8 * quads or drawn > int(fields['overlay_tiles'])
-                        or tiles + drawn > 768 * int(fields['compared_windows'])):
+                        or tiles + drawn > 768 * int(fields['compared_windows'])
+                        or ('window_groups' in fields and tiles + drawn > 8 * int(fields['window_groups']))):
                     raise SystemExit('Inconsistent actor tile or run count')
         fields['background_pixels'] = str(available - skipped)
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
@@ -201,9 +205,9 @@ def compare(args, route):
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
-                'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
-                'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
-                'drawn_overlay_tiles', 'overlay_runs'):
+                'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'window_groups',
+                'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
+                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs'):
         for name, group in samples.items():
             if key in group[0]:
                 n = statistics.median(int(row[key]) for row in group)

@@ -452,6 +452,7 @@ int main(int argc, char **argv) try {
                       << " partial_presents=" << stats.partialPresents - warmup.partialPresents
                       << " window_pixels=" << stats.windowPixels - warmup.windowPixels
                       << " compared_windows=" << stats.comparedWindows - warmup.comparedWindows
+                      << " window_groups=" << stats.windowGroups - warmup.windowGroups
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
             if (opt.timestamps) {
