@@ -909,15 +909,15 @@ static void parallaxSteps() {
     FrameChanges track(*t);
     track.updateScene({}, {}, false);
     CHECK(track.updateScene({1, 1, 1}, {}, false));
-    // A wrapped HBlank rate moves line one to the right. The negative
-    // shifts on lines nine and 191 also bring column zero into column one.
+    // The wrapped rate shifts line one. On lines nine and 191 only
+    // transparent columns cross into the second output tile.
     g3::TerrainDamage wanted;
-    wanted.tiles[0] = 1;
-    wanted.tiles[1] = wanted.tiles[23] = 3;
+    wanted.tiles[0] = wanted.tiles[1] = wanted.tiles[23] = 1;
     CHECK(track.sceneryDamage().tiles == wanted.tiles);
     CHECK(track.updateScene({2, 2, 2}, {}, false));
     // The vertical step wraps the top of the map. Both axes move and
     // the delayed rates now straddle different scanlines.
+    wanted.tiles[1] = wanted.tiles[23] = 3;
     wanted.tiles[2] = 1;
     CHECK(track.sceneryDamage().tiles == wanted.tiles);
 
@@ -1010,6 +1010,147 @@ static void parallaxStrips() {
     check(1, 2, g3::TerrainDamage::full());
 }
 
+static void parallaxOffsets() {
+    auto t = std::make_unique<g3::Terrain>();
+    for (auto &rate : t->layers[1].rows) {
+        rate.horizontalRate = 4096;
+    }
+    // Two different characters meet at the map seam. Only the last
+    // five columns of one and first six of the other form a flat strip.
+    auto write = [&](unsigned tile, unsigned x, unsigned y, unsigned index) {
+        x ^= (tile & 1024) ? 7 : 0;
+        y ^= (tile & 2048) ? 7 : 0;
+        t->characters[32768 + (tile & 1023) * 64 + y * 8 + x] = index;
+    };
+    for (unsigned flips = 0; flips < 16; ++flips) {
+        auto &a = t->near[63];
+        auto &b = t->near[0];
+        a = 1 | ((flips & 3) << 10);
+        b = 2 | ((flips >> 2) << 10);
+        for (unsigned y = 0; y < 8; ++y) {
+            for (unsigned x = 0; x < 8; ++x) {
+                write(a, x, y, x < 3 ? 100 + x : y + 1);
+                write(b, x, y, x < 6 ? y + 1 : 200 + x);
+            }
+        }
+        FrameChanges track(*t);
+        for (unsigned k = 0; k < 8; ++k) {
+            for (unsigned dx = 1; dx <= 8; ++dx) {
+                g3::Camera first{504 + k, 0}, last{504 + k + dx, 0};
+                track.updateScene(first, {}, false);
+                for (auto view : {last, first}) {
+                    CHECK(track.updateScene(view, {}, false));
+                    // The union of both eight-pixel samples must fit.
+                    bool safe = k >= 3 && k + dx <= 6;
+                    CHECK(bool(track.sceneryDamage().tiles[0] & 1) == !safe);
+                }
+            }
+        }
+        auto changed = [&] {
+            FrameChanges probe(*t);
+            probe.updateScene({507, 0}, {}, false);
+            probe.updateScene({510, 0}, {}, false);
+            return probe.sceneryDamage().tiles[0] & 1;
+        };
+        // A single mismatch in the middle of the span is enough.
+        write(b, 2, 4, 77);
+        CHECK(changed());
+        write(b, 2, 4, 5);
+        b ^= 2048;
+        CHECK(changed());
+        b ^= 2048;
+        b |= 0x1000;
+        CHECK(changed());
+        for (unsigned y = 0; y < 8; ++y) {
+            for (unsigned x = 0; x < 8; ++x) {
+                if (x >= 3) {
+                    write(a, x, y, 0);
+                }
+                if (x < 6) {
+                    write(b, x, y, 0);
+                }
+            }
+        }
+        CHECK(!changed());
+    }
+}
+
+// Directly sample the source characters in display order, independently
+// of the run lengths and masks used by PanDamage. Comparing palette
+// addresses also catches changes hidden by duplicate RGB values.
+static unsigned backdrop(const g3::Terrain &t, g3::Camera view, unsigned x, unsigned y) {
+    for (unsigned i : {1u, 0u}) {
+        auto &layer = t.layers[i];
+        int dy = (int(view.y) - layer.bottomCameraY) * layer.verticalRate;
+        unsigned line = (layer.offset + (dy >> 12) + y) & 511;
+        unsigned delay = y != 0;
+        auto rate = layer.rows[(line - delay) & 511];
+        unsigned dx = (view.x - layer.left) * rate.horizontalRate + (view.frame + delay) * rate.velocity;
+        unsigned column = (x + (dx >> 12)) & 511;
+        unsigned position = (line / 8) * 64 + column / 8;
+        auto tile = i ? t.near[position] : t.distant[position];
+        unsigned u = (column & 7) ^ ((tile & 1024) ? 7 : 0);
+        unsigned v = (line & 7) ^ ((tile & 2048) ? 7 : 0);
+        auto index = t.characters[32768 + (tile & 1023) * 64 + v * 8 + u];
+        if (index) {
+            return (tile >> 12) * 256 + index;
+        }
+    }
+    return 0;
+}
+
+static void retainedBackdrop() {
+    auto t = std::make_unique<g3::Terrain>();
+    for (unsigned i = 1; i < 16; ++i) {
+        for (unsigned j = 0; j < 64; ++j) {
+            // Mixed opaque and transparent strips, some with a single
+            // high-index pixel at one edge.
+            auto &index = t->characters[32768 + i * 64 + j];
+            index = i % 3 ? 1 + j / 8 : 0;
+            if (j == i * 23 % 64) {
+                index = 255;
+            }
+        }
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &layer = t->layers[i];
+        layer.offset = 511 - 5 * i;
+        layer.left = 13;
+        layer.bottomCameraY = 517;
+        layer.verticalRate = i ? 2048 : 4096;
+        for (unsigned j = 0; j < 512; ++j) {
+            int band = (j / 39 + 2 * i) % 5;
+            layer.rows[j] = {(2 - band) * 2048, band == 4 ? -9 * 4096 : (band - 1) * 1024};
+        }
+        for (unsigned j = 0; j < 4096; ++j) {
+            unsigned id = (j * 17 + j / 64 + i * 3) % 41;
+            auto &tile = i ? t->near[j] : t->distant[j];
+            tile = (id < 16 ? id : 0) | (((j / 9) % 64) << 10);
+        }
+    }
+    FrameChanges changes(*t);
+    unsigned reused = 0;
+    for (unsigned n = 0; n < 128; ++n) {
+        g3::Camera a{(n * 83 + 508) & 1023, (n * 179 + 513) & 1023, n * 11};
+        g3::Camera b{a.x + n % 9, a.y + (n / 9) % 9, a.frame + 1};
+        if (n & 1) {
+            std::swap(a, b);
+        }
+        changes.updateScene(a, {}, false);
+        changes.updateScene(b, {}, false);
+        for (unsigned y = 0; y < 192; ++y) {
+            auto dirty = changes.sceneryDamage().tiles[y / 8];
+            for (unsigned x = 0; x < 256; ++x) {
+                if (y >= changes.sceneryRows() || !(dirty & (1u << (x / 8)))) {
+                    CHECK(backdrop(*t, a, x, y) == backdrop(*t, b, x, y));
+                    ++reused;
+                }
+            }
+        }
+    }
+    CHECK(reused > 100000);
+}
+
 static void stationaryParallax() {
     auto t = std::make_unique<g3::Terrain>();
     // The camera stays still while a patterned tile approaches from
@@ -1044,9 +1185,30 @@ static void stationaryParallax() {
     FrameChanges wrap(*t);
     CHECK(wrap.updateScene({}, {}, false));
     CHECK(wrap.updateScene({0, 0, 1}, {}, false));
-    wanted.tiles[0] = 1;
-    wanted.tiles[1] = 3;
+    wanted.tiles[0] = wanted.tiles[1] = 1;
     CHECK(wrap.sceneryRows() == 16 && wrap.sceneryDamage().tiles == wanted.tiles);
+    // Moving ink to the other edge of the same tile now exposes it in
+    // the next output column as well.
+    t->characters[32768 + 64 + 6] = 3;
+    FrameChanges edge(*t);
+    edge.updateScene({}, {}, false);
+    CHECK(edge.updateScene({0, 0, 1}, {}, false));
+    wanted.tiles[1] = 3;
+    CHECK(edge.sceneryDamage().tiles == wanted.tiles);
+
+    // Only line zero scrolls on the first step. Its source row ends
+    // immediately above the ink, which moves one tick later.
+    t->layers[0].rows[511] = {};
+    t->layers[1].offset = 7;
+    for (auto &rate : t->layers[1].rows) {
+        rate.velocity = 2048;
+    }
+    FrameChanges split(*t);
+    split.updateScene({0, 0, 1}, {}, false);
+    CHECK(!split.updateScene({0, 0, 2}, {}, false));
+    CHECK(split.sceneryRows() == 0);
+    CHECK(split.updateScene({0, 0, 3}, {}, false));
+    CHECK(split.sceneryDamage().tiles[0] == 1);
 }
 
 static void counterDamage() {
@@ -2028,9 +2190,10 @@ template <bool prepare> static double cpuSample(const Cartridge &cart) {
     }
     auto end = std::clock();
     CHECK(begin != std::clock_t(-1) && end != std::clock_t(-1) && end > begin);
-    // Includes two unchanged views during background scrolling in World 1-2 area 2.
+    // Includes two unchanged views during scroll in World 1-2 area 2
+    // and four more where only the first scanline moves in World 1-3.
     CHECK(stage.cleared() && !stage.deaths && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
-          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1504u : 0u));
+          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1508u : 0u));
     return 1e9 * double(end - begin) / CLOCKS_PER_SEC / Controls::duelTicks;
 }
 
@@ -2085,6 +2248,8 @@ int main(int argc, char **argv) {
     parallaxSteps();
     verticalParallax();
     parallaxStrips();
+    parallaxOffsets();
+    retainedBackdrop();
     stationaryParallax();
     counterDamage();
     coinContacts();

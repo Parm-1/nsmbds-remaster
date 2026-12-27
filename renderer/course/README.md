@@ -60,7 +60,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Down while gliding | Release horizontal input and press Down while descending for a spin dive. The dive continues until contact |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
-| Enter | Continue after the normal exits of World 1-1, 1-2 or 1-3 |
+| Enter | Continue after the normal exits of World 1-1, 1-2, 1-3, the tower or 1-4 |
 | Home | Restart the current course at its entrance |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
@@ -152,7 +152,11 @@ For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker c
 
 During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels marks every tile of that layer.
 
-At room load, the tracker records which neighboring background tiles have identical horizontal scanlines. A repeating vertical gradient qualifies because each line has a constant color across both tiles. The test includes palette and flip flags. Each map stores horizontal and vertical masks with extra rows for wrapping. During a horizontal pan, the tracker shifts these masks to match the old and new views. It checks up to three source columns and two source rows per 8 × 8 output tile. Vulkan can reuse the tile when the visible background is unchanged and both foreground views are clear. Animated foreground cells, counters and actors retain their own update masks.
+During a one-pixel horizontal pan, an eight-pixel output row samples nine source pixels across the two frames. If those nine pixels all have the same color, the row can stay on screen. The next row can have a different color. For example, a vertical sky gradient can scroll horizontally without changing any pixels. Even a cloud at the far end of a source tile can stay outside the sampled strip.
+
+At room load the tracker measures the width of each tile’s constant left and right strips and records their edge colors. It accounts for mirroring and requires matching palettes for visible pixels. From those strips it builds eight 64-bit masks per map row, one per possible horizontal starting offset. Each bit covers all eight scanlines of a tile. For a step of two to eight pixels, checking the first and last one-pixel steps covers the entire sampled strip. The first scanline of the screen can scroll separately, so its check excludes the following tile row.
+
+The tracker projects a whole band of equal scroll rates at once. For a single rate with no time-dependent movement, one projection covers all 192 lines. The two maps use 9,856 extra bytes in the active room for the additional offsets, including their wrapping rows. On x86-64 this changes the size of `FrameChanges` from 9,424 to 19,280 bytes. The masks stay on the CPU. Vulkan receives the existing list of affected tiles without extra passes or texture reads.
 
 During camera movement a 704-byte mask identifies fully opaque tiles in the near background. It repeats the first 24 rows after the bottom edge so a sample can wrap without a separate address calculation. The tracker computes one horizontal offset per stretch of complete tile rows that share a scroll rate. It skips the occlusion check when the distant layer has no movement to project. A distant change can be skipped only when every near tile covering that 8 × 8 sample is opaque. The first screen row of tiles and rows with a scrolling rate change keep their distant updates. The tracker then adds the near layer’s own changes so that moving or disappearing cover is always redrawn.
 
@@ -233,27 +237,38 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-The `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It reused the previous image on 1,642 ticks and dispatched 5,450,937 terrain workgroups against 14,715,648 for full redraws, a reduction of 63.0%. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+The `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It reused the previous image on 1,646 ticks. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+
+| Full redraw baseline for `sky` | Full workgroups | Incremental workgroups | Reduction |
+| --- | ---: | ---: | ---: |
+| All 19,161 ticks | 14,715,648 | 5,330,455 | 63.8% |
+| Only the 17,515 submitted frames | 13,451,520 | 5,330,455 | 60.4% |
 
 The World 1-5 window checks sample 42 ticks each at the springs, pulley lifts, red ring and vertical Koopa. The samples start at route ticks 16,750, 17,394, 17,979 and 18,197 at 720p, 1080p, 1440p and 2160p respectively. At 1× and 4×, all 336 presented images matched the centered 4:3 reference, including the side borders. The tests used Mesa software Vulkan on Linux.
 
-At 1× and 4×, `--verify-ridge` matched the full RGBA redraw on all 16,553 ticks and reused the previous image on 1,566 ticks. The replay covers World 1-1 through the first tower and World 1-4.
+At 1×, `--verify-ridge` matched all 16,553 full redraws through World 1-4 and reused 1,570 images. The two-course `--verify-tiles` check matched all 6,072 ticks and reused 481 images.
 
-| Full redraw baseline | Full workgroups | Incremental workgroups | Reduction |
-| --- | ---: | ---: | ---: |
-| All 16,553 ticks | 12,712,704 | 4,465,259 | 64.9% |
-| Only the 14,987 submitted frames | 11,510,016 | 4,465,259 | 61.2% |
-
-The following comparison uses [37090ce](https://github.com/Parm-1/nsmbds-remaster/commit/37090ce630f486d2379fa2d846d66bddc6544a44) as the baseline. It already tracks both scrolling layers and uses indirect Vulkan window comparisons.
+The following comparison counts terrain workgroups before and after tracking the horizontal starting offset within each source tile. The baseline [99b6cb9](https://github.com/Parm-1/nsmbds-remaster/commit/99b6cb949f01ea5306f815f1a04fb2fd7100d657) already skips hidden background tiles and reuses a shared actor image.
 
 | Route | Ticks | Previous | Current | Reduction |
 | --- | ---: | ---: | ---: | ---: |
-| `idle` at the start of World 1-1 | 450 | 13,164 | 13,164 | 0.0% |
-| `stars` through World 1-1 | 3,116 | 658,955 | 626,306 | 5.0% |
-| `relay` through World 1-2 | 6,072 | 1,712,811 | 1,567,921 | 8.5% |
-| `ridge` through World 1-4 | 16,553 | 4,649,003 | 4,465,259 | 4.0% |
+| `idle` at the start of World 1-1 | 450 | 13,164 | 12,625 | 4.1% |
+| `stars` through World 1-1 | 3,116 | 626,306 | 601,024 | 4.0% |
+| `relay` through World 1-2 | 6,072 | 1,567,921 | 1,516,114 | 3.3% |
+| `ridge` through World 1-4 | 16,553 | 4,466,328 | 4,390,137 | 1.7% |
+| `sky` through World 1-5 | 19,161 | 5,450,937 | 5,330,455 | 2.2% |
 
-These counts cover the terrain compute pass. The display, actor draws and CPU simulation have separate costs.
+On `sky`, the difference of 120,482 groups saves 7,710,848 terrain shader invocations. The display, actor draws, atlas setup and CPU simulation have separate costs. Use [hardware measurements](#check-power-use-on-hardware) for GPU time and energy.
+
+In an isolated CPU test on a Linux x86-64 VM, median background tracking time fell from 148.08 to 132.47 ns per tick. The new tracker used less CPU time in 30 of 32 pairs. The test replayed the camera positions and cell edits 16 times per sample, including tracker setup at all 12 room entries. The two versions ran in alternating order on the same logical CPU after two warm-up pairs. This measurement excludes simulation, actor updates and Vulkan calls.
+
+The broader [portable core benchmark](#portable-core) on `duel` showed a smaller difference. Simulation and scene preparation together took 546.7 ns per tick before the change and 541.2 ns after it, with lower CPU time in 14 of 24 pairs. Simulation alone varied by more than that difference. These timings do not establish a whole-game speedup.
+
+To compare release builds on one device, set `previous` to the path of the earlier `g3_course` executable and run
+
+```sh
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" --rom "$rom" --route sky --runs 3
+```
 
 Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge` or `sky`.
 
@@ -565,9 +580,9 @@ The first two 32-bit words at byte offset 320 give the exclusive ends of the bot
 
 Each slot retains 144 bytes of row masks and end positions on the CPU. When the slot comes back, the host skips matching rows from the bottom and rewrites the list from the first differing row onward. The host updates the two boundary words together only when they change or the slot needs initialization. Geometry submissions invalidate both. The shader still processes every listed tile, so a color change within a tile remains visible even when the list stays the same.
 
-These counts use the same 1× headless replays as [1066d8b](https://github.com/Parm-1/nsmbds-remaster/commit/1066d8b999c00189920b88057106592a370e33c2). They include the boundary words in every update. The number of workgroups stayed the same.
+These historical counts isolate the change to byte IDs using the same 1× headless replays as [1066d8b](https://github.com/Parm-1/nsmbds-remaster/commit/1066d8b999c00189920b88057106592a370e33c2). They include the boundary words in every update. The number of workgroups stayed the same during that change. See [incremental rendering](#verify-incremental-rendering) for the later reductions from scrolling.
 
-| Route | Terrain groups | Previous list bytes | Current list bytes | Reduction |
+| Route | Terrain groups | Previous list bytes | Packed list bytes | Reduction |
 | --- | ---: | ---: | ---: | ---: |
 | `stars` | 626,306 | 1,052,040 | 546,052 | 48.1% |
 | `relay` | 1,567,921 | 2,713,084 | 1,396,006 | 48.5% |

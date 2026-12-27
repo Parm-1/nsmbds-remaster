@@ -17,11 +17,13 @@ class PanDamage {
     bool enabled = false;
     unsigned scrolling = 0;
 
-    // Each bit describes a boundary between neighboring map tiles.
+    // A bit marks a tile whose samples could change when shifted.
     // Repeat the first 24 rows so a whole LCD view fits across the seam.
     struct Map {
         using Edges = std::array<std::uint64_t, 64 + 24>;
-        Edges across, down;
+        // One horizontal mask per starting column within a character.
+        std::array<Edges, 8> across;
+        Edges down;
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
@@ -39,51 +41,122 @@ class PanDamage {
         return std::memcmp(terrain.characters + address, clear, sizeof(clear)) == 0;
     }
 
-    struct Flat {
-        bool horizontal, vertical;
+    // A horizontal sample can begin at any of eight offsets in the
+    // character. Save the two edge columns and the width of the
+    // constant strip extending inward from each.
+    struct TileProfile {
+        std::uint64_t column[2];
+        std::uint8_t width[2];
+        bool vertical, opaque;
     };
-    static bool uniformRows(const std::uint8_t *pixels) {
-        for (unsigned y = 0; y < 8; ++y, pixels += 8) {
+    // The atlas is little endian. Each byte of changes compares
+    // adjacent columns, ORed over all eight rows. A high bit in
+    // (row - ones) & ~row detects a transparent palette index (zero).
+    static TileProfile classify(const std::uint8_t *p) {
+        std::uint64_t left = 0, right = 0, changes = 0, clear = 0;
+        constexpr std::uint64_t ones = 0x0101010101010101ull;
+        for (unsigned y = 0; y < 8; y++) {
             std::uint64_t row;
-            std::memcpy(&row, pixels, sizeof(row));
-            if ((row ^ (row >> 8)) << 8) {
-                return false;
-            }
+            std::memcpy(&row, p + y * 8, sizeof(row));
+            left = (left << 8) | (row & 255);
+            right = (right << 8) | (row >> 56);
+            clear |= (row - ones) & ~row;
+            changes |= row ^ (row >> 8);
         }
-        return true;
+        changes &= 0x00ffffffffffffffull;
+        auto prefix = std::uint8_t(std::min(8, 1 + std::countr_zero(changes) / 8));
+        auto suffix = std::uint8_t(std::countl_zero(changes) / 8);
+        return {{left, right}, {prefix, suffix}, std::memcmp(p, p + 8, 56) == 0, !(clear & (ones << 7))};
     }
 
-    void build(unsigned i, const std::uint16_t *map, const std::array<Flat, 1024> &flat) {
-        auto &m = maps[i];
+    static std::uint64_t flipColumn(std::uint64_t column) {
+        std::uint64_t result = 0;
+        for (int i = 0; i < 8; i++) {
+            result = (result << 8) | (column & 255);
+            column >>= 8;
+        }
+        return result;
+    }
+
+    template <unsigned layerIndex> void build(const std::uint16_t *map, const std::array<TileProfile, 1024> &profiles) {
+        auto &m = maps[layerIndex];
         bool clearZero = transparent(32768);
         for (unsigned y = 0; y < 64; ++y) {
             auto row = map + y * 64;
             auto next = map + ((y + 1) & 63) * 64;
-            std::uint64_t across = 0, down = 0;
+            std::uint64_t down = 0, solid = 0;
+            // A one-pixel pan compares nine pixels on each line. At
+            // offset k, the first character supplies 8-k and its neighbor
+            // k+1. Mark the endpoints of the interval of safe offsets.
+            std::array<std::uint64_t, 9> toggle{};
             for (unsigned x = 0; x < 64; ++x) {
-                auto a = row[x];
-                auto uniform = flat[a & 1023];
-                // Palette and flip bits matter except on transparent zero.
-                auto differs = [&](unsigned b, bool same) {
-                    return (a != b || !same) && !(clearZero && !((a | b) & 1023));
-                };
-                across |= std::uint64_t(differs(row[(x + 1) & 63], uniform.horizontal)) << x;
-                down |= std::uint64_t(differs(next[x], uniform.vertical)) << x;
+                auto a = row[x], b = row[(x + 1) & 63];
+                const auto &leftTile = profiles[a & 1023];
+                auto bit = std::uint64_t{1} << x;
+                if constexpr (layerIndex == 1) {
+                    solid |= std::uint64_t(leftTile.opaque) << x;
+                }
+                if ((a != next[x] || !leftTile.vertical) && !(clearZero && !((a | next[x]) & 1023))) {
+                    down |= bit;
+                }
+                // A repeated tile contributes all eight columns, even
+                // if the sample starts halfway through it.
+                if (a == b) {
+                    if (leftTile.width[0] == 8) {
+                        toggle[0] |= bit;
+                    }
+                    continue;
+                }
+                const auto &rightTile = profiles[b & 1023];
+                // Bit 10 mirrors X. Bit 11 mirrors the column's row order.
+                unsigned leftEdge = !(a & 1024), rightEdge = (b >> 10) & 1;
+                unsigned first = 8 - leftTile.width[leftEdge], end = rightTile.width[rightEdge];
+                if (first >= end) {
+                    continue;
+                }
+                auto edge = leftTile.column[leftEdge], other = rightTile.column[rightEdge];
+                // The palette of a fully transparent edge has no effect.
+                if (edge && ((a ^ b) & 0xf000)) {
+                    continue;
+                }
+                if ((a ^ b) & 2048) {
+                    other = flipColumn(other);
+                }
+                if (edge == other) {
+                    toggle[first] |= bit;
+                    toggle[end] |= bit;
+                }
             }
-            m.across[y] = across;
+            std::uint64_t mask = ~std::uint64_t{};
+            for (unsigned k = 0; k < 8; k++) {
+                mask ^= toggle[k];
+                m.across[k][y] = mask;
+            }
+
             m.down[y] = down;
+            if constexpr (layerIndex == 1) {
+                opaque[y] = solid;
+            }
         }
-        std::copy_n(m.across.begin(), 24, m.across.begin() + 64);
+
+        for (auto &a : m.across) {
+            std::copy_n(a.begin(), 24, a.begin() + 64);
+        }
         std::copy_n(m.down.begin(), 24, m.down.begin() + 64);
-        // Keep horizontally uniform rows in separate runs. A rate
-        // change there cannot spill damage onto a neighboring row.
-        auto &rates = terrain.layers[i].rows;
+        // Equal scroll rates can share a single projection, including
+        // across the map seam for a completely uniform layer.
+        const auto &rates = terrain.layers[layerIndex].rows;
+        if (std::ranges::all_of(rates, [&](auto scanline) {
+                return scanline.horizontalRate == rates[0].horizontalRate && !scanline.velocity;
+            })) {
+            m.run.fill(512);
+            return;
+        }
         m.run[511] = 1;
         for (int j = 510; j >= 0; --j) {
             bool match =
                 rates[j].horizontalRate == rates[j + 1].horizontalRate && rates[j].velocity == rates[j + 1].velocity;
-            bool sameInk = bool(m.across[(j + 1) / 8]) == bool(m.across[(j + 2) / 8]);
-            m.run[j] = match && sameInk ? m.run[j + 1] + 1 : 1;
+            m.run[j] = match ? m.run[j + 1] + 1 : 1;
         }
     }
 
@@ -102,18 +175,23 @@ class PanDamage {
         return step;
     }
 
-    // Union the boundary masks spanning both 8x8 samples. At most one
-    // extra row and one extra column are needed for steps up to 8 texels.
-    template <bool stationary>
-    static unsigned mark(const Map::Edges &edges, unsigned left, unsigned top, bool extraX, bool extraY, unsigned y,
-                         unsigned end, g3::TerrainDamage &damage) {
+    // The next 32 columns fit in the low half after rotation. An
+    // unaligned sample can straddle the next row of characters.
+    struct Sample {
+        const std::uint64_t *row;
+        unsigned shift, extraY;
+        Sample(const Map::Edges &edges, unsigned x, unsigned y, bool extra)
+            : row(edges.data() + y / 8), shift(x / 8), extraY(extra) {}
+        std::uint64_t operator()(unsigned r) const {
+            return std::rotr(row[r] | row[r + extraY], shift);
+        }
+    };
+
+    template <bool stationary, class Project>
+    static unsigned mark(unsigned y, unsigned end, g3::TerrainDamage &damage, Project project) {
         unsigned bottom = 0;
-        auto row = edges.data() + top / 8;
         for (unsigned r = y / 8; r < (end + 7) / 8; ++r) {
-            auto bits = std::rotr(row[r] | row[r + extraY], left / 8);
-            if (extraX) {
-                bits |= bits >> 1;
-            }
+            auto bits = project(r);
             damage.tiles[r] |= std::uint32_t(bits);
             if constexpr (stationary) {
                 if (std::uint32_t(bits)) {
@@ -140,8 +218,8 @@ class PanDamage {
         }
         unsigned bottom = 0;
         auto band = [&](unsigned y, unsigned end, unsigned delay) {
-            if constexpr (!vertical) {
-                if (!m.across[(line + delay) / 8] || (stationary && !layer.rows[line].velocity)) {
+            if constexpr (stationary) {
+                if (!layer.rows[line].velocity) {
                     return;
                 }
             }
@@ -159,10 +237,27 @@ class PanDamage {
             }
             if constexpr (vertical) {
                 bottom = end;
-                mark<false>(m.down, old, upper, old & 7, (upper & 7) + dy > 8, y, end, damage);
+                Sample down(m.down, old, upper, (upper & 7) + dy > 8);
+                mark<false>(y, end, damage, [&](unsigned r) {
+                    auto bits = down(r);
+                    return (old & 7) ? bits | (bits >> 1) : bits;
+                });
             }
             if (dx) {
-                unsigned changed = mark<stationary>(m.across, left, top, (left & 7) + dx > 8, top & 7, y, end, damage);
+                // The isolated first scanline never crosses a tile row.
+                // Ink below it may already use the next HBlank phase.
+                bool extraRow = (top & 7) && end != 1;
+                Sample first(m.across[left & 7], left, top, extraRow);
+                unsigned changed;
+                if (dx == 1) {
+                    changed = mark<stationary>(y, end, damage, first);
+                } else {
+                    // The first and last eight-boundary spans overlap
+                    // or meet for dx <= 8. Together they cover the step.
+                    unsigned right = left + dx - 1;
+                    Sample last(m.across[right & 7], right, top, extraRow);
+                    changed = mark<stationary>(y, end, damage, [&](unsigned r) { return first(r) | last(r); });
+                }
                 if constexpr (stationary) {
                     bottom = std::max(bottom, changed);
                 } else {
@@ -170,7 +265,14 @@ class PanDamage {
                 }
             }
         };
-        // Line zero precedes the first horizontal-blank update.
+        // Line zero precedes the first horizontal-blank update. With
+        // zero velocity and one rate, it uses the same shift as all 191
+        // following lines, which read rate entries 0 through 190.
+        if (m.run[line] >= 191 && !layer.rows[line].velocity &&
+            (!vertical || (m.run[prior] >= 191 && !layer.rows[prior].velocity))) {
+            band(0, 192, 0);
+            return bottom;
+        }
         band(0, 1, 0);
         for (unsigned y = 1; y < 192;) {
             unsigned n = m.run[line];
@@ -255,26 +357,16 @@ public:
         }
         // Test each axis independently. A vertical stripe can move
         // along Y without changing its samples, even if X is patterned.
-        std::array<Flat, 1024> flat;
-        for (unsigned id = 0; id < flat.size(); ++id) {
+        std::array<TileProfile, 1024> profiles;
+        for (unsigned id = 0; id < profiles.size(); ++id) {
             auto p = terrain.characters + 32768 + 64 * id;
-            flat[id] = {uniformRows(p), std::memcmp(p, p + 8, 56) == 0};
+            profiles[id] = classify(p);
         }
         if (enabled) {
-            std::array<bool, 1024> solid, visible;
+            std::array<bool, 1024> visible;
             for (unsigned id = 0; id < 1024; ++id) {
-                auto p = terrain.characters + 32768 + 64 * id;
-                solid[id] = !std::memchr(p, 0, 64);
                 visible[id] = !transparent(id * 64);
             }
-            for (unsigned y = 0; y < 64; ++y) {
-                std::uint64_t bits = 0;
-                for (unsigned x = 0; x < 64; ++x) {
-                    bits |= std::uint64_t(solid[terrain.near[y * 64 + x] & 1023]) << x;
-                }
-                opaque[y] = bits;
-            }
-            std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
             for (unsigned id = 0; id < ink.size(); ++id) {
                 unsigned mask = 0;
                 for (unsigned i = 0; i < 4; ++i) {
@@ -286,8 +378,9 @@ public:
                 ink[id] = mask;
             }
         }
-        build(0, terrain.distant, flat);
-        build(1, terrain.near, flat);
+        build<0>(terrain.distant, profiles);
+        build<1>(terrain.near, profiles);
+        std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
     }
 
     unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage) const {
