@@ -145,6 +145,12 @@ void projectedBackgrounds(Vulkan &gpu) {
             if (step > 1) {
                 mixed.rows[(row + step) & 1][row] = 0;
             }
+            // Even map columns are transparent. Only aligned samples
+            // can skip them without touching an opaque neighbor.
+            unsigned offset = mixed.rows[1][row];
+            if (offset && !((offset - 1) & 7)) {
+                mixed.emptyNear[row] = ((offset - 1) & 8) ? 0xaaaaaaaau : 0x55555555u;
+            }
         }
         gpu.submitTerrain(camera, true, {}, TerrainDamage::full(), {}, mixed);
         CHECK(std::ranges::equal(gpu.pixels(), reference));
@@ -153,7 +159,9 @@ void projectedBackgrounds(Vulkan &gpu) {
 } // namespace
 
 int main() {
-    Vulkan gpu;
+    Vulkan gpu(1, false, nullptr, DevicePreference::Performance, WindowTileMode::Auto, ColorBuffering::PerSlot,
+               ActorBatching::Fixed, TerrainThreads::Auto, ActorClears::Bounds, NearMask::On);
+    CHECK(gpu.terrainStats().nearMask);
     std::cout << gpu.deviceName() << std::endl;
     Geometry g;
     expectError<std::logic_error>([&] { gpu.pixels(); });

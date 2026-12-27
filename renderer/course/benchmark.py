@@ -21,7 +21,7 @@ STARTS = {'hall': '1-8', 'walls': '1-7'}
 
 
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
-            terrain_threads=None, actor_clears=None):
+            terrain_threads=None, actor_clears=None, near_mask=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
@@ -33,6 +33,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         options.extend(['--actor-clears', actor_clears])
     if terrain_threads:
         options.extend(['--terrain-threads', terrain_threads])
+    if near_mask:
+        options.extend(['--near-mask', near_mask])
     if window_tiles:
         options.extend(['--window-tiles', window_tiles])
     if args.window_height:
@@ -104,6 +106,10 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             fields['actor_clear_pct'] = 100 * cleared / full
     if terrain_threads and fields.get('terrain_threads') != terrain_threads:
         raise SystemExit('Player did not use the requested terrain workgroup size')
+    if near_mask and fields.get('near_mask') != ('1' if near_mask == 'on' else '0'):
+        raise SystemExit('Player did not use the requested near background mask mode')
+    if near_mask and args.timestamps and 'empty_near_groups' not in fields:
+        raise SystemExit('Missing near background coverage')
     if 'terrain_threads' in fields:
         threads = int(fields['terrain_threads'])
         groups = int(fields['terrain_groups'])
@@ -120,6 +126,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 raise SystemExit('Inconsistent background projection counts')
             if full_redraw and any(int(fields[key]) for key in offsets):
                 raise SystemExit('Full redraw used a cached scroll offset')
+        if 'empty_near_groups' in fields:
+            empty = int(fields['empty_near_groups'])
+            if (not args.timestamps or not 0 <= empty <= int(fields.get('projected_near_groups', -1))
+                    or (empty and fields.get('near_mask') != '1')):
+                raise SystemExit('Inconsistent near background coverage')
     if 'atlas_frame_us' in fields:
         builds = int(fields['atlas_builds'])
         rendered = int(fields['rendered_frames'])
@@ -302,6 +313,8 @@ def compare(args, route):
         targets = {'auto': args.player.resolve(), 'instanced': args.player.resolve()}
     elif args.compare_terrain_threads:
         targets = {'single': args.player.resolve(), 'paired': args.player.resolve()}
+    elif args.compare_near_mask:
+        targets = {'direct': args.player.resolve(), 'masked': args.player.resolve()}
     compare_batches = args.compare_actor_batches or args.compare_instancing
     samples = {name: [] for name in targets}
     expected = None
@@ -316,19 +329,24 @@ def compare(args, route):
                                      window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name),
+                                     near_mask={'direct': 'off', 'masked': 'on'}.get(name, args.near_mask),
                                      actor_clears=name if args.compare_actor_clears else args.actor_clears)
-            if args.compare_terrain_threads or args.compare_actor_clears:
+            if args.compare_terrain_threads or args.compare_actor_clears or args.compare_near_mask:
                 workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'],
                             fields.get('empty_foreground_groups'), fields.get('projected_distant_groups'),
                             fields.get('projected_near_groups'))
+                if args.compare_near_mask:
+                    workload += (fields['terrain_threads'], fields['actor_pixels'], fields['terrain_id_bytes'])
+                else:
+                    workload += (fields.get('near_mask'), fields.get('empty_near_groups'))
                 if terrain_workload is not None and workload != terrain_workload:
                     raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
                 terrain_workload = workload
-            if args.compare_actor_clears:
+            if args.compare_actor_clears or args.compare_near_mask:
                 workload = tuple(fields[k] for k in ('actor_passes', 'actor_draws', 'actor_instances',
                                                       'actor_cache_hits', 'culled_actors', 'counted_actor_passes'))
                 if actor_workload is not None and workload != actor_workload:
-                    raise SystemExit('Actor workloads differ between clear modes. Discarding timing.')
+                    raise SystemExit('Actor workloads differ between modes. Discarding timing.')
                 actor_workload = workload
             if compare_batches and 'actor_batch_limit' not in fields:
                 raise SystemExit('Player does not report actor batching support')
@@ -364,7 +382,8 @@ def compare(args, route):
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
-                'terrain_id_bytes', 'empty_foreground_groups', 'projected_distant_groups', 'projected_near_groups',
+                'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
+                'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
@@ -408,6 +427,8 @@ def main():
     comparison.add_argument('--previous', type=Path, help='optional previous g3_course executable')
     comparison.add_argument('--compare-terrain-threads', action='store_true',
                             help='alternate 64 and 32 threads per 8x8 terrain tile')
+    comparison.add_argument('--compare-near-mask', action='store_true',
+                            help='alternate direct and masked near background sampling in the same build')
     comparison.add_argument('--compare-redraw', action='store_true',
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',
@@ -425,6 +446,8 @@ def main():
                             help='alternate two clear modes with the same actor draws (default bounds,rows)')
     parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans'),
                         help='use the same actor clear mode in every run, including --previous')
+    parser.add_argument('--near-mask', choices=('on', 'off'),
+                        help='force near background masking in every run, including --previous')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),
@@ -441,6 +464,8 @@ def main():
     args = parser.parse_args()
     if args.compare_actor_clears and args.actor_clears:
         parser.error('--actor-clears cannot be combined with --compare-actor-clears')
+    if args.compare_near_mask and args.near_mask:
+        parser.error('--near-mask cannot be combined with --compare-near-mask')
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.compare_window_tiles and not (args.fullscreen or args.window_height):
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')

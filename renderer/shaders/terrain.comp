@@ -6,6 +6,8 @@ layout(local_size_x=8, local_size_y=8) in;
 #else
 // Specialization 2 selects four or eight lanes per row of an 8x8 tile.
 layout(local_size_x=4, local_size_x_id=2, local_size_y=8) in;
+// The direct path specializes out the mask load and the coverage test.
+layout(constant_id=3) const bool useNearMask=true;
 #endif
 layout(constant_id=0) const uint scale=1u;
 // Specialize away the mask and all blending during ordinary play.
@@ -58,6 +60,7 @@ layout(std140,binding=4) uniform Camera {
     uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
     uvec4 emptyForeground[6]; // One bit per 8x8 tile in the current view
     uvec4 projectedX[6]; // 24 uint16 offsets per layer, distant first
+    uvec4 emptyNear[6]; // Fully transparent near layer, one bit per tile
 } view;
 
 #endif
@@ -194,7 +197,7 @@ uint transmission(uvec2 p) {
     return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
 }
 
-void shadePixel(uvec2 tile, uvec2 p, bool foreground) {
+void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -221,7 +224,7 @@ void shadePixel(uvec2 tile, uvec2 p, bool foreground) {
         if((color&0xff000000u)==animated)
             color=sampleTile(color&65535u,world,0,8192);
     }
-    if(color==0) color=backdrop[1][scroll(1,p)];
+    if(color==0 && nearLayer) color=backdrop[1][scroll(1,p)];
     if(color==0) color=backdrop[0][scroll(0,p)];
     if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
@@ -264,12 +267,13 @@ void main() {
         tile=uvec2(id&31u,(id>>5)+(band<<3));
     }
     uvec2 p=tile*8u+gl_LocalInvocationID.xy;
-    // Both pixels in every lane share this workgroup-wide decision.
-    uint clear=view.emptyForeground[tile.y>>2][tile.y&3u];
-    bool foreground=(clear & (1u<<tile.x))==0u;
+    // Both pixels in every lane share these workgroup-wide decisions.
+    uint bit=1u<<tile.x;
+    bool foreground=(view.emptyForeground[tile.y>>2][tile.y&3u] & bit)==0u;
+    bool nearLayer=!useNearMask || (view.emptyNear[tile.y>>2][tile.y&3u] & bit)==0u;
     // Keep neighboring lanes on consecutive texels. Both halves reuse
     // the decoded tile, but have independent counters, wipes and actors.
-    shadePixel(tile,p,foreground);
-    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0),foreground);
+    shadePixel(tile,p,foreground,nearLayer);
+    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0),foreground,nearLayer);
 }
 #endif

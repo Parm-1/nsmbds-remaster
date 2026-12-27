@@ -258,9 +258,51 @@ During a one-pixel horizontal pan, an eight-pixel output row samples nine source
 
 At room load the tracker measures the width of each tile’s constant left and right strips and records their edge colors. It accounts for mirroring and requires matching palettes for visible pixels. From those strips it builds eight 64-bit masks per map row, one per possible horizontal starting offset. Each bit covers all eight scanlines of a tile. For a step of two to eight pixels, checking the first and last one-pixel steps covers the entire sampled strip. The first scanline of the screen can scroll separately, so its check excludes the following tile row.
 
-The tracker projects a whole band of equal scroll rates at once. For a single rate with no time-dependent movement, one projection covers all 192 lines. The two maps use 9,856 extra bytes in the active room for the additional offsets, including their wrapping rows. On x86-64 this changes the size of `FrameChanges` from 9,424 to 19,280 bytes. The masks stay on the CPU. Vulkan receives the existing list of affected tiles without extra passes or texture reads.
+The tracker projects a whole band of equal scroll rates at once. For a single rate with no time-dependent movement, one projection covers all 192 lines. The two maps use 9,856 extra bytes in the active room for the additional offsets, including their wrapping rows. These edge masks stay on the CPU. Vulkan receives the existing list of affected tiles without extra passes or texture reads.
 
 During camera movement a 704-byte mask identifies fully opaque tiles in the near background. It repeats the first 24 rows after the bottom edge so a sample can wrap without a separate address calculation. The tracker computes one horizontal offset per stretch of complete tile rows that share a scroll rate. It skips the occlusion check when the distant layer has no movement to project. A distant change can be skipped only when every near tile covering that 8 × 8 sample is opaque. The first screen row of tiles and rows with a scrolling rate change keep their distant updates. The tracker then adds the near layer’s own changes so that moving or disappearing cover is always redrawn.
+
+#### Skipping transparent near backgrounds
+
+The [terrain shader](../shaders/terrain.comp) can skip the near background on a tile even when the tile needs a redraw. For example, an actor moving over a gap in the near scenery can reveal the distant layer directly. A tile can skip both foreground and near-layer reads.
+
+At room load the tracker identifies characters whose 64 palette indices are all zero. Horizontal and vertical flips preserve this property. It builds a second 704-byte map for the near layer from those characters. A tile containing even one visible texel is ineligible. During scroll projection the tracker intersects all characters touched by each output tile, up to four at an unaligned position. The mask wraps at the 512-pixel map boundaries. Rows without a common horizontal offset retain the per-line shader path.
+
+The tracker adds 800 bytes of persistent CPU state per active room, including the 96-byte screen mask. On Linux x86-64 `FrameChanges` grew from 19,480 to 20,280 bytes. With masking enabled, each terrain dispatch gets the mask in the existing upload slot. It needs no extra Vulkan submission, texture allocation or compute pass.
+
+The default `--near-mask auto` enables masking on GPUs and keeps direct sampling on Vulkan CPU devices. Use `--near-mask on` or `--near-mask off` to override it. Direct mode skips the per-frame projection of transparent tiles and the extra upload. Pipeline specialization removes the mask test in the shader. Both modes preserve the same output size and use the same actor clears.
+
+A diagnostic Vulkan build counted near-layer lookups after the HUD, wipe and foreground decisions. It sampled every proposed omission and found zero nontransparent texels. Each route below ran separately at 1× with default actor clears. Counts exclude the 32 warm-up frames. The two shorter routes overlap the castle replay.
+
+| Replay | Ticks | Near lookups without the mask | With the mask | Reduction |
+|---|---:|---:|---:|---:|
+| `castle` | 21,149 | 296,600,996 | 169,582,579 | 42.82% |
+| `walls` | 4,540 | 55,695,524 | 25,697,268 | 53.86% |
+| `hall` | 1,988 | 56,402,833 | 21,613,366 | 61.68% |
+
+On `castle` the distant layer still needed 155,693,739 lookups. Across both backgrounds, the reduction was 28.08%. These are logical shader reads. Caching and execution across GPU lanes affect the actual memory traffic and energy cost. The release player omits the per-pixel diagnostic counters.
+
+On a Linux x86-64 VM, four alternating pairs per route compared direct and masked sampling in the same executable. The runs used Mesa llvmpipe with two driver workers, default rectangular actor clears, offscreen output and no timestamps. The table shows the median change within pairs. Negative values mean less time per tick.
+
+| Replay | Scale | Main thread CPU | Process CPU | Elapsed | Pairs with lower process CPU |
+|---|---:|---:|---:|---:|---:|
+| `castle` | 1× | −2.66% | −4.10% | −3.73% | 4/4 |
+| `walls` | 4× | −3.91% | −6.15% | −10.48% | 3/4 |
+| `hall` | 1× | +5.48% | −3.26% | −4.12% | 3/4 |
+
+An earlier always-masked development build used 1.83% more process CPU on `castle` across ten pairs against [0fa3629](https://github.com/Parm-1/nsmbds-remaster/commit/0fa362926ca3ca07613cb0fb6ad157cb32348b4d). With this variation, CPU Vulkan keeps the existing direct path by default. On GPUs, automatic mode prioritizes the measured reduction in shader reads. Physical GPU time and energy use remain unmeasured.
+
+Four additional `castle` pairs compared both releases at their defaults on llvmpipe. Both used direct sampling. Median paired process CPU fell 1.43%, with two wins out of four. The main thread used 0.90% more CPU and elapsed time fell 5.16%. In isolation, the new tracker with masking enabled added a median 3.4 ns per tick over eight pairs. Six CPU-only pairs with simulation and scene preparation took 10.95% longer with the new tracker. The simulation-only control also slowed by 6.39%. These runs do not establish a consistent CPU improvement.
+
+To isolate the effect on a device, alternate direct and masked sampling in the same build. The benchmark checks that both modes use the same device, terrain workload, actors, final game state and image. Use a separate timestamp run for instrumentation.
+
+```sh
+python3 renderer/course/benchmark.py --compare-near-mask --rom "$rom" --route castle --scale 1 --runs 4 --gpu low-power
+python3 renderer/course/benchmark.py --compare-near-mask --rom "$rom" --route walls --scale 4 --runs 4 --gpu low-power
+python3 renderer/course/benchmark.py --compare-near-mask --rom "$rom" --route hall --scale 1 --runs 1 --timestamps --gpu low-power
+```
+
+#### Retaining the displayed image
 
 The [Vulkan renderer](../src/vulkan.cpp) retains one terrain image on the graphics queue. The native course player shares an actor image by default. Each slot has its own command buffers, staging memory and synchronization. The next terrain dispatch waits on the GPU for earlier reads and writes of the shared image. This allows the CPU to prepare later frames while the queue processes the current frame. Actor coverage for compositing is relative to the previous submission, even if an older slot already contains the correct actor poses.
 
@@ -628,6 +670,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
 | `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `empty_foreground_groups` | With `--timestamps`, the number of dispatched tiles marked to skip foreground lookups. Divide by `terrain_groups` when nonzero. Pixels already covered by the HUD could skip those reads in either path |
+| `near_mask` | Actual mode after device selection, 1 for masked sampling and 0 for direct sampling |
+| `empty_near_groups` | With `--timestamps`, the number of dispatched tiles that skip the near layer, zero in direct mode. Each skipped tile has a common horizontal offset. Foreground or HUD pixels can already obscure some of these samples |
 | `projected_distant_groups`, `projected_near_groups` | With `--timestamps`, dispatched tiles with a shared horizontal offset for each background. Divide each count by `terrain_groups` when nonzero. A tile can count for both layers |
 | `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
@@ -896,9 +940,11 @@ For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × 224
 
 The 19,161-tick headless `sky` replay rebuilds the atlas nine times after warmup. The new shader reduces those dispatches from 8,257,536 to 2,064,384 invocations in total. The ordinary terrain pass still issues 5,330,455 workgroups at 1×. The savings apply to loading and room changes. Overall frame time and energy use depend on the device and the rest of the scene.
 
-The camera uniform for each frame slot uses 1,296 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
+The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 
-The header’s last two words at bytes 328 and 332 hold the distant and near layers’ unsigned vertical map origins. At byte 1,200, `projectedX[6]` packs 24 little-endian unsigned 16-bit entries per layer, distant first and top row first. Encode a common horizontal map offset of 0–511 as 1–512. Use zero for any row whose offset is unknown or varies by scanline. Clear the 96-byte table to use the per-line path everywhere. Update the offsets for the current camera even when the tile IDs stay unchanged. Vulkan and the translated Metal kernels use the same layout. The 48-byte actor records follow this uniform. Geometry and course rendering share the same upload allocation.
+The header’s last two words at bytes 328 and 332 hold the distant and near layers’ unsigned vertical map origins. At byte 1,200, `projectedX[6]` packs 24 little-endian unsigned 16-bit entries per layer, distant first and top row first. Encode a common horizontal map offset of 0–511 as 1–512. Use zero for any row whose offset is unknown or varies by scanline. Clear the 96-byte table to use the per-line path everywhere. Update the offsets for the current camera even when the tile IDs stay unchanged.
+
+At byte 1,296, `emptyNear[6]` holds 24 unsigned 32-bit masks in top-to-bottom order. A set bit skips the near layer for one 8 × 8 tile, starting at the left edge with bit zero. Supply zero for unknown coverage, including any row with a zero near offset. Vulkan and the translated Metal kernels use the same layout. Boolean specialization constant 3 (Metal function constant 3) defaults to true. Set it to false for direct sampling without a mask. The 48-byte actor records follow this uniform. Geometry and course rendering share the same upload allocation.
 
 ### Encoding terrain tile positions
 

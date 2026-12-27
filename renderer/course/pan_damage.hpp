@@ -15,6 +15,7 @@ using PanelMasks = std::array<std::uint8_t, std::extent_v<decltype(g3::Terrain::
 class PanDamage {
     const g3::Terrain &terrain;
     bool enabled = false;
+    bool maskNear;
     unsigned scrolling = 0;
 
     // A bit marks a tile whose samples could change when shifted.
@@ -27,9 +28,10 @@ class PanDamage {
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
-    // One bit per fully opaque near tile. Repeat 24 rows at the map
+    // Separate masks for fully opaque and fully transparent near tiles.
+    // Mixed tiles belong to neither mask. Repeat 24 rows at the map
     // seam so an unaligned 192-pixel view can touch a 25th row.
-    Map::Edges opaque;
+    Map::Edges opaque, blank;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
     PanelMasks ink;
@@ -47,7 +49,7 @@ class PanDamage {
     struct TileProfile {
         std::uint64_t column[2];
         std::uint8_t width[2];
-        bool vertical, opaque;
+        bool vertical, opaque, blank;
     };
     // The atlas is little endian. Each byte of changes compares
     // adjacent columns, ORed over all eight rows. A high bit in
@@ -66,7 +68,9 @@ class PanDamage {
         changes &= 0x00ffffffffffffffull;
         auto prefix = std::uint8_t(std::min(8, 1 + std::countr_zero(changes) / 8));
         auto suffix = std::uint8_t(std::countl_zero(changes) / 8);
-        return {{left, right}, {prefix, suffix}, std::memcmp(p, p + 8, 56) == 0, !(clear & (ones << 7))};
+        // When all columns agree, the left column describes the whole tile.
+        return {
+            {left, right}, {prefix, suffix}, std::memcmp(p, p + 8, 56) == 0, !(clear & (ones << 7)), !(left | changes)};
     }
 
     static std::uint64_t flipColumn(std::uint64_t column) {
@@ -98,10 +102,11 @@ class PanDamage {
                 m.down[y] = changesDown(row[0], next[0], tile) ? ~std::uint64_t{} : 0;
                 if constexpr (layerIndex == 1) {
                     opaque[y] = tile.opaque ? ~std::uint64_t{} : 0;
+                    blank[y] = tile.blank ? ~std::uint64_t{} : 0;
                 }
                 continue;
             }
-            std::uint64_t down = 0, solid = 0;
+            std::uint64_t down = 0, solid = 0, empty = 0;
             // A one-pixel pan compares nine pixels on each line. At
             // offset k, the first character supplies 8-k and its neighbor
             // k+1. Mark the endpoints of the interval of safe offsets.
@@ -112,6 +117,7 @@ class PanDamage {
                 auto bit = std::uint64_t{1} << x;
                 if constexpr (layerIndex == 1) {
                     solid |= std::uint64_t(leftTile.opaque) << x;
+                    empty |= std::uint64_t(leftTile.blank) << x;
                 }
                 if (changesDown(a, next[x], leftTile)) {
                     down |= bit;
@@ -153,6 +159,7 @@ class PanDamage {
             m.down[y] = down;
             if constexpr (layerIndex == 1) {
                 opaque[y] = solid;
+                blank[y] = empty;
             }
         }
 
@@ -204,6 +211,33 @@ class PanDamage {
         }
     };
 
+    // Every character touched by the 8x8 footprint must agree. Intersect
+    // adjacent rows and columns when the camera is off the tile grid.
+    struct Coverage {
+        const std::uint64_t *row;
+        unsigned shift, extraX, extraY;
+        Coverage(const Map::Edges &edges, unsigned x, unsigned y)
+            : row(edges.data() + y / 8), shift((x / 8) & 63), extraX(bool(x & 7)), extraY(bool(y & 7)) {}
+        std::uint32_t operator()(unsigned r) const {
+            auto bits = std::rotr(row[r] & row[r + extraY], shift);
+            return std::uint32_t(bits & (bits >> extraX));
+        }
+    };
+
+    void publish(g3::TerrainScroll &scroll, unsigned layer, unsigned x, unsigned first, unsigned end) const {
+        if (first >= end) {
+            return;
+        }
+        auto &rows = scroll.rows[layer];
+        std::fill(rows.begin() + first, rows.begin() + end, std::uint16_t(x + 1));
+        if (layer == 1 && maskNear) {
+            Coverage clear(blank, x, scroll.top[1]);
+            for (unsigned r = first; r < end; ++r) {
+                scroll.emptyNear[r] = clear(r);
+            }
+        }
+    }
+
     template <bool stationary, class Project>
     static unsigned mark(unsigned y, unsigned end, g3::TerrainDamage &damage, Project project) {
         unsigned bottom = 0;
@@ -234,6 +268,9 @@ class PanDamage {
             // Rate boundaries moved. A formerly complete row can now
             // straddle two bands and must return to per-line sampling.
             scroll.rows[i] = {};
+            if (i == 1) {
+                scroll.emptyNear = {};
+            }
         }
         unsigned upper = prior, dy = vertical ? distance(upper, top) : 0;
         if (dy > 8) {
@@ -257,14 +294,20 @@ class PanDamage {
             // Publish the projection already needed for the damage test.
             // Horizontal blank can change the rate mid-tile. Only whole
             // tile rows contained in this band have a common X offset.
-            for (unsigned row = (y + 7) / 8; row < end / 8; ++row) {
-                scroll.rows[i][row] = std::uint16_t(next + 1);
-            }
+            unsigned first = (y + 7) / 8;
             // Scanline zero precedes HBlank. Keep the shared offset
             // only when the delayed rate gives the same whole texel.
             if (y == 1 && end >= 8) {
-                scroll.rows[i][0] = next == shift(after, line, 0) ? std::uint16_t(next + 1) : 0;
+                if (next == shift(after, line, 0)) {
+                    first = 0;
+                } else {
+                    scroll.rows[i][0] = 0;
+                    if (i == 1) {
+                        scroll.emptyNear[0] = 0;
+                    }
+                }
             }
+            publish(scroll, i, next, first, end / 8);
             unsigned left = old, dx = distance(left, next);
             if (dx > 8) {
                 damage.add(0, y, 256, end);
@@ -340,13 +383,10 @@ class PanDamage {
             }
             auto rate = layer.rows[j];
             unsigned left = ((view.x - layer.left) * rate.horizontalRate + (view.frame + 1) * rate.velocity) >> 12;
-            const auto *mask = opaque.data() + top / 8;
+            Coverage solid(opaque, left, top);
             unsigned end = std::min(24u, r + rows);
             for (; r < end; ++r) {
-                // Intersect neighbors if the sample straddles two
-                // characters. Only the low 32 bits cover the display.
-                auto bits = std::rotr(mask[r] & mask[r + bool(top & 7)], (left / 8) & 63);
-                damage.tiles[r] &= ~std::uint32_t(bits & (bits >> bool(left & 7)));
+                damage.tiles[r] &= ~solid(r);
             }
         }
     }
@@ -376,7 +416,7 @@ class PanDamage {
     }
 
 public:
-    explicit PanDamage(const g3::Terrain &t) : terrain(t) {}
+    PanDamage(const g3::Terrain &t, bool nearMask) : terrain(t), maskNear(nearMask) {}
 
     void prepare(const PanelMasks &animations) {
         // Foreground transparency is only required when the camera moves.
@@ -417,6 +457,7 @@ public:
         build<0>(terrain.distant, profiles);
         build<1>(terrain.near, profiles);
         std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
+        std::copy_n(blank.begin(), 24, blank.begin() + 64);
     }
 
     // A full refresh has no previous view to project against. A single
@@ -432,7 +473,7 @@ public:
             if (maps[i].run[top] >= 191 && !layer.rows[top].velocity) {
                 unsigned dx = (view.x - layer.left) * layer.rows[top].horizontalRate;
                 scroll.top[i] = top;
-                scroll.rows[i].fill(std::uint16_t(1 + ((dx >> 12) & 511u)));
+                publish(scroll, i, (dx >> 12) & 511u, 0, 24);
             }
         }
     }

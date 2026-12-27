@@ -60,6 +60,7 @@ struct Options {
     g3::ActorBatching batching = g3::ActorBatching::Auto;
     g3::ActorClears clears = g3::ActorClears::Bounds;
     g3::TerrainThreads threads = g3::TerrainThreads::Auto;
+    g3::NearMask nearMask = g3::NearMask::Auto;
     bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
@@ -128,6 +129,17 @@ struct Options {
                     clears = g3::ActorClears::Spans;
                 } else {
                     throw std::invalid_argument("Expected --actor-clears bounds, rows or spans");
+                }
+            } else if (key == "--near-mask") {
+                std::string_view mode = value();
+                if (mode == "auto") {
+                    nearMask = g3::NearMask::Auto;
+                } else if (mode == "on") {
+                    nearMask = g3::NearMask::On;
+                } else if (mode == "off") {
+                    nearMask = g3::NearMask::Off;
+                } else {
+                    throw std::invalid_argument("Expected --near-mask auto, on or off");
                 }
             } else if (key == "--terrain-threads") {
                 std::string_view count = value();
@@ -201,7 +213,7 @@ struct Options {
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|off] [--actor-images "
                        "1|3]\n"
                        "          [--actor-batches auto|fixed|instanced] [--actor-clears bounds|rows|spans]\n"
-                       "          [--terrain-threads auto|32|64] [--headless] [--realtime]"
+                       "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|hall]"
@@ -334,8 +346,9 @@ int main(int argc, char **argv) try {
                                                  g3::Presenter::Vulkan);
     }
     g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles, opt.color, opt.batching,
-                        opt.threads, opt.clears);
-    std::optional<native::FrameChanges> changes(std::in_place, course->terrain);
+                        opt.threads, opt.clears, opt.nearMask);
+    const bool nearMask = renderer.terrainStats().nearMask;
+    std::optional<native::FrameChanges> changes(std::in_place, course->terrain, nearMask);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
     std::unique_ptr<native::Models> models;
@@ -488,7 +501,7 @@ int main(int argc, char **argv) try {
             if (course != &stage->room()) {
                 course = &stage->room();
                 renderer.loadTerrain(course->terrain);
-                changes.emplace(course->terrain);
+                changes.emplace(course->terrain, nearMask);
             }
             dirty = !stage->dirty.empty();
             for (auto cell : stage->dirty) {
@@ -562,7 +575,7 @@ int main(int argc, char **argv) try {
                   << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
-                  << " terrain_threads=" << stats.terrainThreads
+                  << " terrain_threads=" << stats.terrainThreads << " near_mask=" << nearMask
                   << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes << " atlas_builds=" << builds;
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
@@ -613,6 +626,7 @@ int main(int argc, char **argv) try {
             double scene = device * rendered / frames;
             std::cout << " device_us=" << device << " device_us_per_tick=" << scene
                       << " empty_foreground_groups=" << stats.emptyForegroundGroups - warmup.emptyForegroundGroups
+                      << " empty_near_groups=" << stats.emptyNearGroups - warmup.emptyNearGroups
                       << " projected_distant_groups=" << stats.projectedGroups[0] - warmup.projectedGroups[0]
                       << " projected_near_groups=" << stats.projectedGroups[1] - warmup.projectedGroups[1];
             if (builds) {

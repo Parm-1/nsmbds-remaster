@@ -1503,9 +1503,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                       g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-                      g3::ActorClears::Spans),
+                      g3::ActorClears::Spans, g3::NearMask::On),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-             g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single);
+             g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
+             g3::NearMask::Off);
+    CHECK(sparse.terrainStats().nearMask && !full.terrainStats().nearMask);
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);

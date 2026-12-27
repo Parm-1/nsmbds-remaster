@@ -28,8 +28,12 @@ enum class ActorBatching { Fixed, Auto, Instanced };
 enum class ActorClears { Bounds, Rows, Spans };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
+// Auto skips transparent near tiles on GPU devices. CPU drivers keep
+// direct sampling unless explicitly selected for a comparison.
+enum class NearMask { Auto, On, Off };
 struct TerrainStats {
     unsigned terrainThreads = 0;
+    bool nearMask = false;
     unsigned actorBatchLimit = 0;
     unsigned clearSpansPerRow = 0;
     std::uint64_t countedActorPasses = 0;
@@ -41,8 +45,8 @@ struct TerrainStats {
     std::uint64_t actorPasses = 0, actorPixels = 0, rowClears = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
-    // Timed runs only. Dispatched tiles that skip all foreground lookups.
-    std::uint64_t emptyForegroundGroups = 0;
+    // Timed runs only. Tiles that can skip each layer's lookups.
+    std::uint64_t emptyForegroundGroups = 0, emptyNearGroups = 0;
     // Tile rows with a precomputed scroll offset, counted per dispatched tile.
     std::array<std::uint64_t, 2> projectedGroups{};
     std::uint64_t batchedPresents = 0;
@@ -71,7 +75,7 @@ public:
                     DevicePreference preference = DevicePreference::Performance,
                     WindowTileMode mode = WindowTileMode::Auto, ColorBuffering color = ColorBuffering::PerSlot,
                     ActorBatching batching = ActorBatching::Fixed, TerrainThreads threads = TerrainThreads::Auto,
-                    ActorClears clears = ActorClears::Bounds);
+                    ActorClears clears = ActorClears::Bounds, NearMask mask = NearMask::Auto);
     ~Vulkan() override;
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;

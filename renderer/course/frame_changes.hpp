@@ -10,7 +10,7 @@ namespace native {
 // scenery separately so Vulkan can restore the previous actor tiles.
 class FrameChanges {
     const g3::Terrain &terrain;
-    PanDamage pan{terrain};
+    PanDamage pan;
     g3::TerrainScroll scroll;
     std::vector<g3::Actor> lastActors;
     g3::Camera last{};
@@ -103,7 +103,7 @@ class FrameChanges {
     }
 
 public:
-    explicit FrameChanges(const g3::Terrain &t) : terrain(t) {
+    explicit FrameChanges(const g3::Terrain &t, bool nearMask = true) : terrain(t), pan(t, nearMask) {
         // Each panel selects four 8x8 characters. Classify their
         // animation once per room, using the same pairs as terrain.comp.
         static constexpr auto kind = [] {

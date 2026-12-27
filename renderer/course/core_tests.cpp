@@ -1200,7 +1200,7 @@ static void parallaxOffsets() {
 // Directly sample the source characters in display order, independently
 // of the run lengths and masks used by PanDamage. Comparing palette
 // addresses also catches changes hidden by duplicate RGB values.
-static unsigned backdrop(const g3::Terrain &t, g3::Camera view, unsigned x, unsigned y) {
+static unsigned backdrop(const g3::Terrain &t, g3::Camera view, unsigned x, unsigned y, bool nearOnly = false) {
     for (unsigned i : {1u, 0u}) {
         auto &layer = t.layers[i];
         int dy = (int(view.y) - layer.bottomCameraY) * layer.verticalRate;
@@ -1216,6 +1216,9 @@ static unsigned backdrop(const g3::Terrain &t, g3::Camera view, unsigned x, unsi
         auto index = t.characters[32768 + (tile & 1023) * 64 + v * 8 + u];
         if (index) {
             return (tile >> 12) * 256 + index;
+        }
+        if (nearOnly) {
+            return 0;
         }
     }
     return 0;
@@ -1239,6 +1242,54 @@ static void checkProjection(const g3::Terrain &terrain, const g3::TerrainScroll 
             }
         }
     }
+    // Prove all samples skipped by the shader are actually transparent,
+    // including when a band splits or the map wraps in either direction.
+    for (unsigned row = 0; row < scroll.emptyNear.size(); ++row) {
+        for (auto mask = scroll.emptyNear[row]; mask; mask &= mask - 1) {
+            CHECK(scroll.rows[1][row]);
+            unsigned left = std::countr_zero(mask) * 8;
+            for (unsigned y = row * 8; y < row * 8 + 8; ++y) {
+                for (unsigned x = left; x < left + 8; ++x) {
+                    CHECK(!backdrop(terrain, view, x, y, true));
+                }
+            }
+        }
+    }
+}
+
+static void nearCoverage() {
+    auto t = std::make_unique<g3::Terrain>();
+    t->layers[1].verticalRate = 4096;
+    for (auto &rate : t->layers[1].rows) {
+        rate.horizontalRate = 4096;
+    }
+    // An otherwise transparent character with just the last texel set.
+    // Flip both axes so the texel lands at the wrapped origin.
+    t->characters[32768 + 64 + 63] = 255;
+    t->near[0] = 1 | 1024 | 2048 | 4096;
+    FrameChanges tracker(*t);
+    FrameChanges direct(*t, false);
+    auto update = [&](unsigned x, unsigned y) {
+        g3::Camera view{x, y, 0};
+        CHECK(tracker.updateScene(view, {}, false) == direct.updateScene(view, {}, false));
+        CHECK(tracker.sceneryDamage().tiles == direct.sceneryDamage().tiles);
+        CHECK(tracker.projection().rows == direct.projection().rows);
+        CHECK(std::ranges::all_of(direct.projection().emptyNear, [](unsigned row) { return row == 0; }));
+        checkProjection(*t, tracker.projection(), view);
+        return tracker.projection().emptyNear;
+    };
+    auto expected = g3::TerrainDamage::full().tiles;
+    expected[0] = ~1u;
+    CHECK(update(0, 0) == expected);
+    expected[0] = expected[1] = ~3u;
+    CHECK(update(511, 511) == expected);
+    expected[1] = ~0u;
+    expected[0] = ~1u;
+    CHECK(update(512, 512) == expected);
+    expected[0] = ~0u;
+    CHECK(update(256, 320) == expected);
+    expected[23] = 0x7fffffffu;
+    CHECK(update(257, 321) == expected);
 }
 
 static void scrollOffsets() {
@@ -2580,6 +2631,7 @@ int main(int argc, char **argv) {
     parallaxStrips();
     parallaxOffsets();
     scrollOffsets();
+    nearCoverage();
     fractionalScroll();
     retainedBackdrop();
     stationaryParallax();

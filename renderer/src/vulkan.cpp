@@ -137,8 +137,10 @@ constexpr unsigned topOffset = windowBytes + sizeof(TerrainDamage::BandEnds);
 constexpr unsigned listOffset = windowBytes + 16;
 constexpr unsigned emptyOffset = listOffset + sizeof(TileList);
 constexpr unsigned scrollOffset = emptyOffset + sizeof(TerrainDamage);
-constexpr unsigned cameraBytes = scrollOffset + sizeof(TerrainScroll::rows);
-static_assert(topOffset == 328 && emptyOffset == 1104 && scrollOffset == 1200 && cameraBytes == 1296);
+constexpr unsigned nearOffset = scrollOffset + sizeof(TerrainScroll::rows);
+constexpr unsigned cameraBytes = nearOffset + sizeof(TerrainScroll::emptyNear);
+static_assert(topOffset == 328 && emptyOffset == 1104 && scrollOffset == 1200);
+static_assert(nearOffset == 1296 && cameraBytes == 1392);
 constexpr unsigned actorOffset = vramSize + cameraBytes;
 constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof(ActorCommand);
 constexpr unsigned instanceOffset = actorOffset + maxActors * sizeof(ActorDraw);
@@ -478,7 +480,7 @@ struct Vulkan::Impl {
     vk::Extent2D extent;
 
     Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-         ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears);
+         ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears, NearMask mask);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -538,7 +540,8 @@ struct Vulkan::Impl {
 };
 
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-                   ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears)
+                   ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears,
+                   NearMask mask)
     : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
       predictArea(batching != ActorBatching::Fixed), scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
@@ -594,6 +597,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         threads = subgroup.subgroupSize > 32 ? TerrainThreads::Single : TerrainThreads::Paired;
     }
     stats.terrainThreads = threads == TerrainThreads::Paired ? 32u : 64u;
+    stats.nearMask =
+        mask == NearMask::On || (mask == NearMask::Auto && properties.deviceType != vk::PhysicalDeviceType::eCpu);
     memory = selected.getMemoryProperties();
     float priority = 1;
     vk::DeviceQueueCreateInfo q({}, family, 1, &priority);
@@ -1074,9 +1079,9 @@ void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
                           : select(compositor, windowScreens);
     auto shader = device->createShaderModuleUnique({{}, code.size_bytes(), code.data()});
     auto make = [&](unsigned resolution, bool wipe = false) {
-        const uint32_t values[] = {resolution, wipe, stats.terrainThreads / 8};
-        const vk::SpecializationMapEntry entries[] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
-        const vk::SpecializationInfo params(terrain ? 3u : 1u, entries, sizeof(values), values);
+        const uint32_t values[] = {resolution, wipe, stats.terrainThreads / 8, stats.nearMask};
+        const vk::SpecializationMapEntry entries[] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}, {3, 12, 4}};
+        const vk::SpecializationInfo params(terrain ? 4u : 1u, entries, sizeof(values), values);
         vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *shader, "main", &params);
         return device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
     };
@@ -1343,9 +1348,15 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     std::memcpy(slot.upload.mapped + vramSize + emptyOffset, &emptyForeground, sizeof(emptyForeground));
     std::memcpy(slot.upload.mapped + vramSize + topOffset, scroll.top.data(), sizeof(scroll.top));
     std::memcpy(slot.upload.mapped + vramSize + scrollOffset, scroll.rows.data(), sizeof(scroll.rows));
+    if (stats.nearMask) {
+        std::memcpy(slot.upload.mapped + vramSize + nearOffset, scroll.emptyNear.data(), sizeof(scroll.emptyNear));
+    }
     if (queries) {
         for (unsigned y = 0; y < rows.size(); ++y) {
             stats.emptyForegroundGroups += std::popcount(rows[y] & emptyForeground.tiles[y]);
+            if (stats.nearMask) {
+                stats.emptyNearGroups += std::popcount(rows[y] & scroll.emptyNear[y]);
+            }
             for (unsigned i = 0; i < scroll.rows.size(); ++i) {
                 if (scroll.rows[i][y]) {
                     stats.projectedGroups[i] += std::popcount(rows[y]);
@@ -1577,8 +1588,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
 }
 
 Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-               ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads, clears)) {}
+               ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears, NearMask mask)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads, clears,
+                                  mask)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();

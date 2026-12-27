@@ -37,8 +37,11 @@ static_assert(sizeof(Terrain) == 0x6f380);
 struct TerrainScroll {
     std::array<std::uint32_t, 2> top{};
     std::array<std::array<std::uint16_t, 24>, 2> rows{};
+    // A set bit proves all 64 near-layer samples are transparent.
+    // Zero is the safe fallback for per-scanline scroll and full redraws.
+    std::array<std::uint32_t, 24> emptyNear{};
 };
-static_assert(sizeof(TerrainScroll) == 104);
+static_assert(sizeof(TerrainScroll) == 200);
 
 // Native 8x8 tiles. A bit marks a tile whose old pixels cannot be reused.
 // Keep this independent of internal actor scale and of the graphics API.
