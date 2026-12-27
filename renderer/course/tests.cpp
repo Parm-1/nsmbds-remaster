@@ -209,6 +209,7 @@ static void rewards() {
 static void changes() {
     auto t = std::make_unique<g3::Terrain>();
     t->layers[0].rows[0].velocity = 1024;
+    t->counters.columns[240] = 0x8020; // clock units
     FrameChanges check(*t);
     CHECK(check.update({0, 0, 0, 0}, {}, false));
     CHECK(!check.update({0, 0, 1, 0}, {}, false));

@@ -502,6 +502,81 @@ static void groundPound() {
     CHECK(!stage.starCoinMask && stage.starCoins.size() == 1);
 }
 
+static void panelDamage() {
+    auto terrain = std::make_unique<g3::Terrain>();
+    // Each quadrant animates independently. Palette and flip flags
+    // do not change the underlying character pair.
+    terrain->cells[2][1] = 1;
+    auto &panel = terrain->panels[1];
+    panel[0] = 0xfc00 | 16; // coin
+    panel[1] = 7;           // brick
+    panel[2] = 4;           // question
+    panel[3] = 37;          // brick
+    FrameChanges changes(*terrain);
+    CHECK(changes.updateScene({0, 0, 11}, {}, false));
+    auto check = [&](unsigned options, unsigned upper, unsigned lower) {
+        CHECK(changes.updateScene({0, 0, 12, options}, {}, false));
+        g3::TerrainDamage expected;
+        expected.tiles[4] = upper;
+        expected.tiles[5] = lower;
+        CHECK(changes.sceneryDamage().tiles == expected.tiles);
+    };
+    check(2, 4, 0);
+    check(2 | 8, 8, 8);
+    check(2 | 8 | 32, 0, 4);
+    // A cell edit invalidates the visible mask but leaves the room's
+    // panel definitions unchanged.
+    terrain->cells[2][1] = 0;
+    CHECK(changes.updateScene({0, 0, 13, 42}, {}, true));
+    CHECK(!changes.updateScene({0, 0, 14, 0}, {}, false));
+}
+
+static void counterDamage() {
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &columns = terrain->counters.columns;
+    columns[0] = 0x80a0; // fixed icon
+    columns[8] = 0x8010;
+    for (unsigned i = 0; i < 8; ++i) {
+        columns[20 + i] = 0x8300 | i; // coin units straddle two tiles
+    }
+    columns[232] = 0x8040;
+    columns[240] = 0x8030;
+    columns[255] = 0x8027;
+    FrameChanges changes(*terrain);
+    CHECK(changes.updateScene({}, {}, false));
+    auto expect = [&](g3::Camera camera, std::uint32_t mask) {
+        CHECK(changes.updateScene(camera, {}, false) == bool(mask));
+        CHECK(changes.sceneryRows() == (mask ? 16u : 0u));
+        const auto &rows = changes.sceneryDamage().tiles;
+        CHECK(rows[0] == mask && rows[1] == mask);
+        CHECK(std::all_of(rows.begin() + 2, rows.end(), [](auto value) { return !value; }));
+    };
+    g3::Camera hud{};
+    hud.setCounters(8, 101);
+    expect(hud, 0xe000000fu); // includes the icon
+    expect(hud, 0);
+    hud.setCounters(9, 101);
+    expect(hud, 0xc);
+    hud.setCounters(9, 100);
+    expect(hud, 0x80000000u);
+    hud.setCounters(10, 99);
+    expect(hud, 0xe000000eu);
+    expect({}, 0xe000000fu);
+
+    // An absent digit cannot change a pixel. A simultaneous scroll
+    // still needs its own tiles, including in the HUD band.
+    columns[255] = 0;
+    terrain->layers[0].rows[0].velocity = 4096;
+    FrameChanges partial(*terrain);
+    CHECK(partial.updateScene(hud, {}, false));
+    hud.setCounters(10, 98);
+    CHECK(!partial.updateScene(hud, {}, false));
+    hud.setCounters(11, 98);
+    ++hud.frame;
+    CHECK(partial.updateScene(hud, {}, false));
+    CHECK(partial.sceneryDamage().tiles[0] == ~0u && partial.sceneryDamage().tiles[1] == 0xc);
+}
+
 static void counters() {
     g3::Camera view{0, 0, 0, 127};
     view.setCounters(78, 901);
@@ -1453,6 +1528,8 @@ int main(int argc, char **argv) {
     starContacts();
     groundPound();
     counters();
+    panelDamage();
+    counterDamage();
     coinContacts();
     slope();
     goals();
