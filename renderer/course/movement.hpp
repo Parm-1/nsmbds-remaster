@@ -397,6 +397,7 @@ struct LavaBubble {
 struct MovingStone {
     int x = 0, y = 0; // current top left, fixed12
     int phase = -1, adjustment = 0, shift = 0;
+    int pause = 0; // Remaining phases at this endpoint.
     void advance(const Course::Stone &stone, unsigned tick);
 };
 
@@ -619,6 +620,9 @@ class Stage {
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     int cameraX, cameraY;
+    Course::ViewOrigin viewOrigin() const {
+        return course->viewOrigin(cameraX, cameraY);
+    }
     int cameraLead = 0;
     bool leadLimited = false;
     void followHall(int x, int oldX);

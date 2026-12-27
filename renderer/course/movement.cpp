@@ -72,6 +72,46 @@ constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
 constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 
+// The eight foot, head and side sensors often touch the same cell. All
+// offsets are whole pixels, so the pixel within the player's 16x16 cell
+// determines the exact list even when the position has a fractional part.
+consteval auto coinContacts(const TileBoundsRecord (&bounds)[3]) {
+    std::array<std::uint32_t, 256> cells{};
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            unsigned seen = 0, shift = 0;
+            auto mark = [&](int dx, int dy) {
+                // Each nibble stores the row distance above the feet and
+                // the column offset biased by two. Zero ends the list.
+                int column = 2 + ((x * unit + dx) >> 16);
+                int above = -((y * unit - dy) >> 16);
+                if (dx % unit || dy % unit || column < 1 || column > 3 || above < 0 || above > 3) {
+                    throw "Unsupported player contact offset";
+                }
+                unsigned cell = (above << 2) | column;
+                if (!(seen & (1u << cell))) {
+                    seen |= 1u << cell;
+                    cells[y * 16 + x] |= cell << shift;
+                    shift += 4;
+                }
+            };
+            for (unsigned i = 0; i < 2; ++i) {
+                mark(bounds[i].mFirst, bounds[i].mThirdValues[0]);
+                mark(bounds[i].mSecond, bounds[i].mThirdValues[0]);
+            }
+            // Preserve the original edit order and the mirrored left edge.
+            int side = bounds[2].mThirdValues[0];
+            for (int dx : {side, -unit - side}) {
+                mark(dx, bounds[2].mFirst);
+                mark(dx, bounds[2].mSecond);
+            }
+        }
+    }
+    return cells;
+}
+constexpr auto smallContacts = coinContacts(gPowerBoundsSetRow0);
+constexpr auto largeContacts = coinContacts(gPowerBoundsSetRows1256);
+
 static_assert(std::size(slopeSteps) == std::size(gTopSlopeProfiles));
 constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
 constexpr auto turnAt(int angle) {
@@ -286,7 +326,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     mushrooms.clear();
     mushrooms.reserve(course->mushrooms.size());
-    int viewX = std::clamp(at.x - 40, course->left, course->left + std::max(0, course->width - 256));
+    int viewX = course->viewOrigin(at.x - 40, at.y).x;
     firstSpring = lastSpring = 0;
     selectSprings(viewX);
     for (auto spawn : course->mushrooms) {
@@ -325,11 +365,11 @@ void Stage::place(const Course::Entrance *entry) {
             leadLimited = cameraX <= course->left;
             cameraY = course->top + course->height - 192;
         }
-        auto view = camera();
+        auto view = viewOrigin();
         advanceStones(view.x, view.y, player.x, player.y, true);
     }
     if (!dryBones.empty()) {
-        advanceBones(camera().y, false);
+        advanceBones(viewOrigin().y, false);
     }
     if (entry && entry->type == 8) {
         // Ground-pound entrance. The lead-in has already taken two halt
@@ -370,7 +410,7 @@ void Stage::place(const Course::Entrance *entry) {
     // Spawn records are sorted by X. At a mid-course entrance the
     // camera can uncover new records on either side of the player.
     const auto &walkers = course->walkers;
-    firstWalker = next = std::lower_bound(walkers.begin(), walkers.end(), int(camera().x) - 64,
+    firstWalker = next = std::lower_bound(walkers.begin(), walkers.end(), viewOrigin().x - 64,
                                           [](const auto &p, int edge) { return p.x < edge; }) -
                          walkers.begin();
     spawn();
@@ -559,7 +599,7 @@ void Stage::advanceDoor() {
     // The room clock stops one step before the moving blocks.
     if (!door.age) {
         ++ticks;
-        auto view = camera();
+        auto view = viewOrigin();
         advanceStones(view.x, view.y, player.x, player.y);
     }
     if (++door.age == door.transferAt()) {
@@ -673,7 +713,7 @@ void Stage::spawn() {
     if (!firstWalker && next == course->walkers.size() && nextKoopa == course->koopas.size()) {
         return;
     }
-    auto view = camera();
+    auto view = viewOrigin();
     auto walker = [&](const auto &p) {
         if (p.x >= course->left && p.x < course->left + course->width && p.y >= course->top &&
             p.y <= course->top + course->height) {
@@ -685,17 +725,17 @@ void Stage::spawn() {
     while (firstWalker && course->walkers[firstWalker - 1].x >= player.column() - 208) {
         walker(course->walkers[--firstWalker]);
     }
-    while (next < course->walkers.size() && course->walkers[next].x < int(view.x) + 256 + 64) {
+    while (next < course->walkers.size() && course->walkers[next].x < view.x + 256 + 64) {
         walker(course->walkers[next++]);
     }
     // Activate when the inner edge of the spawn reaches the view margin.
     while (nextKoopa < course->koopas.size()) {
         const auto &p = course->koopas[nextKoopa];
-        if (p.x - (p.winged ? wingWidth / unit : 4) > int(view.x) + 256 + 64) {
+        if (p.x - (p.winged ? wingWidth / unit : 4) > view.x + 256 + 64) {
             break;
         }
         ++nextKoopa;
-        if (p.x >= int(view.x) - 64) {
+        if (p.x >= view.x - 64) {
             bool left = player.x < p.x * unit;
             if (p.vertical) {
                 int vy = player.y > p.y * unit ? unit : -unit;
@@ -710,19 +750,21 @@ void Stage::spawn() {
         }
     }
 }
+static unsigned cellFlags(const Course &room, int column, int row, unsigned id) {
+    // The original GoalFlag supplies a separate 32 x 16 solid base.
+    if ((id == 0x37 || id == 0x38) && room.goal) {
+        auto &pole = *room.goal;
+        if (std::abs(column * 16 + 8 - pole.x) < 16 && row * 16 == pole.y + 16) {
+            return solid;
+        }
+    }
+    return id < 0x600 ? room.terrain.flags[id] : 0;
+}
 unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
-    auto id = course->terrain.cells[y >> 16][x >> 16];
-    // The original GoalFlag supplies a separate 32 x 16 solid base.
-    if ((id == 0x37 || id == 0x38) && course->goal) {
-        auto &pole = *course->goal;
-        if (std::abs((x >> 16) * 16 + 8 - pole.x) < 16 && (y >> 16) * 16 == pole.y + 16) {
-            return solid;
-        }
-    }
-    return id < 0x600 ? course->terrain.flags[id] : 0;
+    return cellFlags(*course, x >> 16, y >> 16, course->terrain.cells[y >> 16][x >> 16]);
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
     auto &cell = course->terrain.cells[y >> 16][x >> 16];
@@ -947,6 +989,13 @@ bool Course::Stone::intersects(int left, int top, int right, int bottom) const {
 }
 
 void MovingStone::advance(const Course::Stone &s, unsigned tick) {
+    // Keep the collision surface live during a dwell. A stone returning
+    // to the activation window must instead resync with the scene clock.
+    if (phase >= 0 && pause) {
+        --pause;
+        ++phase;
+        return;
+    }
     x = s.x * unit;
     y = s.y * unit;
     if (!s.dx && !s.dy) {
@@ -957,6 +1006,7 @@ void MovingStone::advance(const Course::Stone &s, unsigned tick) {
     // up to the scene tick. Subsequent steps use the *new* velocity.
     // This difference of half a step persists until the next pause.
     if (phase < 0) {
+        pause = 0;
         phase = tick % s.cycle;
         int t = phase >= s.reverse ? phase - s.reverse : phase;
         adjustment = s.step * std::max(0, std::min({t, s.ramp, s.duration - t})) / 2;
@@ -977,6 +1027,9 @@ void MovingStone::advance(const Course::Stone &s, unsigned tick) {
         offset -= s.step * left * (left - 1) / 2;
     } else {
         adjustment = 0;
+        // At reverse the return leg has zero displacement. At the end
+        // of the cycle leave the wrap to the ordinary increment above.
+        pause = (returning ? s.cycle - 1 : s.reverse) - phase;
     }
     offset -= adjustment;
     if (returning) {
@@ -2110,7 +2163,7 @@ void Stage::updateRing() {
     }
     if (ring.rewardDelay && !--ring.rewardDelay) {
         auto reward = form == Form::Small ? Reward::Mushroom : form == Form::Super ? Reward::Flower : Reward::Life;
-        items.push_back({{p.x, (int(camera().y) + 2) * unit}, reward, 0, riseFrames + 1});
+        items.push_back({{p.x, (viewOrigin().y + 2) * unit}, reward, 0, riseFrames + 1});
     }
     if (!ring.active() || ++ring.age > Ring::duration || ring.collected == 0xff) {
         return;
@@ -2267,12 +2320,12 @@ void Stage::updateShots(bool fire) {
         fireDirection = facing;
     }
     if (!shots.empty()) {
-        auto view = camera();
+        auto view = viewOrigin();
         std::erase_if(shots, [&](Body &b) {
             b.x += b.vx;
             b.y += b.vy;
             b.vy = std::min(b.vy + 0x700, 4 * unit);
-            int x = b.column() - int(view.x), y = b.row() - int(view.y);
+            int x = b.column() - view.x, y = b.row() - view.y;
             if (x < -8 || x > 264 || y < -8 || y > 200) {
                 return true;
             }
@@ -2348,7 +2401,7 @@ void Stage::updateStarCoins() {
         } else {
             coin.vy = std::min(0x8000, coin.vy + 0x700);
             coin.y += coin.vy;
-            return (coin.y >> 12) > int(camera().y) + 192 + 128;
+            return (coin.y >> 12) > viewOrigin().y + 192 + 128;
         }
         return false;
     });
@@ -2610,9 +2663,9 @@ void Stage::advanceGoal() {
         respawn();
         return;
     }
-    auto view = camera();
-    cameraX = std::clamp(int(view.x), p.column() - 112, p.column() - 64);
-    cameraY = std::clamp(int(view.y), p.row() - 176, p.row() - 48);
+    auto view = viewOrigin();
+    cameraX = std::clamp(view.x, p.column() - 112, p.column() - 64);
+    cameraY = std::clamp(view.y, p.row() - 176, p.row() - 48);
 }
 
 bool Stage::checkpointSide() const {
@@ -2638,9 +2691,9 @@ void Stage::advanceCheckpoint() {
     if (++flag.frame > FlagFlight::follow + FlagFlight::arc) {
         flag = {};
     } else if (flag.frame <= FlagFlight::follow) {
-        auto view = camera();
-        flag.x = player.x - (int(view.x) + 16) * unit;
-        flag.y = player.y - (int(view.y) + (form == Form::Small ? 24 : 35)) * unit;
+        auto view = viewOrigin();
+        flag.x = player.x - (view.x + 16) * unit;
+        flag.y = player.y - (view.y + (form == Form::Small ? 24 : 35)) * unit;
         if (flag.frame == FlagFlight::follow) {
             // Project the progress marker onto the lower edge of the
             // single gameplay view. The DS continues onto the other LCD.
@@ -2953,7 +3006,7 @@ void Stage::step(Controls input) {
         if (deathTicks > 32) {
             p.vy = std::min(4 * unit, p.vy + 0x200);
             p.y += p.vy;
-            if (p.row() > int(camera().y) + 216) {
+            if (p.row() > viewOrigin().y + 216) {
                 respawn();
             }
         }
@@ -3000,13 +3053,13 @@ void Stage::step(Controls input) {
     if (star) {
         --star;
     }
-    auto old = camera();
+    auto old = viewOrigin();
     if (!springs.empty()) {
-        selectSprings(int(old.x));
+        selectSprings(old.x);
     }
     bool pendingKoopas = false;
     if (!koopas.empty()) {
-        pendingKoopas = updateKoopas(int(old.x), false);
+        pendingKoopas = updateKoopas(old.x, false);
         if (deathTicks || transform) {
             return;
         }
@@ -3195,13 +3248,13 @@ void Stage::step(Controls input) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (!seesaws.empty()) {
-            advanceBoards(int(old.x), oldX, oldY);
+            advanceBoards(old.x, oldX, oldY);
         }
         if (!mushrooms.empty()) {
-            advanceMushrooms(int(old.x), int(old.y));
+            advanceMushrooms(old.x, old.y);
         }
         if (!pulleys.empty()) {
-            advancePulleys(int(old.x));
+            advancePulleys(old.x);
         }
         if (!ropes.empty()) {
             advanceRopes();
@@ -3214,7 +3267,7 @@ void Stage::step(Controls input) {
         advanceSprings(oldY, pressed);
     }
     if (course->lava) {
-        advanceLava(int(old.x));
+        advanceLava(old.x);
         if (deathTicks || transform) {
             return;
         }
@@ -3270,48 +3323,45 @@ void Stage::step(Controls input) {
         }
         outlines.erase(outlines.begin(), first);
     }
-    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
-    auto collect = [&](int dx, int dy) {
-        int x = (stones.empty() ? p.x : tileX) + dx, y = p.y - dy;
-        if ((flags(x, y) & 0xffff0000) == coin) {
+    // Moving stones can push the player after the horizontal tile probe.
+    int contactX = stones.empty() ? p.x : tileX;
+    const auto &contacts = form == Form::Small ? smallContacts : largeContacts;
+    unsigned pixel = (p.row() & 15) * 16 + ((contactX >> 12) & 15);
+    for (auto cells = contacts[pixel]; cells; cells >>= 4) {
+        int column = (contactX >> 16) + int(cells & 3) - 2;
+        int row = (p.y >> 16) - int((cells >> 2) & 3);
+        if (unsigned(column) >= 512 || unsigned(row) >= 256) {
+            continue;
+        }
+        auto id = course->terrain.cells[row][column];
+        int x = column * tileSize, y = row * tileSize;
+        if ((cellFlags(*course, column, row, id) & 0xffff0000) == coin) {
             replace(x, y, 0);
             addCoin();
-        } else if (unsigned(x) < 512 * tileSize && unsigned(y) < 256 * tileSize &&
-                   course->terrain.cells[y >> 16][x >> 16] == 0x20) {
-            x &= -tileSize;
-            y &= -tileSize;
+        } else if (id == 0x20) {
             if (std::none_of(outlines.begin(), outlines.end(), [=](auto &c) { return c.x == x && c.y == y; })) {
                 outlines.push_back({x, y, ticks + 30});
             }
         }
-    };
-    for (unsigned i = 0; i < 2; ++i) {
-        collect(bounds[i].mFirst, bounds[i].mThirdValues[0]);
-        collect(bounds[i].mSecond, bounds[i].mThirdValues[0]);
-    }
-    int side = bounds[2].mThirdValues[0];
-    for (int dx : {side, -unit - side}) {
-        collect(dx, bounds[2].mFirst);
-        collect(dx, bounds[2].mSecond);
     }
     if (ropes.empty()) {
-        cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
+        cameraX = std::clamp(old.x, p.column() - 112, p.column() - 64);
         if (course->towerShaft()) {
             followTower(old.y, guided);
         } else {
-            cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+            cameraY = std::clamp(old.y, p.row() - 176, p.row() - 48);
         }
     }
     if (course->ring) {
         updateRing();
     }
     if (spin.active) {
-        cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);
-        cameraY = std::clamp(int(old.y), p.row() - 105, p.row() - 75);
+        cameraX = std::clamp(old.x, p.column() - 120, p.column() - 80);
+        cameraY = std::clamp(old.y, p.row() - 105, p.row() - 75);
     }
     // Skip the second pass unless a flier or possible landing needs it.
     if (pendingKoopas) {
-        updateKoopas(int(old.x), true);
+        updateKoopas(old.x, true);
         if (deathTicks || transform) {
             return;
         }
@@ -3333,7 +3383,7 @@ void Stage::step(Controls input) {
     std::erase_if(enemies, [&](Body &e) {
         e.vy = std::min(e.vy + 0x300, 4 * unit);
         move(e, false);
-        if (e.y > bottom || (e.column() < int(old.x) - 64 && e.column() < p.column() - 208)) {
+        if (e.y > bottom || (e.column() < old.x - 64 && e.column() < p.column() - 208)) {
             return true;
         }
         constexpr auto box = gGoombaColliderParams;

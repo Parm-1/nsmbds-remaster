@@ -516,6 +516,40 @@ static void movingStones() {
     MovingStone late;
     late.advance(wall, 10);
     CHECK(late.x == 208 * u + 64 * (50 + 11));
+    // Integrate both axes at all four speeds. Also deactivate each
+    // stone during a pause and bring it back partway through a ramp.
+    for (unsigned speed = 0; speed < 4; ++speed) {
+        for (unsigned direction : {0u, 0x8000u, 0x10000000u, 0x10008000u}) {
+            Course::Stone moving(256, 320, direction | (speed << 8) | 0x00f03012);
+            MovingStone state;
+            int travel = 0, velocity = 0;
+            for (int i = 0; i < 2 * moving.cycle; ++i) {
+                int phase = i % moving.cycle;
+                bool back = phase >= moving.reverse;
+                int leg = back ? phase - moving.reverse : phase;
+                int step = back ? -moving.step : moving.step;
+                if (leg < moving.ramp) {
+                    velocity += step;
+                } else if (leg >= moving.duration - moving.ramp && leg < moving.duration) {
+                    velocity -= step;
+                }
+                travel += velocity;
+                state.advance(moving, i);
+                CHECK(state.phase == (i + 1) % moving.cycle);
+                CHECK(state.x == moving.x * u + (moving.dx ? (moving.dx < 0 ? -travel : travel) : 0));
+                CHECK(state.y == moving.y * u + (moving.dy ? (moving.dy < 0 ? -travel : travel) : 0));
+            }
+            state.phase = -1;
+            state.advance(moving, moving.duration + 1);
+            state.phase = -1;
+            MovingStone fresh;
+            for (int i = moving.reverse + 3; i < moving.cycle + 5; ++i) {
+                fresh.advance(moving, i);
+                state.advance(moving, i);
+                CHECK(state.x == fresh.x && state.y == fresh.y && state.phase == fresh.phase);
+            }
+        }
+    }
     auto room = std::make_unique<Course>();
     room->width = 256;
     room->height = 320;
@@ -865,6 +899,27 @@ static void panelDamage() {
     terrain->cells[2][1] = 0;
     CHECK(changes.updateScene({0, 0, 13, 42}, {}, true));
     CHECK(!changes.updateScene({0, 0, 14, 0}, {}, false));
+}
+
+static void cameraOrigin() {
+    auto room = std::make_unique<Course>();
+    room->left = 48;
+    room->top = 64;
+    room->width = 768;
+    room->height = 448;
+    auto check = [&](int x, int y, int left, int top) {
+        auto origin = room->viewOrigin(x, y);
+        CHECK(origin.x == left && origin.y == top);
+        auto view = room->camera(x, y, 4913, true);
+        CHECK(view.x == unsigned(left) && view.y == unsigned(top));
+        CHECK(view.frame == 4913 && view.options == (room->camera(x, y, 17).options | 1));
+    };
+    check(-256, -192, 48, 64);
+    check(123, 234, 123, 234);
+    check(8191, 4095, 560, 320);
+    room->width = 128;
+    room->height = 144;
+    check(100, 200, 48, 64);
 }
 
 static void cameraSteps() {
@@ -1592,6 +1647,74 @@ static void coinContacts() {
     t.cells[10][2] = 1;
     stage.step({});
     CHECK(stage.coins == 1 && !t.cells[10][2]);
+}
+
+static void coinProbeOrder() {
+    constexpr int unit = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 8192;
+    room->height = 4096;
+    room->spawnX = room->spawnY = 128;
+    room->terrain.flags[1] = 0x20000;
+    for (auto &row : room->terrain.cells) {
+        std::ranges::fill(row, 1);
+    }
+    Stage stage(*room);
+    auto check = [&](Form form, int x, int y) {
+        stage.restart();
+        if (form != Form::Small) {
+            // Collect a power-up away from the cells under test. The next
+            // tick applies the requested form before input resumes.
+            stage.player = {512 * unit, 512 * unit};
+            stage.items.push_back({stage.player, form == Form::Super ? Reward::Mushroom : Reward::Flower, 0});
+            stage.step({});
+            stage.step({});
+            CHECK(stage.form == form);
+            stage.transform = 0;
+        }
+        stage.coins = 99;
+        stage.player = {x, y};
+        stage.dirty.clear();
+        stage.step({});
+        // Sample all eight original positions independently. A tile
+        // touched again has already been collected by the first probe.
+        std::vector<Course::Spawn> expected;
+        auto probe = [&](int dx, int dy) {
+            int column = (stage.player.x + dx * unit) >> 16;
+            int row = (stage.player.y - dy * unit) >> 16;
+            if (unsigned(column) < 512 && unsigned(row) < 256 &&
+                std::ranges::none_of(expected, [&](auto p) { return p.x == column && p.y == row; })) {
+                expected.push_back({column, row});
+            }
+        };
+        probe(-5, 0);
+        probe(4, 0);
+        probe(-2, form == Form::Small ? 16 : 27);
+        probe(1, form == Form::Small ? 16 : 27);
+        for (int dx : {8, -9}) {
+            probe(dx, 4);
+            probe(dx, form == Form::Small ? 11 : 19);
+        }
+        CHECK(stage.dirty.size() == expected.size());
+        CHECK(stage.coins == (99 + expected.size()) % 100 && stage.extraLives == unsigned(!expected.empty()));
+        for (size_t i = 0; i < expected.size(); ++i) {
+            auto cell = expected[i];
+            CHECK(stage.dirty[i].x == cell.x && stage.dirty[i].y == cell.y);
+            CHECK(!room->terrain.cells[cell.y][cell.x]);
+        }
+    };
+    for (auto form : {Form::Small, Form::Super, Form::Fire}) {
+        for (int fraction : {0, unit - 1}) {
+            std::array<bool, 256> covered{};
+            for (int i = 0; i < 256; ++i) {
+                check(form, (128 + i % 16) * unit + fraction, (128 + i / 16) * unit + fraction);
+                covered[(stage.player.row() & 15) * 16 + (stage.player.column() & 15)] = true;
+            }
+            CHECK(std::ranges::all_of(covered, [](bool hit) { return hit; }));
+        }
+        check(form, 7 * unit, 0);
+        check(form, 8185 * unit - 1, 4096 * unit);
+    }
 }
 
 static void goals() {
@@ -2624,6 +2747,7 @@ int main(int argc, char **argv) {
     groundPound();
     counters();
     panelDamage();
+    cameraOrigin();
     cameraSteps();
     hiddenBackground();
     parallaxSteps();
@@ -2637,6 +2761,7 @@ int main(int argc, char **argv) {
     stationaryParallax();
     counterDamage();
     coinContacts();
+    coinProbeOrder();
     slope();
     goals();
     if (argc == 2) {

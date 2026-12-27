@@ -115,6 +115,46 @@ The ROM test also runs each benchmark’s scene preparation once. With the curre
 
 Both benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
+To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
+
+```sh
+python3 -B renderer/course/benchmark_cpu.py --previous "$previous" \
+    --player build/core/course/g3_course_core_tests --rom "$rom" \
+    --pairs 12 --csv cpu-pairs.csv
+```
+
+The script reverses execution order in each successive pair. It checks the seven section lengths, complete route length, repetition counts and timings before writing any samples. Each row contains the medians from one invocation. The report compares the two values in each pair before taking the median percentage change. A negative change means less CPU time. The `castle` row covers the last 1,988 ticks in the hall. The `total` row covers all 21,149 ticks.
+
+### Reducing CPU work during gameplay
+
+Collision, spawning and camera tracking need the top left of the gameplay view. They now share the same clamping routine as the renderer and skip the display camera’s animation, iris, wipe and counter calculations. Rendering still gets the complete camera for the current tick.
+
+The eight coin probes use the original foot, head and side positions. Their offsets are whole pixels, so the player’s pixel within a 16 × 16 cell determines exactly which neighboring cells they sample. At compile time the port builds one 1,024-byte table for the small form and another for the two larger forms. Each entry lists distinct cells in the original contact order. The simulation still reads the live terrain, so earlier block edits and coins appearing from outlines take effect on the same tick.
+
+Moving stones keep their endpoint coordinates during pauses. Their phase advances on every simulation tick, and the player and enemies still test collisions. A stone that leaves the active window and returns recalculates its position from the scene clock. The fixed-point ramp and landing rules are unchanged.
+
+On the 21,149-tick `castle` replay, full camera builds fell from 50,008 to 21,149 and coin cell visits from 134,840 to 67,927. Moving stones reused their position on 56,741 of 92,399 updates. A separate x86-64 Callgrind run with GCC 14.2 in Release mode counted instructions for simulation and scene preparation against `8c05862`. Each column adds one change to the previous column.
+
+| Near sampling | Previous | Camera | Camera and coins | All three | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 106,215,921 | 102,637,394 | 97,184,573 | 95,371,201 | 10.21% |
+| Masked | 108,959,702 | 105,381,175 | 99,928,354 | 98,114,982 | 9.95% |
+
+In a separate timing test on one logical CPU of a shared Linux x86-64 VM, simulation took less CPU time in all 12 pairs. The median paired reduction was 16.07%. With scene preparation and near masking included, the median paired reduction was 4.85%, with lower CPU time in 11 of 12 pairs. On that path, individual pairs ranged from 22.54% less CPU time to 10.33% more. Both measurements exclude Vulkan submission and rendering.
+
+The full replay took longer with software Vulkan. Four uncapped pairs per setting on llvmpipe at 1× with rectangular actor clears gave the following median paired changes against the same release. Negative values mean less time. Both builds issued the same number of draws and terrain workgroups on each route.
+
+| Route | Near sampling | Main thread CPU | Whole process CPU | Elapsed time | Lower elapsed time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `castle` | Masked | +1.17% | +0.82% | +1.88% | 0/4 |
+| `castle` | Direct | +2.31% | +5.18% | +1.58% | 2/4 |
+| `walls` | Masked | −4.81% | −0.94% | −2.83% | 3/4 |
+| `hall` | Direct | +0.08% | +6.58% | +2.75% | 2/4 |
+
+On this VM, median CPU time for simulation and scene preparation together was under 0.7 µs per tick. Software Vulkan took about 800 µs per tick on the complete route. The isolated CPU savings are small compared with the variation in those runs. A [paced hardware test](#check-power-use-on-hardware) is needed to measure energy per route.
+
+### Native route coverage
+
 The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |

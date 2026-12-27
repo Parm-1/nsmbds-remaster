@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from benchmark import ROUTE_TICKS, paired_times
+from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
 
@@ -14,6 +15,23 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# The castle hall and the independently timed whole route have different
+# tick counts. Reject partial or incompatible runs before pairing them.
+timings = 'runs=11 median_simulation_ns=200 median_simulation_and_scene_ns=500'
+sections = [('1-1', 3116), ('1-2', 2956), ('1-3', 2373), ('tower', 6072),
+            ('1-4', 2036), ('1-5', 2608), ('castle', 1988)]
+report = ''.join(f'route=castle section={name} ticks={n} {timings}\n' for name, n in sections)
+report += f'route=castle ticks=21149 {timings}\n'
+samples = parse_replay(report)
+assert samples['castle']['ticks'] == 1988 and samples['total']['ticks'] == 21149
+for invalid in (report.split('\n', 1)[1], report.replace('6072', '6071'), report.replace('runs=11', 'runs=1'),
+                report.replace('=200', '=nan'), report.replace('=500', '=0'), report.replace('=500', '=inf')):
+    try:
+        parse_replay(invalid)
+    except ValueError:
+        continue
+    raise AssertionError('Invalid CPU benchmark accepted')
 
 # A fixed clear mode cannot also be the setting that alternates per pair.
 result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',

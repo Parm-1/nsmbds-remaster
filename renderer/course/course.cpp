@@ -590,8 +590,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
 }
 
 g3::Camera Course::camera(int x, int y, unsigned frame, bool collision) const {
-    x = std::clamp(x, left, left + std::max(0, width - 256));
-    y = std::clamp(y, top, top + std::max(0, height - 192));
-    return {unsigned(x), unsigned(y), frame, animation[frame % animation.size()] | unsigned(collision)};
+    auto origin = viewOrigin(x, y);
+    return {unsigned(origin.x), unsigned(origin.y), frame, animation[frame % animation.size()] | unsigned(collision)};
 }
 } // namespace native

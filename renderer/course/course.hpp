@@ -1,5 +1,6 @@
 #pragma once
 #include "g3/terrain.hpp"
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -106,6 +107,15 @@ struct Course {
         bool raised;
     };
     std::vector<StarCoin> starCoins;
+    // Simulation only needs the clamped top left of the gameplay view.
+    // Leave animation, wipes and counter packing to the display camera.
+    struct ViewOrigin {
+        int x, y;
+    };
+    ViewOrigin viewOrigin(int x, int y) const {
+        return {std::clamp(x, left, left + std::max(0, width - 256)),
+                std::clamp(y, top, top + std::max(0, height - 192))};
+    }
     g3::Camera camera(int x, int y, unsigned frame = 0, bool collision = false) const;
 };
 using Bytes = std::span<const std::uint8_t>;
