@@ -2,12 +2,17 @@
 import subprocess
 import sys
 
+from benchmark import ROUTE_TICKS
+
 player = sys.argv[1:]
 
 
 def route(name, *options):
     data = subprocess.check_output([*player, '--print-inputs', '--route', name, *options], text=True)
-    return [int(value) for value in data.splitlines()]
+    inputs = [int(value) for value in data.splitlines()]
+    if '--frames' not in options:
+        assert len(inputs) == ROUTE_TICKS[name], name
+    return inputs
 
 
 run = route('run')
