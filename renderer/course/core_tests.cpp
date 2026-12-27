@@ -3033,15 +3033,114 @@ static void benchmarkCore(const Cartridge &cart, bool castle) {
     report(0, castle ? std::size(sections) : 4);
 }
 
+// Compare two ways of maintaining a shared image's history. Both use
+// the current draw comparison, damage calculation and repaint planner.
+static void benchmarkHistory() {
+    constexpr unsigned ticks = 32768, pairs = 9;
+    g3::Vertex mesh[] = {{{0, 0}}, {{8, 0}}, {{0, -8}}, {{8, -8}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    std::array<g3::Actor, 17> a{};
+    for (unsigned i = 0; i < 16; ++i) {
+        a[i] = {0, 6, {float(16 + 24 * (i % 8)), float(64 + 16 * (i / 8)), 1, .5f}};
+    }
+    a.back() = {0, 6, {16, 16, 1, .5f}};
+    struct Sample {
+        double ns = 0;
+        unsigned writes = 0, reused = 0, replayed = 0;
+        std::uint64_t damage = 0;
+    };
+    for (std::string_view scenario : {"palette", "move", "pan"}) {
+        auto b = a;
+        if (scenario == "palette") {
+            b.back().paletteShift = 1;
+        } else if (scenario == "move") {
+            b.back().anchor[0] += 8;
+        } else {
+            for (auto &actor : b) {
+                actor.anchor[0] += 1;
+            }
+        }
+        auto measure = [&](bool incremental) {
+            g3::ActorHistory history;
+            g3::ActorEdits edits;
+            g3::ActorCoverage::Projection scratch;
+            g3::ActorRepaint plan;
+            g3::Actor::Clip region{};
+            Sample result;
+            auto frame = [&](std::span<const g3::Actor> draws) {
+                edits.compare(history.draws, draws);
+                bool cached = incremental && edits.repaintOnly();
+                auto &next = cached ? history.projection : scratch;
+                g3::TerrainDamage covered, damage;
+                if (cached) {
+                    covered = history.covered;
+                    ++result.reused;
+                } else {
+                    auto lookup = [&](unsigned i) {
+                        return edits.lookup(history.projection, i, unsigned(draws.size()));
+                    };
+                    region = bounds.project(covered.tiles, draws, [](const auto &, bool) {}, lookup, &next);
+                }
+                edits.include(damage, history, draws, next, covered);
+                auto mode = edits.matches ? plan.select(covered, damage, region, draws, next) : g3::ActorRepaint::Full;
+                result.replayed += mode == g3::ActorRepaint::Full ? draws.size() : plan.draws.size();
+                result.damage += std::uint64_t(damage.tiles[2]) + damage.tiles[8] + damage.tiles[10];
+                result.writes += history.replace(draws, covered, next, incremental ? &edits : nullptr);
+            };
+            frame(a);
+            frame(b);
+            frame(a);
+            result = {};
+            auto start = std::clock();
+            for (unsigned i = 0; i < ticks / 2; ++i) {
+                frame(b);
+                frame(a);
+            }
+            auto elapsed = std::clock() - start;
+            CHECK(elapsed > 0 && std::ranges::equal(history.draws, a));
+            result.ns = 1e9 * double(elapsed) / CLOCKS_PER_SEC / ticks;
+            return result;
+        };
+        std::array<double, pairs> copy{}, update{}, savings{};
+        unsigned faster = 0;
+        for (unsigned i = 0; i < pairs; ++i) {
+            auto first = measure(i % 2 != 0);
+            auto second = measure(i % 2 == 0);
+            const auto &control = i % 2 ? second : first;
+            const auto &changed = i % 2 ? first : second;
+            CHECK(control.damage == changed.damage && control.replayed == changed.replayed);
+            CHECK(control.writes == ticks * a.size() && control.reused == 0);
+            CHECK(changed.writes == ticks * (scenario == "pan" ? a.size() : 1));
+            CHECK(changed.replayed == changed.writes && changed.reused == (scenario == "palette" ? ticks : 0u));
+            copy[i] = control.ns;
+            update[i] = changed.ns;
+            savings[i] = 100 * (1 - changed.ns / control.ns);
+            faster += changed.ns < control.ns;
+        }
+        auto median = [](auto data) {
+            std::ranges::sort(data);
+            return data[pairs / 2];
+        };
+        std::cout << "history=" << scenario << " ticks=" << ticks << " pairs=" << pairs
+                  << " copy_ns=" << median(copy) << " update_ns=" << median(update)
+                  << " paired_cpu_saved_pct=" << median(savings) << " faster_pairs=" << faster << '\n';
+    }
+}
+
 int main(int argc, char **argv) {
     std::string_view option = argc > 1 ? argv[1] : "";
+    if (argc == 2 && option == "--benchmark-history") {
+        benchmarkHistory();
+        return 0;
+    }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle";
     if (argc == 3 && benchmark) {
         benchmarkCore(Cartridge(argv[2]), option == "--benchmark-castle");
         return 0;
     }
     if (argc > 2 || benchmark) {
-        std::cerr << "Usage: g3_course_core_tests [[--benchmark|--benchmark-castle] ROM]\n";
+        std::cerr << "Usage: g3_course_core_tests [--benchmark-history | [--benchmark|--benchmark-castle] ROM]\n";
         return 2;
     }
     pacing();

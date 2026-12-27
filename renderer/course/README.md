@@ -104,10 +104,15 @@ From the repository root, build and run the CPU tests with
 cmake -S renderer -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=ON -DG3_VULKAN=OFF
 cmake --build build/core -j4
 ctest --test-dir build/core --output-on-failure
+build/core/course/g3_course_core_tests --benchmark-history
 build/core/course/g3_course_core_tests "$rom"
 build/core/course/g3_course_core_tests --benchmark "$rom"
 build/core/course/g3_course_core_tests --benchmark-castle "$rom"
 ```
+
+The `--benchmark-history` option needs no ROM or graphics driver. It measures CPU time for draw comparison, actor coverage, damage, repaint selection and history updates in a generated 17-quad scene. Each scenario alternates between two frames. One changes a palette, one moves the last quad by a tile and one pans the scene by a pixel. The control retains projected bounds, rebuilds the tile mask and copies all 17 records. The incremental path skips unchanged records and reuses the mask on palette changes. Both run the same comparison and repaint planner.
+
+Each of nine pairs alternates which path runs first, warms both paths and measures 32,768 updates per path. The benchmark checks damage totals, replay counts and history writes. It reports median process nanoseconds per update and the median paired percentage saved. Negative percentages indicate higher cost. The measurements cover CPU planning only. Use the ROM and Vulkan benchmarks below for gameplay.
 
 Use `--benchmark` for the tower fight route (`duel`) or `--benchmark-castle` for the seven sections through the castle hall. The longer benchmark reports each section and the full replay. It reads the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 

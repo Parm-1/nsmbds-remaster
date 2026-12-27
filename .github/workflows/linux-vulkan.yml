@@ -38,6 +38,7 @@ jobs:
             -DG3_COURSE=ON -DG3_NATIVE=OFF -DG3_VULKAN=OFF
           cmake --build build/core --parallel 2
           ctest --test-dir build/core --output-on-failure --no-tests=error
+          build/core/course/g3_course_core_tests --benchmark-history
       - name: Build the Vulkan player and check shader translation
         run: |
           cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
