@@ -81,11 +81,6 @@ constexpr unsigned maxActors = (vertexBytes + indexBytes - cameraBytes) / sizeof
 // presentation also needs an indirect draw and its per-instance tile IDs.
 constexpr unsigned dispatchOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
 constexpr unsigned tileOffset = dispatchOffset + sizeof(vk::DispatchIndirectCommand);
-struct TileDraw {
-    vk::DrawIndirectCommand draw{4, 0, 0, 0};
-    uint32_t ids[32 * 24];
-};
-static_assert(offsetof(TileDraw, ids) == sizeof(vk::DrawIndirectCommand));
 
 constexpr unsigned uploadBytes(bool layered) {
     return tileOffset + (layered ? sizeof(TileDraw) : 0);
@@ -101,14 +96,14 @@ struct Target {
     vk::UniqueImage image;
     vk::UniqueImageView view;
 };
-// Render areas are snapped to 32 native pixels. Keep the previous one
-// while it covers the new bounds, unless it would more than double
-// the number of pixels cleared after widely separated actors converge.
+// Every tile the compositor can sample must be cleared in full. Align
+// to 32 output pixels at 1x, 2x and 4x, never below an 8x8 native tile.
 vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
-    int x = std::max(0, region.left - margin) & ~31;
-    int y = std::max(0, region.top - margin) & ~31;
-    int right = std::min(256, region.right + margin + 31) & ~31;
-    int bottom = std::min(192, region.bottom + margin + 31) & ~31;
+    int mask = scale >= 4 ? 7 : scale >= 2 ? 15 : 31;
+    int x = std::max(0, region.left - margin) & ~mask;
+    int y = std::max(0, region.top - margin) & ~mask;
+    int right = std::min(256, region.right + margin + mask) & ~mask;
+    int bottom = std::min(192, region.bottom + margin + mask) & ~mask;
     return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
 }
 
@@ -121,7 +116,7 @@ bool covers(vk::Rect2D old, vk::Rect2D next, vk::Rect2D target) {
 }
 
 struct Slot {
-    Target color, depth, lcd;
+    Target color, lcd;
     vk::Extent2D lcdSize;
     bool lcdReady = false;
     TerrainDamage covered;
@@ -193,6 +188,7 @@ struct Vulkan::Impl {
     vk::Queue queue;
     vk::UniqueCommandPool pool;
     vk::UniqueRenderPass pass;
+    Target depth;
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptorPool;
     vk::UniquePipelineLayout layout;
@@ -374,6 +370,9 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
             std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental, mode);
     }
     initPass();
+    using Image = vk::ImageUsageFlagBits;
+    depth = target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment,
+                   vk::ImageAspectFlagBits::eDepth, extent);
 
     vram = buffer(vramSize, Usage::eStorageBuffer | Usage::eTransferDst, false);
     dirty.set();
@@ -499,7 +498,16 @@ void Vulkan::Impl::initPass() {
                                                 Layout::eDepthStencilAttachmentOptimal}};
     vk::AttachmentReference color(0, Layout::eColorAttachmentOptimal), depth(1, Layout::eDepthStencilAttachmentOptimal);
     vk::SubpassDescription subpass({}, vk::PipelineBindPoint::eGraphics, 0, nullptr, 1, &color, nullptr, &depth);
-    pass = device->createRenderPassUnique({{}, attachments, subpass});
+    // All three slots clear and discard the same depth attachment. Order
+    // overlapping depth tests on the graphics queue, leaving compute and
+    // the other slot's color sampling independent. The explicit dependency
+    // must also cover the transition and clear of the slot's own color.
+    auto tests = Stage::eEarlyFragmentTests | Stage::eLateFragmentTests;
+    auto writes = Access::eDepthStencilAttachmentWrite;
+    vk::SubpassDependency reuse(VK_SUBPASS_EXTERNAL, 0, tests, tests | Stage::eColorAttachmentOutput, writes,
+                                writes | Access::eDepthStencilAttachmentRead | Access::eColorAttachmentWrite,
+                                vk::DependencyFlagBits::eByRegion);
+    pass = device->createRenderPassUnique({{}, attachments, subpass, reuse});
 }
 
 void Vulkan::Impl::initSlot(Slot &slot) {
@@ -510,9 +518,7 @@ void Vulkan::Impl::initSlot(Slot &slot) {
         usage |= Image::eSampled;
     }
     slot.color = target(colorFormat, usage, Aspect::eColor, extent);
-    slot.depth =
-        target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment, Aspect::eDepth, extent);
-    vk::ImageView views[] = {*slot.color.view, *slot.depth.view};
+    vk::ImageView views[] = {*slot.color.view, *depth.view};
     slot.framebuffer = device->createFramebufferUnique({{}, *pass, views, extent.width, extent.height, 1});
     // A timed window copies the draw counts to the end of the staging slot.
     // Interactive play needs neither the copy nor a GPU-to-host transfer.
@@ -1070,7 +1076,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             // Give nearby actors a tile of travel in each direction when
             // recording. Reuse needs only the actual bounds. Avoid growing
             // wide clears when actors are already spread across the screen.
-            area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, 16) : required;
+            area = region.right && region.right - region.left <= 64 ? renderArea(region, scale, scale == 1 ? 16 : 8)
+                                                                    : required;
             if (!required.extent.width) {
                 actors = {};
             }
@@ -1092,17 +1099,14 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         includeActorChanges(windowDamage, bounds, last, actors, slot.covered);
         bool shading = prepareTiles(slot, layered ? sceneryDamage : windowDamage);
         if (layered && !actors.empty()) {
-            // A combined capture has no tile list. Rebuild it once when
-            // returning to layered presentation, without reading mapped VRAM.
+            // Preserve coverage for direct repaints. On tiled windows
+            // the GPU selects the visible runs from the existing mask.
             if (!keep || slot.captured || slot.wiping != wiping) {
-                TileDraw tiles;
-                slot.tileCount = ActorCoverage::listTiles(slot.covered.tiles, tiles.ids);
-                tiles.draw.instanceCount = slot.tileCount;
-                // Carry the wipe flag in the indirect draw. Retained
-                // command buffers and the tile ID stream stay unchanged.
-                tiles.draw.firstVertex = wiping ? 4u : 0u;
-                std::memcpy(slot.upload.mapped + tileOffset, &tiles,
-                            sizeof(tiles.draw) + slot.tileCount * sizeof(uint32_t));
+                swapchain->setOverlay(next, slot.covered, wiping);
+                slot.tileCount = 0;
+                for (auto bits : slot.covered.tiles) {
+                    slot.tileCount += std::popcount(bits);
+                }
             }
             ++stats.overlayFrames;
             stats.overlayTiles += slot.tileCount;
@@ -1138,6 +1142,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         std::memcpy(dst + vertexBytes, f.indices.data(), f.indices.size_bytes());
     }
 
+    if (camera && !actors.empty() && !slot.keepActors) {
+        ++stats.actorPasses;
+        stats.actorPixels += uint64_t(slot.area.extent.width) * slot.area.extent.height;
+    }
     if (reuse) {
         ++stats.reusedCommands;
     } else {

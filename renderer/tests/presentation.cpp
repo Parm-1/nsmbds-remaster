@@ -250,6 +250,45 @@ void checkSwapchain() {
                 auto side = (uint64_t(rect.w / 32) + 3) / 8;
                 CHECK(saved == (compared - tiles / 768) * 768 * tileArea - (tiles % 768) * side * side);
                 CHECK(restored.backgroundRuns - flat.backgroundRuns == (tiles / 768) * 96 + tiles % 768);
+
+                // Alternating columns use every slot in the overlay
+                // list. Revealing the other half of the image can fill
+                // the background list on the very same dispatch.
+                auto runPattern = [&](unsigned step) {
+                    auto before = gpu.terrainStats();
+                    for (unsigned i = 0; i < 12; ++i) {
+                        std::vector<g3::Actor> stripes;
+                        for (unsigned x = (i % step) * 8; x < 256; x += step * 8) {
+                            auto a = actor[0];
+                            a.anchor[0] = float(x);
+                            a.scaleY = 24;
+                            a.clip.left = x;
+                            a.clip.right = x + 8;
+                            stripes.push_back(a);
+                        }
+                        gpu.presentTerrain(hud, stripes);
+                    }
+                    gpu.wait();
+                    auto after = gpu.terrainStats();
+                    auto frames = after.comparedWindows - before.comparedWindows;
+                    CHECK(frames > 0);
+                    CHECK(after.drawnOverlayTiles - before.drawnOverlayTiles == frames * (768 / step));
+                    CHECK(after.overlayRuns - before.overlayRuns == frames * (step == 1 ? 96 : 384));
+                };
+                runPattern(2);
+                runPattern(1);
+
+                // A motionless actor over an unchanged background
+                // should stay on each image after the first redraw.
+                auto held = gpu.terrainStats();
+                for (int i = 0; i < 24; ++i) {
+                    gpu.presentTerrain(hud, actor, g3::TerrainDamage{});
+                }
+                gpu.wait();
+                auto still = gpu.terrainStats();
+                auto active = still.drawnOverlayTiles - held.drawnOverlayTiles;
+                CHECK(active > 0 && active < 4 * (still.comparedWindows - held.comparedWindows));
+                CHECK(active == 2 * (still.overlayRuns - held.overlayRuns));
             }
         }
         // Three slots, first at native scenery size and then with an

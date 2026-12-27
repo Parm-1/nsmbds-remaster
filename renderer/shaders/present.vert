@@ -3,16 +3,18 @@ layout(location=0) out vec2 uv;
 layout(push_constant) uniform Layout { float height, first, bias; uint pitch; } lcd;
 #if defined(ACTORS) || defined(CHANGED)
 #ifdef ACTORS
-layout(location=1) flat out ivec3 tile;
+layout(location=1) flat out ivec4 tile;
 #endif
 layout(location=0) in uint id;
 void main() {
     uvec2 corner=uvec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
 #ifdef ACTORS
     uvec2 cell=uvec2(id&31u,(id>>5)&31u);
-    // The indirect draw selects vertices 4..7 during a screen wipe.
-    tile=ivec3(cell,gl_VertexIndex>>2);
-    uv=vec2(cell+corner)/vec2(32,24);
+    // GPU-selected runs pack the width and wipe bit above the tile ID.
+    // A direct presentation uses single tiles and vertices 4..7 for wipes.
+    uint width=1u+((id>>10)&7u);
+    tile=ivec4(cell,width,(id>>13)|uint(gl_VertexIndex>>2));
+    uv=vec2(cell+corner*uvec2(width,1u))/vec2(32,24);
 #else
     // Nearest sampling chooses the higher texel at a half-pixel tie.
     // Snap both edges to the first matching output pixel, so the quad

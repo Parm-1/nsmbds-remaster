@@ -6,19 +6,23 @@
 #include <stdexcept>
 
 namespace g3 {
-// One indirect draw, its tile runs, the last overlay mask and a 256x192
+// Two indirect draws, their tile runs, the last overlay mask and a 256x192
 // RGBA8 image per swapchain entry. A dynamic offset selects the image
 // independently of the producer slot. Vulkan 1.1 permits 256-byte alignment.
 class WindowHistory {
 public:
     struct Batch {
         vk::DrawIndirectCommand draw{4, 0, 0, 0};
-        uint32_t tiles = 0, shaded = 0;
+        vk::DrawIndirectCommand actors{4, 0, 0, 0};
+        uint32_t tiles = 0, shaded = 0, actorTiles = 0;
     };
-    static_assert(sizeof(Batch) == 24);
+    static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, tiles) == 32 && sizeof(Batch) == 44);
 
 private:
-    static constexpr uint32_t bytes = sizeof(Batch) + (768 * 2 + 256 * 192) * sizeof(uint32_t);
+    // Alternating bits give four runs per eight tiles. Both lists
+    // together occupy the same space as one uncompressed tile list.
+    static constexpr uint32_t listBytes = 4 * 24 * 4 * sizeof(uint32_t);
+    static constexpr uint32_t bytes = sizeof(Batch) + listBytes * 2 + (768 + 256 * 192) * sizeof(uint32_t);
     static constexpr uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
@@ -106,15 +110,15 @@ public:
         }
         cmd.pipelineBarrier(transfer | compute, draw, {}, indirect, {}, {});
         if (counter) {
-            // Timed runs read the two counts after the usual slot fence.
+            // Timed runs read the counts after the usual slot fence.
             cmd.copyBuffer(*buffer, counter, vk::BufferCopy(offset, at, sizeof(Batch)));
         }
     }
 
-    void draw(vk::CommandBuffer cmd, unsigned index) {
+    void draw(vk::CommandBuffer cmd, unsigned index, bool actors = false) {
         vk::DeviceSize offset = index * stride;
-        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(Batch));
-        cmd.drawIndirect(*buffer, offset, 1, sizeof(vk::DrawIndirectCommand));
+        cmd.bindVertexBuffers(0, *buffer, offset + sizeof(Batch) + (actors ? listBytes : 0));
+        cmd.drawIndirect(*buffer, offset + (actors ? offsetof(Batch, actors) : 0), 1, sizeof(vk::DrawIndirectCommand));
     }
 };
 } // namespace g3

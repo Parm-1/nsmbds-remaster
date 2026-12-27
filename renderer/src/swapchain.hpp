@@ -18,6 +18,14 @@
 namespace g3 {
 enum class Scanout { Software, Screens, Terrain, Layers };
 
+// Untiled windows, first presents and repaints can draw a complete
+// actor layer without a GPU history pass.
+struct TileDraw {
+    vk::DrawIndirectCommand draw{4, 0, 0, 0};
+    uint32_t ids[32 * 24];
+};
+static_assert(offsetof(TileDraw, ids) == sizeof(vk::DrawIndirectCommand));
+
 // One graphics/present queue. The acquire semaphore follows the producer
 // slot, while the present semaphore follows the swapchain image.
 template <unsigned Slots> class Swapchain {
@@ -27,6 +35,9 @@ template <unsigned Slots> class Swapchain {
         vk::DescriptorSet set;
         vk::Buffer upload;
         vk::DeviceSize tiles = 0;
+        std::byte *tileData = nullptr;
+        TerrainDamage coverage;
+        bool wiping = false, prepareTiles = false;
         std::byte *damage = nullptr;
         const std::byte *counter = nullptr;
         vk::DeviceSize counterOffset = 0;
@@ -64,7 +75,7 @@ template <unsigned Slots> class Swapchain {
     WindowHistory history;
     WindowTileMode tileMode;
     bool tiled = false;
-    uint64_t skipped = 0, tiles = 0, runs = 0;
+    uint64_t skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -236,13 +247,18 @@ public:
         if (f.tilePixels) {
             WindowHistory::Batch batch;
             std::memcpy(&batch, f.counter + f.counterOffset, sizeof(batch));
-            if (batch.tiles > 768 || batch.draw.instanceCount > batch.tiles ||
-                batch.tiles > 8 * batch.draw.instanceCount || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
+            auto valid = [](uint32_t count, uint32_t runs) {
+                return runs <= 384 && runs <= count && count <= 8 * runs;
+            };
+            if (!valid(batch.tiles, batch.draw.instanceCount) || !valid(batch.actorTiles, batch.actors.instanceCount) ||
+                batch.tiles + batch.actorTiles > 768 || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
             skipped += uint64_t(768) * f.tilePixels - batch.shaded;
             tiles += batch.tiles;
             runs += batch.draw.instanceCount;
+            actorTiles += batch.actorTiles;
+            actorRuns += batch.actors.instanceCount;
             f.tilePixels = 0;
         }
         f.pending = false;
@@ -255,6 +271,7 @@ public:
         frame.counter = timestamps ? mapped : nullptr;
         frame.counterOffset = counterOffset;
         frame.tiles = tileOffset;
+        frame.tileData = mapped + tileOffset;
         auto set = frame.set;
         vk::DescriptorImageInfo actors(*nearest, color, vk::ImageLayout::eGeneral);
         vk::DescriptorBufferInfo scanout(camera.buffer, 0, 256 * 384 * sizeof(uint32_t));
@@ -263,6 +280,12 @@ public:
                                            {set, 2, 0, 1, Type::eCombinedImageSampler, &actors},
                                            {set, 3, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
         device.updateDescriptorSets(writes, {});
+    }
+    void setOverlay(unsigned slot, const TerrainDamage &coverage, bool wiping) {
+        auto &frame = frames[slot];
+        frame.coverage = coverage;
+        frame.wiping = wiping;
+        frame.prepareTiles = true;
     }
     void setLCD(unsigned slot, vk::ImageView lcd) {
         vk::DescriptorImageInfo sampled(*nearest, lcd, vk::ImageLayout::eGeneral);
@@ -282,6 +305,8 @@ public:
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
         stats.backgroundRuns = runs;
+        stats.drawnOverlayTiles = actorTiles;
+        stats.overlayRuns = actorRuns;
     }
     bool partial() const {
         return partialFrame;
@@ -368,6 +393,14 @@ public:
             if (f.counter) {
                 f.tilePixels = (r.w / 32) * (r.h / 24);
             }
+        } else if (source == Scanout::Layers && f.prepareTiles) {
+            // Only the direct path needs a host-generated list. The
+            // same list can repaint this slot until its actors change.
+            TileDraw tiles;
+            tiles.draw.instanceCount = ActorCoverage::listTiles(f.coverage.tiles, tiles.ids);
+            tiles.draw.firstVertex = f.wiping ? 4u : 0u;
+            std::memcpy(f.tileData, &tiles, sizeof(tiles.draw) + tiles.draw.instanceCount * sizeof(uint32_t));
+            f.prepareTiles = false;
         }
         auto &rec = image.recordings[slot][variant];
         unsigned key = (unsigned(source) << 2) | (dual << 1) | bottom;
@@ -419,13 +452,15 @@ public:
                     }
                 }
                 if (source == Scanout::Layers) {
-                    // Both the count and tile IDs can change without
-                    // invalidating the swapchain image's command buffer.
                     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *tilePipeline);
-                    cmd.bindVertexBuffers(0, f.upload, f.tiles + sizeof(vk::DrawIndirectCommand));
-                    for (unsigned i = 0; i < (tiled ? 1u : draws); ++i) {
-                        cmd.setScissor(0, tiled ? area : clips[i]);
-                        cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
+                    if (tiled) {
+                        history.draw(cmd, index, true);
+                    } else {
+                        cmd.bindVertexBuffers(0, f.upload, f.tiles + sizeof(vk::DrawIndirectCommand));
+                        for (unsigned i = 0; i < draws; ++i) {
+                            cmd.setScissor(0, clips[i]);
+                            cmd.drawIndirect(f.upload, f.tiles, 1, sizeof(vk::DrawIndirectCommand));
+                        }
                     }
                 }
             }

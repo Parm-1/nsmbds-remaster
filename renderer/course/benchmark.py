@@ -59,6 +59,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
             tiles, runs = int(fields['background_tiles']), int(fields['background_runs'])
             if not 0 <= runs <= tiles <= 8 * runs:
                 raise SystemExit('Inconsistent window tile or run count')
+            if 'drawn_overlay_tiles' in fields:
+                drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
+                if (not 0 <= quads <= drawn <= 8 * quads or drawn > int(fields['overlay_tiles'])
+                        or tiles + drawn > 768 * int(fields['compared_windows'])):
+                    raise SystemExit('Inconsistent actor tile or run count')
         fields['background_pixels'] = str(available - skipped)
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
@@ -160,9 +165,11 @@ def compare(args, route):
                 raise SystemExit('Device, settings, final player state or final pixels differ. Discarding timing.')
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
-    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'atlas_builds', 'terrain_groups',
+    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'actor_passes', 'actor_pixels',
+                'atlas_builds', 'terrain_groups',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
-                'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles'):
+                'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
+                'drawn_overlay_tiles', 'overlay_runs'):
         for name, group in samples.items():
             if key in group[0]:
                 n = statistics.median(int(row[key]) for row in group)

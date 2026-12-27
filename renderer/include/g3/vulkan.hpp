@@ -19,6 +19,9 @@ enum class WindowTileMode { Auto, On, Off };
 struct TerrainStats {
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
+    // Render area of actor passes, in scaled pixels, including clears
+    // from replayed commands. This excludes cached poses.
+    std::uint64_t actorPasses = 0, actorPixels = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
@@ -27,6 +30,8 @@ struct TerrainStats {
     std::uint64_t comparedWindows = 0, skippedWindowPixels = 0;
     std::uint64_t backgroundTiles = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
+    // Timed window comparisons only. Direct repaints are excluded.
+    std::uint64_t drawnOverlayTiles = 0, overlayRuns = 0;
 };
 
 // One graphics queue, three asynchronous frame slots. Single producer.

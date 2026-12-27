@@ -376,6 +376,8 @@ static void pixels() {
     expectError<std::logic_error>([&] { gpu.presentTerrain({}, draws); });
     gpu.submitTerrain({}, true, draws);
     CHECK(rgb(0) == 0x123456 && rgb(1) == 0x123456);
+    // The small corner draw fits one 16x16 native region at 2x.
+    CHECK(gpu.terrainStats().actorPasses == 1 && gpu.terrainStats().actorPixels == 32 * 32);
     g3::Camera hud{};
     hud.setCounters(27, 400);
     gpu.submitTerrain(hud, true, draws);
@@ -478,7 +480,7 @@ static void pixels() {
 
     // Each slot reuses its own actor attachment after the first lap.
     // Composite against the previous frame, even when this slot hits.
-    auto hits = gpu.terrainStats().reusedActors;
+    auto lap = gpu.terrainStats();
     for (int i = 0; i < 12; ++i) {
         auto moving = draws[0];
         unsigned x = 40 + (i % 3) * 24;
@@ -489,7 +491,8 @@ static void pixels() {
             CHECK(rgb((40 + ((i - 1) % 3) * 24) * 2) != 0x123456);
         }
     }
-    CHECK(gpu.terrainStats().reusedActors - hits == 9);
+    CHECK(gpu.terrainStats().reusedActors - lap.reusedActors == 9);
+    CHECK(gpu.terrainStats().actorPasses - lap.actorPasses == 3);
     // A cell edit reaches the retained output once. Duplicate and
     // offscreen writes add no dispatches.
     auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {

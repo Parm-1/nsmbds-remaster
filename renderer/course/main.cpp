@@ -418,6 +418,8 @@ int main(int argc, char **argv) try {
                   << " rendered_frames=" << rendered
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
+                  << " actor_passes=" << stats.actorPasses - warmup.actorPasses
+                  << " actor_pixels=" << stats.actorPixels - warmup.actorPixels
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
                   << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
         if (window) {
@@ -430,7 +432,9 @@ int main(int argc, char **argv) try {
             if (opt.timestamps) {
                 std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels
                           << " background_tiles=" << stats.backgroundTiles - warmup.backgroundTiles
-                          << " background_runs=" << stats.backgroundRuns - warmup.backgroundRuns;
+                          << " background_runs=" << stats.backgroundRuns - warmup.backgroundRuns
+                          << " drawn_overlay_tiles=" << stats.drawnOverlayTiles - warmup.drawnOverlayTiles
+                          << " overlay_runs=" << stats.overlayRuns - warmup.overlayRuns;
             }
         }
         if (opt.realtime) {

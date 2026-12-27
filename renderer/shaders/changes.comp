@@ -9,8 +9,11 @@ layout(std140,binding=3) uniform Camera {
     uvec4 damage[6];
 } camera;
 layout(std430,set=1,binding=0) buffer History {
-    uint vertices, count, first, instance, drawn, shaded;
-    uint runs[768];
+    uint vertices, count, first, instance;
+    uint actorVertices, actorCount, actorFirst, actorInstance;
+    uint drawn, shaded, actorTiles;
+    // Each eight-tile group has at most four runs of either kind.
+    uint runs[384], actors[384];
     uint overlaid[768];
     uint pixels[49152];
 } prev;
@@ -27,9 +30,14 @@ void main() {
     uint bits=mode.reset!=0u ? ~0u : camera.damage[row>>2][row&3u];
     uint first=gl_WorkGroupID.x*8u;
     if (((bits>>first)&255u)==0u) return;
+    // Retain actor pixels on this particular swapchain image when
+    // neither the scenery nor the actor changed since it was acquired.
+    uint covered=mode.layered!=0u ? bits & camera.rows[row>>2][row&3u] : 0u;
     uint y=row*8u;
     uint delta=0u;
-    if ((bits & (1u<<(x>>3)))!=0u) {
+    // Seed the entire snapshot on reset. Later, covered tiles can
+    // leave the old background in place until it is visible again.
+    if (mode.reset!=0u || ((bits & ~covered) & (1u<<(x>>3)))!=0u) {
         for (uint i=0u;i<8u;i++) {
             uint index=(y+i)*256u+x;
             uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
@@ -49,14 +57,28 @@ void main() {
         dirty[lane]=0u;
         if ((bits & (1u<<column))!=0u) {
             uint id=row*32u+column;
-            uint changed=0u;
-            if (mode.reset!=0u || prev.overlaid[id]!=0u) changed=65535u;
-            for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
-            // Restore the background on the first frame after the
-            // actor leaves. While covered, the overlay supplies it.
-            uint covered=mode.layered & (camera.rows[row>>2][row&3u]>>column);
-            prev.overlaid[id]=covered;
-            if (covered==0u) dirty[lane]=changed;
+            uint mask=(covered>>first)&255u;
+            uint bit=1u<<lane;
+            if ((mask&bit)!=0u) {
+                // The actor pass samples both layers, so it replaces
+                // the background pass over this entire horizontal run.
+                if ((mask&(bit>>1))==0u) {
+                    uint length=uint(findLSB(~(mask>>lane)));
+                    bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
+                    uint at=atomicAdd(prev.actorCount,1u);
+                    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13);
+                    if (mode.pitch!=0u) atomicAdd(prev.actorTiles,length);
+                }
+                prev.overlaid[id]=1u;
+            } else {
+                // An uncovered tile must be restored even if its
+                // current background happens to match the snapshot.
+                uint changed=0u;
+                if (mode.reset!=0u || prev.overlaid[id]!=0u) changed=65535u;
+                for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
+                dirty[lane]=changed;
+                prev.overlaid[id]=0u;
+            }
         }
     }
     barrier();
