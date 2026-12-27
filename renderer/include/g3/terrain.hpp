@@ -96,12 +96,12 @@ private:
         }();
         for (unsigned x = 0; x < 32; x += 8) {
             unsigned mask = (bits >> x) & 255;
-            // Each 16-bit ID is its aligned base plus a 3-bit offset.
-            // Broadcast the base to four lanes without carries.
-            auto base = std::uint64_t(y * 32 + x) * 0x0001000100010001ull;
-            auto ids = std::bit_cast<std::array<std::uint64_t, 2>>(table.offsets[mask]);
-            ids[0] |= base;
-            ids[1] |= base;
+            // The low three bits select a tile in this aligned group.
+            // A fixed eight-lane loop lets the compiler broadcast the base.
+            auto ids = table.offsets[mask];
+            for (auto &id : ids) {
+                id |= y * 32 + x;
+            }
             // Even with previous rows full, all eight lanes fit
             // in the 768 IDs. The next store overwrites the unused tail.
             std::memcpy(out.data() + count, ids.data(), sizeof(ids));
