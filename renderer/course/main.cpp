@@ -575,6 +575,7 @@ int main(int argc, char **argv) try {
                   << " clear_spans_per_row=" << stats.clearSpansPerRow
                   << " actor_draws=" << stats.actorDraws - warmup.actorDraws
                   << " actor_instances=" << stats.actorInstances - warmup.actorInstances
+                  << " actor_history_writes=" << stats.actorHistoryWrites - warmup.actorHistoryWrites
                   << " actor_upload_bytes=" << stats.actorUploadBytes - warmup.actorUploadBytes
                   << " actor_projections=" << stats.actorProjections - warmup.actorProjections
                   << " reused_actor_bounds=" << stats.reusedActorBounds - warmup.reusedActorBounds

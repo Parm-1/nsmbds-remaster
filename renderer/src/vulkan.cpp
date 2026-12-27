@@ -1,4 +1,5 @@
 #include "g3/vulkan.hpp"
+#include "g3/actor_history.hpp"
 #include <vulkan/vulkan.hpp>
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <bitset>
 #include <cstring>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 
@@ -386,11 +388,9 @@ struct TerrainCommands {
 struct RenderTarget {
     Target color;
     vk::UniqueFramebuffer framebuffer;
-    TerrainDamage covered;
+    ActorHistory history;
     Actor::Clip region{0, 0, 0, 0};
     unsigned tileCount = 0;
-    std::vector<Actor> lastActors;
-    ActorCoverage::Projection projection;
 };
 
 struct Slot {
@@ -417,109 +417,6 @@ struct Slot {
     bool pending = false;
     bool captured = false, wiping = false, builtAtlas = false;
     unsigned query = 0, queryCount = 0;
-};
-
-// Match against the last displayed draw list, independently of which
-// attachment and upload slot are next in the rotation.
-struct ActorEdits {
-    enum Change : std::uint8_t { Project, Repaint, Same };
-    std::vector<Change> changes;
-    unsigned prefix = 0, suffix = 0, matches = 0, repaints = 0;
-
-    static Change compareDraw(const Actor &a, const Actor &b) {
-        if (a == b) {
-            return Same;
-        }
-        // Palettes never affect coverage. The lava mesh already bounds
-        // the highest crest at every phase. Keep ordinary rotations exact.
-        bool wave = b.effect == Actor::Effect::Lava && !b.rotateZ;
-        if (!wave && a.paletteShift == b.paletteShift) {
-            return Project;
-        }
-        auto adjusted = a;
-        adjusted.paletteShift = b.paletteShift;
-        if (wave) {
-            adjusted.turn = b.turn;
-        }
-        return adjusted == b ? Repaint : Project;
-    }
-
-    void compare(std::span<const Actor> before, std::span<const Actor> next) {
-        prefix = suffix = matches = repaints = 0;
-        if (before.size() == next.size()) {
-            changes.resize(next.size());
-            // Draw order is significant. Never match a pose across a
-            // reorder, even if the same pose exists elsewhere.
-            for (unsigned i = 0; i < next.size(); ++i) {
-                auto change = compareDraw(before[i], next[i]);
-                changes[i] = change;
-                matches += change == Same;
-                repaints += change == Repaint;
-            }
-        } else {
-            changes.clear();
-            auto shared = std::min(before.size(), next.size());
-            while (prefix < shared && before[prefix] == next[prefix]) {
-                ++prefix;
-            }
-            while (suffix < shared - prefix && before[before.size() - 1 - suffix] == next[next.size() - 1 - suffix]) {
-                ++suffix;
-            }
-            matches = prefix + suffix;
-        }
-    }
-
-    ActorCoverage::Cached lookup(const ActorCoverage::Projection &old, unsigned i, unsigned count) const {
-        if (!matches && !repaints) {
-            return {};
-        }
-        if (i < prefix || (!changes.empty() && changes[i] != Project)) {
-            return old[i];
-        }
-        if (i >= count - suffix) {
-            return old[unsigned(old.ends.size()) - (count - i)];
-        }
-        return {};
-    }
-
-    void include(TerrainDamage &damage, const RenderTarget &old, std::span<const Actor> actors,
-                 const ActorCoverage::Projection &next, const TerrainDamage &covered) const {
-        if (damage.tiles == TerrainDamage::full().tiles) {
-            return;
-        }
-        // A mesh or texture change drops the draw list but the former
-        // pixels must still be erased. Handle an all-culled list here too.
-        if (!matches || actors.empty()) {
-            damage.include(old.covered);
-            damage.include(covered);
-            return;
-        }
-        auto mark = [&](const ActorCoverage::Projection &list, unsigned i) {
-            for (auto c : list[i]) {
-                damage.add(c.left, c.top, c.right, c.bottom);
-            }
-        };
-        if (!changes.empty()) {
-            if (matches == actors.size()) {
-                return;
-            }
-            for (unsigned i = 0; i < actors.size(); ++i) {
-                if (changes[i] != Same) {
-                    mark(old.projection, i);
-                    if (changes[i] == Project) {
-                        mark(next, i);
-                    }
-                }
-            }
-        } else {
-            for (unsigned i = prefix; i < old.lastActors.size() - suffix; ++i) {
-                mark(old.projection, i);
-            }
-            for (unsigned i = prefix; i < actors.size() - suffix; ++i) {
-                mark(next, i);
-            }
-        }
-    }
 };
 
 unsigned pipelineKey(const Batch &b) {
@@ -552,7 +449,7 @@ struct Vulkan::Impl {
     std::vector<ActorRun> actorRuns;
     ActorCoverage::Projection projected;
     ActorEdits edits, targetEdits;
-    std::vector<Actor> repaintActors;
+    ActorRepaint repaintActors;
     unsigned indirectLimit = 1;
     PFN_vkCmdDrawIndexedIndirectCountKHR drawCount = nullptr;
     TerrainStats stats;
@@ -560,12 +457,12 @@ struct Vulkan::Impl {
     void invalidateActors() {
         windowTracked = false;
         for (auto &image : targets) {
-            image.lastActors.clear();
+            image.history.draws.clear();
         }
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
-    Actor::Clip selectRepaint(Slot &, const TerrainDamage &, Actor::Clip, std::span<const Actor>);
-    Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped);
+    Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped,
+                              std::optional<TerrainDamage> &repaint);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
     template <class T> void drawFixedBatches(Slot &, std::span<const T>);
     void makeReadable(Slot &);
@@ -1570,10 +1467,15 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             }
         }
         auto &output = *slot.output3D;
-        bool keep = !actors.empty() && std::ranges::equal(actors, output.lastActors);
-        if (!sharedColor || !keep) {
-            edits.compare(last.output3D->lastActors, actors);
+        // Shared color has one history. With rotating images the compositor
+        // and the attachment can have two different previous draw lists.
+        bool same = edits.compare(last.output3D->history.draws, actors);
+        if (!sharedColor) {
+            same = retainedPass ? targetEdits.compare(output.history.draws, actors)
+                                : std::ranges::equal(actors, output.history.draws);
         }
+        bool keep = same && !actors.empty();
+        std::optional<TerrainDamage> repaint;
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
         TerrainView view{*camera};
@@ -1590,20 +1492,23 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             ++stats.reusedActors;
             // A shared image can have been drawn from a different upload
             // slot. Republish its coverage with this slot's new camera.
-            view.coverage = output.covered;
+            view.coverage = output.history.covered;
             std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
-            region = prepareActors(slot, view, actors, clipped);
+            region = prepareActors(slot, view, actors, clipped, repaint);
             if (region.left == region.right) {
                 actors = {};
             }
             std::memcpy(dst, &view, sizeof(view));
         }
-        // Compare with the immediately preceding frame even when the
-        // actor attachment happens to match this slot's older draw list.
+        // The same damage also restores vacated screen tiles. Only a
+        // rotating attachment needs a separate comparison for the screen.
         auto sceneryDamage = windowDamage;
-        if (!sharedColor || !keep) {
-            edits.include(windowDamage, *last.output3D, actors, keep ? output.projection : projected, view.coverage);
+        if (sharedColor && repaint) {
+            windowDamage.include(*repaint);
+        } else if (!sharedColor || !keep) {
+            edits.include(windowDamage, last.output3D->history, actors, keep ? output.history.projection : projected,
+                          view.coverage);
         }
         // The collision overlay needs panel IDs even on transparent tiles.
         static constexpr TerrainDamage unknown{};
@@ -1629,10 +1534,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
-        auto list = slot.partial ? std::span<const Actor>(repaintActors) : actors;
-        ActorClear clear = slot.partial ? ActorClear(slot.area)
-                           : rowPass    ? ActorClear(vk::Rect2D({}, extent))
-                                        : ActorClear(region, last.output3D->region, scale, predictArea);
+        auto list = slot.partial ? std::span<const Actor>(repaintActors.draws) : actors;
+        ActorClear clear = slot.keepActors ? ActorClear(vk::Rect2D{})
+                           : slot.partial  ? ActorClear(slot.area)
+                           : rowPass       ? ActorClear(vk::Rect2D({}, extent))
+                                           : ActorClear(region, last.output3D->region, scale, predictArea);
         unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
         if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
@@ -1656,14 +1562,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             area = clear.fresh();
         }
         if (!keep) {
-            output.covered = view.coverage;
             output.region = region;
-            std::swap(output.projection, projected);
-            if (actors.empty()) {
-                output.lastActors.clear();
-            } else {
-                output.lastActors.assign(actors.begin(), actors.end());
-            }
+            const auto *diff = sharedColor ? &edits : retainedPass ? &targetEdits : nullptr;
+            stats.actorHistoryWrites += output.history.replace(actors, view.coverage, projected, diff);
         }
         slot.shading = shading;
         slot.wiping = wiping;
@@ -1688,7 +1589,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         ++stats.actorPasses;
         if (rowPass) {
             ++stats.rowClears;
-            auto tiles = clearedTiles(slot.output3D->covered, stats.clearSpansPerRow);
+            auto tiles = clearedTiles(slot.output3D->history.covered, stats.clearSpansPerRow);
             stats.actorPixels += tiles * 64 * scale * scale;
         } else {
             stats.actorPixels += pixelsIn(slot.area);
@@ -1739,7 +1640,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
     if (!camera) {
         // A geometry pass replaces the image even when the submitting
         // slot had no terrain commands. Its upload range is also reused.
-        slot.output3D->lastActors.clear();
+        slot.output3D->history.draws.clear();
         if (slot.terrain) {
             slot.tileCache = {};
         }
@@ -1817,7 +1718,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
     if (v.retainedPass) {
-        v.repaintActors.reserve(ActorUploads::capacity);
+        v.repaintActors.draws.reserve(ActorUploads::capacity);
     }
     if (v.instanced) {
         v.actorRuns.reserve(ActorUploads::capacity);
@@ -1867,90 +1768,40 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     v.bounds = std::move(bounds);
 }
 
-// A color attachment can be several submissions older than the image
-// on screen. Compare against that attachment before replacing its history.
-Actor::Clip Vulkan::Impl::selectRepaint(Slot &slot, const TerrainDamage &covered, Actor::Clip region,
-                                       std::span<const Actor> actors) {
-    auto &output = *slot.output3D;
-    if (output.lastActors.empty()) {
-        return {};
-    }
-    if (!sharedColor) {
-        targetEdits.compare(output.lastActors, actors);
-    }
-    auto &diff = sharedColor ? edits : targetEdits;
-    if (!diff.matches) {
-        return {};
-    }
-    TerrainDamage damage{};
-    diff.include(damage, output, actors, projected, covered);
-
-    // A vacated tile with no remaining actors is no longer sampled.
-    // The compositor still restores it using the full screen damage.
-    int l = 256, t = 192, r = 0, b = 0;
-    for (int y = 0; y < 24; ++y) {
-        auto bits = damage.tiles[y] & covered.tiles[y];
-        if (bits) {
-            l = std::min(l, std::countr_zero(bits) * 8);
-            r = std::max(r, (32 - std::countl_zero(bits)) * 8);
-            t = std::min(t, y * 8);
-            b = (y + 1) * 8;
-        }
-    }
-    if (l <= region.left && r >= region.right && t <= region.top && b >= region.bottom) {
-        return {};
-    }
-
-    // Replay every draw that touches the rectangle, in submission
-    // order. Clip even unchanged meshes that extend beyond its edge.
-    Actor::Clip box{std::int16_t(l), std::int16_t(t), std::int16_t(r), std::int16_t(b)};
-    auto touches = [&](Actor::Clip c) {
-        return c.left < r && l < c.right && c.top < b && t < c.bottom;
-    };
-    repaintActors.clear();
-    for (unsigned i = 0; i < actors.size(); ++i) {
-        auto pieces = projected[i];
-        if (pieces.empty()) {
-            ++stats.culledActors;
-        } else if (l >= r || !std::ranges::any_of(pieces, touches)) {
-            ++stats.retainedActors;
-        } else {
-            auto &c = repaintActors.emplace_back(actors[i]).clip;
-            c = {std::max(c.left, box.left), std::max(c.top, box.top), std::min(c.right, box.right),
-                 std::min(c.bottom, box.bottom)};
-        }
-    }
-    if (repaintActors.empty()) {
-        slot.keepActors = true;
-        ++stats.reusedActors;
-        return {};
-    }
-    ++stats.partialActorPasses;
-    slot.partial = true;
-    slot.area = renderArea(box, scale, 8);
-    return box;
-}
-
-Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped) {
-    const auto &previous = ring[current].output3D->projection;
+Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped,
+                                       std::optional<TerrainDamage> &repaint) {
+    const auto &previous = ring[current].output3D->history.projection;
     auto reused = edits.matches + edits.repaints;
     stats.reusedActorBounds += reused;
     stats.actorProjections += actors.size() - reused;
     Actor::Clip scissor{};
     auto project = [&](auto visit) {
-        auto reuse = [&](unsigned i) { return edits.lookup(previous, i, unsigned(actors.size())); };
-        if (!retainedPass) {
+        auto reuse = [&](unsigned i) {
+            return reused ? edits.lookup(previous, i, unsigned(actors.size())) : ActorCoverage::Cached{};
+        };
+        const auto &diff = sharedColor ? edits : targetEdits;
+        // When all actors move, emit instances as they are projected.
+        if (!retainedPass || !diff.matches) {
             return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
         }
         // Finish projecting the complete list before choosing a smaller
         // draw list. Its indices can differ from the projection indices.
         auto region = bounds.project(view.coverage.tiles, actors, [](const Actor &, bool) {}, reuse, &projected);
         if (region.left != region.right) {
-            scissor = selectRepaint(slot, view.coverage, region, actors);
-            if (slot.keepActors) {
+            diff.include(repaint.emplace(), slot.output3D->history, actors, projected, view.coverage);
+            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, projected);
+            stats.culledActors += repaintActors.culled;
+            stats.retainedActors += repaintActors.retained;
+            if (mode == ActorRepaint::Reuse) {
+                slot.keepActors = true;
+                ++stats.reusedActors;
                 actors = {};
-            } else if (slot.partial) {
-                actors = repaintActors;
+            } else if (mode == ActorRepaint::Partial) {
+                slot.partial = true;
+                ++stats.partialActorPasses;
+                scissor = repaintActors.box;
+                slot.area = renderArea(scissor, scale, 8);
+                actors = repaintActors.draws;
             }
             for (unsigned i = 0; i < actors.size(); ++i) {
                 visit(actors[i], slot.partial || !projected[i].empty());
@@ -2033,7 +1884,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
         if (stats.clearSpansPerRow == 1) {
             cmd.bindVertexBuffers(0, *slot.upload.buffer, vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
         }
-        cmd.draw(4, slot.output3D->covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
+        cmd.draw(4, slot.output3D->history.covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
     }
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
@@ -2156,7 +2007,7 @@ void Vulkan::present(bool dual, bool bottom, const Word *topPixels, const Word *
             throw std::logic_error("No composed frame to present");
         }
         auto source = slot.dual                                                                     ? Scanout::Screens
-                      : v.normal.background && !slot.captured && !slot.output3D->lastActors.empty() ? Scanout::Layers
+                      : v.normal.background && !slot.captured && !slot.output3D->history.draws.empty() ? Scanout::Layers
                                                                                                     : Scanout::Terrain;
         v.swapchain->draw(index, source, dual, bottom);
     }

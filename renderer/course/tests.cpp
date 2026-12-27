@@ -643,7 +643,12 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     }
     actors.front().anchor[1] = 0;
     actors[15].anchor = {248, 184, 1, .5f};
+    std::uint16_t revision = 0;
     auto check = [&](bool refresh = false) {
+        // Drop the reference history with an unused palette update so
+        // a stale actor list cannot make both renderers agree.
+        ++revision;
+        full.writePalette(256, std::as_bytes(std::span(&revision, 1)));
         // A full scenery pass also samples all the preserved actor pixels.
         gpu.submitTerrain({}, true, actors, refresh ? g3::TerrainDamage::full() : g3::TerrainDamage{});
         full.submitTerrain({}, true, actors);
@@ -663,11 +668,45 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     auto end = gpu.terrainStats();
     CHECK(end.actorRetention && !reference.actorRetention);
     CHECK(end.retainedActors - base.retainedActors == 24 * 16);
+    CHECK(end.actorHistoryWrites - base.actorHistoryWrites == 24);
+    CHECK(full.terrainStats().actorHistoryWrites - reference.actorHistoryWrites == 24 * 17);
     CHECK(end.partialActorPasses - base.partialActorPasses == 24);
     CHECK(end.actorInstances - base.actorInstances == 24);
     CHECK(full.terrainStats().actorInstances - reference.actorInstances == 24 * 17);
     CHECK(end.actorPixels - base.actorPixels == 24 * 64 * scale * scale);
     CHECK(full.terrainStats().actorPixels - reference.actorPixels == 24 * 256 * 192 * scale * scale);
+
+    // Start each edit with identical history across all three slots.
+    // Stable draws between two changes keep their bounds and records.
+    auto original = actors;
+    auto edit = [&](unsigned first, unsigned last, bool pan) {
+        actors = original;
+        for (unsigned i = 0; i < 3; ++i) {
+            check();
+        }
+        auto start = gpu.terrainStats();
+        for (unsigned i = first; i <= last; ++i) {
+            if (pan || i == first || i == last) {
+                actors[i].anchor[0] += 1;
+            }
+        }
+        check(pan);
+        auto after = gpu.terrainStats();
+        unsigned moved = pan ? unsigned(actors.size()) : first == last ? 1 : 2;
+        CHECK(after.actorProjections - start.actorProjections == moved);
+        CHECK(after.reusedActorBounds - start.reusedActorBounds == actors.size() - moved);
+        CHECK(after.actorHistoryWrites - start.actorHistoryWrites == moved);
+        if (pan) {
+            CHECK(after.partialActorPasses == start.partialActorPasses);
+            CHECK(after.actorInstances - start.actorInstances == actors.size());
+        }
+    };
+    edit(0, 0, false);
+    edit(8, 8, false);
+    edit(16, 16, false);
+    edit(2, 10, false);
+    edit(0, 16, true);
+    actors = original;
 
     // A wide background quad straddles the update rectangle. A moving
     // foreground quad exposes it again, including a clipped edge.

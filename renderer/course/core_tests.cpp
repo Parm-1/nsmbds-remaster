@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "frame_changes.hpp"
+#include "g3/actor_history.hpp"
 #include "frame_clock.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -291,6 +292,82 @@ static void retainedProjections() {
         }
         CHECK(rebuilt.tiles == reference.tiles);
         std::swap(prior, next);
+    }
+}
+
+static void actorHistory() {
+    g3::Vertex mesh[] = {{{0, 0}}, {{8, 0}}, {{0, -8}}, {{8, -8}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    std::array<g3::Actor, 8> base{};
+    for (unsigned i = 0; i < base.size(); ++i) {
+        base[i] = {0, 6, {float(i * 16), 8, 1, .5f}};
+    }
+    g3::ActorEdits edits;
+    g3::ActorRepaint plan;
+    g3::ActorCoverage::Projection projected;
+    auto visit = [](const g3::Actor &, bool) {};
+    auto check = [&](std::span<const g3::Actor> before, std::span<const g3::Actor> next,
+                     const g3::TerrainDamage &expected, unsigned writes) {
+        g3::ActorHistory old;
+        old.draws.assign(before.begin(), before.end());
+        bounds.project(old.covered.tiles, before, visit, [](unsigned) { return g3::ActorCoverage::Cached{}; },
+                       &old.projection);
+        bool equal = edits.compare(old.draws, next);
+        CHECK(equal == std::ranges::equal(before, next));
+        auto reuse = [&](unsigned i) { return edits.lookup(old.projection, i, unsigned(next.size())); };
+        g3::TerrainDamage cover, reference, damage;
+        auto region = bounds.project(cover.tiles, next, visit, reuse, &projected);
+        CHECK(region == bounds.mask(reference.tiles, next));
+        CHECK(cover.tiles == reference.tiles);
+        edits.include(damage, old, next, projected, cover);
+        CHECK(damage.tiles == expected.tiles);
+        auto mode = plan.select(cover, damage, region, next, projected);
+        CHECK(old.replace(next, cover, projected, &edits) == writes);
+        CHECK(std::ranges::equal(old.draws, next) && old.covered.tiles == reference.tiles);
+        return mode;
+    };
+
+    // Every subset moves one tile right. Each edited actor damages
+    // exactly two tiles. Stationary actors inside the box must replay.
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        auto next = base;
+        g3::TerrainDamage expected;
+        for (unsigned i = 0; i < next.size(); ++i) {
+            if (mask & (1u << i)) {
+                next[i].anchor[0] += 8;
+                expected.tiles[1] |= 3u << (2 * i);
+            }
+        }
+        auto mode = check(base, next, expected, std::popcount(mask));
+        CHECK(edits.matches == base.size() - std::popcount(mask));
+        if (!mask) {
+            CHECK(mode == g3::ActorRepaint::Reuse && plan.retained == base.size());
+        } else if ((mask & 129) == 129) {
+            CHECK(mode == g3::ActorRepaint::Full);
+        } else {
+            unsigned first = std::countr_zero(mask), end = std::bit_width(mask);
+            CHECK(mode == g3::ActorRepaint::Partial && plan.draws.size() == end - first);
+            CHECK(plan.retained + plan.draws.size() == base.size());
+            CHECK(plan.box.left == int(first * 16 + 8) && plan.box.right == int(end * 16));
+            CHECK(plan.box.top == 8 && plan.box.bottom == 16);
+            for (unsigned i = first; i < end; ++i) {
+                next[i].clip = plan.box;
+                CHECK(plan.draws[i - first] == next[i]);
+            }
+        }
+    }
+
+    // Shift every possible suffix by inserting and removing a disjoint actor.
+    g3::TerrainDamage extra;
+    extra.tiles[10] = 1u << 23;
+    for (unsigned i = 0; i <= base.size(); ++i) {
+        std::vector<g3::Actor> larger(base.begin(), base.end());
+        larger.insert(larger.begin() + i, g3::Actor{0, 6, {184, 80, 1, .5f}});
+        CHECK(check(base, larger, extra, larger.size()) == g3::ActorRepaint::Partial);
+        CHECK(edits.matches == base.size() && plan.draws.size() == 1);
+        CHECK(check(larger, base, extra, base.size()) == g3::ActorRepaint::Reuse);
+        CHECK(edits.matches == base.size() && plan.retained == base.size());
     }
 }
 
@@ -2958,6 +3035,7 @@ int main(int argc, char **argv) {
     coverage();
     actorEdges();
     retainedProjections();
+    actorHistory();
     boardCoverage();
     curvedCoverage();
     mushrooms();

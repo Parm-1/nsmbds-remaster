@@ -85,6 +85,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             candidates = instances + int(fields['culled_actors']) + retained
             if min(projected, reused) < 0 or projected + reused != candidates:
                 raise SystemExit('Inconsistent actor projection counts')
+            if not 0 <= int(fields.get('actor_history_writes', 0)) <= candidates:
+                raise SystemExit('Inconsistent actor history writes')
     if 'actor_batch_limit' in fields:
         limit = int(fields['actor_batch_limit'])
         counted = int(fields['counted_actor_passes'])
@@ -412,7 +414,8 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
-                'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_projections', 'reused_actor_bounds',
+                'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
+                'actor_projections', 'reused_actor_bounds',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
