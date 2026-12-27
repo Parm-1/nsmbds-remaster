@@ -424,7 +424,7 @@ Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fr
 
 #### Test the displayed window without a ROM
 
-The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six images per resolution, with 12 presentations of each to exercise swapchain reuse. The generated pattern covers repeated, varying and sparse row masks. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) also runs the existing actor and swapchain tests with presentation timestamps enabled.
+The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six background images per resolution, with 12 presentations of each to exercise swapchain reuse. The generated pattern covers repeated, varying and sparse row masks. Seven additional images per resolution check the separate 4× actor overlay. A moving square crosses a stationary one, moves away, disappears and returns. The test checks both the exposed background and the untouched squares against expected colors at 720p, 1080p, 1440p and 2160p. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) enables the Khronos validation layer with synchronization checks for this window test. It also runs the existing actor and swapchain tests with presentation timestamps enabled.
 
 With X11 development headers, Xvfb and xauth installed, run the following from the repository root.
 

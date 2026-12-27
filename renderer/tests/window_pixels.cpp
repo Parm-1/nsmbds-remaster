@@ -3,6 +3,7 @@
 #include "check.hpp"
 #include <cstdio>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <SDL_syswm.h>
@@ -51,9 +52,13 @@ std::unique_ptr<g3::Terrain> pattern() {
     return terrain;
 }
 
+struct Square {
+    unsigned x, y, rgb;
+};
+
 // Read only this test window, on an isolated 24-bit Xvfb display.
 // The window server may still be processing a queued presentation.
-void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame) {
+void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame, std::span<const Square> squares = {}) {
     SDL_SysWMinfo info{};
     SDL_VERSION(&info.version);
     CHECK(SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11);
@@ -75,6 +80,11 @@ void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame)
                     unsigned u = (2 * (x - left) + 1) * 256 / (2 * view);
                     unsigned c = rgb(indexAt(u, v, frame));
                     expected = (channel(c & 31) << 16) | (channel((c >> 5) & 31) << 8) | channel(c >> 10);
+                    for (auto square : squares) {
+                        if (u >= square.x && u < square.x + 8 && v >= square.y && v < square.y + 8) {
+                            expected = square.rgb;
+                        }
+                    }
                 }
                 unsigned actual = XGetPixel(image.get(), x, y) & 0xffffff;
                 if (actual != expected) {
@@ -168,12 +178,59 @@ void checkWindow(unsigned height) {
     std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height, width * height * 6,
                 static_cast<unsigned long long>(area));
 }
+
+// Exercise the separate 4x actor attachment through the swapchain.
+// The last square passes over the third one, leaves and returns.
+void checkRetained(unsigned height) {
+    unsigned width = height * 16 / 9;
+    g3::SDLWindow window("G3 retained actors", width, height, false, false, 4, false, g3::Presenter::Vulkan);
+    CHECK(window.drawable().width == width && window.drawable().height == height);
+    g3::Vulkan gpu(4, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
+                   g3::ActorClears::Retained);
+    auto terrain = pattern();
+    gpu.loadTerrain(*terrain);
+    auto corner = [](float x, float y) { return g3::Vertex{{x, -y, 0, 1}, 0, 0, 0xff00ff00, 0, 0}; };
+    g3::Vertex vertices[8] = {corner(0, 0), corner(8, 0), corner(0, 8), corner(8, 8)};
+    for (unsigned i = 0; i < 4; ++i) {
+        vertices[i + 4] = vertices[i];
+        vertices[i + 4].rgba = 0xff0000ff;
+    }
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7};
+    gpu.loadActors(vertices, indices);
+    Square squares[] = {{8, 8, 0x00ff00}, {248, 184, 0x00ff00}, {40, 64, 0x00ff00}, {24, 64, 0xff0000}};
+    g3::Actor actors[] = {{0, 6, {8, 8, 1, .5f}}, {0, 6, {248, 184, 1, .5f}},
+                          {0, 6, {40, 64, 1, .5f}}, {6, 6, {24, 64, 1, .25f}}};
+    auto show = [&](unsigned count, unsigned x, bool refresh = false) {
+        squares[3].x = x;
+        actors[3].anchor[0] = float(x);
+        gpu.presentTerrain({}, std::span(actors).first(count),
+                           refresh ? g3::TerrainDamage::full() : g3::TerrainDamage{});
+        gpu.wait();
+        verify(window.handle(), width, height, 0, std::span(squares).first(count));
+    };
+    show(4, 24, true);
+    show(4, 32);
+    show(4, 40);
+    show(4, 48);
+    show(3, 48);
+    show(4, 24, true);
+    show(0, 24);
+    auto stats = gpu.terrainStats();
+    CHECK(stats.overlayFrames == 6 && stats.actorPasses == 5);
+    CHECK(stats.partialActorPasses == 4 && stats.retainedActors == 13);
+    CHECK(stats.actorInstances == 10 && stats.reusedActors == 1);
+    std::printf("actors_verified=%ux%u pixels=%u partial=%llu retained=%llu\n", width, height, width * height * 7,
+                static_cast<unsigned long long>(stats.partialActorPasses),
+                static_cast<unsigned long long>(stats.retainedActors));
+}
 } // namespace
 
 int main() {
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     for (unsigned height : {720, 1080, 1440, 2160}) {
         checkWindow(height);
+        checkRetained(height);
     }
     SDL_Quit();
 }
