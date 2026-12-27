@@ -247,8 +247,10 @@ struct ActorClear {
 
     // The GPU reads current row spans at draw time. Keep the same render
     // area across camera and pose changes so they never force a recording.
-    explicit ActorClear(vk::Extent2D extent)
-        : required({}, extent), fixed(required), target(pixelsIn(required)), limit(target), scale(1) {}
+    // Partial repaints must also use their exact area. Enlarging it
+    // could erase an actor that was left out of the draw list.
+    explicit ActorClear(vk::Rect2D exact)
+        : required(exact), fixed(required), target(pixelsIn(required)), limit(target), scale(1) {}
 
     ActorClear(Actor::Clip box, Actor::Clip last, unsigned factor, bool adaptive)
         : region(box), previous(last), scale(factor) {
@@ -306,7 +308,7 @@ bool covers(vk::Rect2D old, vk::Rect2D next) {
 struct TerrainCommands {
     struct Key {
         unsigned draws;
-        bool keep, shade, wipe, capture, clipped;
+        bool keep, shade, wipe, capture, clipped, partial;
         bool operator==(const Key &) const = default;
     };
     struct Entry {
@@ -404,7 +406,7 @@ struct Slot {
     vk::Image lcdImage;
     vk::DescriptorSet graphics, composite;
     bool dual = false, terrain = false;
-    bool keepActors = false, counted = false;
+    bool keepActors = false, counted = false, partial = false;
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
@@ -534,7 +536,7 @@ struct Vulkan::Impl {
     vk::UniqueDevice device;
     vk::Queue queue;
     vk::UniqueCommandPool pool;
-    vk::UniqueRenderPass pass, rowPass;
+    vk::UniqueRenderPass pass, rowPass, retainedPass;
     Target depth;
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptorPool;
@@ -549,7 +551,8 @@ struct Vulkan::Impl {
     // Single-producer scratch. Recorded indirect draws read only slot data.
     std::vector<ActorRun> actorRuns;
     ActorCoverage::Projection projected;
-    ActorEdits edits;
+    ActorEdits edits, targetEdits;
+    std::vector<Actor> repaintActors;
     unsigned indirectLimit = 1;
     PFN_vkCmdDrawIndexedIndirectCountKHR drawCount = nullptr;
     TerrainStats stats;
@@ -561,6 +564,7 @@ struct Vulkan::Impl {
         }
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
+    Actor::Clip selectRepaint(Slot &, const TerrainDamage &, Actor::Clip, std::span<const Actor>);
     Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
     template <class T> void drawFixedBatches(Slot &, std::span<const T>);
@@ -925,9 +929,19 @@ void Vulkan::Impl::initPass(ActorClears clears) {
         Stage::eColorAttachmentOutput | Stage::eComputeShader | Stage::eFragmentShader | Stage::eTransfer,
         Stage::eColorAttachmentOutput, Access::eColorAttachmentWrite, Access::eColorAttachmentWrite);
     vk::SubpassDependency dependencies[] = {reuse, reuseColor};
-    vk::RenderPassCreateInfo info({}, attachments, subpass, {sharedColor ? 2u : 1u, dependencies});
+    stats.actorRetention = clears == ActorClears::Retained;
+    if (stats.actorRetention) {
+        dependencies[1].dstAccessMask |= Access::eColorAttachmentRead;
+    }
+    unsigned dependencyCount = sharedColor || stats.actorRetention ? 2u : 1u;
+    vk::RenderPassCreateInfo info({}, attachments, subpass, {dependencyCount, dependencies});
     pass = device->createRenderPassUnique(info);
-    if (clears != ActorClears::Bounds) {
+    if (stats.actorRetention) {
+        // The previous pass finished in GENERAL. Preserve its contents
+        // outside renderArea. Depth is still transient and cleared inside.
+        attachments[0].initialLayout = Layout::eGeneral;
+        retainedPass = device->createRenderPassUnique(info);
+    } else if (clears != ActorClears::Bounds) {
         stats.clearSpansPerRow = clears == ActorClears::Spans ? 4 : 1;
         // Only the load operations differ, so the geometry pipelines and
         // framebuffers remain compatible with the ordinary DS pass.
@@ -1570,6 +1584,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         vk::Rect2D area{};
         bool clipped = false;
         Actor::Clip region{0, 0, 0, 0};
+        slot.partial = false;
+        slot.keepActors = keep;
         if (keep) {
             ++stats.reusedActors;
             // A shared image can have been drawn from a different upload
@@ -1613,8 +1629,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
-        ActorClear clear = rowPass ? ActorClear(extent) : ActorClear(region, last.output3D->region, scale, predictArea);
-        unsigned draws = keep ? 0u : unsigned(instanced ? actorRuns.size() : actors.size());
+        auto list = slot.partial ? std::span<const Actor>(repaintActors) : actors;
+        ActorClear clear = slot.partial ? ActorClear(slot.area)
+                           : rowPass    ? ActorClear(vk::Rect2D({}, extent))
+                                        : ActorClear(region, last.output3D->region, scale, predictArea);
+        unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
         if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
                 // The recorded command knows only the upper bound. Publish
@@ -1628,11 +1647,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 slot.counted = true;
                 ++stats.countedActorPasses;
             }
-            TerrainCommands::Key key{draws, keep, shading, wiping, capture, clipped};
-            auto select = [&](auto list) {
-                return slot.commands.select(*device, *pool, key, list, clear, area, slot.cmd);
+            TerrainCommands::Key key{draws, slot.keepActors, shading, wiping, capture, clipped, slot.partial};
+            auto select = [&](auto batch) {
+                return slot.commands.select(*device, *pool, key, batch, clear, area, slot.cmd);
             };
-            reuse = instanced ? select(std::span<const ActorRun>(actorRuns)) : select(actors);
+            reuse = instanced ? select(std::span<const ActorRun>(actorRuns)) : select(list);
         } else {
             area = clear.fresh();
         }
@@ -1648,7 +1667,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         }
         slot.shading = shading;
         slot.wiping = wiping;
-        slot.keepActors = keep;
+        // Keep full coverage and draw history for the next frame, even
+        // if this recording only touches a subset of the actor layer.
+        actors = list;
         slot.area = area;
     } else {
         // Raw geometry and packed polygons share the actor upload range.
@@ -1795,6 +1816,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     }
     ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
+    if (v.retainedPass) {
+        v.repaintActors.reserve(ActorUploads::capacity);
+    }
     if (v.instanced) {
         v.actorRuns.reserve(ActorUploads::capacity);
     }
@@ -1843,14 +1867,96 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     v.bounds = std::move(bounds);
 }
 
+// A color attachment can be several submissions older than the image
+// on screen. Compare against that attachment before replacing its history.
+Actor::Clip Vulkan::Impl::selectRepaint(Slot &slot, const TerrainDamage &covered, Actor::Clip region,
+                                       std::span<const Actor> actors) {
+    auto &output = *slot.output3D;
+    if (output.lastActors.empty()) {
+        return {};
+    }
+    if (!sharedColor) {
+        targetEdits.compare(output.lastActors, actors);
+    }
+    auto &diff = sharedColor ? edits : targetEdits;
+    if (!diff.matches) {
+        return {};
+    }
+    TerrainDamage damage{};
+    diff.include(damage, output, actors, projected, covered);
+
+    // A vacated tile with no remaining actors is no longer sampled.
+    // The compositor still restores it using the full screen damage.
+    int l = 256, t = 192, r = 0, b = 0;
+    for (int y = 0; y < 24; ++y) {
+        auto bits = damage.tiles[y] & covered.tiles[y];
+        if (bits) {
+            l = std::min(l, std::countr_zero(bits) * 8);
+            r = std::max(r, (32 - std::countl_zero(bits)) * 8);
+            t = std::min(t, y * 8);
+            b = (y + 1) * 8;
+        }
+    }
+    if (l <= region.left && r >= region.right && t <= region.top && b >= region.bottom) {
+        return {};
+    }
+
+    // Replay every draw that touches the rectangle, in submission
+    // order. Clip even unchanged meshes that extend beyond its edge.
+    Actor::Clip box{std::int16_t(l), std::int16_t(t), std::int16_t(r), std::int16_t(b)};
+    auto touches = [&](Actor::Clip c) {
+        return c.left < r && l < c.right && c.top < b && t < c.bottom;
+    };
+    repaintActors.clear();
+    for (unsigned i = 0; i < actors.size(); ++i) {
+        auto pieces = projected[i];
+        if (pieces.empty()) {
+            ++stats.culledActors;
+        } else if (l >= r || !std::ranges::any_of(pieces, touches)) {
+            ++stats.retainedActors;
+        } else {
+            auto &c = repaintActors.emplace_back(actors[i]).clip;
+            c = {std::max(c.left, box.left), std::max(c.top, box.top), std::min(c.right, box.right),
+                 std::min(c.bottom, box.bottom)};
+        }
+    }
+    if (repaintActors.empty()) {
+        slot.keepActors = true;
+        ++stats.reusedActors;
+        return {};
+    }
+    ++stats.partialActorPasses;
+    slot.partial = true;
+    slot.area = renderArea(box, scale, 8);
+    return box;
+}
+
 Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped) {
     const auto &previous = ring[current].output3D->projection;
     auto reused = edits.matches + edits.repaints;
     stats.reusedActorBounds += reused;
     stats.actorProjections += actors.size() - reused;
+    Actor::Clip scissor{};
     auto project = [&](auto visit) {
         auto reuse = [&](unsigned i) { return edits.lookup(previous, i, unsigned(actors.size())); };
-        return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
+        if (!retainedPass) {
+            return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
+        }
+        // Finish projecting the complete list before choosing a smaller
+        // draw list. Its indices can differ from the projection indices.
+        auto region = bounds.project(view.coverage.tiles, actors, [](const Actor &, bool) {}, reuse, &projected);
+        if (region.left != region.right) {
+            scissor = selectRepaint(slot, view.coverage, region, actors);
+            if (slot.keepActors) {
+                actors = {};
+            } else if (slot.partial) {
+                actors = repaintActors;
+            }
+            for (unsigned i = 0; i < actors.size(); ++i) {
+                visit(actors[i], slot.partial || !projected[i].empty());
+            }
+        }
+        return region;
     };
     auto &uploads = slot.actorUploads;
     unsigned bytes = 0;
@@ -1862,7 +1968,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         }
         for (unsigned i = 0; i < actors.size(); ++i) {
             const auto &a = actors[i];
-            clipped |= a.clip != Actor::Clip{};
+            clipped |= a.clip != scissor;
             auto *dst = slot.upload.mapped + actorOffset + i * sizeof(ActorCommand);
             if (actors.size() <= indirectLimit) {
                 bytes += uploads.writeDraw(dst, i, {a.count, 1, a.first, bounds.baseVertex(a), i});
@@ -1891,7 +1997,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         if (!actorRuns.empty() && matches(actorRuns.back())) {
             ++actorRuns.back().draw.instanceCount;
         } else {
-            clipped |= a.clip != Actor::Clip{};
+            clipped |= a.clip != scissor;
             actorRuns.push_back({{a.count, 1, a.first, base, instances}, a.clip});
         }
         auto *dst = slot.upload.mapped + instanceOffset + instances * sizeof(ActorInstance);
@@ -1916,8 +2022,8 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {
     auto cmd = slot.cmd;
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
-    cmd.beginRenderPass({rowPass ? *rowPass : *pass, *slot.output3D->framebuffer, area, clear},
-                        vk::SubpassContents::eInline);
+    auto renderPass = slot.partial ? *retainedPass : rowPass ? *rowPass : *pass;
+    cmd.beginRenderPass({renderPass, *slot.output3D->framebuffer, area, clear}, vk::SubpassContents::eInline);
     cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     if (rowPass) {
@@ -1935,7 +2041,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     auto offset = instanced ? instanceOffset : actorOffset + offsetof(ActorCommand, instance);
     cmd.bindVertexBuffers(1, *slot.upload.buffer, vk::DeviceSize(offset));
     if (slot.counted) {
-        cmd.setScissor(0, vk::Rect2D({}, extent));
+        cmd.setScissor(0, slot.partial ? area : vk::Rect2D({}, extent));
         drawCount(cmd, *slot.upload.buffer, actorOffset, *slot.upload.buffer, countOffset, stats.actorBatchLimit,
                   instanced ? sizeof(ActorDraw) : sizeof(ActorCommand));
     } else if (instanced) {

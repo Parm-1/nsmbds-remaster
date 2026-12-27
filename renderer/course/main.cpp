@@ -127,8 +127,10 @@ struct Options {
                     clears = g3::ActorClears::Rows;
                 } else if (mode == "spans") {
                     clears = g3::ActorClears::Spans;
+                } else if (mode == "retained") {
+                    clears = g3::ActorClears::Retained;
                 } else {
-                    throw std::invalid_argument("Expected --actor-clears bounds, rows or spans");
+                    throw std::invalid_argument("Expected --actor-clears bounds, rows, spans or retained");
                 }
             } else if (key == "--near-mask") {
                 std::string_view mode = value();
@@ -212,7 +214,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|off] [--actor-images "
                        "1|3]\n"
-                       "          [--actor-batches auto|fixed|instanced] [--actor-clears bounds|rows|spans]\n"
+                       "          [--actor-batches auto|fixed|instanced] [--actor-clears bounds|rows|spans|retained]\n"
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
@@ -566,6 +568,9 @@ int main(int argc, char **argv) try {
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses
+                  << " actor_retention=" << stats.actorRetention
+                  << " partial_actor_passes=" << stats.partialActorPasses - warmup.partialActorPasses
+                  << " retained_actors=" << stats.retainedActors - warmup.retainedActors
                   << " row_clears=" << stats.rowClears - warmup.rowClears
                   << " clear_spans_per_row=" << stats.clearSpansPerRow
                   << " actor_draws=" << stats.actorDraws - warmup.actorDraws

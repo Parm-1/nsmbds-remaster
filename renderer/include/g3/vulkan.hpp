@@ -25,7 +25,8 @@ enum class ColorBuffering { PerSlot, Shared };
 enum class ActorBatching { Fixed, Auto, Instanced };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
-enum class ActorClears { Bounds, Rows, Spans };
+// Retained preserves color outside a tile-aligned update rectangle.
+enum class ActorClears { Bounds, Rows, Spans, Retained };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
 // Auto skips transparent near tiles on GPU devices. CPU drivers keep
@@ -36,6 +37,10 @@ struct TerrainStats {
     bool nearMask = false;
     unsigned actorBatchLimit = 0;
     unsigned clearSpansPerRow = 0;
+    bool actorRetention = false;
+    // Visible actors left in the attachment, including passes skipped
+    // when the only edits are outside the remaining coverage.
+    std::uint64_t retainedActors = 0, partialActorPasses = 0;
     std::uint64_t countedActorPasses = 0;
     std::uint64_t colorBytes = 0; // Bound color attachment memory, excluding the LCD and depth.
     std::uint64_t reusedCommands = 0;

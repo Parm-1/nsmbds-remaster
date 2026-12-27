@@ -621,6 +621,94 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
 }
 
+static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    g3::Vulkan gpu(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color, batches,
+                   g3::TerrainThreads::Paired, g3::ActorClears::Retained);
+    g3::Vulkan full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color, batches);
+    auto quad = [](float x, float y) { return g3::Vertex{{x, -y, 0, 1}, 0, 0, 0xff00cc77, 0, 0}; };
+    g3::Vertex vertices[8] = {quad(0, 0), quad(8, 0), quad(0, 8), quad(8, 8)};
+    for (unsigned i = 0; i < 4; ++i) {
+        vertices[i + 4] = vertices[i];
+        vertices[i + 4].rgba = 0xffdd3377;
+    }
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7};
+    for (auto renderer : {&gpu, &full}) {
+        renderer->loadTerrain(*terrain);
+        renderer->loadActors(vertices, indices);
+    }
+    std::vector<g3::Actor> actors(17, {0, 6, {0, 64, 1, .5f}});
+    for (unsigned i = 1; i < 15; ++i) {
+        actors[i].anchor[0] = float(8 * i);
+    }
+    actors.front().anchor[1] = 0;
+    actors[15].anchor = {248, 184, 1, .5f};
+    auto check = [&](bool refresh = false) {
+        // A full scenery pass also samples all the preserved actor pixels.
+        gpu.submitTerrain({}, true, actors, refresh ? g3::TerrainDamage::full() : g3::TerrainDamage{});
+        full.submitTerrain({}, true, actors);
+        CHECK(std::ranges::equal(gpu.pixels(), full.pixels()));
+    };
+    auto move = [&](unsigned i) {
+        actors.back() = {6, 6, {float(16 + 8 * (i % 2)), 16, 1, .25f}};
+        check(i % 5 == 0);
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        move(i);
+    }
+    auto base = gpu.terrainStats(), reference = full.terrainStats();
+    for (unsigned i = 3; i < 27; ++i) {
+        move(i);
+    }
+    auto end = gpu.terrainStats();
+    CHECK(end.actorRetention && !reference.actorRetention);
+    CHECK(end.retainedActors - base.retainedActors == 24 * 16);
+    CHECK(end.partialActorPasses - base.partialActorPasses == 24);
+    CHECK(end.actorInstances - base.actorInstances == 24);
+    CHECK(full.terrainStats().actorInstances - reference.actorInstances == 24 * 17);
+    CHECK(end.actorPixels - base.actorPixels == 24 * 64 * scale * scale);
+    CHECK(full.terrainStats().actorPixels - reference.actorPixels == 24 * 256 * 192 * scale * scale);
+
+    // A wide background quad straddles the update rectangle. A moving
+    // foreground quad exposes it again, including a clipped edge.
+    actors[3].anchor[2] = 4;
+    for (unsigned i = 0; i < 12; ++i) {
+        actors.back().anchor = {float(24 + 4 * (i % 4)), 64, 1, .25f};
+        actors.back().clip.right = i % 2 ? 37 : 256;
+        check(i % 3 == 1);
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        actors.back().anchor[0] = float(280 + i);
+        check();
+    }
+    auto hidden = gpu.terrainStats();
+    for (unsigned i = 0; i < 6; ++i) {
+        actors.back().anchor[0] = float(300 + i);
+        check(i % 2 == 0);
+    }
+    end = gpu.terrainStats();
+    CHECK(end.actorPasses == hidden.actorPasses && end.reusedActors == hidden.reusedActors + 6);
+    CHECK(end.actorUploadBytes == hidden.actorUploadBytes);
+    actors.pop_back();
+    check();
+    actors.insert(actors.begin() + 2, {6, 6, {18, 64, 1, .25f}});
+    check(true);
+    std::swap(actors[2], actors[4]);
+    check();
+    actors.erase(actors.begin() + 4);
+    check(true);
+    // An unrelated render can leave the color image in transfer layout.
+    // The return to the native scene must start with a fresh actor pass.
+    for (int i = 0; i < 3; ++i) {
+        gpu.submit({}, true);
+    }
+    auto before = gpu.terrainStats();
+    check(true);
+    CHECK(gpu.terrainStats().actorInstances - before.actorInstances == actors.size());
+    actors.clear();
+    check();
+}
+
 static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
     auto terrain = std::make_unique<g3::Terrain>();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color,
@@ -1805,7 +1893,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool hall = mode == "--verify-hall";
     bool walls = mode == "--verify-walls";
     bool isolated = hall || walls;
-    bool castle = mode == "--verify-castle";
+    bool retained = mode == "--verify-retained";
+    bool castle = retained || mode == "--verify-castle";
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -1824,7 +1913,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                       g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-                      g3::ActorClears::Spans, g3::NearMask::On),
+                      retained ? g3::ActorClears::Retained : g3::ActorClears::Spans, g3::NearMask::On),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
              g3::NearMask::Off);
@@ -1896,7 +1985,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
-    CHECK(sparse.terrainStats().rowClears && sparse.terrainStats().rowClears == sparse.terrainStats().actorPasses);
+    auto stats = sparse.terrainStats();
+    CHECK(stats.actorRetention == retained);
+    CHECK(stats.actorPasses && stats.rowClears == (retained ? 0 : stats.actorPasses));
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
@@ -1940,7 +2031,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
               stage.completedStars == (third ? 4u : 3u));
     }
     std::cout << "verified_frames=" << ticks << " skipped=" << skipped << " terrain_groups=" << groups
-              << " full_groups=" << full.terrainStats().terrainGroups << '\n';
+              << " full_groups=" << full.terrainStats().terrainGroups << " retained_actors=" << stats.retainedActors
+              << " partial_actor_passes=" << stats.partialActorPasses << '\n';
 }
 
 int main(int argc, char **argv) {
@@ -1949,7 +2041,8 @@ int main(int argc, char **argv) {
         (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
          mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge" || mode == "--verify-sky" ||
-         mode == "--verify-castle" || mode == "--verify-hall" || mode == "--verify-walls")) {
+         mode == "--verify-castle" || mode == "--verify-retained" || mode == "--verify-hall" ||
+         mode == "--verify-walls")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -1965,7 +2058,7 @@ int main(int argc, char **argv) {
     if (argc > 2) {
         throw std::invalid_argument(
             "Expected [ROM] or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,castle,hall} ROM "
+            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,castle,retained,hall} ROM "
             "[--scale N]");
     }
     parser();
@@ -1979,6 +2072,9 @@ int main(int argc, char **argv) {
     animatedPixels(g3::TerrainThreads::Single);
     animatedPixels(g3::TerrainThreads::Paired);
     pixels();
+    retainedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Auto);
+    retainedPixels(2, g3::ColorBuffering::Shared, g3::ActorBatching::Fixed);
+    retainedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Instanced);
     interleavedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Instanced);
     interleavedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed);
     projectionPixels(1);

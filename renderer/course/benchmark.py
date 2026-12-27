@@ -61,6 +61,13 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    retained = int(fields.get('retained_actors', 0))
+    partial = int(fields.get('partial_actor_passes', 0))
+    retention = fields.get('actor_retention', '0')
+    if (retention not in ('0', '1') or retained < 0 or not 0 <= partial <= int(fields.get('actor_passes', 0))
+            or (retention == '0' and (retained or partial))
+            or (actor_clears and (actor_clears == 'retained') != (retention == '1'))):
+        raise SystemExit('Inconsistent actor retention counters')
     if 'actor_draws' in fields:
         draws = int(fields['actor_draws'])
         instances = int(fields['actor_instances'])
@@ -74,8 +81,9 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 raise SystemExit('Inconsistent actor upload bytes')
         if 'actor_projections' in fields:
             projected = int(fields['actor_projections'])
-            retained = int(fields['reused_actor_bounds'])
-            if min(projected, retained) < 0 or projected + retained != instances + int(fields['culled_actors']):
+            reused = int(fields['reused_actor_bounds'])
+            candidates = instances + int(fields['culled_actors']) + retained
+            if min(projected, reused) < 0 or projected + reused != candidates:
                 raise SystemExit('Inconsistent actor projection counts')
     if 'actor_batch_limit' in fields:
         limit = int(fields['actor_batch_limit'])
@@ -96,7 +104,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     # Older players only reported row_clears. That counter alone cannot
     # distinguish a split row from one full-width strip.
     if actor_clears and ('clear_spans_per_row' in fields or actor_clears == 'spans'):
-        expected = {'bounds': '0', 'rows': '1', 'spans': '4'}[actor_clears]
+        expected = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4'}[actor_clears]
         if fields.get('clear_spans_per_row') != expected:
             raise SystemExit('Player did not use the requested actor clears')
     if 'actor_pixels' in fields and 'actor_passes' in fields:
@@ -104,7 +112,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         cleared = int(fields['actor_pixels'])
         if 'row_clears' in fields:
             rows = int(fields['row_clears'])
-            if (not 0 <= rows <= passes or (actor_clears == 'bounds' and rows)
+            if (not 0 <= rows <= passes or (actor_clears in ('bounds', 'retained') and rows)
                     or (actor_clears in ('rows', 'spans') and rows != passes)):
                 raise SystemExit('Inconsistent actor row clear count')
         # Both the bounding box and the row spans contain whole, scaled 8x8 tiles.
@@ -359,9 +367,15 @@ def compare(args, route):
                     raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
                 terrain_workload = workload
             if args.compare_actor_clears or args.compare_near_mask:
-                workload = tuple(fields[k] for k in ('actor_passes', 'actor_draws', 'actor_instances',
-                                                      'actor_cache_hits', 'culled_actors', 'counted_actor_passes'))
-                workload += (fields.get('actor_upload_bytes'),)
+                if 'retained' in targets:
+                    # The changed region controls which actors need drawing.
+                    # Compare candidates and image updates before filtering.
+                    workload = (int(fields['actor_passes']) + int(fields['actor_cache_hits']),
+                                fields['actor_projections'], fields['reused_actor_bounds'])
+                else:
+                    workload = tuple(fields[k] for k in ('actor_passes', 'actor_draws', 'actor_instances',
+                                                          'actor_cache_hits', 'culled_actors', 'counted_actor_passes'))
+                    workload += (fields.get('actor_upload_bytes'),)
                 if actor_workload is not None and workload != actor_workload:
                     raise SystemExit('Actor workloads differ between modes. Discarding timing.')
                 actor_workload = workload
@@ -371,7 +385,8 @@ def compare(args, route):
                 raise SystemExit('Player does not report actor draw counts')
             if compare_batches and 'actor_draws' in fields:
                 workload = (int(fields['actor_passes']),
-                            int(fields['actor_instances']) + int(fields['culled_actors']))
+                            int(fields['actor_instances']) + int(fields['culled_actors'])
+                            + int(fields.get('retained_actors', 0)))
                 if actor_workload is None:
                     actor_workload = workload
                 elif workload != actor_workload:
@@ -397,7 +412,7 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
-                'actor_upload_bytes', 'actor_projections', 'reused_actor_bounds',
+                'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_projections', 'reused_actor_bounds',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
@@ -460,9 +475,10 @@ def main():
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
     comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
-                            choices=('bounds,rows', 'bounds,spans', 'rows,spans'),
-                            help='alternate two clear modes with the same actor draws (default bounds,rows)')
-    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans'),
+                            choices=('bounds,rows', 'bounds,spans', 'rows,spans', 'bounds,retained',
+                                     'rows,retained', 'spans,retained'),
+                            help='alternate two clear modes on the same replay (default bounds,rows)')
+    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans', 'retained'),
                         help='use the same actor clear mode in every run, including --previous')
     parser.add_argument('--near-mask', choices=('on', 'off'),
                         help='force near background masking in every run, including --previous')

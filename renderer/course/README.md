@@ -745,17 +745,20 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `recorded_commands` | Fresh scene recordings, calculated by `benchmark.py` as `rendered_frames - reused_commands`. This excludes separate presentation commands |
 | `recorded_pct` | Percentage of submitted frames that needed a fresh scene recording. The benchmark omits this when no frame was submitted |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
+| `actor_retention` | 1 when retained actor clears are enabled |
+| `partial_actor_passes` | Passes that preserve actor color outside the update rectangle |
+| `retained_actors` | Visible instances preserved on a draw list change, including changes that require no actor pass |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
 | `row_clears` | Non-indexed instanced draws used to clear the actor layer. One per actor pass in row mode, zero in bounds mode |
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
 | `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
 | `actor_upload_bytes` | Host bytes written to the mapped draw, instance and indirect count buffers. Excludes resident mesh data and camera uniforms |
 | `actor_projections` | Draws whose screen bounds were computed on a CPU pass, including draws that ended up offscreen |
-| `reused_actor_bounds` | Draws that reused their previous screen rectangles during an actor pass. Together with `actor_projections` this counts all submitted and culled instances on actor image misses |
+| `reused_actor_bounds` | Draws that reused their previous screen rectangles during an actor pass. Together with `actor_projections` this counts submitted, culled and retained instances on draw list changes |
 | `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
 | `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
 | `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
-| `actor_pixels` | Scaled pixels covered by all actor clears. Counts rectangles in bounds mode and row spans in row mode. Excludes geometry overdraw, compression and attachment store costs |
+| `actor_pixels` | Scaled pixels covered by all actor clears. Counts rectangles in bounds and retained modes and row spans in row mode. Excludes geometry overdraw, compression and attachment store costs |
 | `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
@@ -888,24 +891,32 @@ python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route
 
 ### Compare actor clears
 
-The standalone player supports three ways to initialize color and depth before drawing actors.
+The standalone player supports four ways to initialize color and depth before drawing actors.
 
 | `--actor-clears` | Vulkan work per actor pass |
 |---|---|
 | `bounds` (default) | Use the render pass to clear one rectangle. |
+| `retained` | Clear only the rectangle containing changed actor tiles and redraw the actors that intersect it. |
 | `rows` | Draw one strip per tile row between the first and last occupied tiles. |
 | `spans` | Split each 32-tile row into four groups of eight. Draw one strip per group between its first and last occupied tiles. |
+
+With `retained`, the renderer compares each actor image with its own previous draw list. This also works with three rotating images. It intersects the old and new damage with the tiles that can still be sampled. The compositor restores any vacated tiles from the scenery. If the remaining damage is empty, the renderer skips the actor pass entirely. Otherwise it clears a rectangle aligned to the 8×8 tile grid. It preserves color outside this rectangle and draws every intersecting mesh in the original order, with scissors limited to the rectangle. Depth stays transient. The command cache can only reuse a partial pass with exactly the same rectangle. A fresh or invalidated attachment always starts with an ordinary clear.
+
+The generated test moves one quad between two adjacent tiles with 16 stationary quads spread across the screen. After the three upload slots warm up, 24 moves require 24 instances and 1,536 cleared pixels at 1×. The `bounds` reference uses 408 instances and 1,179,648 cleared pixels. The test compares the images byte for byte at 1×, 2× and 4× and exercises overlap, clipping, removal and a switch from raw geometry. The result depends on how far apart the changed actors are. Moving the whole scene together can leave little color to preserve. Compare CPU time, command recording and energy on the target GPU before selecting this mode.
 
 With `spans`, two actors at opposite ends of a row can leave the middle of the screen untouched. Empty groups collapse to zero width. Each GPU mode adds one instanced draw. A driver may implement attachment clears without writing every pixel to memory, so fewer cleared pixels alone cannot predict frame time or energy use.
 
 ```sh
+build/linux/course/g3_course --rom "$rom" --play --actor-clears retained --scale 4 --window-height 1080
+build/linux/course/g3_course_tests --verify-retained "$rom" --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route castle --compare-actor-clears bounds,retained --gpu low-power --runs 4
 build/linux/course/g3_course --rom "$rom" --play --actor-clears spans --scale 4 --window-height 1080
 python3 renderer/course/benchmark.py --rom "$rom" --route castle --compare-actor-clears rows,spans --scale 1 --gpu low-power --runs 4
 python3 renderer/course/benchmark.py --rom "$rom" --route walls --compare-actor-clears bounds,spans --scale 4 --gpu low-power --runs 4
 python3 renderer/course/benchmark.py --rom "$rom" --route stars --compare-actor-clears --window-height 1080 --scale 4 --runs 4
 ```
 
-Without an explicit pair, `--compare-actor-clears` compares `bounds` with `rows`. The benchmark alternates run order, checks the requested mode and requires the same actor and terrain work, final game state and final image. `row_clears` counts passes with a clear draw. `clear_spans_per_row` reports 0, 1 or 4. The per-frame `--verify-hall` and `--verify-castle` tests compare `spans`, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
+Without an explicit pair, `--compare-actor-clears` compares `bounds` with `rows`. The benchmark alternates run order, checks the requested mode and requires the same terrain work, final game state and final image. Pairs with `retained` compare candidate actors before filtering and allow the number of draws to change. Other pairs require identical actor work. The `--verify-retained` test compares every rendered frame on the 21,149-tick `castle` route against full redraws. `row_clears` counts passes with a clear draw. `clear_spans_per_row` reports 0, 1 or 4. The per-frame `--verify-hall` and `--verify-castle` tests compare `spans`, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
 
 Both variants of the [clear vertex shader](../shaders/clear.vert) consume the compositor’s 24 occupancy words. The split variant reads the current upload slot at binding 1 and extracts one byte per instance. Each strip writes transparent black and depth 1. The actor pass discards the previous attachment contents, so the compositor must only read covered tiles. Actors can move without a new command recording or a separate upload of strip positions. A cached actor image skips the clear and geometry draws. The DS renderer keeps its original render pass.
 
