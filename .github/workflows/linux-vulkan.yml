@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build \
             libssl-dev libsdl2-dev libvulkan-dev mesa-vulkan-drivers glslang-tools \
-            spirv-tools spirv-cross
+            spirv-tools spirv-cross libx11-dev xvfb xauth
       - name: Build the portable core without graphics dependencies
         run: |
           cmake -S renderer -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -41,7 +41,7 @@ jobs:
       - name: Build the Vulkan player and check shader translation
         run: |
           cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DG3_COURSE=ON -DG3_NATIVE=OFF -DG3_IOS_SHADERS=ON
+            -DG3_COURSE=ON -DG3_NATIVE=OFF -DG3_IOS_SHADERS=ON -DG3_TEST_X11=ON
           cmake --build build/linux --parallel 2
           cmake --build build/linux --target g3_ios_shaders --parallel 2
       - name: Run synthetic Vulkan and gameplay tests on Mesa
@@ -52,3 +52,7 @@ jobs:
           test -f "${icds[0]}"
           export VK_DRIVER_FILES="${icds[0]}"
           ctest --test-dir build/linux --output-on-failure --no-tests=error
+          G3_TEST_WSI=x11 G3_TEST_TIMESTAMPS=1 xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" \
+            build/linux/g3_presentation
+          SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" \
+            build/linux/g3_window_pixels
