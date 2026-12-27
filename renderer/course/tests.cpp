@@ -493,6 +493,52 @@ static void pixels() {
     }
     CHECK(gpu.terrainStats().reusedActors - lap.reusedActors == 9);
     CHECK(gpu.terrainStats().actorPasses - lap.actorPasses == 3);
+    // Four disjoint areas rotate through three slots. Each slot sees
+    // every position, with different actor pixels on every visit.
+    auto move = [&](unsigned x) {
+        auto actor = draws[0];
+        actor.anchor[0] = float(x);
+        actor.anchor[1] = 56;
+        gpu.submitTerrain({}, true, std::span(&actor, 1), none);
+        for (unsigned probe : {16u, 64u, 112u, 160u, 208u}) {
+            CHECK((rgb(2 * (56 * 512 + probe)) == 0x123456) == (probe == x));
+        }
+    };
+    for (unsigned i = 0; i < 12; ++i) {
+        move(16 + 48 * (i % 4));
+    }
+    auto warm = gpu.terrainStats();
+    for (unsigned i = 0; i < 12; ++i) {
+        move(16 + 48 * (i % 4));
+    }
+    auto hot = gpu.terrainStats();
+    CHECK(hot.reusedCommands - warm.reusedCommands == 12);
+    CHECK(hot.actorPasses - warm.actorPasses == 12);
+    // A fifth area replaces each slot's oldest recording. Revisiting
+    // those three areas must record fresh commands for the right slot.
+    for (unsigned i = 0; i < 3; ++i) {
+        move(208);
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        move(16 + 48 * i);
+    }
+    CHECK(gpu.terrainStats().reusedCommands == hot.reusedCommands);
+    // The wide recording still covers the narrow pose, but would clear
+    // twice its area. Shrink from 64 to 32 native pixels in each slot.
+    auto stretch = draws[0];
+    stretch.anchor = {16, 120, 8, 0.5f};
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, std::span(&stretch, 1), none);
+        CHECK(rgb(2 * (120 * 512 + 30)) == 0x123456);
+    }
+    auto wide = gpu.terrainStats();
+    stretch.anchor[2] = 1;
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain({}, true, std::span(&stretch, 1), none);
+        CHECK(rgb(2 * (120 * 512 + 16)) == 0x123456);
+        CHECK(rgb(2 * (120 * 512 + 30)) != 0x123456);
+    }
+    CHECK(gpu.terrainStats().actorPixels - wide.actorPixels == 3 * 32 * 48 * 4);
     // A cell edit reaches the retained output once. Duplicate and
     // offscreen writes add no dispatches.
     auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {

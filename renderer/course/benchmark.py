@@ -44,6 +44,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None):
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if 'reused_commands' in fields and 'rendered_frames' in fields:
+        rendered = int(fields['rendered_frames'])
+        reused = int(fields['reused_commands'])
+        if not 0 <= reused <= rendered <= int(ticks):
+            raise SystemExit('Inconsistent command buffer reuse count')
+        fields['recorded_commands'] = str(rendered - reused)
     if window_tiles:
         compared = int(fields['compared_windows'])
         if window_tiles == 'off' and compared:
@@ -165,8 +171,8 @@ def compare(args, route):
                 raise SystemExit('Device, settings, final player state or final pixels differ. Discarding timing.')
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
-    for key in ('rendered_frames', 'reused_commands', 'actor_cache_hits', 'actor_passes', 'actor_pixels',
-                'atlas_builds', 'terrain_groups',
+    for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
+                'actor_cache_hits', 'actor_passes', 'actor_pixels', 'atlas_builds', 'terrain_groups',
                 'batched_presents', 'partial_presents', 'window_pixels', 'compared_windows', 'skipped_window_pixels',
                 'background_pixels', 'background_tiles', 'background_runs', 'overlay_frames', 'overlay_tiles',
                 'drawn_overlay_tiles', 'overlay_runs'):

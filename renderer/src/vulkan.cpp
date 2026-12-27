@@ -107,13 +107,97 @@ vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int margin = 0) {
     return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
 }
 
-bool covers(vk::Rect2D old, vk::Rect2D next, vk::Rect2D target) {
+unsigned pixelsIn(vk::Rect2D r) {
+    return r.extent.width * r.extent.height;
+}
+
+bool covers(vk::Rect2D old, vk::Rect2D next) {
     auto ends = [](int offset, unsigned length) { return unsigned(offset) + length; };
     return old.offset.x <= next.offset.x && old.offset.y <= next.offset.y &&
            ends(old.offset.x, old.extent.width) >= ends(next.offset.x, next.extent.width) &&
-           ends(old.offset.y, old.extent.height) >= ends(next.offset.y, next.extent.height) &&
-           old.extent.width * old.extent.height <= 2 * target.extent.width * target.extent.height;
+           ends(old.offset.y, old.extent.height) >= ends(next.offset.y, next.extent.height);
 }
+
+// A frame slot often alternates between a draw, an unchanged actor layer
+// and a terrain-only update. Keep a small set of its primary recordings.
+// Camera, pose, transforms and dispatch dimensions come from the current
+// upload. The render area and scissors are baked into the command buffer.
+struct TerrainCommands {
+    struct Key {
+        unsigned draws;
+        bool keep, shade, wipe, capture, clipped;
+        bool operator==(const Key &) const = default;
+    };
+    struct Entry {
+        vk::UniqueCommandBuffer cmd;
+        Key key{};
+        vk::Rect2D area;
+        std::vector<Actor::Clip> clips;
+    };
+    std::array<Entry, 4> entries;
+    std::array<unsigned, 4> recent{0, 1, 2, 3};
+    unsigned used = 0;
+
+    void invalidate() {
+        used = 0;
+    }
+
+    // Called after both slot fences retire. A miss records into an unused
+    // buffer or replaces the least recently submitted one.
+    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const Actor> actors,
+                vk::Rect2D required, vk::Rect2D &area, vk::CommandBuffer &cmd) {
+        // Accept at most 50% extra clear work. Prefer a tighter fit if
+        // the most recent recording would clear more than a fresh one.
+        unsigned target = pixelsIn(area);
+        unsigned limit = target + target / 2;
+        unsigned i = used;
+        for (unsigned j = 0; j < used; ++j) {
+            const auto &entry = entries[recent[j]];
+            if (entry.key != key || pixelsIn(entry.area) > limit || !covers(entry.area, required)) {
+                continue;
+            }
+            if (key.clipped && !std::equal(actors.begin(), actors.end(), entry.clips.begin(),
+                                           [](const Actor &a, Actor::Clip clip) { return a.clip == clip; })) {
+                continue;
+            }
+            i = j;
+            if (pixelsIn(entry.area) <= target) {
+                break;
+            }
+            limit = pixelsIn(entry.area) - 1;
+        }
+        const bool hit = i < used;
+        if (!hit) {
+            i = std::min<unsigned>(used, entries.size() - 1);
+            used = i + 1;
+        }
+        auto index = recent[i];
+        while (i) {
+            recent[i] = recent[i - 1];
+            --i;
+        }
+        recent[0] = index;
+        auto &entry = entries[index];
+        if (!hit) {
+            if (!entry.cmd) {
+                auto buffers = device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1});
+                entry.cmd = std::move(buffers.front());
+            }
+            entry.key = key;
+            entry.area = area;
+            entry.clips.clear();
+            if (key.clipped) {
+                entry.clips.reserve(actors.size());
+                for (auto &actor : actors) {
+                    entry.clips.push_back(actor.clip);
+                }
+            }
+        }
+        area = entry.area;
+        cmd = *entry.cmd;
+        return hit;
+    }
+};
 
 struct Slot {
     Target color, lcd;
@@ -127,7 +211,6 @@ struct Slot {
     vk::Image lcdImage;
     vk::DescriptorSet graphics, composite;
     bool dual = false, terrain = false;
-    bool reusable = false;
     // Each slot has its own persistent color attachment. Its image is
     // readable in GENERAL until replaced by another render pass.
     bool keepActors = false;
@@ -136,7 +219,9 @@ struct Slot {
     vk::Rect2D area;
     uint64_t secondaryVersion = 0;
     decltype(Engine::oam) secondaryOam{};
-    vk::UniqueCommandBuffer cmd;
+    TerrainCommands commands;
+    vk::UniqueCommandBuffer oneShot;
+    vk::CommandBuffer cmd;
     vk::UniqueFence fence;
     bool pending = false;
     bool captured = false, timed = false, wiping = false;
@@ -536,7 +621,7 @@ void Vulkan::Impl::initSlot(Slot &slot) {
                                        {slot.graphics, 1, 0, 1, ssbo, nullptr, &polygons}};
     device->updateDescriptorSets(writes, {});
     auto cmds = device->allocateCommandBuffersUnique({*pool, vk::CommandBufferLevel::ePrimary, 1});
-    slot.cmd = std::move(cmds.front());
+    slot.oneShot = std::move(cmds.front());
     slot.fence = device->createFenceUnique({});
 }
 
@@ -629,7 +714,7 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
     if (!endPage) {
         return;
     }
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     vk::BufferMemoryBarrier barrier(Access::eShaderRead, Access::eTransferWrite, VK_QUEUE_FAMILY_IGNORED,
                                     VK_QUEUE_FAMILY_IGNORED, *vram.buffer, 0, vramSize);
     cmd.pipelineBarrier(Stage::eFragmentShader | Stage::eComputeShader | Stage::eTransfer, Stage::eTransfer, {}, {},
@@ -696,7 +781,7 @@ void Vulkan::Impl::prepareOutput(unsigned index, bool dual, bool capture) {
         std::swap(slot.lcd, next);
         slot.lcdSize = size;
     }
-    slot.reusable = false;
+    slot.commands.invalidate();
     slot.secondaryVersion = 0;
 }
 
@@ -780,7 +865,7 @@ void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
 // mutable cell grid is deliberately separate, so hits and pickups never
 // invalidate the atlas. Serialize replacement against prior camera reads.
 void Vulkan::Impl::buildAtlas(Slot &slot) {
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     vk::MemoryBarrier order(Access::eShaderRead | Access::eShaderWrite, Access::eShaderWrite);
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, order, {}, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *atlasPipeline);
@@ -791,7 +876,7 @@ void Vulkan::Impl::buildAtlas(Slot &slot) {
 }
 
 void Vulkan::Impl::makeReadable(Slot &slot) {
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     vk::ImageMemoryBarrier readable(Access::eColorAttachmentWrite, Access::eShaderRead, Layout::eColorAttachmentOptimal,
                                     Layout::eGeneral, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
                                     *slot.color.image, {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
@@ -799,7 +884,7 @@ void Vulkan::Impl::makeReadable(Slot &slot) {
                         readable);
 }
 void Vulkan::Impl::compose(Slot &slot) {
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     makeReadable(slot);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *compositePipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
@@ -867,7 +952,7 @@ void Vulkan::Impl::display(const Display &screen, const TilePages *tiles) {
 
 void Vulkan::Impl::record3D(Slot &slot, const Frame &f) {
     const bool packed = !f.polygons.empty();
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     auto channel = [&](unsigned shift) { return float((f.clearColor >> shift) & 31) / 31; };
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array{channel(0), channel(5), channel(10), channel(16)}),
                               vk::ClearDepthStencilValue(f.clearDepth / 32767.f, 0)};
@@ -903,10 +988,9 @@ void Vulkan::Impl::record3D(Slot &slot, const Frame &f) {
 void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, bool camera,
                           std::span<const Actor> actors) {
     bool direct = (dual || camera) && slot.output && slot.output->mapped;
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     bool firstUse = swapchain && (camera || dual) && !slot.lcdReady;
-    slot.reusable = !firstUse && camera && !endPage && !atlasDirty && actors.size() <= indirectLimit;
-    cmd.begin({slot.reusable ? vk::CommandBufferUsageFlags{} : vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+    cmd.begin({cmd == *slot.oneShot ? vk::CommandBufferUsageFlagBits::eOneTimeSubmit : vk::CommandBufferUsageFlags{}});
     if (queries) {
         cmd.resetQueryPool(*queries, slot.query, 2);
         cmd.writeTimestamp(Stage::eTopOfPipe, *queries, slot.query);
@@ -1030,6 +1114,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     const unsigned next = (current + 1) % slots;
     auto &slot = ring[next];
     wait(next);
+    slot.cmd = *slot.oneShot;
     if (dual || camera) {
         prepareOutput(next, dual, capture);
     }
@@ -1063,7 +1148,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             // Preserve counter priority even if an actor enters the counter area later.
             view.camera.options |= 1u << 30;
         }
-        vk::Rect2D area, required;
+        vk::Rect2D area{}, required{};
+        bool clipped = false;
         if (keep) {
             // The slot's mask follows its camera in the same persistent upload.
             // Identical actors reuse both the mask and the rendered attachment.
@@ -1084,6 +1170,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             std::memcpy(dst, &view, sizeof(view));
             for (unsigned i = 0; i < actors.size(); ++i) {
                 const auto &a = actors[i];
+                // Most draws share the full LCD scissor. Only pipe clips
+                // and other custom scissors need a saved list per entry.
+                clipped |= a.clip != Actor::Clip{};
                 // Share the palette attribute so in-plane rotation needs
                 // no extra instance bytes or separate graphics pipeline.
                 Word appearance = a.paletteShift | (Word(a.spring) << 28) | (Word(a.yaw) << 29) |
@@ -1111,13 +1200,12 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
             ++stats.overlayFrames;
             stats.overlayTiles += slot.tileCount;
         }
-        // Reuse the completed primary even when camera, pose, direction,
-        // palette or position changes. Never replay a one-shot transfer.
-        reuse = slot.reusable && slot.shading == shading && slot.wiping == wiping && !endPage && !atlasDirty &&
-                slot.captured == capture && slot.keepActors == keep &&
-                (keep || (slot.lastActors.size() == actors.size() && covers(slot.area, required, area) &&
-                          std::equal(actors.begin(), actors.end(), slot.lastActors.begin(),
-                                     [](const Actor &a, const Actor &b) { return a.clip == b.clip; })));
+        // Transfers, layout initialization and direct indexed draws depend
+        // on this submission. Never put those commands in the cache.
+        if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && actors.size() <= indirectLimit) {
+            TerrainCommands::Key key{keep ? 0u : unsigned(actors.size()), keep, shading, wiping, capture, clipped};
+            reuse = slot.commands.select(*device, *pool, key, actors, required, area, slot.cmd);
+        }
         if (!keep) {
             if (actors.empty()) {
                 slot.lastActors.clear();
@@ -1125,14 +1213,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 slot.lastActors.assign(actors.begin(), actors.end());
             }
         }
-        if (!reuse) {
-            slot.shading = shading;
-            slot.wiping = wiping;
-            slot.keepActors = keep;
-            if (!keep) {
-                slot.area = area;
-            }
-        }
+        slot.shading = shading;
+        slot.wiping = wiping;
+        slot.keepActors = keep;
+        slot.area = area;
     } else if (packed) {
         std::memcpy(dst, f.polygons.data(), f.polygons.size_bytes());
     } else if (!f.vertices.empty()) {
@@ -1144,7 +1228,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
 
     if (camera && !actors.empty() && !slot.keepActors) {
         ++stats.actorPasses;
-        stats.actorPixels += uint64_t(slot.area.extent.width) * slot.area.extent.height;
+        stats.actorPixels += pixelsIn(slot.area);
     }
     if (reuse) {
         ++stats.reusedCommands;
@@ -1152,7 +1236,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         record(slot, f, capture, dual, camera != nullptr, actors);
     }
     auto source = normal.background && !actors.empty() ? Scanout::Layers : Scanout::Terrain;
-    if (present && swapchain->draw(next, source, false, false, *slot.cmd, windowDamage)) {
+    if (present && swapchain->draw(next, source, false, false, slot.cmd, windowDamage)) {
         stats.partialPresents += swapchain->partial();
         stats.comparedWindows += swapchain->compared();
         stats.windowPixels += swapchain->drawnPixels();
@@ -1161,7 +1245,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
         // A zero-sized or out-of-date window must still execute pending
         // terrain uploads. Keep the resulting image available for repaint.
         device->resetFences(*slot.fence);
-        queue.submit(vk::SubmitInfo({}, {}, *slot.cmd), *slot.fence);
+        queue.submit(vk::SubmitInfo({}, {}, slot.cmd), *slot.fence);
         slot.pending = true;
     }
     dirty.reset();
@@ -1284,7 +1368,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
         v.queue.waitIdle();
     }
     for (auto &slot : v.ring) {
-        slot.reusable = false;
+        slot.commands.invalidate();
     }
     v.invalidateActors();
     std::swap(v.meshes, meshes);
@@ -1293,7 +1377,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
 }
 
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {
-    auto cmd = *slot.cmd;
+    auto cmd = slot.cmd;
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
     cmd.beginRenderPass({*pass, *slot.framebuffer, area, clear}, vk::SubpassContents::eInline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
