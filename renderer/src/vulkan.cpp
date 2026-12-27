@@ -70,7 +70,8 @@ struct ActorCommand {
 };
 // The window mask belongs to the acquired image. Keep it separate
 // from the slot's actor mask and compact list of scenery updates.
-using TileList = std::array<uint32_t, 32 * 24>;
+using TileList = TerrainDamage::TileIds;
+static_assert(sizeof(TileList) == 96 * 16); // std140 uvec4 tileIds[96]
 constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(TerrainDamage);
 static_assert(windowBytes == 208);
 constexpr unsigned cameraBytes = windowBytes + sizeof(TileList);
@@ -1081,8 +1082,8 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage) {
     vk::DispatchIndirectCommand dispatch{32, prefix, 1};
     if (std::any_of(rows.begin() + prefix, rows.end(), [](auto bits) { return bits != 0; })) {
         TileList ids;
-        unsigned n = ActorCoverage::listTiles(rows, ids);
-        std::memcpy(slot.upload.mapped + vramSize + windowBytes, ids.data(), n * sizeof(uint32_t));
+        unsigned n = damage.packTiles(ids);
+        std::memcpy(slot.upload.mapped + vramSize + windowBytes, ids.data(), n * sizeof(ids[0]));
         dispatch = vk::DispatchIndirectCommand{1, n, 1};
     } else if (!prefix) {
         return false;

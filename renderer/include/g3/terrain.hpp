@@ -1,7 +1,8 @@
 #pragma once
-#include <array>
-#include <cstdint>
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
 
 namespace g3 {
 // Packed little-endian resident course, shared with terrain.comp. Each 16x16
@@ -34,6 +35,38 @@ static_assert(sizeof(Terrain) == 0x6f380);
 // Keep this independent of internal actor scale and of the graphics API.
 struct TerrainDamage {
     std::array<std::uint32_t, 24> tiles{};
+    using TileIds = std::array<std::uint16_t, 32 * 24>;
+
+    // Expand eight bits at a time into raster-ordered IDs for a sparse
+    // dispatch. The consumer reads only the returned prefix.
+    unsigned packTiles(TileIds &out) const {
+        static constexpr auto table = [] {
+            struct Lookup {
+                std::uint8_t offsets[256][8], counts[256];
+            } t{};
+            for (unsigned mask = 0; mask < 256; ++mask) {
+                for (auto bits = mask; bits; bits &= bits - 1) {
+                    t.offsets[mask][t.counts[mask]++] = std::countr_zero(bits);
+                }
+            }
+            return t;
+        }();
+        unsigned count = 0;
+        for (unsigned y = 0; y < tiles.size(); ++y) {
+            unsigned base = y * 32;
+            for (auto bits = tiles[y]; bits; bits >>= 8, base += 8) {
+                unsigned mask = bits & 255;
+                // At most 'base' IDs precede this group. An eight-lane
+                // store always fits, including at the last map column.
+                for (unsigned i = 0; i < 8; ++i) {
+                    out[count + i] = base + table.offsets[mask][i];
+                }
+                count += table.counts[mask];
+            }
+        }
+        return count;
+    }
+
     static TerrainDamage full() {
         TerrainDamage result;
         result.tiles.fill(~0u);

@@ -31,6 +31,35 @@ static void pacing() {
     CHECK(clock.advance(stall) == stall + tick);
 }
 
+static void packedTiles() {
+    g3::TerrainDamage damage;
+    g3::TerrainDamage::TileIds ids;
+    auto check = [&] {
+        auto size = damage.packTiles(ids);
+        unsigned count = 0;
+        for (unsigned i = 0; i < ids.size(); ++i) {
+            if (damage.tiles[i / 32] & (1u << (i & 31))) {
+                CHECK(count < size && ids[count] == i);
+                ++count;
+            }
+        }
+        CHECK(count == size);
+    };
+    check();
+    damage.tiles[23] = 1u << 31;
+    check();
+    damage = g3::TerrainDamage::full();
+    check();
+    // Exercise every byte mask at each horizontal position, including
+    // odd list lengths and a partially filled final group.
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        damage.tiles[0] = mask * 0x01010101u;
+        damage.tiles[12] = (255 - mask) << 16;
+        damage.tiles[23] = 0x00ffffffu | (mask << 24);
+        check();
+    }
+}
+
 static void coverage() {
     // Two disjoint meshes, including a much larger shape in the same bank.
     g3::Vertex vertices[] = {{{0, 0, -8}}, {{2, 0, 8}}, {{0, 2}}, {{0, 0}}, {{120, 0}}, {{0, 120}}};
@@ -630,10 +659,11 @@ static void parallaxSteps() {
     FrameChanges track(*t);
     track.updateScene({}, {}, false);
     CHECK(track.updateScene({1, 1, 1}, {}, false));
-    // A wrapped HBlank rate moves line one. The negative velocity
-    // moves line nine and the last band moves line 191.
+    // A wrapped HBlank rate moves line one to the right. The negative
+    // shifts on lines nine and 191 also bring column zero into column one.
     g3::TerrainDamage wanted;
-    wanted.tiles[0] = wanted.tiles[1] = wanted.tiles[23] = ~0u;
+    wanted.tiles[0] = 1;
+    wanted.tiles[1] = wanted.tiles[23] = 3;
     CHECK(track.sceneryDamage().tiles == wanted.tiles);
     CHECK(track.updateScene({2, 2, 2}, {}, false));
     CHECK(track.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
@@ -645,6 +675,52 @@ static void parallaxSteps() {
     ink.updateScene({}, {}, false);
     CHECK(ink.updateScene({1, 0, 1}, {}, false));
     CHECK(ink.sceneryDamage().tiles[2] == ~0u);
+}
+
+static void parallaxStrips() {
+    auto t = std::make_unique<g3::Terrain>();
+    auto &layer = t->layers[0];
+    for (auto &rate : layer.rows) {
+        rate.horizontalRate = 4096;
+    }
+    // A vertical gradient repeated across the map. Every horizontal
+    // sample is identical until a palette, flip or pattern changes.
+    auto pixels = t->characters + 32768 + 1023 * 64;
+    for (unsigned y = 0; y < 8; ++y) {
+        std::fill_n(pixels + 8 * y, 8, y + 1);
+    }
+    std::fill_n(t->distant, 4096, 1023);
+    auto check = [&](unsigned left, unsigned right, g3::TerrainDamage wanted) {
+        FrameChanges track(*t);
+        CHECK(track.updateScene({left, 0}, {}, false));
+        for (unsigned x : {right, left}) {
+            CHECK(track.updateScene({x, 0}, {}, false));
+            CHECK(track.sceneryDamage().tiles == wanted.tiles);
+        }
+    };
+    check(6, 14, {});
+    t->distant[0] |= 0x1000;
+    t->distant[33] |= 0x0800;
+    g3::TerrainDamage wanted;
+    wanted.tiles[0] = 1;
+    check(7, 8, wanted);
+    // Two pixels from this phase reach a third tile at the far edge.
+    wanted.tiles[0] |= 1u << 31;
+    check(7, 9, wanted);
+    wanted.tiles[0] = 3;
+    check(511, 512, wanted);
+    // The map wraps in both directions. Its first row now straddles
+    // two LCD rows, including a scanline with a delayed scroll update.
+    layer.offset = 511;
+    wanted.tiles[1] = 3;
+    check(511, 512, wanted);
+    // Fast parallax must fall back even on a one-pixel camera step.
+    layer.rows[511].horizontalRate = 9 * 4096;
+    wanted.tiles[0] = ~0u;
+    check(511, 512, wanted);
+    // A single differing texel makes even identical entries unsafe.
+    pixels[63] = 1;
+    check(1, 2, g3::TerrainDamage::full());
 }
 
 static void counterDamage() {
@@ -1632,6 +1708,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     pacing();
+    packedTiles();
     coverage();
     boardCoverage();
     curvedCoverage();
@@ -1647,6 +1724,7 @@ int main(int argc, char **argv) {
     panelDamage();
     cameraSteps();
     parallaxSteps();
+    parallaxStrips();
     counterDamage();
     coinContacts();
     slope();

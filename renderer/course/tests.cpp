@@ -3,6 +3,7 @@
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -1011,7 +1012,7 @@ static void pipeRoute(const Cartridge &rom) {
 // Optional integration test with a cartridge. Validate every retained
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
-static void verifyTiles(const char *path, std::string_view mode) {
+static void verifyTiles(const char *path, std::string_view mode, unsigned scale) {
     bool ridge = mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
     bool spire = duel || mode == "--verify-spire";
@@ -1025,7 +1026,7 @@ static void verifyTiles(const char *path, std::string_view mode) {
     level.preloadNext(cart, ridge ? 4 : tower ? 3 : third ? 2 : 1);
     Stage stage(level);
     auto *room = &stage.room();
-    g3::Vulkan sparse, full;
+    g3::Vulkan sparse(scale), full(scale);
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
@@ -1067,14 +1068,17 @@ static void verifyTiles(const char *path, std::string_view mode) {
         }
         full.submitTerrain(view, true, reference.draw(stage, view));
         auto got = sparse.pixels(), expected = full.pixels();
-        auto mismatch = std::mismatch(got.begin(), got.end(), expected.begin(), expected.end());
-        if (mismatch.first != got.end() || mismatch.second != expected.end()) {
+        unsigned width = 256 * scale;
+        CHECK(got.size() == width * 192 * scale * 4 && expected.size() == got.size());
+        if (std::memcmp(got.data(), expected.data(), got.size()) != 0) {
+            auto mismatch = std::mismatch(got.begin(), got.end(), expected.begin());
             auto pixel = (mismatch.first - got.begin()) / 4;
             throw std::runtime_error("Redraw differs at tick " + std::to_string(i) + " and pixel " +
-                                     std::to_string(pixel % 256) + "," + std::to_string(pixel / 256));
+                                     std::to_string(pixel % width) + "," + std::to_string(pixel / width));
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
+    CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(!stage.deaths && skipped && groups < (ticks - skipped) * 768u);
     if (ridge) {
         CHECK(stage.cleared() && !stage.starCoinMask && stage.completedStars == 10 && stage.coins == 27 &&
@@ -1107,17 +1111,26 @@ static void verifyTiles(const char *path, std::string_view mode) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && (std::string_view(argv[1]) == "--verify-tiles" || std::string_view(argv[1]) == "--verify-canopy" ||
-                      std::string_view(argv[1]) == "--verify-summit" || std::string_view(argv[1]) == "--verify-tower" ||
-                      std::string_view(argv[1]) == "--verify-ascent" || std::string_view(argv[1]) == "--verify-vault" ||
-                      std::string_view(argv[1]) == "--verify-spire" || std::string_view(argv[1]) == "--verify-duel" ||
-                      std::string_view(argv[1]) == "--verify-ridge")) {
-        verifyTiles(argv[2], argv[1]);
+    std::string_view mode = argc > 1 ? argv[1] : "";
+    if ((argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--scale")) &&
+        (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
+         mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
+         mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge")) {
+        unsigned scale = 1;
+        if (argc == 5) {
+            std::string_view n = argv[4];
+            auto [end, err] = std::from_chars(n.data(), n.data() + n.size(), scale);
+            if (err != std::errc{} || end != n.data() + n.size() || !scale || scale > 12) {
+                std::cerr << "Scale must be 1..12\n";
+                return 1;
+            }
+        }
+        verifyTiles(argv[2], mode, scale);
         return 0;
     }
     if (argc > 2) {
         throw std::invalid_argument(
-            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge} ROM");
+            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge} ROM [--scale N]");
     }
     parser();
     movement();

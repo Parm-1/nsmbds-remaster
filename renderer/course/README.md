@@ -121,7 +121,9 @@ The [camera tracker](frame_changes.hpp) marks 8 × 8 tiles affected by animated 
 
 When a room loads, the tracker stores the animation type of each panel in one byte and identifies the layers that can scroll while the camera rests. It also maps the five coin and timer digits to tile columns using the ROM layout. With the camera still, a single digit change marks two or four tiles across the top two rows. Showing or hiding the counters also marks their fixed symbols. These masks combine with any moving background and actor tiles.
 
-For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker compares the integer positions sampled by both parallax layers. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. It can keep a tile only when the background samples stay fixed or transparent and no foreground cell covers either view. The tracker checks the ROM’s panel zero before treating empty cells as transparent. It caches nearby cell coverage in 272 bytes and invalidates it on a map edit. Larger jumps, active screen wipes, debug tinting and edits during motion trigger a full update.
+For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. It caches nearby cell coverage in 272 bytes and invalidates it on a map edit. Larger jumps, vertical changes in background sampling, screen wipes, debug tinting and edits during motion trigger a full update.
+
+At room load, the tracker records which neighboring background tiles have identical horizontal scanlines. A repeating vertical gradient qualifies because each line has a constant color across both tiles. The test includes palette and flip flags. The two maps need 1 KiB of masks in total. During a horizontal pan, the tracker shifts these masks to match the old and new views. It checks up to three source columns and two source rows per 8 × 8 output tile. Vulkan can reuse the tile when both backgrounds are unchanged and both foreground views are clear. Animated foreground cells, counters and actors retain their own update masks.
 
 The [Vulkan renderer](../src/vulkan.cpp) retains one terrain image on the graphics queue. Each slot has its own actor image, command buffers, staging memory and synchronization. The next terrain dispatch waits on the GPU for earlier reads and writes of the shared image. This allows the CPU to prepare later frames while the queue processes the current frame. Actor coverage for compositing is relative to the previous submission, even if an older slot already contains the correct actor poses.
 
@@ -169,6 +171,7 @@ Run the optional pixel test with a USA cartridge. It compares the full RGBA imag
 
 ```sh
 build/linux/course/g3_course_tests --verify-ridge "$rom"
+build/linux/course/g3_course_tests --verify-ridge "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-duel "$rom"
 build/linux/course/g3_course_tests --verify-spire "$rom"
 build/linux/course/g3_course_tests --verify-vault "$rom"
@@ -179,14 +182,16 @@ build/linux/course/g3_course_tests --verify-canopy "$rom"
 python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canopy --runs 3
 ```
 
-The last command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
+The verification commands accept `--scale 1` through `--scale 12` after the ROM path. The default is 1× (256 × 192). The 4× run compares all four channels at 1024 × 768 before window scaling. A mismatch reports the first differing pixel in the scaled image and the tick that produced it.
 
-In the 1× `--verify-ridge` test, the incremental path matched the full RGBA reference on all 16,553 ticks and reused the previous image on 1,564 ticks. Keeping a single terrain plane and tracking camera motion reduced terrain workgroups by 17.9% from the 7,525,609 measured with [065f054](https://github.com/Parm-1/nsmbds-remaster/commit/065f05458dd259a87b8bdb9a092f71dcb45aba4b).
+The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
+
+At 1× and 4×, `--verify-ridge` matched the full RGBA redraw on all 16,553 ticks and reused the previous image on 1,564 ticks. Reusing uniform background strips reduced terrain workgroups by 20.0% from the 6,176,971 measured with [3191d7c](https://github.com/Parm-1/nsmbds-remaster/commit/3191d7ce742ebf6f8a51b170994031a633baf0a5). The shorter `stars` route through World 1-1 went from 1,094,894 to 731,720 workgroups, a 33.2% reduction.
 
 | Full redraw baseline | Full workgroups | Incremental workgroups | Reduction |
 | --- | ---: | ---: | ---: |
-| All 16,553 ticks | 12,712,704 | 6,176,971 | 51.4% |
-| Only the 14,989 submitted frames | 11,511,552 | 6,176,971 | 46.3% |
+| All 16,553 ticks | 12,712,704 | 4,940,186 | 61.1% |
+| Only the 14,989 submitted frames | 11,511,552 | 4,940,186 | 57.1% |
 
 These counts cover the terrain compute pass. The display, actor draws and CPU simulation have separate costs.
 
@@ -434,15 +439,17 @@ The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 
 
 On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. Animated tiles keep a reference to their indexed data so the current frame can select their artwork. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
-Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 3 KiB for changed tile IDs and 48 bytes per actor for its draw command and transform. The host writes tile IDs only for scattered updates. The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
+Each frame slot reserves 112 bytes for camera and actor coverage, 96 bytes for the acquired image’s damage mask, 1.5 KiB for terrain tile IDs and 48 bytes per actor for its draw command and transform. For scattered updates the host [expands eight mask bits](../include/g3/terrain.hpp) at a time, then copies two bytes per changed tile. The shader reads two IDs per 32-bit word and selects the appropriate half. This works on Vulkan 1.1 without a 16-bit storage extension. Complete rows starting at the top of the screen need no list.
+
+The [vertex shader](../shaders/actor.vert) loads per-instance transforms. Devices supporting multi-draw indirect and indirect first instances issue one indexed indirect call for adjacent actors with the same scissor within their draw limit. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale. Other devices use individual indexed draws for multiple actors. A single indirect draw works on Vulkan 1.1.
 
 Each frame slot allocates up to four reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. When drawing actors, the draw count and scissors must also match. Only draws with custom scissors need a saved list of rectangles. On a miss, the host uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
 
 The render area aligns to 32 native pixels at 1×, 16 at 2× and 3×, and 8 at higher scales. When actors fit within a 64-pixel horizontal span, the host reserves 16 native pixels of motion at 1× or eight at higher scales before alignment. A cached area must cover every sampled tile and clear at most 50% more pixels than a fresh recording. If the latest match would clear extra pixels, the host looks for a smaller match before using it.
 
-The 16,553-tick headless `ridge` replay submits every tick. On Mesa llvmpipe with multi-draw indirect, both [b812400](https://github.com/Parm-1/nsmbds-remaster/commit/b8124005bcb491c28fdbdb7f3bc16ba4c49c2c2a) and the four-entry cache issued 14,242 actor passes and 6,176,971 terrain workgroups. The table counts CPU recordings and pixels in the actor render areas. Measure execution time and power on the target GPU separately.
+The 16,553-tick headless `ridge` replay submits every tick. The table compares [b812400](https://github.com/Parm-1/nsmbds-remaster/commit/b8124005bcb491c28fdbdb7f3bc16ba4c49c2c2a) and [the four-entry cache](https://github.com/Parm-1/nsmbds-remaster/commit/2ca1666c1b22ee457654007fd5ae2a25ea0c2953) before the background strip optimization. Both issued 14,242 actor passes on Mesa llvmpipe with multi-draw indirect. The table counts CPU recordings and pixels in the actor render areas. Measure execution time and power on the target GPU separately.
 
-| Scale | Fresh recordings before | Fresh recordings now | Actor pixels before | Actor pixels now |
+| Scale | Fresh recordings before | Fresh recordings with cache | Actor pixels before | Actor pixels with cache |
 | --- | ---: | ---: | ---: | ---: |
 | 1× | 3,938 | 2,613 | 343,467,008 | 342,379,520 |
 | 4× | 6,298 | 5,093 | 4,281,412,608 | 4,205,812,736 |
