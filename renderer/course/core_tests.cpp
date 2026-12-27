@@ -253,6 +253,47 @@ static void actorEdges() {
     check({255, 191, 256, 192}, 23, 24, 1u << 31);
 }
 
+static void retainedProjections() {
+    g3::Vertex mesh[] = {{{-80, -12}}, {{80, -12}}, {{-80, 12}}, {{80, 12}}};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3};
+    g3::ActorCoverage bounds(mesh, indices, {});
+    g3::Actor platform{0, 6, {128, 180, 1, .5f}};
+    platform.rotateZ = platform.curved = true;
+    platform.turn = {2896, 2896};
+    platform.scaleY = 96;
+    g3::Actor hidden{0, 6, {400, 64, 1, .5f}};
+    g3::Actor sprite{0, 6, {64, 48, -.25f, .5f}};
+    sprite.clip = {45, 40, 125, 100};
+    std::array draws{platform, hidden, sprite};
+    g3::ActorCoverage::Projection prior, next;
+    for (unsigned frame = 0; frame < 16; ++frame) {
+        draws[2].anchor[0] += 4;
+        g3::TerrainDamage got, reference, rebuilt;
+        unsigned visited = 0;
+        auto visit = [&](const g3::Actor &, bool visible) {
+            CHECK(visible == (visited != 1));
+            ++visited;
+        };
+        auto reuse = [&](unsigned i) -> g3::ActorCoverage::Cached {
+            if (frame && i < 2) {
+                return prior[i];
+            }
+            return {};
+        };
+        auto region = bounds.project(got.tiles, draws, visit, reuse, &next);
+        CHECK(region == bounds.mask(reference.tiles, draws));
+        CHECK(visited == 3 && got.tiles == reference.tiles);
+        CHECK(next[0].size() > 2 && next[1].empty() && next[2].size() == 1);
+        for (unsigned i = 0; i < draws.size(); ++i) {
+            for (auto box : next[i]) {
+                rebuilt.add(box.left, box.top, box.right, box.bottom);
+            }
+        }
+        CHECK(rebuilt.tiles == reference.tiles);
+        std::swap(prior, next);
+    }
+}
+
 static void boardCoverage() {
     g3::Vertex mesh[] = {{{-128, -8}}, {{128, -8}}, {{-128, 8}}, {{128, 8}}};
     g3::Index indices[] = {0, 1, 2, 1, 2, 3};
@@ -2916,6 +2957,7 @@ int main(int argc, char **argv) {
     packedTiles();
     coverage();
     actorEdges();
+    retainedProjections();
     boardCoverage();
     curvedCoverage();
     mushrooms();

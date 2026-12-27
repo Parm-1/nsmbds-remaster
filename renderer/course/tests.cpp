@@ -606,8 +606,6 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
 }
 
-// A flat wave maps two horizontal repeats and the clamped bottom edge.
-// Only the frame offset changes between draws, including the wrap to zero.
 static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
     auto terrain = std::make_unique<g3::Terrain>();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color,
@@ -652,7 +650,10 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
     }
     auto end = sparse.terrainStats();
     CHECK(end.actorInstances - start.actorInstances == 24 * 18);
-    CHECK(end.terrainGroups - start.terrainGroups == 24 * 20);
+    CHECK(end.terrainGroups - start.terrainGroups == 24 * 4);
+    CHECK(end.actorProjections - start.actorProjections == 24 * 2);
+    CHECK(end.reusedActorBounds - start.reusedActorBounds == 24 * 16);
+    CHECK(full.terrainStats().reusedActorBounds == 0);
 
     // Overlap, change just a pose, clip to nothing and restore. Each
     // edit must restore the stationary draw behind the moving one.
@@ -672,22 +673,31 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
     // Keep a common suffix while inserting and removing an actor.
     auto extra = draws[1];
     extra.anchor[0] = 224;
+    auto insertion = sparse.terrainStats();
     draws.insert(draws.begin() + 2, extra);
     check();
     draws.erase(draws.begin() + 2);
     check();
+    auto removal = sparse.terrainStats();
+    CHECK(removal.terrainGroups - insertion.terrainGroups == 2);
+    CHECK(removal.actorProjections - insertion.actorProjections == 1);
+    CHECK(removal.reusedActorBounds - insertion.reusedActorBounds == 2 * 18);
     // Hit the same attachment every third tick. The visible predecessor
     // differs from that attachment in per-slot mode.
     for (unsigned i = 0; i < 12; ++i) {
         draws[5].anchor[0] = float(144 + i % 3 * 16);
         check();
     }
+    auto invalidated = sparse.terrainStats();
     sparse.writePalette(256, std::as_bytes(std::span(&revision, 1)));
     check();
+    CHECK(sparse.terrainStats().actorProjections - invalidated.actorProjections == draws.size());
     draws.clear();
     check();
 }
 
+// A flat wave maps two horizontal repeats and the clamped bottom edge.
+// Only the frame offset changes between draws, including the wrap to zero.
 static void surfacePixels() {
     g3::Vulkan gpu;
     gpu.loadTerrain(*std::make_unique<g3::Terrain>());

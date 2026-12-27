@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace g3 {
@@ -141,12 +142,66 @@ public:
         return mask(rows, actors, [](const Actor &, bool) {});
     }
 
-    // Visit each actor once in submission order. A single visible
-    // strip is sufficient to retain the entire mesh.
+    // Keep clipped strips in draw order. An invisible draw has an
+    // empty range. Rotated platforms can have several disjoint strips.
+    struct Projection {
+        std::vector<Actor::Clip> pieces;
+        std::vector<unsigned> ends;
+
+        std::span<const Actor::Clip> operator[](unsigned i) const {
+            unsigned first = i ? ends[i - 1] : 0;
+            return std::span(pieces).subspan(first, ends[i] - first);
+        }
+        void reset(std::size_t count) {
+            pieces.clear();
+            ends.clear();
+            if (count > pieces.capacity()) {
+                pieces.reserve(std::max<std::size_t>(count, 32));
+            }
+            if (count > ends.capacity()) {
+                ends.reserve(std::max<std::size_t>(count, 32));
+            }
+        }
+    };
+
+    using Cached = std::optional<std::span<const Actor::Clip>>;
+
     template <class Visit>
     Actor::Clip mask(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors, Visit visit) const {
+        return project(rows, actors, visit, [](unsigned) { return Cached{}; }, nullptr);
+    }
+
+    // Consume any unchanged projections from the previous image.
+    // The new image always receives its complete coverage, even when
+    // the compositor will only need the edited part of the list.
+    template <class Visit, class Reuse>
+    Actor::Clip project(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors, Visit visit,
+                        Reuse reuse, Projection *result) const {
+        if (result) {
+            result->reset(actors.size());
+        }
         int left = 256, top = 192, right = 0, bottom = 0;
         bool visible;
+        auto mark = [&](int l, int t, int r, int b) {
+            if (result) {
+                result->pieces.push_back({std::int16_t(l), std::int16_t(t), std::int16_t(r), std::int16_t(b)});
+            }
+            visible = true;
+            std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
+            for (int row = t / 8; row <= (b - 1) / 8; ++row) {
+                rows[row] |= bits;
+            }
+            left = std::min(l, left);
+            top = std::min(t, top);
+            right = std::max(r, right);
+            bottom = std::max(b, bottom);
+        };
+        auto finish = [&](const Actor &a) {
+            if (result) {
+                result->ends.push_back(unsigned(result->pieces.size()));
+            }
+            visit(a, visible);
+        };
         auto cover = [&](const Actor &a, float x0, float x1, float y0, float y1) {
             x0 = a.anchor[0] + x0 * a.anchor[2];
             x1 = a.anchor[0] + x1 * a.anchor[2];
@@ -169,18 +224,18 @@ public:
             if (l >= r || t >= b) {
                 return;
             }
-            visible = true;
-            std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
-            for (int row = t / 8; row <= (b - 1) / 8; ++row) {
-                rows[row] |= bits;
-            }
-            left = std::min(l, left);
-            top = std::min(t, top);
-            right = std::max(r, right);
-            bottom = std::max(b, bottom);
+            mark(l, t, r, b);
         };
-        for (const auto &a : actors) {
+        for (unsigned i = 0; i < actors.size(); ++i) {
+            const auto &a = actors[i];
             visible = false;
+            if (auto cached = reuse(i)) {
+                for (auto c : *cached) {
+                    mark(c.left, c.top, c.right, c.bottom);
+                }
+                finish(a);
+                continue;
+            }
             const auto &box = poses[a.pose].bounds;
             float x0 = box.left, x1 = box.right;
             if (a.rotateZ) {
@@ -210,7 +265,7 @@ public:
                     cover(a, std::min(0.f, mid) - 16, std::max(0.f, mid) + 16, -17, midY + 16);
                     cover(a, std::min(mid, tip) - 16, std::max(mid, tip) + 16, midY - 16, tipY + 16);
                 }
-                visit(a, visible);
+                finish(a);
                 continue;
             }
             if (a.effect != Actor::Effect::None) {
@@ -218,7 +273,7 @@ public:
                 // A rope's control point stays between its pins in X.
                 float dy = a.effect == Actor::Effect::Rope ? a.turn[1] / 128.f : 0.f;
                 cover(a, x0, x1, box.top + std::min(0.f, dy), box.bottom + std::max(0.f, dy));
-                visit(a, visible);
+                finish(a);
                 continue;
             }
             if (a.turn[0] || a.turn[1]) {
@@ -230,7 +285,7 @@ public:
             }
             float bend = a.spring ? std::abs(a.scaleY) : 0.f;
             cover(a, x0, x1, box.top - bend, box.bottom + bend);
-            visit(a, visible);
+            finish(a);
         }
         if (left >= right) {
             return {0, 0, 0, 0};

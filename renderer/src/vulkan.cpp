@@ -335,6 +335,7 @@ struct RenderTarget {
     Actor::Clip region{0, 0, 0, 0};
     unsigned tileCount = 0;
     std::vector<Actor> lastActors;
+    ActorCoverage::Projection projection;
 };
 
 struct Slot {
@@ -362,35 +363,86 @@ struct Slot {
     unsigned query = 0, queryCount = 0;
 };
 
-// An edit affects the old and new footprints of the changed draws, even
-// when they overlap an unchanged actor. Keep the full mask for rendering
-// the actor attachment. Only the subsequent composite can skip those tiles.
-void includeActorChanges(TerrainDamage &damage, const ActorCoverage &bounds, const RenderTarget &old,
-                         std::span<const Actor> next, const TerrainDamage &covered) {
-    if (damage.tiles == TerrainDamage::full().tiles) {
-        return;
+// Match against the last displayed draw list, independently of which
+// attachment and upload slot are next in the rotation.
+struct ActorEdits {
+    std::vector<std::uint8_t> unchanged;
+    unsigned prefix = 0, suffix = 0, matches = 0;
+
+    void compare(std::span<const Actor> before, std::span<const Actor> next) {
+        prefix = suffix = matches = 0;
+        if (before.size() == next.size()) {
+            unchanged.resize(next.size());
+            // Draw order is significant. Never match a pose across a
+            // reorder, even if the same pose exists elsewhere.
+            for (unsigned i = 0; i < next.size(); ++i) {
+                bool same = before[i] == next[i];
+                unchanged[i] = same;
+                matches += same;
+            }
+        } else {
+            unchanged.clear();
+            auto shared = std::min(before.size(), next.size());
+            while (prefix < shared && before[prefix] == next[prefix]) {
+                ++prefix;
+            }
+            while (suffix < shared - prefix && before[before.size() - 1 - suffix] == next[next.size() - 1 - suffix]) {
+                ++suffix;
+            }
+            matches = prefix + suffix;
+        }
     }
-    std::span<const Actor> before = old.lastActors;
-    if (!before.empty() && !next.empty()) {
-        auto shared = std::min(before.size(), next.size());
-        size_t first = 0, tail = 0;
-        while (first < shared && before[first] == next[first]) {
-            ++first;
+
+    ActorCoverage::Cached lookup(const ActorCoverage::Projection &old, unsigned i, unsigned count) const {
+        if (!matches) {
+            return {};
         }
-        while (tail < shared - first && before[before.size() - 1 - tail] == next[next.size() - 1 - tail]) {
-            ++tail;
+        if (i < prefix || (!unchanged.empty() && unchanged[i])) {
+            return old[i];
         }
-        if (first || tail) {
-            bounds.mask(damage.tiles, before.subspan(first, before.size() - first - tail));
-            bounds.mask(damage.tiles, next.subspan(first, next.size() - first - tail));
+        if (i >= count - suffix) {
+            return old[unsigned(old.ends.size()) - (count - i)];
+        }
+        return {};
+    }
+
+    void include(TerrainDamage &damage, const RenderTarget &old, std::span<const Actor> actors,
+                 const ActorCoverage::Projection &next, const TerrainDamage &covered) const {
+        if (damage.tiles == TerrainDamage::full().tiles) {
             return;
         }
+        // A mesh or texture change drops the draw list but the former
+        // pixels must still be erased. Handle an all-culled list here too.
+        if (!matches || actors.empty()) {
+            damage.include(old.covered);
+            damage.include(covered);
+            return;
+        }
+        auto mark = [&](const ActorCoverage::Projection &list, unsigned i) {
+            for (auto c : list[i]) {
+                damage.add(c.left, c.top, c.right, c.bottom);
+            }
+        };
+        if (!unchanged.empty()) {
+            if (matches == actors.size()) {
+                return;
+            }
+            for (unsigned i = 0; i < actors.size(); ++i) {
+                if (!unchanged[i]) {
+                    mark(old.projection, i);
+                    mark(next, i);
+                }
+            }
+        } else {
+            for (unsigned i = prefix; i < old.lastActors.size() - suffix; ++i) {
+                mark(old.projection, i);
+            }
+            for (unsigned i = prefix; i < actors.size() - suffix; ++i) {
+                mark(next, i);
+            }
+        }
     }
-    // Invalidating the mesh bank drops the draw list. Its previous
-    // footprint still needs to be erased from every buffered image.
-    damage.include(old.covered);
-    damage.include(covered);
-}
+};
 
 unsigned pipelineKey(const Batch &b) {
     return b.faces | (b.blend << 2) | (b.writeDepth << 3) | (b.equalDepth << 4) | (b.format << 5);
@@ -420,6 +472,8 @@ struct Vulkan::Impl {
     ActorCoverage bounds;
     // Single-producer scratch. Recorded indirect draws read only slot data.
     std::vector<ActorRun> actorRuns;
+    ActorCoverage::Projection projected;
+    ActorEdits edits;
     unsigned indirectLimit = 1;
     PFN_vkCmdDrawIndexedIndirectCountKHR drawCount = nullptr;
     TerrainStats stats;
@@ -1427,6 +1481,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         }
         auto &output = *slot.output3D;
         bool keep = !actors.empty() && std::ranges::equal(actors, output.lastActors);
+        if (!sharedColor || !keep) {
+            edits.compare(last.output3D->lastActors, actors);
+        }
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
         TerrainView view{*camera};
@@ -1454,7 +1511,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // actor attachment happens to match this slot's older draw list.
         auto sceneryDamage = windowDamage;
         if (!sharedColor || !keep) {
-            includeActorChanges(windowDamage, bounds, *last.output3D, actors, view.coverage);
+            edits.include(windowDamage, *last.output3D, actors, keep ? output.projection : projected, view.coverage);
         }
         // The collision overlay needs panel IDs even on transparent tiles.
         static constexpr TerrainDamage unknown{};
@@ -1502,6 +1559,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         if (!keep) {
             output.covered = view.coverage;
             output.region = region;
+            std::swap(output.projection, projected);
             if (actors.empty()) {
                 output.lastActors.clear();
             } else {
@@ -1702,8 +1760,15 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
 }
 
 Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped) {
+    const auto &previous = ring[current].output3D->projection;
+    stats.reusedActorBounds += edits.matches;
+    stats.actorProjections += actors.size() - edits.matches;
+    auto project = [&](auto visit) {
+        auto reuse = [&](unsigned i) { return edits.lookup(previous, i, unsigned(actors.size())); };
+        return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
+    };
     if (!instanced) {
-        auto region = bounds.mask(view.coverage.tiles, actors);
+        auto region = project([](const Actor &, bool) {});
         if (region.left == region.right) {
             stats.culledActors += actors.size();
             return region;
@@ -1720,7 +1785,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
     }
     actorRuns.clear();
     unsigned instances = 0;
-    auto region = bounds.mask(view.coverage.tiles, actors, [&](const Actor &a, bool visible) {
+    auto region = project([&](const Actor &a, bool visible) {
         if (!visible) {
             return;
         }
