@@ -399,7 +399,7 @@ public:
         cached = ~0u;
     }
 
-    void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage) {
+    void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty) {
         if (!enabled || ((before.options | after.options) & (1u | g3::Camera::wipeMask))) {
             return;
         }
@@ -444,6 +444,9 @@ public:
             if (x1 - x0 == 2) {
                 columns |= bits >> (x0 + 1);
             }
+            // The union over both views also proves which groups can
+            // bypass the foreground, even if an actor dirties them later.
+            empty.tiles[i] = ~std::uint32_t(columns);
             damage.tiles[i] = changed.tiles[i] | std::uint32_t(columns);
         }
     }

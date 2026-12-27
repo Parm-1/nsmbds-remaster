@@ -165,6 +165,8 @@ When the camera rests and a background scrolls, the tracker checks the edges of 
 
 For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. For each 16 × 16 panel, it records which of the four 8 × 8 characters can draw anything. A blank character in a partially visible panel can stay untouched. Animated characters always count as potentially visible. An unaligned step can cross three characters along either axis, so the test includes the middle character. The panel table takes 1,536 bytes. The nearby coverage cache takes 272 bytes and is invalidated on map edits. When rebuilding it, the tracker can skip four empty cells with one 64-bit test. Larger camera jumps, screen wipes and debug tinting during movement trigger a full update.
 
+The same foreground check also helps when a background or actor changes. The tracker keeps a 96-byte mask of tiles with transparent foreground in both views. Each marked workgroup can skip the cell map and panel atlas for all 64 pixels. It still draws the scrolling layers, actors and counters. This mask remains valid while the camera rests. Editing cells invalidates it before the next draw, and a new camera step can rebuild it from the updated map. The collision view needs panel flags even on invisible tiles. It disables the shortcut, as does `--full-redraw`.
+
 During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels marks every tile of that layer.
 
 During a one-pixel horizontal pan, an eight-pixel output row samples nine source pixels across the two frames. If those nine pixels all have the same color, the row can stay on screen. The next row can have a different color. For example, a vertical sky gradient can scroll horizontally without changing any pixels. Even a cloud at the far end of a source tile can stay outside the sampled strip.
@@ -255,6 +257,22 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
 The `--verify-castle` test matched every RGBA pixel of the full redraw on all 21,149 ticks at both 1× and 4×. It reused the previous image on 1,646 ticks. Incremental terrain rendering dispatched 6,464,764 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 60.2% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 56.8%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+
+The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,150,263 of those 6,464,764 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 305,052 of 601,024 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route castle --timestamps --runs 1
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --compare-terrain-threads --timestamps --runs 1
+```
+
+Four alternating pairs against [9ac6863](https://github.com/Parm-1/nsmbds-remaster/commit/9ac686384a786e53462ecc7441408950d9903627) used Mesa llvmpipe with two workers on a shared Linux x86-64 VM. The headless 1× runs used the same inputs and omitted timestamp queries. Both builds produced identical final captures and issued the same terrain groups and actor draws. The table gives medians in microseconds per tick.
+
+| Route | Main thread before | Main thread with mask | Process before | Process with mask | Elapsed before | Elapsed with mask |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sky` | 17.55 | 18.05 | 912.91 | 893.58 | 783.25 | 768.37 |
+| `castle` | 18.31 | 19.72 | 1,018.00 | 976.43 | 851.54 | 828.74 |
+
+Process CPU time fell in three of four `sky` pairs and all four `castle` pairs. Main-thread medians increased on both routes. The CPU also executed Vulkan in these tests. VM load varied between runs. Repeat the [hardware checks](#check-power-use-on-hardware) before drawing conclusions about physical GPU performance or battery use.
 
 The castle window checks sample 42 ticks starting at route ticks 19,272, 19,670, 20,504 and 20,711 at 720p, 1080p, 1440p and 2160p respectively. At 1× and 4× all 336 presented frames matched the centered 4:3 reference including the side borders. The checks used Mesa software Vulkan on Linux. The x86-64 and emulated ARM64 builds also produced identical 1× images at 27 points in the hall.
 
@@ -487,6 +505,7 @@ The reference uses a fresh save and the menu inputs in [benchmark.py](../play/be
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
 | `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
+| `empty_foreground_groups` | With `--timestamps`, the number of dispatched tiles marked to skip foreground lookups. Divide by `terrain_groups` when nonzero. Pixels already covered by the HUD could skip those reads in either path |
 | `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
 | `terrain_id_bytes` | Bytes the CPU copied for Vulkan terrain tile IDs and their band boundaries. A retained list can issue workgroups with zero new bytes |
@@ -666,7 +685,7 @@ For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × 224
 
 The 19,161-tick headless `sky` replay rebuilds the atlas nine times after warmup. The new shader reduces those dispatches from 8,257,536 to 2,064,384 invocations in total. The ordinary terrain pass still issues 5,330,455 workgroups at 1×. The savings apply to loading and room changes. Overall frame time and energy use depend on the device and the rest of the scene.
 
-The camera uniform for each frame slot uses 1,104 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. The 48-byte actor records follow this uniform. Geometry and course rendering share the same upload allocation.
+The camera uniform for each frame slot uses 1,200 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown. Vulkan and the translated Metal kernels use the same layout. The 48-byte actor records follow this uniform. Geometry and course rendering share the same upload allocation.
 
 ### Encoding terrain tile positions
 

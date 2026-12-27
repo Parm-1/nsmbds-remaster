@@ -36,6 +36,8 @@ struct TerrainStats {
     std::uint64_t actorPasses = 0, actorPixels = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
+    // Timed runs only. Dispatched tiles that skip all foreground lookups.
+    std::uint64_t emptyForegroundGroups = 0;
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
     // Optional incremental presentation hints sent to the driver.
@@ -80,9 +82,12 @@ public:
                     std::span<const ActorPose> poses = {}) override;
     // Scenery changes are relative to the previous submission. Omit the
     // mask for a full redraw. Actor damage is computed independently.
+    // Each set bit in emptyForeground guarantees all 64 foreground
+    // samples are transparent in the current view, including animations.
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {},
-                       const TerrainDamage &scenery = TerrainDamage::full());
-    void presentTerrain(const Camera &camera, std::span<const Actor> actors, const TerrainDamage &scenery);
+                       const TerrainDamage &scenery = TerrainDamage::full(), const TerrainDamage &emptyForeground = {});
+    void presentTerrain(const Camera &camera, std::span<const Actor> actors, const TerrainDamage &scenery,
+                        const TerrainDamage &emptyForeground = {});
     // Submit the terrain and the window pass together. No readback.
     // Rows at and below changedRows must match the previous window image.
     // A smaller sceneryRows excludes actor changes on either path.

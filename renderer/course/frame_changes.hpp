@@ -15,7 +15,7 @@ class FrameChanges {
     g3::Camera last{};
     bool valid = false;
     unsigned rows = 192, scenery = 192;
-    g3::TerrainDamage damage;
+    g3::TerrainDamage damage, empty;
     // Both rows of the 16-pixel HUD use the same tile columns.
     std::array<std::uint32_t, 5> digits{};
     std::uint32_t hudColumns = 0;
@@ -148,6 +148,10 @@ public:
         return damage;
     }
 
+    const g3::TerrainDamage &emptyForeground() const {
+        return empty;
+    }
+
     // The renderer already knows which cells were written. Invalidate
     // the cached animation lookup and submit those edits even if the
     // remaining scenery and all actors are unchanged.
@@ -156,6 +160,7 @@ public:
             // The renderer marks edits in both camera views. Rebuild
             // nearby coverage from the new cells before trimming a pan.
             pan.invalidate();
+            empty = {};
             haveAnimation = false;
         }
         return update(next, actors, false) || cellsChanged;
@@ -202,10 +207,11 @@ public:
             }
         } else {
             damage = g3::TerrainDamage::full();
+            empty = {};
             if (dirty) {
                 pan.invalidate();
             } else if (valid && !stationary) {
-                pan.trim(last, next, damage);
+                pan.trim(last, next, damage, empty);
                 if ((next.options ^ last.options) & g3::Camera::counterMask) {
                     counterRows(next);
                 }

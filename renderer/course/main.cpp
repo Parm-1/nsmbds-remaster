@@ -489,11 +489,15 @@ int main(int argc, char **argv) try {
             sample->rendered = changed;
         }
         if (changed || !opt.realtime) {
-            auto damage = repaint || opt.fullRedraw ? g3::TerrainDamage::full() : changes->sceneryDamage();
+            static const auto all = g3::TerrainDamage::full();
+            static constexpr g3::TerrainDamage unknown{};
+            bool full = repaint || opt.fullRedraw;
+            const auto &damage = full ? all : changes->sceneryDamage();
+            const auto &empty = full ? unknown : changes->emptyForeground();
             if (window) {
-                renderer.presentTerrain(camera, actors, damage);
+                renderer.presentTerrain(camera, actors, damage, empty);
             } else {
-                renderer.submitTerrain(camera, false, actors, damage);
+                renderer.submitTerrain(camera, false, actors, damage, empty);
             }
             ++rendered;
         } else if (window && repaint) {
@@ -582,7 +586,8 @@ int main(int argc, char **argv) try {
         }
         if (opt.timestamps) {
             double scene = device * rendered / frames;
-            std::cout << " device_us=" << device << " device_us_per_tick=" << scene;
+            std::cout << " device_us=" << device << " device_us_per_tick=" << scene
+                      << " empty_foreground_groups=" << stats.emptyForegroundGroups - warmup.emptyForegroundGroups;
             if (builds) {
                 double atlas = stats.atlasFrameUs - warmup.atlasFrameUs;
                 std::cout << " atlas_frame_us=" << atlas / builds;

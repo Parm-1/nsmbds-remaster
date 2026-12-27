@@ -521,7 +521,11 @@ static void atlasPixels(g3::TerrainThreads threads) {
                    g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, threads);
     CHECK(gpu.terrainStats().terrainThreads == (threads == g3::TerrainThreads::Paired ? 32u : 64u));
     gpu.loadTerrain(t);
-    gpu.submitTerrain({}, true);
+    // All but the top-left cell are empty. The two background layers
+    // must still be sampled in both single and paired workgroups.
+    auto empty = g3::TerrainDamage::full();
+    empty.tiles[0] = empty.tiles[1] = ~3u;
+    gpu.submitTerrain({}, true, {}, g3::TerrainDamage::full(), empty);
     auto pixels = gpu.pixels();
     for (unsigned y = 0; y < 16; ++y) {
         for (unsigned x = 0; x < 48; ++x) {
@@ -545,6 +549,7 @@ static void pixels() {
     t.characters[64 + 63] = 1;
     t.palette[8192 + 1] = 31;
     t.flags[2] = 0x10000;
+    t.flags[3] = 0x10000;
     t.near[0] = 1;
     t.distant[0] = 2;
     t.characters[32768 + 64 + 2] = 2;
@@ -571,7 +576,7 @@ static void pixels() {
     // Change the camera so the red pixel lands in the selected band.
     // On row zero, 512 lower tiles precede the single top tile.
     for (unsigned y : {0u, 8u, 16u, 7u, 15u, 23u, 0u}) {
-        gpu.submitTerrain({256, 256}, true);
+        gpu.submitTerrain({256, 256}, true, {}, g3::TerrainDamage::full(), g3::TerrainDamage::full());
         g3::TerrainDamage band;
         unsigned x = y & 1 ? 31 : 0;
         band.tiles[y] = 1u << x;
@@ -584,8 +589,12 @@ static void pixels() {
         CHECK(rgb(pixel) == 251);
     }
     gpu.updateCell(1, 1, 0);
-    gpu.submitTerrain({16, 16, 0, 0}, true);
+    gpu.submitTerrain({16, 16, 0, 0}, true, {}, {}, g3::TerrainDamage::full());
     CHECK(rgb(0) == 0);
+    // Collision highlighting reads the flags of an invisible panel.
+    gpu.updateCell(1, 1, 3);
+    gpu.submitTerrain({16, 16, 0, 1}, true, {}, g3::TerrainDamage::full(), g3::TerrainDamage::full());
+    CHECK(rgb(0) == 0x204080);
     expectError<std::out_of_range>([&] { gpu.updateCell(512, 0, 0); });
     // A room change with the same atlas only uploads the changed pages.
     CHECK(gpu.terrainStats().atlasBuilds == 1);
@@ -1353,7 +1362,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         bool changed = changes->updateScene(view, actors, !stage.dirty.empty());
         stage.dirty.clear();
         if (changed) {
-            sparse.submitTerrain(view, true, actors, changes->sceneryDamage());
+            sparse.submitTerrain(view, true, actors, changes->sceneryDamage(), changes->emptyForeground());
         } else {
             ++skipped;
         }

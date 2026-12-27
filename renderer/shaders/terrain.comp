@@ -56,6 +56,7 @@ layout(std140,binding=4) uniform Camera {
     uvec4 windowWork[13]; // Dispatch header and 96 packed groups
     uvec4 bandEnds; // Exclusive ends of rows 23..16 and 15..8
     uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
+    uvec4 emptyForeground[6]; // One bit per 8x8 tile in the current view
 } view;
 
 #endif
@@ -183,7 +184,7 @@ uint transmission(uvec2 p) {
     return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
 }
 
-void shadePixel(uvec2 tile, uvec2 p) {
+void shadePixel(uvec2 tile, uvec2 p, bool foreground) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -201,12 +202,15 @@ void shadePixel(uvec2 tile, uvec2 p) {
                 storePixel(p*scale+uvec2(dx,dy),ink);
         return;
     }
-    uvec2 world=(view.origin+p)&uvec2(8191,4095);
-    uint index=(world.y>>4)*512u+(world.x>>4);
-    uint id=min(halfAt(cells[index>>1],index),1535u);
-    uint color=panelPixels[id*256u+(world.y&15u)*16u+(world.x&15u)];
-    if((color&0xff000000u)==animated)
-        color=sampleTile(color&65535u,world,0,8192);
+    uint color=0u, id=0u;
+    if (foreground) {
+        uvec2 world=(view.origin+p)&uvec2(8191,4095);
+        uint index=(world.y>>4)*512u+(world.x>>4);
+        id=min(halfAt(cells[index>>1],index),1535u);
+        color=panelPixels[id*256u+(world.y&15u)*16u+(world.x&15u)];
+        if((color&0xff000000u)==animated)
+            color=sampleTile(color&65535u,world,0,8192);
+    }
     if(color==0) color=backdrop[1][scroll(1,p)];
     if(color==0) color=backdrop[0][scroll(0,p)];
     if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
@@ -250,9 +254,12 @@ void main() {
         tile=uvec2(id&31u,(id>>5)+(band<<3));
     }
     uvec2 p=tile*8u+gl_LocalInvocationID.xy;
+    // Both pixels in every lane share this workgroup-wide decision.
+    uint clear=view.emptyForeground[tile.y>>2][tile.y&3u];
+    bool foreground=(clear & (1u<<tile.x))==0u;
     // Keep neighboring lanes on consecutive texels. Both halves reuse
     // the decoded tile, but have independent counters, wipes and actors.
-    shadePixel(tile,p);
-    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0));
+    shadePixel(tile,p,foreground);
+    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0),foreground);
 }
 #endif

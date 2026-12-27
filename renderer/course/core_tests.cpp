@@ -788,6 +788,9 @@ static void cameraSteps() {
         CHECK(changes.updateScene(b, {}, false));
         for (unsigned y = 0; y < 24; ++y) {
             auto row = changes.sceneryDamage().tiles[y];
+            // With static, transparent backdrops only the union of
+            // foreground coverage in the two views can cause damage.
+            CHECK(changes.emptyForeground().tiles[y] == ~row);
             kept += 32 - std::popcount(row);
             for (unsigned x = 0; x < 32; ++x) {
                 if (row & (1u << x)) {
@@ -816,12 +819,18 @@ static void cameraSteps() {
     FrameChanges track(f);
     auto full = g3::TerrainDamage::full().tiles;
     CHECK(track.updateScene({}, {}, false));
+    CHECK(track.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     CHECK(track.updateScene({1, 0}, {}, false));
     CHECK(track.sceneryDamage().tiles == g3::TerrainDamage{}.tiles);
+    CHECK(track.emptyForeground().tiles == full);
+    CHECK(!track.updateScene({1, 0, 1}, {}, false));
+    CHECK(track.emptyForeground().tiles == full);
     f.cells[0][0] = 1;
     CHECK(track.updateScene({1, 0}, {}, true));
+    CHECK(track.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     CHECK(track.updateScene({2, 0}, {}, false));
     CHECK(track.sceneryDamage().tiles[0] == 3 && !track.sceneryDamage().tiles[1]);
+    CHECK(track.emptyForeground().tiles[0] == ~3u);
     f.cells[0][0] = 0;
     CHECK(track.updateScene({3, 0}, {}, true));
     // The renderer marks both footprints of the edit separately.
@@ -830,16 +839,20 @@ static void cameraSteps() {
     hud.setCounters(9, 400);
     CHECK(track.updateScene(hud, {}, false));
     CHECK(track.sceneryDamage().tiles[0] == (1u << 31));
+    CHECK(track.emptyForeground().tiles == full);
     hud.setWipe(true, 1);
     ++hud.x;
     CHECK(track.updateScene(hud, {}, false));
     CHECK(track.sceneryDamage().tiles == full);
+    CHECK(track.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     CHECK(track.updateScene({}, {}, false));
     CHECK(track.sceneryDamage().tiles == full);
     CHECK(track.updateScene({9, 0}, {}, false));
     CHECK(track.sceneryDamage().tiles == full);
+    CHECK(track.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     CHECK(track.updateScene({10, 0, 0, 1}, {}, false));
     CHECK(track.sceneryDamage().tiles == full);
+    CHECK(track.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     for (unsigned character : {1, 14}) {
         // Panel zero itself may contain ink or an animated coin.
         f.panels[0][3] = character;
@@ -848,6 +861,7 @@ static void cameraSteps() {
         solid.updateScene({}, {}, false);
         CHECK(solid.updateScene({1, 0}, {}, false));
         CHECK(solid.sceneryDamage().tiles == full);
+        CHECK(solid.emptyForeground().tiles == g3::TerrainDamage{}.tiles);
     }
 }
 
@@ -871,6 +885,7 @@ static void hiddenBackground() {
         for (unsigned x : {1023, 1022}) {
             CHECK(changes.updateScene({x, 0}, {}, false));
             CHECK(changes.sceneryDamage().tiles == expected.tiles);
+            CHECK(changes.emptyForeground().tiles == g3::TerrainDamage::full().tiles);
         }
     };
     g3::TerrainDamage expected;
