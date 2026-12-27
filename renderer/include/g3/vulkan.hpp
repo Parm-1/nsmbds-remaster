@@ -44,6 +44,9 @@ struct TerrainStats {
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
     // Timed window comparisons only. Direct repaints are excluded.
     std::uint64_t drawnOverlayTiles = 0, overlayRuns = 0;
+    // Accumulated scene time for submissions that rebuilt the terrain
+    // atlas. Includes uploads, actors and compositing on those frames.
+    double atlasFrameUs = 0;
     // Device time between scene completion and the end of the batched
     // window pass. Includes any waiting on the acquired image.
     double windowTailUs = 0;

@@ -285,7 +285,7 @@ struct Slot {
     vk::CommandBuffer cmd;
     vk::UniqueFence fence;
     bool pending = false;
-    bool captured = false, wiping = false;
+    bool captured = false, wiping = false, builtAtlas = false;
     unsigned query = 0, queryCount = 0;
 };
 
@@ -449,7 +449,11 @@ struct Vulkan::Impl {
             auto us = [&](unsigned end) {
                 return double((ticks[end] - ticks[end - 1]) & timestampMask) * properties.limits.timestampPeriod / 1000;
             };
-            totalUs += us(1);
+            double scene = us(1);
+            totalUs += scene;
+            if (slot.builtAtlas) {
+                stats.atlasFrameUs += scene;
+            }
             if (slot.queryCount == 3) {
                 stats.windowTailUs += us(2);
             }
@@ -989,7 +993,8 @@ void Vulkan::Impl::buildAtlas(Slot &slot) {
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, order, {}, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *atlasPipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
-    cmd.dispatch(512 / 8, (1024 + 768) / 8, 1);
+    // terrainAtlas expands one four-pixel character word per invocation.
+    cmd.dispatch((512 / 4) / 8, (1024 + 768) / 8, 1);
     vk::MemoryBarrier ready(Access::eShaderWrite, Access::eShaderRead);
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, ready, {}, {});
 }
@@ -1404,6 +1409,12 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     firstPage = dirty.size();
     endPage = cellCount = 0;
     resetTerrain = false;
+    if (queries) {
+        // The timestamp pair is read when this slot retires, after the
+        // next room may already have replaced the current terrain.
+        slot.builtAtlas = camera && atlasDirty;
+        slot.queryCount = batched ? 3u : 2u;
+    }
     if (camera) {
         previousCamera = *camera;
         atlasDirty = false;
@@ -1427,7 +1438,6 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     slot.terrain = camera != nullptr;
     windowTracked = present;
     slot.captured = capture;
-    slot.queryCount = queries ? (batched ? 3u : 2u) : 0u;
     current = next;
 }
 

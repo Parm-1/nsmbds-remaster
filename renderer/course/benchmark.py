@@ -68,6 +68,17 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if not 0 <= reused <= rendered <= int(ticks):
             raise SystemExit('Inconsistent command buffer reuse count')
         fields['recorded_commands'] = str(rendered - reused)
+    if 'atlas_frame_us' in fields:
+        builds = int(fields['atlas_builds'])
+        rendered = int(fields['rendered_frames'])
+        atlas = float(fields['atlas_frame_us'])
+        regular = float(fields.get('regular_frame_us', 0))
+        total = float(fields['device_us']) * rendered
+        if not (args.timestamps and 0 < builds <= rendered
+                and ('regular_frame_us' in fields) == (builds < rendered)
+                and atlas >= 0 and regular >= 0 and math.isfinite(total)
+                and math.isclose(total, atlas * builds + regular * (rendered - builds), rel_tol=1e-5)):
+            raise SystemExit('Inconsistent terrain atlas frame times')
     if 'window_groups' in fields:
         if not 0 <= int(fields['window_groups']) <= 96 * int(fields['compared_windows']):
             raise SystemExit('Inconsistent window comparison group count')
@@ -278,6 +289,9 @@ def compare(args, route):
         metrics += ['main_core_pct', 'process_core_pct']
     if args.timestamps:
         metrics.append('device_us_per_tick')
+        for key in ('atlas_frame_us', 'regular_frame_us'):
+            if all(key in row for group in samples.values() for row in group):
+                metrics.append(key)
         if all('device_to_window_us_per_tick' in group[0] for group in samples.values()):
             metrics += ['window_tail_us_per_tick', 'device_to_window_us_per_tick']
     for key in metrics:

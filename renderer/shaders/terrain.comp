@@ -15,16 +15,19 @@ layout(std430,binding=0) readonly buffer Terrain {
 };
 // RGBA8 panels and the two unscrolled 512x512 maps. The only dynamic
 // foreground entries are tagged references to the shared animation tiles.
-layout(std430,binding=3)
 #ifdef BUILD_ATLAS
-writeonly
+// Each packed character word expands to four adjacent RGBA8 pixels.
+// std430 keeps these stores byte-compatible with the scalar reads below.
+layout(std430,binding=3) writeonly buffer Atlas {
+    uvec4 panelPixels[98304];
+    uvec4 backdrop[2][65536];
+};
 #else
-readonly
-#endif
-buffer Atlas {
+layout(std430,binding=3) readonly buffer Atlas {
     uint panelPixels[393216];
     uint backdrop[2][262144];
 };
+#endif
 const uint animated = 0x01000000u;
 #ifndef BUILD_ATLAS
 #ifdef ACTORS
@@ -59,18 +62,52 @@ uint rgba555(uint c) {
     rgb = (rgb<<2) | (rgb>>4);
     return 0xff000000u | rgb.r | (rgb.g<<8) | (rgb.b<<16);
 }
+#ifdef BUILD_ATLAS
+uint lookup(uint bank, uint index) {
+    if (index==0u) return 0u;
+    uint entry=bank+index;
+    return rgba555(halfAt(palette[entry>>1],entry));
+}
+uvec4 bake(uint tile, uvec2 p, uint base, uint slot) {
+    uint character=tile&1023u;
+    if(base==0u && character<38u) {
+        uint pair=character>>1;
+        if ((pair>=1u && pair<=4u) || pair==7u || pair==8u || pair>=17u)
+            return uvec4(animated | tile);
+    }
+    // A horizontal flip exchanges both words and reverses their byte order.
+    bool flip=(tile&1024u)!=0u;
+    uint col=(p.x&1u)^uint(flip);
+    uint row=(p.y&7u)^((tile&2048u)!=0u ? 7u : 0u);
+    uint packed=characters[base+character*16u+row*2u+col];
+    if (packed==0u) return uvec4(0);
+    uvec4 idx=(uvec4(packed)>>uvec4(0,8,16,24))&255u;
+    uint bank=slot+(tile>>12)*256u;
+    uvec4 colors=uvec4(lookup(bank,idx.x),lookup(bank,idx.y),lookup(bank,idx.z),lookup(bank,idx.w));
+    return flip ? colors.wzyx : colors;
+}
+void main() {
+    // Coordinates count four-pixel words along X and single rows along Y.
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if (p.y<1024u) {
+        uint layer=p.y>>9;
+        p.y &= 511u;
+        uint i=(p.y>>3)*64u+(p.x>>1);
+        uint tile=halfAt(layer==0u ? distantMap[i>>1] : nearMap[i>>1],i);
+        backdrop[layer][p.y*128u+p.x]=bake(tile,p,8192u,12288u);
+    } else {
+        p.y-=1024u;
+        uint id=(p.y>>4)*32u+(p.x>>2);
+        uint tile=halfAt(panels[id*2u+((p.y>>3)&1u)],p.x>>1);
+        panelPixels[id*64u+(p.y&15u)*4u+(p.x&3u)]=bake(tile,p,0u,8192u);
+    }
+}
+#else
 uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     uvec2 p = (pos & 7u) ^ uvec2((tile & 1024u)!=0 ? 7 : 0, (tile & 2048u)!=0 ? 7 : 0);
     uint character = tile & 1023u;
     // The course's shared animation atlas starts at byte 0x16000.
     // Each frame holds two adjacent tiles, with its lower row eight tiles later.
-#ifdef BUILD_ATLAS
-    if(base==0u && character<38u) {
-        uint pair=character>>1;
-        if ((pair>=1u && pair<=4u) || pair==7u || pair==8u || pair>=17u)
-            return animated | tile;
-    }
-#else
     {
         uint pair = character>>1;
         uint column = character&1u;
@@ -83,7 +120,6 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
             character=1440u+(pair-1u)*8u+((view.options>>4)&6u)+column;
         }
     }
-#endif
     uint addr = base + character*64u + p.y*8u + p.x;
     uint idx = (characters[addr>>2] >> ((addr&3u)*8u)) & 255u;
     if (idx==0) return 0;
@@ -91,24 +127,6 @@ uint sampleTile(uint tile, uvec2 pos, uint base, uint slot) {
     uint c = halfAt(palette[entry>>1],entry);
     return rgba555(c);
 }
-#ifdef BUILD_ATLAS
-void main() {
-    // A dispatch of 512x1792 pixels covers two maps and 32x48 panels.
-    uvec2 p=gl_GlobalInvocationID.xy;
-    if (p.y<1024u) {
-        uint layer=p.y>>9;
-        p.y &= 511u;
-        uint i=(p.y>>3)*64u+(p.x>>3);
-        uint tile=halfAt(layer==0u ? distantMap[i>>1] : nearMap[i>>1],i);
-        backdrop[layer][p.y*512u+p.x]=sampleTile(tile,p,32768,12288);
-    } else {
-        p.y-=1024u;
-        uint id=(p.y>>4)*32u+(p.x>>4);
-        uint tile=halfAt(panels[id*2u+((p.y>>3)&1u)],p.x>>3);
-        panelPixels[id*256u+(p.y&15u)*16u+(p.x&15u)]=sampleTile(tile,p,0,8192);
-    }
-}
-#else
 // Resolve the 8x16 digits and 16x16 symbols directly from resident OBJ
 // tiles. Five digit slots select nibbles in the existing camera uniform.
 uint counterPixel(uvec2 p) {

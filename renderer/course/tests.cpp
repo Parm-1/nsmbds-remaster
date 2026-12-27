@@ -493,6 +493,48 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
 }
 
+static void atlasPixels() {
+    // Put the last character in each layer through all four flip modes.
+    // Include a transparent word, isolated transparent bytes and index 255.
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    t.cells[0][0] = 1535;
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned tile = 1023 | (i << 10);
+        unsigned at = (i >> 1) * 64 + (i & 1);
+        t.panels[1535][i] = tile | (15 << 12);
+        t.near[at + 2] = tile | (14 << 12);
+        t.distant[at + 4] = tile | (15 << 12);
+    }
+    auto index = [](unsigned p) { return p < 4 || p % 11 == 0 ? 0u : 192 + p; };
+    for (unsigned i = 0; i < 64; ++i) {
+        unsigned key = index(i);
+        t.characters[1023 * 64 + i] = key;
+        t.characters[32768 + 1023 * 64 + i] = key;
+        // Palette entry zero deliberately has color, but must stay transparent.
+        unsigned color = 1 + key % 31;
+        t.palette[8192 + 15 * 256 + key] = color;
+        t.palette[12288 + 14 * 256 + key] = color << 5;
+        t.palette[12288 + 15 * 256 + key] = color << 10;
+    }
+    g3::Vulkan gpu(1);
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({}, true);
+    auto pixels = gpu.pixels();
+    for (unsigned y = 0; y < 16; ++y) {
+        for (unsigned x = 0; x < 48; ++x) {
+            unsigned u = std::min(x % 16, 15 - x % 16), v = std::min(y, 15 - y);
+            unsigned key = index(v * 8 + u);
+            unsigned color = key ? 1 + key % 31 : 0;
+            auto pixel = pixels.subspan((y * 256 + x) * 4, 4);
+            for (unsigned channel = 0; channel < 3; ++channel) {
+                CHECK(unsigned(pixel[channel]) == (channel == x / 16 ? color * 8 + color / 8 : 0));
+            }
+            CHECK(unsigned(pixel[3]) == 255);
+        }
+    }
+}
+
 static void pixels() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
@@ -1382,6 +1424,7 @@ int main(int argc, char **argv) {
     movement();
     rewards();
     changes();
+    atlasPixels();
     pixels();
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);

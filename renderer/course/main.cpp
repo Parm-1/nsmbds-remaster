@@ -505,6 +505,7 @@ int main(int argc, char **argv) try {
     double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     if (frames) {
         auto stats = renderer.terrainStats();
+        auto builds = stats.atlasBuilds - warmup.atlasBuilds;
         std::cout << "frames=" << frames << " main_cpu_us=" << cpu / frames << " process_cpu_us=" << process / frames
                   << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed
                   << " rendered_frames=" << rendered
@@ -518,8 +519,7 @@ int main(int argc, char **argv) try {
                   << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
-                  << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
-                  << " atlas_builds=" << stats.atlasBuilds - warmup.atlasBuilds;
+                  << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes << " atlas_builds=" << builds;
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
                       << " partial_presents=" << stats.partialPresents - warmup.partialPresents
@@ -568,6 +568,13 @@ int main(int argc, char **argv) try {
         if (opt.timestamps) {
             double scene = device * rendered / frames;
             std::cout << " device_us=" << device << " device_us_per_tick=" << scene;
+            if (builds) {
+                double atlas = stats.atlasFrameUs - warmup.atlasFrameUs;
+                std::cout << " atlas_frame_us=" << atlas / builds;
+                if (rendered > builds) {
+                    std::cout << " regular_frame_us=" << (device * rendered - atlas) / (rendered - builds);
+                }
+            }
             if (window) {
                 double tail = (stats.windowTailUs - warmup.windowTailUs) / frames;
                 std::cout << " window_tail_us_per_tick=" << tail << " device_to_window_us_per_tick=" << scene + tail;
