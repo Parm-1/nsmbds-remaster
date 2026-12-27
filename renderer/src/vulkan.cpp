@@ -149,19 +149,23 @@ struct ActorUploads {
 
     unsigned writeInstance(std::byte *dst, unsigned i, const ActorInstance &instance) {
         if (i < capacity) {
-            // Position changes frequently while depth, scale, material
-            // and rotation stay fixed. Compare the exact packed bits.
-            constexpr unsigned xy = 2 * sizeof(float);
-            static_assert(offsetof(ActorInstance, anchor) == 0);
+            // Position and animation can advance independently while
+            // scale and depth stay fixed. Compare the exact packed bits.
+            constexpr unsigned pair = 2 * sizeof(Word);
+            constexpr unsigned animation = offsetof(ActorInstance, paletteShift);
+            static_assert(offsetof(ActorInstance, anchor) == 0 && animation + pair == sizeof(instance));
             auto *old = reinterpret_cast<std::byte *>(&instances[i]);
             auto *src = reinterpret_cast<const std::byte *>(&instance);
-            if (i < validInstances && std::memcmp(old + xy, src + xy, sizeof(instance) - xy) == 0) {
-                if (std::memcmp(old, src, xy) == 0) {
-                    return 0;
-                }
-                std::memcpy(old, src, xy);
-                std::memcpy(dst, src, xy);
-                return xy;
+            if (i < validInstances && std::memcmp(old + pair, src + pair, animation - pair) == 0) {
+                auto update = [&](unsigned at) {
+                    if (std::memcmp(old + at, src + at, pair) == 0) {
+                        return 0u;
+                    }
+                    std::memcpy(old + at, src + at, pair);
+                    std::memcpy(dst + at, src + at, pair);
+                    return pair;
+                };
+                return update(0) + update(animation);
             }
             instances[i] = instance;
             validInstances = std::max(validInstances, i + 1);
@@ -416,22 +420,42 @@ struct Slot {
 // Match against the last displayed draw list, independently of which
 // attachment and upload slot are next in the rotation.
 struct ActorEdits {
-    std::vector<std::uint8_t> unchanged;
-    unsigned prefix = 0, suffix = 0, matches = 0;
+    enum Change : std::uint8_t { Project, Repaint, Same };
+    std::vector<Change> changes;
+    unsigned prefix = 0, suffix = 0, matches = 0, repaints = 0;
+
+    static Change compareDraw(const Actor &a, const Actor &b) {
+        if (a == b) {
+            return Same;
+        }
+        // Palettes never affect coverage. The lava mesh already bounds
+        // the highest crest at every phase. Keep ordinary rotations exact.
+        bool wave = b.effect == Actor::Effect::Lava && !b.rotateZ;
+        if (!wave && a.paletteShift == b.paletteShift) {
+            return Project;
+        }
+        auto adjusted = a;
+        adjusted.paletteShift = b.paletteShift;
+        if (wave) {
+            adjusted.turn = b.turn;
+        }
+        return adjusted == b ? Repaint : Project;
+    }
 
     void compare(std::span<const Actor> before, std::span<const Actor> next) {
-        prefix = suffix = matches = 0;
+        prefix = suffix = matches = repaints = 0;
         if (before.size() == next.size()) {
-            unchanged.resize(next.size());
+            changes.resize(next.size());
             // Draw order is significant. Never match a pose across a
             // reorder, even if the same pose exists elsewhere.
             for (unsigned i = 0; i < next.size(); ++i) {
-                bool same = before[i] == next[i];
-                unchanged[i] = same;
-                matches += same;
+                auto change = compareDraw(before[i], next[i]);
+                changes[i] = change;
+                matches += change == Same;
+                repaints += change == Repaint;
             }
         } else {
-            unchanged.clear();
+            changes.clear();
             auto shared = std::min(before.size(), next.size());
             while (prefix < shared && before[prefix] == next[prefix]) {
                 ++prefix;
@@ -444,10 +468,10 @@ struct ActorEdits {
     }
 
     ActorCoverage::Cached lookup(const ActorCoverage::Projection &old, unsigned i, unsigned count) const {
-        if (!matches) {
+        if (!matches && !repaints) {
             return {};
         }
-        if (i < prefix || (!unchanged.empty() && unchanged[i])) {
+        if (i < prefix || (!changes.empty() && changes[i] != Project)) {
             return old[i];
         }
         if (i >= count - suffix) {
@@ -473,14 +497,16 @@ struct ActorEdits {
                 damage.add(c.left, c.top, c.right, c.bottom);
             }
         };
-        if (!unchanged.empty()) {
+        if (!changes.empty()) {
             if (matches == actors.size()) {
                 return;
             }
             for (unsigned i = 0; i < actors.size(); ++i) {
-                if (!unchanged[i]) {
+                if (changes[i] != Same) {
                     mark(old.projection, i);
-                    mark(next, i);
+                    if (changes[i] == Project) {
+                        mark(next, i);
+                    }
                 }
             }
         } else {
@@ -1819,8 +1845,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
 
 Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped) {
     const auto &previous = ring[current].output3D->projection;
-    stats.reusedActorBounds += edits.matches;
-    stats.actorProjections += actors.size() - edits.matches;
+    auto reused = edits.matches + edits.repaints;
+    stats.reusedActorBounds += reused;
+    stats.actorProjections += actors.size() - reused;
     auto project = [&](auto visit) {
         auto reuse = [&](unsigned i) { return edits.lookup(previous, i, unsigned(actors.size())); };
         return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);

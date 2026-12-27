@@ -511,6 +511,21 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     CHECK(gpu.terrainStats().culledActors == before.culledActors + 2);
     CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 16);
 
+    // Change a single palette within the compacted run. Its bounds are
+    // still valid, but the compositor must refresh this tile on every tick.
+    for (unsigned i = 0; i < 6; ++i) {
+        auto start = gpu.terrainStats();
+        draws[4].paletteShift = i % 2;
+        gpu.submitTerrain({}, true, std::span(draws).first(9), {});
+        auto end = gpu.terrainStats();
+        CHECK(rgb(80) == (i % 2 ? 0xff00u : 0xff0000u));
+        CHECK(end.terrainGroups - start.terrainGroups == 1);
+        CHECK(end.reusedActorBounds - start.reusedActorBounds == 9);
+        if (i >= 3) {
+            CHECK(end.actorUploadBytes - start.actorUploadBytes == 8);
+        }
+    }
+
     // A partial scissor splits both sides of the middle instance.
     // Repeatedly change the lengths while the clip list stays constant.
     draws[4].clip.left = 82;
@@ -760,7 +775,11 @@ static void surfacePixels() {
     for (unsigned i = 0; i <= WaveTexture::frames; ++i) {
         unsigned frame = i % WaveTexture::frames;
         surface.paletteShift = frame * WaveTexture::stride;
+        auto before = gpu.terrainStats();
         gpu.submitTerrain({}, true, std::span(&surface, 1), {});
+        auto after = gpu.terrainStats();
+        CHECK(after.actorProjections == 1 && after.reusedActorBounds == i);
+        CHECK(after.actorUploadBytes - before.actorUploadBytes == (i < 3 ? 48 : 8));
         auto pixels = gpu.pixels();
         for (unsigned y = 0; y < 32; ++y) {
             unsigned row = std::min(15u, (2 * y + 1) * 3 / 8);
@@ -770,6 +789,26 @@ static void surfacePixels() {
                 std::memcpy(&actual, pixels.data() + 4 * ((32 + y) * 256 + 16 + x), 4);
                 CHECK(actual == (color >> 24 ? color : 0xff000000u));
             }
+        }
+    }
+
+    // Switch between crests four pixels above and below the waterline
+    // without changing the texture or the conservative mesh envelope.
+    for (auto &v : strip) {
+        v.s = 4;
+    }
+    gpu.loadActors(strip, indices);
+    for (unsigned i = 0; i < 8; ++i) {
+        surface.turn[0] = i % 2 ? -16384 : 16384;
+        auto before = gpu.terrainStats();
+        gpu.submitTerrain({}, true, std::span(&surface, 1), {});
+        auto after = gpu.terrainStats();
+        g3::Word actual;
+        std::memcpy(&actual, gpu.pixels().data() + 4 * (31 * 256 + 17), 4);
+        CHECK(actual == (i % 2 ? 0xff000000u : frames[2 * 16 + 1]));
+        CHECK(after.actorProjections - before.actorProjections == unsigned(i == 0));
+        if (i >= 3) {
+            CHECK(after.actorUploadBytes - before.actorUploadBytes == 8);
         }
     }
 }
