@@ -2412,13 +2412,16 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool c
         sample[part] = std::clock();
     }
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
+    // The tower camera continues to move while the launch pipe holds
+    // the player. Those 23 additional frames must reach the compositor.
+    CHECK(skipped == (prepare ? (castle ? 1623u : 1485u) : 0u));
     if (castle) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.completedStars == 12 && stage.starCoinMask == 2 &&
               stage.coins == 57 && stage.stomps == 2 && stage.seconds() == 456 && stage.player.column() == 4280 &&
-              stage.player.row() == 432 && skipped == (prepare ? 1646u : 0u));
+              stage.player.row() == 432);
     } else {
         CHECK(stage.cleared() && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
-              stage.goal.timeBonus == 19600 && skipped == (prepare ? 1508u : 0u));
+              stage.goal.timeBonus == 19600);
     }
     return sample;
 }
@@ -2515,5 +2518,9 @@ int main(int argc, char **argv) {
         thirdCourse(cart, false);
         thirdCourse(cart, true);
         tower(cart);
+        // Exercise both benchmark replays once in the ROM suite. This
+        // checks the state and frame counts without comparing timings.
+        cpuSample<true>(cart, false);
+        cpuSample<true>(cart, true);
     }
 }
