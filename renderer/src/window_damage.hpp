@@ -4,11 +4,11 @@
 #include <bit>
 
 namespace g3 {
-// Both dimensions must contain an integral number of output pixels per
-// 8x8 native tile. Defer to the existing scissors on fractional edges.
+// A 720p view already shades 30 x 30 pixels per native 8 x 8 tile.
+// Keep the rectangle path on fractional tile edges at every resolution.
 inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
     return rect.w > 0 && rect.h > 0 && !(rect.w % 32) && !(rect.h % 24) &&
-           (mode == WindowTileMode::On || (mode == WindowTileMode::Auto && rect.h >= 1080));
+           (mode == WindowTileMode::On || (mode == WindowTileMode::Auto && rect.h >= 720));
 }
 
 // A moving actor and a scrolling band near the HUD often leave most of

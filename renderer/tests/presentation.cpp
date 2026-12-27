@@ -64,10 +64,13 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
 // two panels need not touch, even at odd or fractional window sizes.
 void checkDamage() {
     using Mode = g3::WindowTileMode;
-    auto small = g3::firstLCD(1280, 720, 1);
+    // The last aligned size below 720p still requires explicit opt-in.
+    auto small = g3::firstLCD(1280, 696, 1);
     CHECK(!g3::compareWindowTiles(small, Mode::Auto));
     CHECK(g3::compareWindowTiles(small, Mode::On));
-    for (int h : {1080, 1440, 2160}) {
+    CHECK(!g3::compareWindowTiles(g3::firstLCD(960, 720, 2), Mode::Auto));
+    CHECK(!g3::compareWindowTiles(g3::firstLCD(800, 720, 1), Mode::Auto));
+    for (int h : {720, 1080, 1440, 2160}) {
         auto lcd = g3::firstLCD(h * 16 / 9, h, 1);
         CHECK(g3::compareWindowTiles(lcd, Mode::Auto));
         CHECK(g3::compareWindowTiles(lcd, Mode::On));
