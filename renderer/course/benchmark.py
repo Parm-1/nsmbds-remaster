@@ -63,7 +63,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if 'actor_batch_limit' in fields:
         limit = int(fields['actor_batch_limit'])
         counted = int(fields['counted_actor_passes'])
-        if (limit not in (0, 4, 8) or not 0 <= counted <= int(fields['actor_passes'])
+        if (limit not in (0, 4, 8, 16) or not 0 <= counted <= int(fields['actor_passes'])
                 or (not limit and counted) or (actor_batches == 'fixed' and limit)):
             raise SystemExit('Inconsistent indirect draw counts')
     if 'reused_commands' in fields and 'rendered_frames' in fields:
@@ -72,6 +72,18 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if not 0 <= reused <= rendered <= int(ticks):
             raise SystemExit('Inconsistent command buffer reuse count')
         fields['recorded_commands'] = str(rendered - reused)
+        if rendered:
+            fields['recorded_pct'] = 100 * (rendered - reused) / rendered
+    if 'actor_pixels' in fields and 'actor_passes' in fields:
+        passes = int(fields['actor_passes'])
+        cleared = int(fields['actor_pixels'])
+        # Both the fixed and adaptive areas contain whole, scaled 8x8 tiles.
+        tile = (8 * scale) ** 2
+        full = 768 * tile * passes
+        if not 0 <= passes <= int(ticks) or not passes * tile <= cleared <= full or cleared % tile:
+            raise SystemExit('Inconsistent actor clear area')
+        if passes:
+            fields['actor_clear_pct'] = 100 * cleared / full
     if terrain_threads and fields.get('terrain_threads') != terrain_threads:
         raise SystemExit('Player did not use the requested terrain workgroup size')
     if 'terrain_threads' in fields:
@@ -317,6 +329,9 @@ def compare(args, route):
                 n = statistics.median(int(row[key]) for row in group)
                 print(f'{route} {name} median {key}  {n:.0f} in {group[0]["frames"]} ticks')
     metrics = ['main_cpu_us', 'process_cpu_us', 'mean_us', 'fps']
+    for key in ('recorded_pct', 'actor_clear_pct'):
+        if all(key in row for group in samples.values() for row in group):
+            metrics.append(key)
     if args.realtime:
         metrics += ['main_core_pct', 'process_core_pct']
     if args.timestamps:

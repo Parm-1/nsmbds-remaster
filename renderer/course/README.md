@@ -494,6 +494,7 @@ The reference uses a fresh save and the menu inputs in [benchmark.py](../play/be
 | `rendered_frames` | New GPU submissions |
 | `reused_commands` | Submissions that replayed a recorded Vulkan command buffer with current frame data |
 | `recorded_commands` | Fresh scene recordings, calculated by `benchmark.py` as `rendered_frames - reused_commands`. This excludes separate presentation commands |
+| `recorded_pct` | Percentage of submitted frames that needed a fresh scene recording. The benchmark omits this when no frame was submitted |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
@@ -501,7 +502,8 @@ The reference uses a fresh save and the menu inputs in [benchmark.py](../play/be
 | `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
 | `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
 | `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
-| `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
+| `actor_pixels` | Sum of the render areas of all actor passes in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
+| `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
 | `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
@@ -726,13 +728,21 @@ Each indexed draw contains five 32-bit words in order, matching `MTLDrawIndexedP
 
 In both automatic and instanced modes, the player checks for `VK_KHR_draw_indirect_count`, multi-draw support, indirect first instances and a sufficient device draw limit. An eligible submission writes a four-byte count after the slot’s geometry storage. The GPU reads that count and the instances from the same upload buffer with `vkCmdDrawIndexedIndirectCountKHR`. The host updates them only after both slot fences retire.
 
-The command records a maximum of eight draws at 1× through 3×, or four at higher scales to limit reuse of oversized clears. Each draw can cover multiple instances. A group can grow or shrink within this bound without a new recording. Custom scissors, larger groups and devices without the extension use fixed draw counts.
+The renderer chooses the largest supported batch limit among 4, 8 and 16 draws at every internal resolution. A group can grow or shrink within the limit without a new recording. Each draw can cover multiple instances. Custom scissors, larger groups and devices without the required features use fixed draw counts.
 
-Each frame slot allocates up to four reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. On a miss, the host uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
+Each of the three frame slots allocates up to eight reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. A miss uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
 
-Instanced mode aligns the render area to 16 native pixels at 1× and eight at larger scales. An expanding edge gets one extra grid step. For groups up to 64 native pixels wide, an edge that moved out more than one pixel gets two steps and a stationary edge gets two pixels below 4× and no margin at 4× or above. Receding edges get no margin. The compositor still requires every sampled 8×8 tile to be cleared in full.
+Automatic and instanced modes round the visible bounds outward to whole 8×8 native tiles. The render area must cover this rectangle. The host limits extra clearing on both new and cached recordings using the table below. Multiply the pixel budget by the square of the internal scale to get the allowance in the actor image. This policy leaves the actor resolution, sample positions and camera unchanged.
 
-If the latest matching recording would clear extra pixels, the host looks for a smaller match. Instanced mode allows at most twice the area of a fresh recording. For large rectangles, the extra allowance is capped at 25% plus `8192 × scale` output pixels below 4×, and 12.5% plus `1024 × scale²` at 4× or above. Fixed and automatic modes retain a 50% limit on extra clears. They align to 32 native pixels at 1×, 16 at 2× and 3×, and eight at higher scales. At 4× and above automatic mode pads the expanding edges by up to 16 pixels for compact groups and four for wider groups.
+| Internal scale | Extra native pixels per pass | Expansion step in native pixels | Stationary edge margin |
+| --- | ---: | ---: | ---: |
+| 1× | 12,288 | 32 | 2 |
+| 2× and 3× | 8,192 | 16 | 2 |
+| 4× and higher | 4,096 | 8 | 0 |
+
+The first match within half the budget wins. For a larger match the search continues for a tighter fit. Only a miss requires a motion estimate. An expanding edge gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. Receding edges get no padding. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+
+The `fixed` comparison mode retains the previous alignment of 32, 16 and eight native pixels at the respective scales. Its cached area may cost up to 50% more than a new recording. All modes clear every tile the compositor can sample.
 
 The 16,553-tick headless `ridge` replay submits every tick. The table compares [b812400](https://github.com/Parm-1/nsmbds-remaster/commit/b8124005bcb491c28fdbdb7f3bc16ba4c49c2c2a) and [the four-entry cache](https://github.com/Parm-1/nsmbds-remaster/commit/2ca1666c1b22ee457654007fd5ae2a25ea0c2953) before the background strip optimization. Both issued 14,242 actor passes on Mesa llvmpipe with multi-draw indirect. The table counts CPU recordings and pixels in the actor render areas. Measure execution time and power on the target GPU separately.
 
@@ -741,7 +751,28 @@ The 16,553-tick headless `ridge` replay submits every tick. The table compares [
 | 1× | 3,938 | 2,613 | 343,467,008 | 342,379,520 |
 | 4× | 6,298 | 5,093 | 4,281,412,608 | 4,205,812,736 |
 
+### Command reuse through the castle
+
+The automatic mode ran the same 21,149 inputs as [0fe2172](https://github.com/Parm-1/nsmbds-remaster/commit/0fe21727e63d121b726e8659c15b5a63446c6733) on Mesa llvmpipe with indirect draw counts. Each run issued 18,142 actor passes, 76,854 indexed draws and 6,464,764 terrain groups. Both builds finished with the same gameplay counters and the same RGB image at each scale.
+
+| Scale | Previous recordings | New recordings | Change | Previous actor pixels | New actor pixels | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× | 2,634 | 1,922 | −27.0% | 498,016,256 | 465,805,248 | −6.47% |
+| 2× | 4,135 | 2,682 | −35.1% | 1,781,212,160 | 1,739,482,624 | −2.34% |
+| 4× | 5,659 | 4,088 | −27.8% | 6,560,985,088 | 6,546,764,800 | −0.22% |
+
+Use `--compare-actor-batches` to compare both modes in the same build. At 2×, automatic mode cleared more pixels on the short run and fewer over the full castle route.
+
+| Route | Fixed recordings | Automatic recordings | Fixed actor pixels | Automatic actor pixels |
+| --- | ---: | ---: | ---: | ---: |
+| `run` | 108 | 56 | 6,463,488 | 8,393,728 |
+| `castle` | 4,651 | 2,682 | 1,774,606,336 | 1,739,482,624 |
+
+The larger cache can retain up to 12 additional primary command buffers across all three frame slots. Driver memory use and energy per tick require measurements on the target device.
+
 ### Actor instancing on the six-course replay
+
+These measurements predate the eight-entry cache and the new clear budgets.
 
 The `sky` route submits 19,161 ticks through World 1-5. In a 1× offscreen run on Mesa llvmpipe, both batching modes processed 64,308 candidate meshes on actor cache misses. Both dropped 141 meshes in wholly empty passes. Instanced mode skipped another 1,500 clipped meshes and saved 11,712 draws by instancing.
 

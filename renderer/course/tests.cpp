@@ -340,8 +340,8 @@ static void sharedActorPixels(g3::ActorBatching batching) {
         actor.anchor[0] = float(x);
         gpu.submitTerrain({}, capture, std::span(&actor, 1), full ? g3::TerrainDamage::full() : g3::TerrainDamage{});
     };
-    auto rgb = [&](int x) {
-        auto p = gpu.pixels().subspan(4 * (64 * 512 + 2 * x), 3);
+    auto rgb = [&](int x, int y = 32) {
+        auto p = gpu.pixels().subspan(4 * (2 * y * 512 + 2 * x), 3);
         return unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16);
     };
 
@@ -393,13 +393,13 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     // Alternate index ranges to force separate draws. Every slot
     // alternates between two and three draws with the same outer bounds.
     // A stale count leaves a hole or a ghost in the middle.
-    std::array<g3::Actor, 9> draws;
+    std::array<g3::Actor, 17> draws;
     draws.fill(actor);
     draws[1].anchor[0] = 160;
     for (unsigned i = 1; i < draws.size(); ++i) {
         draws[i].first = (i & 1) * 3;
         if (i > 1) {
-            draws[i].anchor[0] = float(16 * (i + 1));
+            draws[i].anchor[0] = float(i < 9 ? 16 * (i + 1) : 176 + 8 * (i - 9));
         }
     }
     auto group = [&](unsigned n) {
@@ -418,7 +418,7 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     CHECK(hot.actorPasses == ready.actorPasses + 12);
     CHECK(hot.actorDraws == ready.actorDraws + 30 && hot.actorInstances == ready.actorInstances + 30);
     if (hot.actorBatchLimit) {
-        CHECK(hot.actorBatchLimit == 8);
+        CHECK(hot.actorBatchLimit == 4 || hot.actorBatchLimit == 8 || hot.actorBatchLimit == 16);
         CHECK(hot.reusedCommands == ready.reusedCommands + 12);
         CHECK(hot.countedActorPasses == ready.countedActorPasses + 12);
     } else {
@@ -427,16 +427,42 @@ static void sharedActorPixels(g3::ActorBatching batching) {
 
     // Neither an oversized batch nor a custom scissor can reuse
     // an unrestricted counted command. Restore counted mode afterwards.
-    group(9);
-    CHECK(rgb(144) == 0xff0000);
+    group(17);
+    CHECK(rgb(144) == 0xff0000 && rgb(232) == 0xff0000);
     draws[2].clip.left = 50;
     group(3);
-    CHECK(rgb(48) == 0 && rgb(50) == 0xff0000 && rgb(144) == 0);
+    CHECK(rgb(48) == 0 && rgb(50) == 0xff0000 && rgb(144) == 0 && rgb(232) == 0);
     CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses);
     draws[2].clip = {};
-    group(8);
-    CHECK(rgb(48) == 0xff0000 && rgb(128) == 0xff0000 && rgb(144) == 0);
+    unsigned limit = hot.actorBatchLimit ? hot.actorBatchLimit : 16;
+    group(limit);
+    CHECK(rgb(48) == 0xff0000 && rgb(int(draws[limit - 1].anchor[0])) == 0xff0000 && rgb(232) == 0);
     CHECK(gpu.terrainStats().countedActorPasses == hot.countedActorPasses + (hot.actorBatchLimit ? 1 : 0));
+    group(3);
+    CHECK(rgb(48) == 0xff0000 && rgb(int(draws[limit - 1].anchor[0])) == 0);
+
+    // Give every slot a large recording, then move the second triangle
+    // next to the first one. The count and scissors are unchanged and the
+    // old area covers both, but clearing it would exceed the 2x budget.
+    gpu.loadActors(vertices, indices);
+    auto pair = [&](int x, int y) {
+        draws[1].anchor[0] = float(x);
+        draws[1].anchor[1] = float(y);
+        gpu.submitTerrain({}, true, std::span(draws).first(2), g3::TerrainDamage::full());
+        CHECK(rgb(32) == 0xff0000 && rgb(x, y) == 0xff0000);
+    };
+    for (int i = 0; i < 3; ++i) {
+        pair(240 + i, 168);
+    }
+    for (int i = 0; i < 3; ++i) {
+        auto wide = gpu.terrainStats();
+        pair(48 - i, 32);
+        auto small = gpu.terrainStats();
+        CHECK(rgb(242, 168) == 0);
+        CHECK(small.reusedCommands == wide.reusedCommands);
+        CHECK(small.actorPixels - wide.actorPixels <= (32 * 16 + 8192) * 4);
+    }
+    draws[1].anchor = {160, 32, 1, .5f};
 
     // Nine instances fit in one draw. Retain each palette and skip a
     // fully clipped or offscreen copy without shifting the next pose.
@@ -771,34 +797,37 @@ static void pixels() {
     }
     CHECK(gpu.terrainStats().reusedActors - lap.reusedActors == 9);
     CHECK(gpu.terrainStats().actorPasses - lap.actorPasses == 3);
-    // Four disjoint areas rotate through three slots. Each slot sees
+    // Eight disjoint areas rotate through three slots. Each slot sees
     // every position, with different actor pixels on every visit.
-    auto move = [&](unsigned x) {
+    auto move = [&](unsigned x, unsigned y) {
         auto actor = draws[0];
         actor.anchor[0] = float(x);
-        actor.anchor[1] = 56;
+        actor.anchor[1] = float(y);
         gpu.submitTerrain({}, true, std::span(&actor, 1), none);
-        for (unsigned probe : {16u, 64u, 112u, 160u, 208u}) {
-            CHECK((rgb(2 * (56 * 512 + probe)) == 0x123456) == (probe == x));
+        for (unsigned row : {56u, 168u}) {
+            for (unsigned probe : {16u, 64u, 112u, 160u, 208u}) {
+                CHECK((rgb(2 * (row * 512 + probe)) == 0x123456) == (probe == x && row == y));
+            }
         }
     };
-    for (unsigned i = 0; i < 12; ++i) {
-        move(16 + 48 * (i % 4));
-    }
+    auto cycle = [&] {
+        for (unsigned i = 0; i < 24; ++i) {
+            move(16 + 48 * (i % 4), i % 8 < 4 ? 56 : 168);
+        }
+    };
+    cycle();
     auto warm = gpu.terrainStats();
-    for (unsigned i = 0; i < 12; ++i) {
-        move(16 + 48 * (i % 4));
-    }
+    cycle();
     auto hot = gpu.terrainStats();
-    CHECK(hot.reusedCommands - warm.reusedCommands == 12);
-    CHECK(hot.actorPasses - warm.actorPasses == 12);
-    // A fifth area replaces each slot's oldest recording. Revisiting
+    CHECK(hot.reusedCommands - warm.reusedCommands == 24);
+    CHECK(hot.actorPasses - warm.actorPasses == 24);
+    // A ninth area replaces each slot's oldest recording. Revisiting
     // those three areas must record fresh commands for the right slot.
     for (unsigned i = 0; i < 3; ++i) {
-        move(208);
+        move(208, 56);
     }
     for (unsigned i = 0; i < 3; ++i) {
-        move(16 + 48 * i);
+        move(16 + 48 * i, 56);
     }
     CHECK(gpu.terrainStats().reusedCommands == hot.reusedCommands);
     // The wide recording still covers the narrow pose, but would clear

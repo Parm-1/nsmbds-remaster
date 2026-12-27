@@ -139,40 +139,63 @@ vk::Rect2D renderArea(Actor::Clip region, unsigned scale, int step, int margin =
     return {{int(x * scale), int(y * scale)}, {unsigned(right - x) * scale, unsigned(bottom - y) * scale}};
 }
 
-// Reserve room on expanding edges and none on receding ones. The
-// projection is limited to one grid step, or two for small groups.
-vk::Rect2D movingArea(Actor::Clip region, Actor::Clip previous, unsigned scale, int step, bool instanced) {
-    bool compact = region.right - region.left <= 64;
-    auto extra = [&](int delta) {
-        if (delta <= 0) {
-            return delta == 0 && compact && (!instanced || scale < 4) ? 2 : 0;
-        }
-        if (!instanced) {
-            return std::min(delta * 8, compact ? 16 : 4);
-        }
-        return compact && delta > 1 ? 2 * step : step;
-    };
-    region.left -= extra(previous.left - region.left);
-    region.top -= extra(previous.top - region.top);
-    region.right += extra(region.right - previous.right);
-    region.bottom += extra(region.bottom - previous.bottom);
-    return renderArea(region, scale, step);
-}
-
 unsigned pixelsIn(vk::Rect2D r) {
     return r.extent.width * r.extent.height;
 }
 
-// A small absolute allowance keeps animated poses from invalidating a
-// recording every few frames. Limit the relative overhead of large clears
-// more tightly as the internal resolution increases.
-unsigned clearLimit(unsigned target, unsigned scale, bool instanced) {
-    if (!instanced) {
-        return target + target / 2;
+// Budget extra clears against the tiles actually sampled, independent of
+// the draw count. Only project movement when recording a new render pass.
+struct ActorClear {
+    vk::Rect2D required{}, fixed{};
+    unsigned target = 0, limit = 0;
+    Actor::Clip region, previous;
+    unsigned scale;
+
+    int step() const {
+        return scale >= 4 ? 8 : scale >= 2 ? 16 : 32;
     }
-    unsigned extra = scale >= 4 ? target / 8 + 1024 * scale * scale : target / 4 + 8192 * scale;
-    return target + std::min(target, extra);
-}
+
+    ActorClear(Actor::Clip box, Actor::Clip last, unsigned factor, bool adaptive)
+        : region(box), previous(last), scale(factor) {
+        if (box.left == box.right) {
+            return;
+        }
+        if (!adaptive) {
+            required = renderArea(box, scale, step());
+            int margin = scale == 1 ? 16 : 8;
+            fixed = box.right - box.left <= 64 ? renderArea(box, scale, step(), margin) : required;
+            target = pixelsIn(fixed);
+            limit = target + target / 2;
+            return;
+        }
+        required = renderArea(box, scale, 8);
+        // At 1x, 2-3x and 4x+ allow respectively 3, 2 or 1 extra
+        // 64x64 native squares. Apply the same cap on misses and hits.
+        unsigned budget = (scale >= 4 ? 1u : scale >= 2 ? 2u : 3u) * 64 * 64 * scale * scale;
+        target = pixelsIn(required) + budget / 2;
+        limit = pixelsIn(required) + budget;
+    }
+
+    vk::Rect2D fresh() const {
+        if (!limit || fixed.extent.width) {
+            return fixed;
+        }
+        bool compact = region.right - region.left <= 64;
+        auto extra = [&](int delta) {
+            if (delta <= 0) {
+                return delta == 0 && scale < 4 ? 2 : 0;
+            }
+            return compact ? std::min(delta * step(), 32) : step();
+        };
+        auto box = region;
+        box.left -= extra(previous.left - region.left);
+        box.top -= extra(previous.top - region.top);
+        box.right += extra(region.right - previous.right);
+        box.bottom += extra(region.bottom - previous.bottom);
+        auto area = renderArea(box, scale, 8);
+        return pixelsIn(area) <= limit ? area : required;
+    }
+};
 
 bool covers(vk::Rect2D old, vk::Rect2D next) {
     auto ends = [](int offset, unsigned length) { return unsigned(offset) + length; };
@@ -197,8 +220,8 @@ struct TerrainCommands {
         vk::Rect2D area;
         std::vector<Actor::Clip> clips;
     };
-    std::array<Entry, 4> entries;
-    std::array<unsigned, 4> recent{0, 1, 2, 3};
+    std::array<Entry, 8> entries;
+    std::array<unsigned, 8> recent{0, 1, 2, 3, 4, 5, 6, 7};
     unsigned used = 0;
 
     void invalidate() {
@@ -208,15 +231,14 @@ struct TerrainCommands {
     // Called after both slot fences retire. A miss records into an unused
     // buffer or replaces the least recently submitted one.
     template <class T>
-    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const T> actors, vk::Rect2D required,
-                vk::Rect2D &area, unsigned limit, vk::CommandBuffer &cmd) {
-        // Prefer a tighter fit if the most recent recording would
-        // clear more than a fresh one.
-        unsigned target = pixelsIn(area);
+    bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const T> actors, const ActorClear &clear,
+                vk::Rect2D &area, vk::CommandBuffer &cmd) {
+        // Prefer a tighter fit once a match consumes over half the budget.
+        unsigned limit = clear.limit;
         unsigned i = used;
         for (unsigned j = 0; j < used; ++j) {
             const auto &entry = entries[recent[j]];
-            if (entry.key != key || pixelsIn(entry.area) > limit || !covers(entry.area, required)) {
+            if (entry.key != key || pixelsIn(entry.area) > limit || !covers(entry.area, clear.required)) {
                 continue;
             }
             if (key.clipped && !std::equal(actors.begin(), actors.end(), entry.clips.begin(),
@@ -224,7 +246,7 @@ struct TerrainCommands {
                 continue;
             }
             i = j;
-            if (pixelsIn(entry.area) <= target) {
+            if (pixelsIn(entry.area) <= clear.target) {
                 break;
             }
             limit = pixelsIn(entry.area) - 1;
@@ -247,7 +269,7 @@ struct TerrainCommands {
                 entry.cmd = std::move(buffers.front());
             }
             entry.key = key;
-            entry.area = area;
+            entry.area = clear.fresh();
             entry.clips.clear();
             if (key.clipped) {
                 entry.clips.reserve(actors.size());
@@ -408,7 +430,6 @@ struct Vulkan::Impl {
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
     const bool sharedColor, instanced, predictArea;
-    const int areaStep;
     std::array<RenderTarget, slots> targets;
     std::array<Slot, slots> ring;
     std::unique_ptr<Swapchain<slots>> swapchain;
@@ -474,12 +495,7 @@ struct Vulkan::Impl {
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
                    ColorBuffering color, ActorBatching batching, TerrainThreads threads)
     : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
-      predictArea(instanced || (batching == ActorBatching::Auto && factor >= 4)),
-      areaStep(instanced ? (factor == 1 ? 16 : 8)
-                         : (factor >= 4   ? 8
-                            : factor >= 2 ? 16
-                                          : 32)),
-      scale(factor), extent(256 * factor, 192 * factor) {
+      predictArea(batching != ActorBatching::Fixed), scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
     }
@@ -546,11 +562,10 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     }
     // Vulkan 1.1 devices can expose draw count separately from multi-draw.
     // Bound the maximum even on hardware with very large indirect limits.
-    // High-resolution draws use a narrower range so changes of
-    // group size are less likely to reuse an oversized clear.
-    const unsigned batchLimit = scale >= 4 ? 4u : 8u;
-    static_assert(maxActors >= 8);
-    const bool count = batching != ActorBatching::Fixed && indirectLimit >= batchLimit;
+    constexpr unsigned maxBatch = 16;
+    static_assert(maxActors >= maxBatch);
+    const unsigned batchLimit = std::bit_floor(std::min(maxBatch, indirectLimit));
+    const bool count = batching != ActorBatching::Fixed && batchLimit >= 4;
     bool incremental = false, counted = false;
     if (window || count) {
         for (const auto &ext : selected.enumerateDeviceExtensionProperties()) {
@@ -1320,7 +1335,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             // Preserve counter priority even if an actor enters the counter area later.
             view.camera.options |= 1u << 30;
         }
-        vk::Rect2D area{}, required{};
+        vk::Rect2D area{};
         bool clipped = false;
         Actor::Clip region{0, 0, 0, 0};
         if (keep) {
@@ -1331,14 +1346,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
             region = prepareActors(slot, view, actors, clipped);
-            required = renderArea(region, scale, areaStep);
-            if (!required.extent.width) {
+            if (region.left == region.right) {
                 actors = {};
-            } else if (predictArea) {
-                area = movingArea(region, last.output3D->region, scale, areaStep, instanced);
-            } else {
-                int margin = scale == 1 && !drawCount ? 16 : 8;
-                area = region.right - region.left <= 64 ? renderArea(region, scale, areaStep, margin) : required;
             }
             std::memcpy(dst, &view, sizeof(view));
         }
@@ -1372,6 +1381,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
+        ActorClear clear(region, last.output3D->region, scale, predictArea);
         unsigned draws = keep ? 0u : unsigned(instanced ? actorRuns.size() : actors.size());
         if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
@@ -1383,11 +1393,12 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 ++stats.countedActorPasses;
             }
             TerrainCommands::Key key{draws, keep, shading, wiping, capture, clipped};
-            unsigned limit = clearLimit(pixelsIn(area), scale, instanced);
             auto select = [&](auto list) {
-                return slot.commands.select(*device, *pool, key, list, required, area, limit, slot.cmd);
+                return slot.commands.select(*device, *pool, key, list, clear, area, slot.cmd);
             };
             reuse = instanced ? select(std::span<const ActorRun>(actorRuns)) : select(actors);
+        } else {
+            area = clear.fresh();
         }
         if (!keep) {
             output.covered = view.coverage;
