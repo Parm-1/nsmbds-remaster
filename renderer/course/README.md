@@ -264,6 +264,15 @@ In an isolated CPU test on a Linux x86-64 VM, median background tracking time fe
 
 The broader [portable core benchmark](#portable-core) on `duel` showed a smaller difference. Simulation and scene preparation together took 546.7 ns per tick before the change and 541.2 ns after it, with lower CPU time in 14 of 24 pairs. Simulation alone varied by more than that difference. These timings do not establish a whole-game speedup.
 
+**The complete native player ran slower on software Vulkan.** The table compares the release builds for [99b6cb9](https://github.com/Parm-1/nsmbds-remaster/commit/99b6cb949f01ea5306f815f1a04fb2fd7100d657) and [0f4a560](https://github.com/Parm-1/nsmbds-remaster/commit/0f4a560263e886744ea7e57ca62a8951b0e24228) on the same shared x86-64 VM. Each row gives medians from four alternating pairs of the uncapped, headless `sky` replay at 1×. Mesa llvmpipe used two worker threads. The second test ran after the other checks finished.
+
+| Available logical CPUs | Previous FPS | Current FPS | Throughput change | Process CPU time per tick |
+| --- | ---: | ---: | ---: | ---: |
+| 0 and 4 | 1,130.09 | 1,069.78 | −5.3% | 1,013.78 to 1,039.54 µs |
+| 0, 2 and 4 | 1,311.66 | 1,243.53 | −5.2% | 934.53 to 949.96 µs |
+
+Here the same CPUs run gameplay and execute the Vulkan shaders. The measured reduction in terrain work did not translate to lower overall CPU time in either test. The effect on frame time and energy with a physical GPU is still unknown.
+
 To compare release builds on one device, set `previous` to the path of the earlier `g3_course` executable and run
 
 ```sh
