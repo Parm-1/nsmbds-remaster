@@ -732,9 +732,9 @@ Over all 21,149 ticks of `castle`, the two coverage functions processed the same
 
 The previous build also supplied an independent reference for the new bounds. All 21,149 RGBA frame digests matched the previous full redraw at both 1× and 4×. The 1× test used rectangular clears and the 4× test used GPU row clears. Both used an incremental terrain pass.
 
-The 1× headless `castle` replay cleared fewer pixels in both modes. It also needed more command recordings. The table compares each mode with the same mode in the previous build.
+The 1× headless `castle` replay cleared fewer pixels in both modes. It also needed more command recordings. The table isolates the coverage change from [4287770](https://github.com/Parm-1/nsmbds-remaster/commit/4287770) to [2b187a6](https://github.com/Parm-1/nsmbds-remaster/commit/2b187a6), when the row shader still used a single span across the screen.
 
-| Actor clear mode | Previous pixels | Current pixels | Reduction | Previous recordings | Current recordings |
+| Actor clear mode | Pixels in 4287770 | Pixels in 2b187a6 | Reduction | Recordings in 4287770 | Recordings in 2b187a6 |
 |---|---:|---:|---:|---:|---:|
 | `bounds` | 468,009,152 | 459,686,848 | 1.78% | 1,847 | 1,890 |
 | `rows` | 188,124,992 | 170,116,160 | 9.57% | 333 | 338 |
@@ -752,19 +752,52 @@ python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route
 
 ### Compare actor clears
 
-The default `--actor-clears bounds` uses the render pass to clear color and depth in a rectangle. With `--actor-clears rows`, one instanced Vulkan draw clears only the span between the first and last occupied tile in each native tile row. This helps when a wide surface such as lava and a few distant actors occupy opposite edges of the screen. The extra draw and changes in attachment storage can cost more than a driver's fast clear. Check the timings and energy use on the target device.
+The standalone player supports three ways to initialize color and depth before drawing actors.
+
+| `--actor-clears` | Vulkan work per actor pass |
+|---|---|
+| `bounds` (default) | Use the render pass to clear one rectangle. |
+| `rows` | Draw one strip per tile row between the first and last occupied tiles. |
+| `spans` | Split each 32-tile row into four groups of eight. Draw one strip per group between its first and last occupied tiles. |
+
+With `spans`, two actors at opposite ends of a row can leave the middle of the screen untouched. Empty groups collapse to zero width. Each GPU mode adds one instanced draw. A driver may implement attachment clears without writing every pixel to memory, so fewer cleared pixels alone cannot predict frame time or energy use.
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --actor-clears rows --scale 4 --window-height 1080
-python3 renderer/course/benchmark.py --rom "$rom" --route hall --compare-actor-clears --scale 1 --runs 4
+build/linux/course/g3_course --rom "$rom" --play --actor-clears spans --scale 4 --window-height 1080
+python3 renderer/course/benchmark.py --rom "$rom" --route castle --compare-actor-clears rows,spans --scale 1 --gpu low-power --runs 4
+python3 renderer/course/benchmark.py --rom "$rom" --route walls --compare-actor-clears bounds,spans --scale 4 --gpu low-power --runs 4
 python3 renderer/course/benchmark.py --rom "$rom" --route stars --compare-actor-clears --window-height 1080 --scale 4 --runs 4
 ```
 
-The comparison alternates the modes, checks their reported clear counts and requires the same actor and terrain work, final game state and final image. The per-frame `--verify-hall` and `--verify-castle` tests compare GPU row clears, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
+Without an explicit pair, `--compare-actor-clears` compares `bounds` with `rows`. The benchmark alternates run order, checks the requested mode and requires the same actor and terrain work, final game state and final image. `row_clears` counts passes with a clear draw. `clear_spans_per_row` reports 0, 1 or 4. The per-frame `--verify-hall` and `--verify-castle` tests compare `spans`, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
 
-The [clear vertex shader](../shaders/clear.vert) consumes the same 24 occupancy words that the compositor reads. The actor pass discards the previous attachment contents. Each instance emits a four-vertex strip that writes transparent black and depth 1 before geometry. Empty rows collapse to zero width. A moving actor can reuse the same recording because the row bounds come from the current upload slot. A cached actor image skips both the clear and geometry draws. The DS renderer keeps its original render pass.
+Both variants of the [clear vertex shader](../shaders/clear.vert) consume the compositor’s 24 occupancy words. The split variant reads the current upload slot at binding 1 and extracts one byte per instance. Each strip writes transparent black and depth 1. The actor pass discards the previous attachment contents, so the compositor must only read covered tiles. Actors can move without a new command recording or a separate upload of strip positions. A cached actor image skips the clear and geometry draws. The DS renderer keeps its original render pass.
 
-For a Metal implementation, bind the 96 bytes of occupancy data immediately after the 16-byte camera as attribute 0 with format `MTLVertexFormatUInt`, stride 4 and step function `perInstance`. Pair `g3_clearVertex` with `g3_clearFragment`, disable blending and enable depth writes with comparison `always`. Draw four triangle-strip vertices for each of 24 instances before switching to the actor pipeline. Use the same viewport orientation as the actor geometry. These shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
+On the 21,149-tick `castle` replay at 1×, the three configurations produced the same end image and game state. Splitting rows reduced the cleared area by 19.62% compared with `rows`. Both modes used 18,165 clear draws. Each pixel counts once for color and depth together.
+
+| Configuration | Strip instances per clear | Pixels cleared | Command recordings |
+|---|---:|---:|---:|
+| `bounds` | 0 | 459,686,848 | 1,890 |
+| `rows` | 24 | 170,116,160 | 338 |
+| `spans` | 96 | 136,744,000 | 338 |
+
+Replaying the same masks with four-tile groups would clear 135,161,152 pixels, another 1.16% reduction at twice the vertex count. Eight tiles per group keeps each group in one byte.
+
+The table below compares `spans` with the default `bounds` in the same build. Four rounds per route varied the order of all three modes. Each percentage is the median of the within-round changes. The Linux x86-64 VM used Mesa llvmpipe with LLVM 19.1.7, two driver workers and three logical CPUs. The runs were offscreen with no frame cap, validation layers or timestamp queries.
+
+| Replay | Pixels cleared | Command recordings | Main thread CPU | Whole process CPU | Elapsed |
+|---|---:|---:|---:|---:|---:|
+| `castle` 1× | −70.25% | −82.12% | −11.68% | +12.64% | +10.73% |
+| `walls` 4× | −61.85% | −71.85% | −17.51% | +9.65% | +6.87% |
+
+The software driver runs the strip draws on CPU workers. At 1×, `spans` took more process CPU time than either alternative in all four rounds. At 4× it used less process CPU time than `rows` in two rounds and more in two. Keep `bounds` as the starting point and check the target GPU before choosing a mode for power savings.
+
+For Metal, pair either vertex function below with `g3_clearFragment`. Disable blending and culling, and enable depth writes with comparison `always`. Draw four triangle-strip vertices per instance, starting at vertex and instance zero. Use the same viewport orientation as the actor geometry. The shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
+
+| Vertex function | Instances | Input |
+|---|---:|---|
+| `g3_clearVertex` | 24 | Attribute 0 reads 24 occupancy words at byte 16 of the camera upload. Use `MTLVertexFormatUInt`, stride 4 and step function `perInstance`. |
+| `g3_spanVertex` | 96 | Bind the 112-byte `Coverage` block at vertex buffer 0. It contains the 16-byte camera followed by 24 unsigned 32-bit occupancy words. |
 
 Before the actor coverage change, four alternating pairs per case ran offscreen on a Linux x86-64 VM with Mesa llvmpipe, LLVM 19.1.7, two driver workers and three logical CPUs available to the process. The table shows the change from bounds to rows. Each time column gives the median of the four pairwise percentage changes. Negative values mean less time.
 

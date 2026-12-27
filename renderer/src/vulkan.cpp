@@ -18,6 +18,7 @@
 #include "actorTerrain.h"
 #include "actorVertex.h"
 #include "clearVertex.h"
+#include "spanVertex.h"
 #include "clearFragment.h"
 #include "g3/terrain.hpp"
 #include "coverage.hpp"
@@ -60,7 +61,35 @@ struct TerrainView {
     TerrainDamage coverage{};
 };
 static_assert(sizeof(TerrainView) == 112);
+static_assert(offsetof(TerrainView, coverage) == 16);
 static_assert(offsetof(TerrainDamage, tiles) == 0 && sizeof(TerrainDamage) == 24 * sizeof(std::uint32_t));
+
+// Count the area of the strips emitted by clear.vert for benchmarking.
+// Empty strips contribute zero. Interior gaps count as cleared pixels.
+unsigned clearedTiles(const TerrainDamage &coverage, unsigned spansPerRow) {
+    unsigned tiles = 0;
+    if (spansPerRow == 1) {
+        for (auto row : coverage.tiles) {
+            if (row) {
+                tiles += std::bit_width(row) - std::countr_zero(row);
+            }
+        }
+        return tiles;
+    }
+    static constexpr auto widths = [] {
+        std::array<std::uint8_t, 256> result{};
+        for (unsigned i = 1; i < result.size(); ++i) {
+            result[i] = std::bit_width(i) - std::countr_zero(i);
+        }
+        return result;
+    }();
+    for (auto row : coverage.tiles) {
+        if (row) {
+            tiles += widths[row & 255] + widths[(row >> 8) & 255] + widths[(row >> 16) & 255] + widths[row >> 24];
+        }
+    }
+    return tiles;
+}
 
 // Distinguish tiles needing a redraw from tiles with no foreground.
 // Only the former changes when the renderer adds damage from actors.
@@ -763,7 +792,8 @@ void Vulkan::Impl::initPass(ActorClears clears) {
     vk::SubpassDependency dependencies[] = {reuse, reuseColor};
     vk::RenderPassCreateInfo info({}, attachments, subpass, {sharedColor ? 2u : 1u, dependencies});
     pass = device->createRenderPassUnique(info);
-    if (clears == ActorClears::Rows) {
+    if (clears != ActorClears::Bounds) {
+        stats.clearSpansPerRow = clears == ActorClears::Spans ? 4 : 1;
         // Only the load operations differ, so the geometry pipelines and
         // framebuffers remain compatible with the ordinary DS pass.
         attachments[0].loadOp = attachments[1].loadOp = Load::eDontCare;
@@ -794,6 +824,8 @@ void Vulkan::Impl::initSlot(Slot &slot) {
                          true);
     slot.graphics = device->allocateDescriptorSets({*descriptorPool, *setLayout}).front();
     vk::DescriptorBufferInfo textures(*vram.buffer, 0, vramSize);
+    // The native clear vertex shader reads the TerrainView prefix here.
+    static_assert(sizeof(TerrainView) <= 2048 * sizeof(trace::Polygon));
     vk::DescriptorBufferInfo polygons(*slot.upload.buffer, vramSize, 2048 * sizeof(trace::Polygon));
     constexpr auto ssbo = vk::DescriptorType::eStorageBuffer;
     vk::WriteDescriptorSet writes[] = {{slot.graphics, 0, 0, 1, ssbo, nullptr, &textures},
@@ -846,13 +878,18 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
 }
 
 void Vulkan::Impl::initRowClear() {
-    auto vs = device->createShaderModuleUnique({{}, sizeof(clearVertex), clearVertex});
+    bool split = stats.clearSpansPerRow == 4;
+    auto vs = split ? device->createShaderModuleUnique({{}, sizeof(spanVertex), spanVertex})
+                    : device->createShaderModuleUnique({{}, sizeof(clearVertex), clearVertex});
     auto fs = device->createShaderModuleUnique({{}, sizeof(clearFragment), clearFragment});
     vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, *vs, "main"},
                                                   {{}, Shader::eFragment, *fs, "main"}};
     vk::VertexInputBindingDescription binding(0, sizeof(std::uint32_t), vk::VertexInputRate::eInstance);
     vk::VertexInputAttributeDescription attr(0, 0, Format::eR32Uint, 0);
-    vk::PipelineVertexInputStateCreateInfo input({}, binding, attr);
+    vk::PipelineVertexInputStateCreateInfo input;
+    if (!split) {
+        input = vk::PipelineVertexInputStateCreateInfo({}, binding, attr);
+    }
     rowPipeline = makePipeline({0, 0, 0, 3, false, true, false}, stages, input, Draw::ClearRows);
 }
 
@@ -1477,14 +1514,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         ++stats.actorPasses;
         if (rowPass) {
             ++stats.rowClears;
-            // Account for the spans emitted by clear.vert, including
-            // interior gaps. No span list is built or uploaded by the CPU.
-            unsigned tiles = 0;
-            for (auto row : slot.output3D->covered.tiles) {
-                if (row) {
-                    tiles += 32 - std::countr_zero(row) - std::countl_zero(row);
-                }
-            }
+            auto tiles = clearedTiles(slot.output3D->covered, stats.clearSpansPerRow);
             stats.actorPixels += tiles * 64 * scale * scale;
         } else {
             stats.actorPixels += pixelsIn(slot.area);
@@ -1720,15 +1750,16 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     cmd.beginRenderPass({rowPass ? *rowPass : *pass, *slot.output3D->framebuffer, area, clear},
                         vk::SubpassContents::eInline);
     cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     if (rowPass) {
-        // Only covered tiles are sampled. Initialize both attachments
-        // before drawing any actor, using the compositor's own mask.
+        // Spans reads binding 1 directly. Rows uses one word per instance.
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *rowPipeline);
         cmd.setScissor(0, area);
-        cmd.bindVertexBuffers(0, *slot.upload.buffer, vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
-        cmd.draw(4, slot.output3D->covered.tiles.size(), 0, 0);
+        if (stats.clearSpansPerRow == 1) {
+            cmd.bindVertexBuffers(0, *slot.upload.buffer, vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
+        }
+        cmd.draw(4, slot.output3D->covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
     }
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);

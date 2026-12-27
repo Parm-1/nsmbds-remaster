@@ -248,8 +248,11 @@ def compare_course(args, player, movie):
                     raise SystemExit('Incomplete input sequence')
                 if args.native_actor_clears:
                     passes = int(fields.get('actor_passes', 0))
-                    rows = passes if args.native_actor_clears == 'rows' else 0
-                    if passes <= 0 or fields.get('row_clears') != str(rows):
+                    spans = {'bounds': '0', 'rows': '1', 'spans': '4'}[args.native_actor_clears]
+                    rows = passes if spans != '0' else 0
+                    reported = fields.get('clear_spans_per_row')
+                    if (passes <= 0 or fields.get('row_clears') != str(rows)
+                            or ((reported is not None or spans == '4') and reported != spans)):
                         raise SystemExit('Standalone player did not use the requested actor clears')
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
@@ -346,7 +349,7 @@ def main():
                         help='compare SDL readback and direct Vulkan in a native window')
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
-    parser.add_argument('--native-actor-clears', choices=('bounds', 'rows'),
+    parser.add_argument('--native-actor-clears', choices=('bounds', 'rows', 'spans'),
                         help='select how the standalone player clears its actor layer')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
                         help=f'replay up to {max(COURSE_TICKS.values())} ticks through the first castle hall')

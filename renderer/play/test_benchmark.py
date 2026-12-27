@@ -94,8 +94,10 @@ class CourseBenchmark(unittest.TestCase):
                     metrics += f' batched_presents={rendered - int(fault == "missed")}'
                 metrics += f' rendered_frames={rendered}'
                 if clears and fault != 'missing_clears':
-                    rows = rendered if clears == 'rows' else 0
+                    rows = rendered if clears != 'bounds' else 0
                     metrics += f' actor_passes={rendered} row_clears={rows + int(fault == "wrong_clears")}'
+                    if clears == 'spans' and fault != 'missing_spans':
+                        metrics += ' clear_spans_per_row=' + ('1' if fault == 'wrong_spans' else '4')
                 image = Path(command[command.index('--dump') + 1])
                 color = int(fault == 'pixels' and calls.count(True) > 1)
                 size = 256 * 192 * 3 - int(fault == 'truncated')
@@ -229,11 +231,14 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='triple', gpu='performance')
 
     def test_actor_clears(self):
-        for clears in ('bounds', 'rows'):
+        for clears in ('bounds', 'rows', 'spans'):
             self.compare(route='hall', clears=clears, gpu='low-power', window=720)
             for fault in ('missing_clears', 'wrong_clears'):
                 with self.subTest(fault=fault, clears=clears), self.assertRaisesRegex(SystemExit, 'actor clears'):
                     self.compare(fault, clears=clears)
+        for fault in ('missing_spans', 'wrong_spans'):
+            with self.subTest(fault=fault), self.assertRaisesRegex(SystemExit, 'actor clears'):
+                self.compare(fault, clears='spans')
 
     def test_hill(self):
         self.compare(route='hill')

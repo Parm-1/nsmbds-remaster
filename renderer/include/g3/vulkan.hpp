@@ -23,14 +23,15 @@ enum class ColorBuffering { PerSlot, Shared };
 // Auto uses GPU draw counts where available. Instanced additionally
 // culls clipped meshes and packs consecutive compatible draws together.
 enum class ActorBatching { Fixed, Auto, Instanced };
-// Rows adds one instanced draw that clears the occupied span of each
-// tile row. Bounds uses the render pass attachment clears.
-enum class ActorClears { Bounds, Rows };
+// Bounds uses attachment clears. Rows and Spans use one instanced draw
+// with one or four independent strips per tile row, respectively.
+enum class ActorClears { Bounds, Rows, Spans };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
 struct TerrainStats {
     unsigned terrainThreads = 0;
     unsigned actorBatchLimit = 0;
+    unsigned clearSpansPerRow = 0;
     std::uint64_t countedActorPasses = 0;
     std::uint64_t colorBytes = 0; // Bound color attachment memory, excluding the LCD and depth.
     std::uint64_t reusedCommands = 0;

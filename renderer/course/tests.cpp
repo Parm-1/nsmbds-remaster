@@ -358,7 +358,9 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         }
     }
     CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
-    bool rows = clears == g3::ActorClears::Rows;
+    bool rows = clears != g3::ActorClears::Bounds;
+    bool split = clears == g3::ActorClears::Spans;
+    CHECK(gpu.terrainStats().clearSpansPerRow == (split ? 4u : unsigned(rows)));
     CHECK(gpu.terrainStats().rowClears == (rows ? 3u : 0u));
 
     // An A, B, C, A sequence must redraw A even though the upload slot
@@ -468,8 +470,7 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         CHECK(small.actorPixels - wide.actorPixels <= (32 * 16 + 8192) * 4);
     }
     if (rows) {
-        // Exercise the low and high bits and all intermediate empty rows.
-        // On a shared row the strip must also initialize the gap.
+        // Opposite corners need just two tiles on a shared row with split spans.
         draws[0].anchor = {0, 0, 1, .5f};
         for (int y : {186, 0, 186, 0}) {
             auto before = gpu.terrainStats();
@@ -478,7 +479,7 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
             CHECK(rgb(0, 0) == 0xff0000 && rgb(250, y) == 0xff0000);
             CHECK(rgb(250, 186 - y) == 0 && rgb(128, 0) == 0 && rgb(32, 32) == 0);
             auto after = gpu.terrainStats();
-            CHECK(after.actorPixels - before.actorPixels == (y ? 2u : 32u) * 16 * 16);
+            CHECK(after.actorPixels - before.actorPixels == (y || split ? 2u : 32u) * 16 * 16);
             CHECK(after.rowClears == after.actorPasses && after.rowClears == before.rowClears + 1);
             CHECK(after.reusedCommands == before.reusedCommands + 1);
         }
@@ -563,6 +564,44 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         }
         if (rows) {
             CHECK(gpu.terrainStats().actorPixels - start.actorPixels == (offset ? 4u : 1u) * 16 * 16);
+        }
+    }
+
+    if (split) {
+        // Exercise every eight-tile mask. Replace each opaque quad with
+        // its first triangle to expose stale color inside occupied tiles.
+        for (int base = 0; base < 256; base += 96) {
+            std::vector<g3::Actor> tiles;
+            unsigned width = 0;
+            for (int i = 0; i < 96; ++i) {
+                int first = 8, last = -1;
+                for (int bit = 0; bit < 8; ++bit) {
+                    if ((base + i) & (1 << bit)) {
+                        first = std::min(first, bit);
+                        last = bit;
+                        int x = (i % 4) * 8 + bit;
+                        tiles.push_back({0, 6, {float(x * 8), float(i / 4 * 8), 1, .5f}});
+                    }
+                }
+                if (last >= first) {
+                    width += last - first + 1;
+                }
+            }
+            gpu.submitTerrain({}, true, tiles, {});
+            for (auto &tile : tiles) {
+                CHECK(rgb(int(tile.anchor[0]) + 7, int(tile.anchor[1]) + 7) == 0xff0000);
+                tile.count = 3;
+            }
+            auto start = gpu.terrainStats();
+            gpu.submitTerrain({}, true, tiles, {});
+            CHECK(gpu.terrainStats().actorPixels - start.actorPixels == width * 16 * 16);
+            for (int y = 0; y < 24; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    bool covered = (base + y * 4 + x / 8) & (1 << (x % 8));
+                    CHECK(rgb(x * 8, y * 8) == (covered ? 0xff0000u : 0u));
+                    CHECK(rgb(x * 8 + 7, y * 8 + 7) == 0);
+                }
+            }
         }
     }
 }
@@ -1464,7 +1503,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                       g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-                      g3::ActorClears::Rows),
+                      g3::ActorClears::Spans),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single);
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
@@ -1618,6 +1657,7 @@ int main(int argc, char **argv) {
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);
+    sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Spans);
     if (argc == 2) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);

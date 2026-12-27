@@ -213,7 +213,7 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
   --native-course build/linux/course/g3_course --native-route hall --native-gpu low-power --runs 2
 ```
 
-Add `--native-actor-clears rows` to test GPU row clears in the standalone player or `--native-actor-clears bounds` for its default attachment clear. The harness verifies the requested clear count and leaves the DS run unchanged. To compare both Vulkan modes directly, use [the course benchmark](../course/README.md#compare-actor-clears).
+Use `--native-actor-clears bounds` for the default attachment clear, `rows` for one strip per tile row, or `spans` for four shorter strips per row. The harness verifies the requested clear mode and leaves the DS run unchanged. To compare the Vulkan modes directly, use [the course benchmark](../course/README.md#compare-actor-clears).
 
 The DS player starts from a temporary clean save and replays the earlier courses on each run. Allow time for the first 30,229 frames before measurement starts. The benchmark measures DS frames 30,229 through 32,216 inclusive and checks that all 1,988 button masks match the standalone hall route. The standalone player starts directly in World 1-8 with fresh counters. It must reach the same door with 16 coins, one Star Coin and no bonus lives. Both tests finish before the boss fight. To include display and pacing costs, add `--window-height 1080`.
 

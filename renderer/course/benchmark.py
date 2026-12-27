@@ -81,13 +81,19 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             fields['recorded_pct'] = 100 * (rendered - reused) / rendered
     if actor_clears and ('row_clears' not in fields or 'actor_pixels' not in fields):
         raise SystemExit('Player does not report row clears')
+    # Older players only reported row_clears. That counter alone cannot
+    # distinguish a split row from one full-width strip.
+    if actor_clears and ('clear_spans_per_row' in fields or actor_clears == 'spans'):
+        expected = {'bounds': '0', 'rows': '1', 'spans': '4'}[actor_clears]
+        if fields.get('clear_spans_per_row') != expected:
+            raise SystemExit('Player did not use the requested actor clears')
     if 'actor_pixels' in fields and 'actor_passes' in fields:
         passes = int(fields['actor_passes'])
         cleared = int(fields['actor_pixels'])
         if 'row_clears' in fields:
             rows = int(fields['row_clears'])
             if (not 0 <= rows <= passes or (actor_clears == 'bounds' and rows)
-                    or (actor_clears == 'rows' and rows != passes)):
+                    or (actor_clears in ('rows', 'spans') and rows != passes)):
                 raise SystemExit('Inconsistent actor row clear count')
         # Both the bounding box and the row spans contain whole, scaled 8x8 tiles.
         tile = (8 * scale) ** 2
@@ -289,7 +295,7 @@ def compare(args, route):
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_clears:
-        targets = {'bounds': args.player.resolve(), 'rows': args.player.resolve()}
+        targets = {mode: args.player.resolve() for mode in args.compare_actor_clears.split(',')}
     elif args.compare_actor_batches:
         targets = {'fixed': args.player.resolve(), 'auto': args.player.resolve()}
     elif args.compare_instancing:
@@ -414,9 +420,10 @@ def main():
                             help='alternate automatic single-instance draws and grouped instances in the same build')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
-    comparison.add_argument('--compare-actor-clears', action='store_true',
-                            help='alternate bounding box and GPU tile row clears with the same actor draws')
-    parser.add_argument('--actor-clears', choices=('bounds', 'rows'),
+    comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
+                            choices=('bounds,rows', 'bounds,spans', 'rows,spans'),
+                            help='alternate two clear modes with the same actor draws (default bounds,rows)')
+    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans'),
                         help='use the same actor clear mode in every run, including --previous')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
