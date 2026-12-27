@@ -317,6 +317,8 @@ void Stage::place(const Course::Entrance *entry) {
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
+        upperFollow = course->walking.upper * unit;
+        lowerFollow = course->walking.lower * unit;
         if (!ropes.empty()) {
             cameraLead = 32 * unit;
             cameraX = at.x - 96;
@@ -509,6 +511,35 @@ void Stage::advanceCannon() {
     }
 }
 
+void Stage::followTower(int previous, bool guided) {
+    // SegmentChain switches follow records after the 16 carry steps
+    // and one angle step. Keep the launch limits on the zero-speed
+    // apex tick, when advanceCannon has just released the player.
+    bool alternate = (cannon.phase == Cannon::Carry && cannon.frame >= 17) || cannon.phase == Cannon::Launch ||
+                     (guided && cannon.phase == Cannon::Free);
+    auto lines = alternate ? course->launching : course->walking;
+    auto approach = [](int &current, int pixels) {
+        current += std::clamp(pixels * unit - current, -unit / 2, unit / 2);
+    };
+    approach(upperFollow, lines.upper);
+    approach(lowerFollow, lines.lower);
+
+    // The camera stays on the rim during entry. While the pipe holds
+    // the player, close one eighth of the gap, at least one pixel.
+    int target = player.y;
+    if (cannon.phase == Cannon::Align || cannon.phase == Cannon::Sink ||
+        (cannon.phase == Cannon::Carry && !cannon.frame)) {
+        target = carryTarget = cannon.pipe->y * unit;
+    } else if (cannon.phase == Cannon::Carry) {
+        int gap = target - carryTarget;
+        carryTarget += std::min(gap, std::max(unit, gap / 8));
+        target = carryTarget;
+    }
+    // Both the player and the follow lines move by fractions of a
+    // pixel. Round after subtraction, including during the descent.
+    cameraY = std::clamp(previous, (target - lowerFollow) >> 12, (target - upperFollow) >> 12);
+}
+
 void Stage::advanceDoor() {
     if (door.exitWait) {
         if (!--door.exitWait) {
@@ -536,7 +567,7 @@ void Stage::advanceDoor() {
         door.arena = course->towerBoss.has_value();
         door.exitWait = door.arena ? 77 : Door::reveal;
         cameraX = player.column() - 128;
-        cameraY = player.row() - 128;
+        cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
     } else if (door.age > Door::opening && door.age <= door.closing()) {
         player.x += std::clamp(transit.targetX - player.x, -unit, unit);
     }
@@ -3265,13 +3296,14 @@ void Stage::step(Controls input) {
     }
     if (ropes.empty()) {
         cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
-        cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+        if (course->towerShaft()) {
+            followTower(old.y, guided);
+        } else {
+            cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+        }
     }
     if (course->ring) {
         updateRing();
-    }
-    if (course->width == 256 && course->height > 192 && !stones.empty()) {
-        cameraY = std::clamp(int(old.y), p.row() - 136, p.row() - 96);
     }
     if (spin.active) {
         cameraX = std::clamp(int(old.x), p.column() - 120, p.column() - 80);

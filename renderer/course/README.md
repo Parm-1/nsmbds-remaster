@@ -126,24 +126,48 @@ The tower and first castle reuse the same nine stone tiles and four spike strips
 
 The 13 tiles occupy 13,312 bytes starting at byte `0x72000` in the existing texture buffer. They replace 2,000 bytes of packed images, selectors and palettes. One upload covers every room in the route. The [fragment shader](../shaders/g3.frag) reads a single word per sample, with no palette lookup. In the native actor path, texture format zero and palette value `0x4001` select a 16 × 16 tile that repeats in both directions. The lava surface uses `0x4000` to clamp Y. These values apply to the translated Metal shader too.
 
+#### Tower camera during pipe launches
+
+The [course loader](course.cpp) looks up the active view's follow record, using the first record as the fallback. In the first tower, the player can move between rows 96 and 136 before the view scrolls. Entering a launch pipe holds the camera at the rim. The target then approaches the carried player by one eighth of the gap per tick, with a minimum step of one pixel.
+
+After 16 carry steps and one turn, [the pipe](../../src/ov010/carrying_segment_chain.cpp) selects the alternate follow distances. The [camera](movement.cpp) approaches rows 64 and 128 in half-pixel steps following [TileMapView](../../src/ov000/tile_map_view_ov000.cpp). It restores the regular distances after the apex. Positions stay in fixed point until the final subtraction. Returning from the side room places the player on the upper follow line.
+
+A clean DS boot and the standalone climb both ended at camera position (256, 117). Across 4,540 ticks, the horizontal position matched every time. The corrected vertical position matched on 4,534 ticks, up from 3,961. The six exceptions were single ticks at zero-based offsets 384, 1,509, 1,702, 2,072, 2,085 and 4,121. Each difference was at most three pixels. The native scroll checksum in the [portable test](core_tests.cpp) is `7cf497cd`.
+
+The last top LCD image of the DS replay was compared with the full `spire` route so both HUDs showed 17 coins and 406 seconds. The vertical offset at the door fell from five pixels to zero. Exact RGB matches rose from 7,325 to 27,184 of 49,152 pixels. Mean absolute channel error fell from 29.57 to 9.35 on a scale of 0 to 255. The torch behind the door area is still missing, and some shading and animation differ.
+
 #### Tower replay results
 
-Four pairs at each scale alternated the two renderers on the same 4,540-tick `walls` replay. The baseline linked the new replay selector with the [previous course and renderer libraries](https://github.com/Parm-1/nsmbds-remaster/commit/4f513718cee6c24ece4f3bce5669cd8e10f4301e). Both builds submitted 29,194 actor draws and 1,265,367 terrain workgroups. The runs used three logical CPUs on Linux x86-64, Mesa llvmpipe with two workers, headless rendering and no timestamp queries.
+The `walls` replay sends the same 4,540 controller inputs to two builds with the [corrected camera](#tower-camera-during-pipe-launches). The control uses the [previous model loader and shader](https://github.com/Parm-1/nsmbds-remaster/commit/4f513718cee6c24ece4f3bce5669cd8e10f4301e). Each run submitted 29,623 actor draws and 1,270,510 terrain workgroups. The test alternated which build ran first in four pairs per scale. It used three logical CPUs on Linux x86-64, Mesa llvmpipe with two workers, headless rendering and no timestamp queries.
 
-Times are median microseconds per tick. The percentage compares medians. The last column counts pairs where the new build used less time.
+Times are median microseconds per tick. The `median` line of the benchmark compares the two medians. The `paired` line reports the median of the four percentage changes computed within pairs. The last column counts pairs where the new build used less time. With `--timestamps`, the benchmark also reports paired GPU times when both runs have valid measurements.
 
-| Scale | Metric | Packed | RGBA8 | Change | Lower in |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 1× | Main thread CPU | 26.20 | 20.64 | −21.2% | 4/4 |
-| 1× | Process CPU | 1,393.66 | 1,226.93 | −12.0% | 3/4 |
-| 1× | Elapsed time | 1,053.75 | 937.37 | −11.0% | 4/4 |
-| 4× | Main thread CPU | 45.82 | 46.95 | +2.5% | 2/4 |
-| 4× | Process CPU | 9,370.59 | 7,478.31 | −20.2% | 4/4 |
-| 4× | Elapsed time | 5,539.68 | 4,578.38 | −17.4% | 4/4 |
+| Scale | Metric | Packed | RGBA8 | Change | Paired change | Lower in |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1× | Main thread CPU | 45.87 | 43.95 | −4.2% | +11.1% | 1/4 |
+| 1× | Process CPU | 2,303.31 | 1,976.61 | −14.2% | −2.5% | 2/4 |
+| 1× | Elapsed time | 2,150.38 | 1,902.16 | −11.5% | +5.0% | 2/4 |
+| 4× | Main thread CPU | 76.44 | 67.20 | −12.1% | −12.9% | 2/4 |
+| 4× | Process CPU | 13,713.50 | 10,504.20 | −23.4% | −23.4% | 3/4 |
+| 4× | Elapsed time | 9,036.24 | 7,235.52 | −19.9% | −20.6% | 3/4 |
 
-Process CPU includes software rasterization. At 4× the main thread used slightly more time while total CPU time fell in all four pairs. A hardware GPU and power measurements are still needed to estimate battery impact.
+At 4×, the new textures reduced process CPU and elapsed time in three of four pairs. At 1×, both measures improved in two pairs and regressed in two. The 1× results do not establish a consistent speedup. Process CPU includes the software rasterizer. A hardware GPU and power measurements are still needed to estimate battery impact.
 
-Separate pixel checks matched all 4,540 frames against the previous build at both 1× and 4×. At both scales, `--verify-walls` also matched incremental rendering against full redraws, skipping 374 unchanged frames. The ARM64 Linux build under QEMU matched x86 player states and camera positions on all 4,540 ticks and rendered identical pixels on 78 sampled frames.
+Separate pixel checks matched all 4,540 frames against the control at both 1× and 4×. At both scales, `--verify-walls` also matched incremental rendering against full redraws, skipping 351 unchanged frames. The ARM64 Linux build under QEMU matched x86 player states and camera positions on all 4,540 ticks and rendered identical pixels on 78 sampled frames.
+
+Window checks covered 504 frames across 720p, 1080p, 1440p and 2160p. All 12 cases matched the centered 4:3 reference including the side bars. Four of the cases focused on the camera movement during the two launches.
+
+To repeat the texture comparison with the same camera on both sides, first [build the current player](#build-and-run). From the repository root, use a temporary directory for a second build with the previous model loader and fragment shader. This requires commit `4f51371` in your local Git history.
+
+```sh
+control=$(mktemp -d)
+git archive HEAD | tar -x -C "$control"
+git archive 4f51371 renderer/course/models.cpp renderer/shaders/g3.frag | tar -x -C "$control"
+cmake -S "$control/renderer" -B "$control/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=ON
+cmake --build "$control/build" --target g3_course -j4
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course \
+  --previous "$control/build/course/g3_course" --route walls --scale 4 --gpu low-power --runs 4
+```
 
 ### Castle animation on Vulkan
 
@@ -213,7 +237,7 @@ The same foreground check also helps when a background or actor changes. The tra
 
 The tracker already computes the horizontal scroll offset when it checks each band. If the band covers all eight lines of a tile row, it shares that offset with the [terrain shader](../shaders/terrain.comp). The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for every visible pixel. A row that crosses a rate or timing boundary keeps the per-line calculation, including the first line’s horizontal-blank delay. When the camera rests, only moving bands need new offsets.
 
-On the 21,149-tick headless `castle` replay at 1×, 5,536,568 of 6,464,764 dispatched tiles (85.6%) had a shared offset for the distant layer and 5,787,670 (89.5%) for the near layer. These counts measure where the shader can use the shortcut. Opaque pixels can already hide either layer. Use `--timestamps` to collect the counts and `--full-redraw` to force the per-line calculation for comparison.
+On the 21,149-tick headless `castle` replay at 1×, 5,525,019 of 6,469,335 dispatched tiles (85.4%) had a shared offset for the distant layer and 5,791,086 (89.5%) for the near layer. These counts measure where the shader can use the shortcut. Opaque pixels can already hide either layer. Use `--timestamps` to collect the counts and `--full-redraw` to force the per-line calculation for comparison.
 
 During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels marks every tile of that layer.
 
@@ -241,7 +265,7 @@ The `summit` route takes the high path in the same course. The portable core use
 
 The tower view contains 49 moving stone blocks. The [original mover](../../src/ov020/damaging_edge_mover.cpp) supplies the speed ramps and damage edges. The portable simulation computes the initial displacement from the scene tick and keeps subpixel precision for contact. Player collision, enemy movement and rendering share one list of blocks near the camera. The list changes only when the edges of the activation region cross tile boundaries.
 
-Each distinct block size and spike pattern has one resident mesh. The [nine-part drawing routine](../../src/ov010/carrying_segment_chain.cpp) supplies the layout. Vulkan repeats the centre and edge texels from compressed textures. Each visible block needs one instance even when it spans the screen. The renderer preloads the palette banks used by the selected rooms and selects the sprite palette in the instance data.
+Each distinct block size and spike pattern has one resident mesh. The [nine-part drawing routine](../../src/ov010/carrying_segment_chain.cpp) supplies the layout. Vulkan repeats the centre and edge texels from [predecoded RGBA8 tiles](#moving-walls-on-vulkan). Each visible block needs one instance even when it spans the screen. Sprites that still use indexed textures select their preloaded palette through the instance data.
 
 ### Reduce window shading during camera movement
 
@@ -305,9 +329,9 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-The `--verify-castle` test matched every RGBA pixel of the full redraw on all 21,149 ticks at both 1× and 4×. It reused the previous image on 1,646 ticks. Incremental terrain rendering dispatched 6,464,764 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 60.2% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 56.8%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+With the corrected tower camera, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,469,335 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 60.2% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 56.9%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
 
-The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,150,263 of those 6,464,764 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 305,052 of 601,024 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
+The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,154,786 of those 6,469,335 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 305,052 of 601,024 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route castle --timestamps --runs 1
@@ -325,7 +349,7 @@ Process CPU time fell in three of four `sky` pairs and all four `castle` pairs. 
 
 The castle window checks sample 42 ticks starting at route ticks 19,272, 19,670, 20,504 and 20,711 at 720p, 1080p, 1440p and 2160p respectively. At 1× and 4× all 336 presented frames matched the centered 4:3 reference including the side borders. The checks used Mesa software Vulkan on Linux. The x86-64 and emulated ARM64 builds also produced identical 1× images at 27 points in the hall.
 
-The shorter `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It also reused 1,646 images.
+Before the [tower camera change](#tower-camera-during-pipe-launches), the shorter `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It reused 1,646 images.
 
 | Full redraw baseline for `sky` | Full workgroups | Incremental workgroups | Reduction |
 | --- | ---: | ---: | ---: |

@@ -1981,6 +1981,14 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     auto *main = &s.room();
     auto deaths = s.deaths;
     CHECK(!main->cannons.empty() && main->terrain.cells[56][17] == 0x20);
+    CHECK(main->walking.upper == 96 && main->walking.lower == 136);
+    CHECK(main->launching.upper == 64 && main->launching.lower == 128);
+    std::uint32_t towerScroll = 2166136261u;
+    auto track = [&] {
+        auto view = s.camera();
+        towerScroll = ((towerScroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        return view;
+    };
     constexpr auto length = Controls::vaultTicks - Controls::summitTicks;
     std::uint32_t hash = 2166136261u;
     for (unsigned t = 0; t < length; ++t) {
@@ -1991,10 +1999,10 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
         CHECK(s.room().viewId == unsigned(t >= 2774 && t < 3047));
         CHECK(s.doors == unsigned(t >= 2774) + unsigned(t >= 3047));
         hash = towerSample(hash, s);
+        auto view = track();
         if (t < 2194) {
             continue;
         }
-        auto view = s.camera();
         auto actors = models.draw(s, view);
         for (auto &actor : actors) {
             CHECK(gpu.coverage.valid(actor));
@@ -2002,8 +2010,15 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
         if (view.wipePhase() == g3::Camera::blackPhase) {
             CHECK(view.iris() && actors.empty());
         }
-        if (t == 2475) {
+        if (t == 2420) {
+            CHECK(view.y == 1180);
+        } else if (t == 2437) {
+            CHECK(view.y == 1202);
+        } else if (t == 2475) {
+            CHECK(view.y == 1210);
             CHECK(s.cannon.phase == Stage::Cannon::Launch && s.player.vy == -8 * Body::unit);
+        } else if (t == 2555) {
+            CHECK(view.y == 773);
         } else if (t == 2577) {
             CHECK(s.sliding() == -1 && s.coins == 96 && main->terrain.cells[56][17] == 0x22);
         } else if (t == 2578) {
@@ -2019,6 +2034,7 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     // A2DE replay from tower entry, including the two frozen transitions.
     CHECK(hash == 0x52a50deeu && s.player.column() == 472 && s.player.row() == 1344);
     CHECK(&s.room() == main && s.seconds() == 437 && s.starCoinMask == 3 && s.stomps == 1);
+    CHECK(towerScroll == 0x36dcee02u && s.camera().y == 1248);
     std::cout << "vault_frames=" << Controls::vaultTicks << " vault_hash=" << std::hex << hash << std::dec << '\n';
 
     // Continue from the return door to the high Star Coin on the
@@ -2026,6 +2042,7 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     for (unsigned t = 0; t < 322; ++t) {
         s.step(Controls::spire(Controls::vaultTicks + t));
         hash = towerSample(hash, s);
+        track();
         s.dirty.clear();
     }
     CHECK(hash == 0x9748d9b8u && s.starCoinMask == 7 && s.coins == 11 && s.deaths == deaths);
@@ -2036,6 +2053,7 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     for (unsigned t = length + 322; t < climb; ++t) {
         s.step(Controls::spire(Controls::summitTicks + t));
         hash = towerSample(hash, s);
+        auto view = track();
         CHECK(s.pound.phase == GroundPound::Phase::None && !s.dying() && s.deaths == deaths);
         if (t == 4192) {
             CHECK(s.sliding() == -1 && s.player.vy == 13568);
@@ -2043,13 +2061,18 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
             CHECK(s.cannon.phase == Stage::Cannon::Align && s.player.x == 1588000);
         } else if (t == 4368) {
             CHECK(s.cannon.phase == Stage::Cannon::Launch && s.player.vy == -8 * Body::unit);
+            CHECK(view.y == 554);
+        } else if (t == 4446) {
+            CHECK(view.y == 118);
         }
-        for (const auto &a : models.draw(s, s.camera())) {
+        for (const auto &a : models.draw(s, view)) {
             CHECK(gpu.coverage.valid(a));
         }
         s.dirty.clear();
     }
     CHECK(hash == 0xc69d9ed0u && s.player.column() == 327 && s.player.row() == 224);
+    // Native camera over the complete climb, including the frozen room changes.
+    CHECK(towerScroll == 0x7cf497cdu && s.camera().y == 117);
     CHECK(s.player.grounded && !s.player.vx && s.coins == 17 && s.starCoinMask == 7 && s.seconds() == 406);
     CHECK(&s.room() == main && s.doors == 2 && s.atCheckpoint() && !s.cleared());
     std::cout << "spire_frames=" << Controls::spireTicks << " spire_hash=" << std::hex << hash << std::dec << '\n';

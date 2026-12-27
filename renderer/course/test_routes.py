@@ -1,10 +1,18 @@
-"""Check the controller masks passed from the standalone port to the DS replay."""
+"""Check controller masks and paired timing summaries for native replays."""
 import subprocess
 import sys
 
-from benchmark import ROUTE_TICKS
+from benchmark import ROUTE_TICKS, paired_times
 
 player = sys.argv[1:]
+
+# A ratio of medians would show a decrease here, even though most
+# pairs took longer. Keep the original pairings and exclude ties from wins.
+assert paired_times([1, 8, 16], [2, 12, 4]) == (0.5, 1)
+assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
+assert paired_times([0, 1], [1, 2]) is None
+assert paired_times([1, 2], [float('nan'), 2]) is None
+assert paired_times([1, 2], [1]) is None
 
 
 def route(name, *options):

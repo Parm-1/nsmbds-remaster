@@ -622,6 +622,9 @@ class Stage {
     int cameraLead = 0;
     bool leadLimited = false;
     void followHall(int x, int oldX);
+    // Vertical follow lines and the launch pipe target retain fixed12 fractions.
+    int upperFollow = 0, lowerFollow = 0, carryTarget = 0;
+    void followTower(int previous, bool guided);
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
     void move(Body &b, bool player, bool centerFoot = false);

@@ -266,6 +266,16 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     return (info, state, pixels), fields
 
 
+def paired_times(first, second):
+    """Compare each run with its partner before taking the median."""
+    if not first or len(first) != len(second):
+        return None
+    if not all(0 < x < math.inf for x in first) or not all(0 <= x < math.inf for x in second):
+        return None
+    changes = [b / a - 1 for a, b in zip(first, second)]
+    return statistics.median(changes), sum(b < a for a, b in zip(first, second))
+
+
 def compare(args, route):
     targets = {'current': args.player.resolve()}
     if args.previous:
@@ -372,10 +382,17 @@ def compare(args, route):
         if all('device_to_window_us_per_tick' in group[0] for group in samples.values()):
             metrics += ['window_tail_us_per_tick', 'device_to_window_us_per_tick']
     for key in metrics:
-        values = [statistics.median(float(row[key]) for row in group) for group in samples.values()]
+        # Each group keeps run order even when the second program runs first.
+        groups = [[float(row[key]) for row in group] for group in samples.values()]
+        values = [statistics.median(group) for group in groups]
         line = '  '.join(f'{name} {value:.2f}' for name, value in zip(samples, values))
         change = f'  change {values[1] / values[0] - 1:+.1%}' if len(values) > 1 and values[0] else ''
         print(f'{route} median {key}  {line}{change}')
+        if len(groups) == 2 and args.runs > 1 and key.endswith(('_us', '_us_per_tick')):
+            paired = paired_times(*groups)
+            if paired is not None:
+                delta, lower = paired
+                print(f'{route} paired {key}  change {delta:+.1%}  lower {lower}/{args.runs}')
 
 
 def main():

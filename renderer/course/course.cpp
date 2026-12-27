@@ -370,6 +370,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    // FindFollowRecordOrFirst uses the low byte of the record ID.
+    // AdvanceVerticalFollowScroll adds offsets to two reference lines.
+    if (c.towerShaft()) {
+        auto table = block(1);
+        auto follow = slice(table, 0, 24);
+        for (size_t i = 0; i + 24 <= table.size(); i += 24) {
+            if (table[i + 16] == rect[9]) {
+                follow = table.subspan(i, 24);
+                break;
+            }
+        }
+        auto lines = [&](unsigned offset) {
+            auto upper = 64LL + std::int32_t(dword(follow, offset));
+            auto lower = 128LL + std::int32_t(dword(follow, offset + 4));
+            require(0 <= upper && upper <= lower && lower <= 192, "Invalid vertical follow lines");
+            return Course::Follow{int(upper), int(lower)};
+        };
+        c.walking = lines(0);
+        c.launching = lines(8);
+    }
     std::ranges::sort(c.koopas, {}, &Course::KoopaSpawn::x);
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });

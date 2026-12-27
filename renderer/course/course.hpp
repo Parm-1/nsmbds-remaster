@@ -52,6 +52,13 @@ struct Course {
     std::optional<Spawn> towerBoss;
     std::vector<Spawn> walkers, seesaws, launchers, dryBones;
     std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
+    struct Follow {
+        int upper, lower; // distances from the top of the view, in pixels
+    };
+    Follow walking{96, 136}, launching{64, 128};
+    bool towerShaft() const {
+        return width == 256 && height > 192 && !stones.empty();
+    }
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
         unsigned settings;
