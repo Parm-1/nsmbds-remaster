@@ -23,6 +23,9 @@ enum class ColorBuffering { PerSlot, Shared };
 // Auto uses GPU draw counts where available. Instanced additionally
 // culls clipped meshes and packs consecutive compatible draws together.
 enum class ActorBatching { Fixed, Auto, Instanced };
+// Rows adds one instanced draw that clears the occupied span of each
+// tile row. Bounds uses the render pass attachment clears.
+enum class ActorClears { Bounds, Rows };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
 struct TerrainStats {
@@ -32,9 +35,9 @@ struct TerrainStats {
     std::uint64_t colorBytes = 0; // Bound color attachment memory, excluding the LCD and depth.
     std::uint64_t reusedCommands = 0;
     std::uint64_t reusedActors = 0;
-    // Render area of actor passes, in scaled pixels, including clears
-    // from replayed commands. This excludes cached poses.
-    std::uint64_t actorPasses = 0, actorPixels = 0;
+    // Cleared scaled pixels, including replayed commands. Cached poses
+    // issue no clear. Clear draws are separate from geometry draws.
+    std::uint64_t actorPasses = 0, actorPixels = 0, rowClears = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
     // Timed runs only. Dispatched tiles that skip all foreground lookups.
@@ -66,7 +69,8 @@ public:
     explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
                     DevicePreference preference = DevicePreference::Performance,
                     WindowTileMode mode = WindowTileMode::Auto, ColorBuffering color = ColorBuffering::PerSlot,
-                    ActorBatching batching = ActorBatching::Fixed, TerrainThreads threads = TerrainThreads::Auto);
+                    ActorBatching batching = ActorBatching::Fixed, TerrainThreads threads = TerrainThreads::Auto,
+                    ActorClears clears = ActorClears::Bounds);
     ~Vulkan() override;
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;

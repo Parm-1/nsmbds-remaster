@@ -544,12 +544,13 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `recorded_pct` | Percentage of submitted frames that needed a fresh scene recording. The benchmark omits this when no frame was submitted |
 | `actor_cache_hits` | Submissions that reuse a rasterized actor layer |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
+| `row_clears` | Non-indexed instanced draws used to clear the actor layer. One per actor pass in row mode, zero in bounds mode |
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
 | `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
 | `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
 | `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
 | `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
-| `actor_pixels` | Sum of the render areas of all actor passes in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
+| `actor_pixels` | Scaled pixels covered by all actor clears. Counts rectangles in bounds mode and row spans in row mode. Excludes geometry overdraw, compression and attachment store costs |
 | `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
@@ -648,6 +649,33 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --scale 4 --wind
 ```
 
 Compare `recorded_commands` and `actor_pixels` together. Reusing a recording saves CPU work but can clear a larger rectangle on the GPU. Check the CPU timings and power on the target device. If `actor_batch_limit` is zero, instanced mode still culls hidden meshes, groups adjacent instances and adjusts the clear area.
+
+### Compare actor clears
+
+The default `--actor-clears bounds` uses the render pass to clear color and depth in a rectangle. With `--actor-clears rows`, one instanced Vulkan draw clears only the span between the first and last occupied tile in each native tile row. This helps when a wide surface such as lava and a few distant actors occupy opposite edges of the screen. The extra draw and changes in attachment storage can cost more than a driver's fast clear. Check the timings and energy use on the target device.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --actor-clears rows --scale 4 --window-height 1080
+python3 renderer/course/benchmark.py --rom "$rom" --route hall --compare-actor-clears --scale 1 --runs 4
+python3 renderer/course/benchmark.py --rom "$rom" --route stars --compare-actor-clears --window-height 1080 --scale 4 --runs 4
+```
+
+The comparison alternates the modes, checks their reported clear counts and requires the same actor and terrain work, final game state and final image. The per-frame `--verify-hall` and `--verify-castle` tests compare GPU row clears, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
+
+The [clear vertex shader](../shaders/clear.vert) consumes the same 24 occupancy words that the compositor reads. The actor pass discards the previous attachment contents. Each instance emits a four-vertex strip that writes transparent black and depth 1 before geometry. Empty rows collapse to zero width. A moving actor can reuse the same recording because the row bounds come from the current upload slot. A cached actor image skips both the clear and geometry draws. The DS renderer keeps its original render pass.
+
+For a Metal implementation, bind the 96 bytes of occupancy data immediately after the 16-byte camera as attribute 0 with format `MTLVertexFormatUInt`, stride 4 and step function `perInstance`. Pair `g3_clearVertex` with `g3_clearFragment`, disable blending and enable depth writes with comparison `always`. Draw four triangle-strip vertices for each of 24 instances before switching to the actor pipeline. Use the same viewport orientation as the actor geometry. These shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
+
+Four alternating pairs per case ran offscreen on a Linux x86-64 VM with Mesa llvmpipe, LLVM 19.1.7, two driver workers and three logical CPUs available to the process. The table shows the change from bounds to rows. Each time column gives the median of the four pairwise percentage changes. Negative values mean less time.
+
+| Route and scale | Command recordings | Cleared pixels | Main thread CPU | Process CPU | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `run` 1× | 46 → 12 | 2,373,120 → 478,912 | −14.9% | −2.3% | +2.4% |
+| `hall` 1× | 31 → 23 | 82,034,688 → 41,850,688 | −13.2% | +2.2% | −0.8% |
+| `hall` 4× | 51 → 23 | 1,267,433,472 → 669,611,008 | −27.6% | −5.8% | −10.0% |
+| `castle` 1× | 1,922 → 413 | 465,805,248 → 187,648,512 | −18.2% | +3.7% | +3.5% |
+
+The main thread spent less CPU time in three of four pairs in each case. At 1×, process CPU and elapsed time each improved in only two pairs per route. At 4×, the hall improved in three pairs on both metrics. This software renderer executes the extra clear draw on the CPU. Hardware fast clears and tile memory can change the tradeoff.
 
 ### Compare actor image counts
 
@@ -782,7 +810,7 @@ The renderer chooses the largest supported batch limit among 4, 8 and 16 draws a
 
 Each of the three frame slots allocates up to eight reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. A miss uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
 
-Automatic and instanced modes round the visible bounds outward to whole 8×8 native tiles. The render area must cover this rectangle. The host limits extra clearing on both new and cached recordings using the table below. Multiply the pixel budget by the square of the internal scale to get the allowance in the actor image. This policy leaves the actor resolution, sample positions and camera unchanged.
+With `--actor-clears bounds`, automatic and instanced modes round the visible bounds outward to whole 8×8 native tiles. The render area must cover this rectangle. The host limits extra clearing on both new and cached recordings using the table below. Multiply the pixel budget by the square of the internal scale to get the allowance in the actor image. This policy leaves the actor resolution, sample positions and camera unchanged.
 
 | Internal scale | Extra native pixels per pass | Expansion step in native pixels | Stationary edge margin |
 | --- | ---: | ---: | ---: |

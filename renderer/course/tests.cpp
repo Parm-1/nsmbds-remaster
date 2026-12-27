@@ -321,9 +321,9 @@ static void changes() {
 
 // The previous image can be sampled by a different slot, even before the
 // producer's fence signals. Exercise changes and cache hits without a drain.
-static void sharedActorPixels(g3::ActorBatching batching) {
+static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears = g3::ActorClears::Bounds) {
     g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                   g3::ColorBuffering::Shared, batching);
+                   g3::ColorBuffering::Shared, batching, g3::TerrainThreads::Auto, clears);
     auto terrain = std::make_unique<g3::Terrain>();
     gpu.loadTerrain(*terrain);
     g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
@@ -357,6 +357,8 @@ static void sharedActorPixels(g3::ActorBatching batching) {
         }
     }
     CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
+    bool rows = clears == g3::ActorClears::Rows;
+    CHECK(gpu.terrainStats().rowClears == (rows ? 3u : 0u));
 
     // An A, B, C, A sequence must redraw A even though the upload slot
     // still has A's transforms. Only the preceding image is resident.
@@ -445,6 +447,7 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     // Give every slot a large recording, then move the second triangle
     // next to the first one. The count and scissors are unchanged and the
     // old area covers both, but clearing it would exceed the 2x budget.
+    // Row clears instead consume the new masks in the same recordings.
     gpu.loadActors(vertices, indices);
     auto pair = [&](int x, int y) {
         draws[1].anchor[0] = float(x);
@@ -460,8 +463,25 @@ static void sharedActorPixels(g3::ActorBatching batching) {
         pair(48 - i, 32);
         auto small = gpu.terrainStats();
         CHECK(rgb(242, 168) == 0);
-        CHECK(small.reusedCommands == wide.reusedCommands);
+        CHECK(small.reusedCommands == wide.reusedCommands + unsigned(rows));
         CHECK(small.actorPixels - wide.actorPixels <= (32 * 16 + 8192) * 4);
+    }
+    if (rows) {
+        // Exercise the low and high bits and all intermediate empty rows.
+        // On a shared row the strip must also initialize the gap.
+        draws[0].anchor = {0, 0, 1, .5f};
+        for (int y : {186, 0, 186, 0}) {
+            auto before = gpu.terrainStats();
+            draws[1].anchor = {250, float(y), 1, .5f};
+            gpu.submitTerrain({}, true, std::span(draws).first(2), g3::TerrainDamage::full());
+            CHECK(rgb(0, 0) == 0xff0000 && rgb(250, y) == 0xff0000);
+            CHECK(rgb(250, 186 - y) == 0 && rgb(128, 0) == 0 && rgb(32, 32) == 0);
+            auto after = gpu.terrainStats();
+            CHECK(after.actorPixels - before.actorPixels == (y ? 2u : 32u) * 16 * 16);
+            CHECK(after.rowClears == after.actorPasses && after.rowClears == before.rowClears + 1);
+            CHECK(after.reusedCommands == before.reusedCommands + 1);
+        }
+        draws[0].anchor = {32, 32, 1, .5f};
     }
     draws[1].anchor = {160, 32, 1, .5f};
 
@@ -1385,7 +1405,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired),
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
+                      g3::ActorClears::Rows),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single);
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
@@ -1450,6 +1471,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         }
     }
     auto groups = sparse.terrainStats().terrainGroups;
+    CHECK(sparse.terrainStats().rowClears && sparse.terrainStats().rowClears == sparse.terrainStats().actorPasses);
+    CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Every frame of the hall changes the phase of the surface mesh.
@@ -1528,6 +1551,7 @@ int main(int argc, char **argv) {
     pixels();
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);
+    sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);
     if (argc == 2) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);

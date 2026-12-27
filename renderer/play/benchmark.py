@@ -232,6 +232,8 @@ def compare_course(args, player, movie):
                 cmd = [args.native_course.resolve(), '--course', start, '--play', '--route', route, '--dump', image]
                 if args.native_gpu:
                     cmd.extend(['--gpu', args.native_gpu])
+                if args.native_actor_clears:
+                    cmd.extend(['--actor-clears', args.native_actor_clears])
                 if args.timestamps:
                     cmd.append('--timestamps')
                 output = subprocess.check_output([*cmd, '--frames', ticks, *common], text=True)
@@ -240,6 +242,11 @@ def compare_course(args, player, movie):
                 fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
                 if fields['frames'] != ticks:
                     raise SystemExit('Incomplete input sequence')
+                if args.native_actor_clears:
+                    passes = int(fields.get('actor_passes', 0))
+                    rows = passes if args.native_actor_clears == 'rows' else 0
+                    if passes <= 0 or fields.get('row_clears') != str(rows):
+                        raise SystemExit('Standalone player did not use the requested actor clears')
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
                 size = drawable(info) if window else None
@@ -333,6 +340,8 @@ def main():
                         help='compare SDL readback and direct Vulkan in a native window')
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
+    parser.add_argument('--native-actor-clears', choices=('bounds', 'rows'),
+                        help='select how the standalone player clears its actor layer')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
                         help=f'replay up to {max(COURSE_TICKS.values())} ticks through the first castle hall')
     parser.add_argument('--native-course', type=Path, metavar='PATH',
@@ -355,6 +364,8 @@ def main():
     args = parser.parse_args()
     if args.native_gpu and not args.native_course:
         parser.error('--native-gpu requires --native-course')
+    if args.native_actor_clears and not args.native_course:
+        parser.error('--native-actor-clears requires --native-course')
     if args.native_route and not args.native_course:
         parser.error('--native-route requires --native-course')
     if args.native_course and args.scale > 12:

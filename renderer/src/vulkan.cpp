@@ -17,6 +17,8 @@
 #include "windowScreens.h"
 #include "actorTerrain.h"
 #include "actorVertex.h"
+#include "clearVertex.h"
+#include "clearFragment.h"
 #include "g3/terrain.hpp"
 #include "coverage.hpp"
 #include "swapchain.hpp"
@@ -58,6 +60,7 @@ struct TerrainView {
     TerrainDamage coverage{};
 };
 static_assert(sizeof(TerrainView) == 112);
+static_assert(offsetof(TerrainDamage, tiles) == 0 && sizeof(TerrainDamage) == 24 * sizeof(std::uint32_t));
 
 // Distinguish tiles needing a redraw from tiles with no foreground.
 // Only the former changes when the renderer adds damage from actors.
@@ -157,6 +160,11 @@ struct ActorClear {
     int step() const {
         return scale >= 4 ? 8 : scale >= 2 ? 16 : 32;
     }
+
+    // The GPU reads current row spans at draw time. Keep the same render
+    // area across camera and pose changes so they never force a recording.
+    explicit ActorClear(vk::Extent2D extent)
+        : required({}, extent), fixed(required), target(pixelsIn(required)), limit(target), scale(1) {}
 
     ActorClear(Actor::Clip box, Actor::Clip last, unsigned factor, bool adaptive)
         : region(box), previous(last), scale(factor) {
@@ -367,7 +375,7 @@ struct Vulkan::Impl {
     vk::UniqueDevice device;
     vk::Queue queue;
     vk::UniqueCommandPool pool;
-    vk::UniqueRenderPass pass;
+    vk::UniqueRenderPass pass, rowPass;
     Target depth;
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptorPool;
@@ -377,7 +385,7 @@ struct Vulkan::Impl {
     std::array<vk::UniquePipeline, 32 * 9 * 2> pipelines;
     Buffer vram, meshes;
     vk::DeviceSize meshIndexOffset = 0;
-    vk::UniquePipeline actorsPipeline;
+    vk::UniquePipeline actorsPipeline, rowPipeline;
     ActorCoverage bounds;
     // Single-producer scratch. Recorded indirect draws read only slot data.
     std::vector<ActorRun> actorRuns;
@@ -441,11 +449,11 @@ struct Vulkan::Impl {
     vk::Extent2D extent;
 
     Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-         ColorBuffering color, ActorBatching batching, TerrainThreads threads);
+         ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
-    void initPass();
+    void initPass(ActorClears clears);
     void initSlot(Slot &slot);
     void prepareOutput(unsigned index, bool dual, bool capture);
     unsigned memoryType(vk::MemoryRequirements req, vk::MemoryPropertyFlags flags) const;
@@ -454,6 +462,10 @@ struct Vulkan::Impl {
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect, vk::Extent2D size);
     vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false);
+    enum class Draw { Geometry, Actors, ClearRows };
+    vk::UniquePipeline makePipeline(const Batch &b, const vk::PipelineShaderStageCreateInfo (&stages)[2],
+                                    const vk::PipelineVertexInputStateCreateInfo &input, Draw draw);
+    void initRowClear();
     bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell = false);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const TerrainPass *pass = nullptr,
@@ -497,7 +509,7 @@ struct Vulkan::Impl {
 };
 
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-                   ColorBuffering color, ActorBatching batching, TerrainThreads threads)
+                   ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears)
     : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
       predictArea(batching != ActorBatching::Fixed), scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
@@ -602,7 +614,7 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
         swapchain =
             std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental, mode);
     }
-    initPass();
+    initPass(clears);
     using Image = vk::ImageUsageFlagBits;
     depth = target(depthFormat, Image::eDepthStencilAttachment | Image::eTransientAttachment,
                    vk::ImageAspectFlagBits::eDepth, extent);
@@ -711,7 +723,7 @@ Target Vulkan::Impl::target(Format format, vk::ImageUsageFlags usage, vk::ImageA
     return out;
 }
 
-void Vulkan::Impl::initPass() {
+void Vulkan::Impl::initPass(ActorClears clears) {
     using Load = vk::AttachmentLoadOp;
     using Store = vk::AttachmentStoreOp;
     constexpr auto one = vk::SampleCountFlagBits::e1;
@@ -749,7 +761,14 @@ void Vulkan::Impl::initPass() {
         Stage::eColorAttachmentOutput | Stage::eComputeShader | Stage::eFragmentShader | Stage::eTransfer,
         Stage::eColorAttachmentOutput, Access::eColorAttachmentWrite, Access::eColorAttachmentWrite);
     vk::SubpassDependency dependencies[] = {reuse, reuseColor};
-    pass = device->createRenderPassUnique({{}, attachments, subpass, {sharedColor ? 2u : 1u, dependencies}});
+    vk::RenderPassCreateInfo info({}, attachments, subpass, {sharedColor ? 2u : 1u, dependencies});
+    pass = device->createRenderPassUnique(info);
+    if (clears == ActorClears::Rows) {
+        // Only the load operations differ, so the geometry pipelines and
+        // framebuffers remain compatible with the ordinary DS pass.
+        attachments[0].loadOp = attachments[1].loadOp = Load::eDontCare;
+        rowPass = device->createRenderPassUnique(info);
+    }
 }
 
 void Vulkan::Impl::initSlot(Slot &slot) {
@@ -822,7 +841,26 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
     if (!packed) {
         input = vk::PipelineVertexInputStateCreateInfo({}, actor ? 2u : 1u, bindings, actor ? 8u : 4u, attrs);
     }
-    vk::PipelineInputAssemblyStateCreateInfo assembly({}, vk::PrimitiveTopology::eTriangleList);
+    p = makePipeline(b, stages, input, actor ? Draw::Actors : Draw::Geometry);
+    return *p;
+}
+
+void Vulkan::Impl::initRowClear() {
+    auto vs = device->createShaderModuleUnique({{}, sizeof(clearVertex), clearVertex});
+    auto fs = device->createShaderModuleUnique({{}, sizeof(clearFragment), clearFragment});
+    vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, *vs, "main"},
+                                                  {{}, Shader::eFragment, *fs, "main"}};
+    vk::VertexInputBindingDescription binding(0, sizeof(std::uint32_t), vk::VertexInputRate::eInstance);
+    vk::VertexInputAttributeDescription attr(0, 0, Format::eR32Uint, 0);
+    vk::PipelineVertexInputStateCreateInfo input({}, binding, attr);
+    rowPipeline = makePipeline({0, 0, 0, 3, false, true, false}, stages, input, Draw::ClearRows);
+}
+
+vk::UniquePipeline Vulkan::Impl::makePipeline(const Batch &b, const vk::PipelineShaderStageCreateInfo (&stages)[2],
+                                              const vk::PipelineVertexInputStateCreateInfo &input, Draw draw) {
+    bool rows = draw == Draw::ClearRows;
+    vk::PipelineInputAssemblyStateCreateInfo assembly({}, rows ? vk::PrimitiveTopology::eTriangleStrip
+                                                               : vk::PrimitiveTopology::eTriangleList);
     vk::Rect2D scissor({0, 0}, extent);
     vk::PipelineViewportStateCreateInfo viewport({}, 1, nullptr, 1, &scissor);
     using Cull = vk::CullModeFlagBits;
@@ -831,7 +869,9 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
                                                     vk::FrontFace::eCounterClockwise, false, 0, 0, 0, 1);
     vk::PipelineMultisampleStateCreateInfo samples;
     vk::PipelineDepthStencilStateCreateInfo depth({}, true, b.writeDepth,
-                                                  b.equalDepth ? vk::CompareOp::eEqual : vk::CompareOp::eLess);
+                                                  rows           ? vk::CompareOp::eAlways
+                                                  : b.equalDepth ? vk::CompareOp::eEqual
+                                                                 : vk::CompareOp::eLess);
     using Factor = vk::BlendFactor;
     using Component = vk::ColorComponentFlagBits;
     vk::PipelineColorBlendAttachmentState blend(b.blend, Factor::eSrcAlpha, Factor::eOneMinusSrcAlpha,
@@ -839,11 +879,10 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
                                                 Component::eR | Component::eG | Component::eB | Component::eA);
     vk::PipelineColorBlendStateCreateInfo blending({}, false, vk::LogicOp::eCopy, blend);
     const vk::DynamicState states[] = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
-    vk::PipelineDynamicStateCreateInfo dynamic({}, actor ? 2u : 1u, states);
+    vk::PipelineDynamicStateCreateInfo dynamic({}, draw == Draw::Geometry ? 1u : 2u, states);
     vk::GraphicsPipelineCreateInfo create({}, stages, &input, &assembly, nullptr, &viewport, &raster, &samples, &depth,
                                           &blending, &dynamic, *layout, *pass);
-    p = device->createGraphicsPipelineUnique(*cache, create).value;
-    return *p;
+    return device->createGraphicsPipelineUnique(*cache, create).value;
 }
 
 bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell) {
@@ -1393,7 +1432,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
-        ActorClear clear(region, last.output3D->region, scale, predictArea);
+        ActorClear clear = rowPass ? ActorClear(extent) : ActorClear(region, last.output3D->region, scale, predictArea);
         unsigned draws = keep ? 0u : unsigned(instanced ? actorRuns.size() : actors.size());
         if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
@@ -1436,7 +1475,20 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
 
     if (camera && !actors.empty() && !slot.keepActors) {
         ++stats.actorPasses;
-        stats.actorPixels += pixelsIn(slot.area);
+        if (rowPass) {
+            ++stats.rowClears;
+            // Account for the spans emitted by clear.vert, including
+            // interior gaps. No span list is built or uploaded by the CPU.
+            unsigned tiles = 0;
+            for (auto row : slot.output3D->covered.tiles) {
+                if (row) {
+                    tiles += 32 - std::countr_zero(row) - std::countl_zero(row);
+                }
+            }
+            stats.actorPixels += tiles * 64 * scale * scale;
+        } else {
+            stats.actorPixels += pixelsIn(slot.area);
+        }
     }
     if (reuse) {
         ++stats.reusedCommands;
@@ -1495,8 +1547,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
 }
 
 Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-               ColorBuffering color, ActorBatching batching, TerrainThreads threads)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads)) {}
+               ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads, clears)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();
@@ -1566,6 +1618,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
         v.initCompositor(true, true);
     }
     v.pipeline({0, 0, 0, 3, false, true, false}, false, true);
+    if (v.rowPass && !v.rowPipeline) {
+        v.initRowClear();
+    }
     // Prefer a single coherent device-local allocation on shared-memory
     // hardware. The first queue submission makes the host writes visible.
     const unsigned size = (vertices.size_bytes() + indices.size_bytes() + 3) & ~3u;
@@ -1662,10 +1717,19 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
 void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rect2D area) {
     auto cmd = slot.cmd;
     vk::ClearValue clear[] = {vk::ClearColorValue(std::array<float, 4>{}), vk::ClearDepthStencilValue(1, 0)};
-    cmd.beginRenderPass({*pass, *slot.output3D->framebuffer, area, clear}, vk::SubpassContents::eInline);
+    cmd.beginRenderPass({rowPass ? *rowPass : *pass, *slot.output3D->framebuffer, area, clear},
+                        vk::SubpassContents::eInline);
+    cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
+    if (rowPass) {
+        // Only covered tiles are sampled. Initialize both attachments
+        // before drawing any actor, using the compositor's own mask.
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *rowPipeline);
+        cmd.setScissor(0, area);
+        cmd.bindVertexBuffers(0, *slot.upload.buffer, vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
+        cmd.draw(4, slot.output3D->covered.tiles.size(), 0, 0);
+    }
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
-    cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     auto offset = instanced ? instanceOffset : actorOffset + offsetof(ActorCommand, instance);

@@ -121,6 +121,16 @@ This headless test alternates run order and reports median main-thread CPU, proc
 
 The programs do different work. The partial port runs a subset of the game and renders one screen. The melonDS 1.1 core runs the DS CPUs, audio and both displays. Start at 1× for the native resolution of both paths. Higher scales enlarge the completed software image while Vulkan renders 3D actors at higher resolution. The regular command above compares the DS renderers with the same game simulation.
 
+To compare the GPU row clear path against melonDS on the short World 1-1 run, use
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route run --native-actor-clears rows \
+  --native-gpu low-power --scale 1 --runs 2
+```
+
+On a Linux x86-64 VM, two alternating pairs with 450 measured ticks gave median elapsed times of 751 µs per tick for the port on llvmpipe and 6,692 µs for melonDS with the JIT and software graphics. Median process CPU time was 830 µs and 6,694 µs respectively. Each DS run skipped 4,200 startup frames. These times include the simulation and display differences above. Use the [same-player comparison](../course/README.md#compare-actor-clears) to measure the effect of row clears alone.
+
 ### Compare the two players in a window
 
 To benchmark the spin launchers, high Star Coin and spring mushroom, use
@@ -183,6 +193,8 @@ To time only the first castle hall, run
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route hall --native-gpu low-power --runs 2
 ```
+
+Add `--native-actor-clears rows` to test GPU row clears in the standalone player or `--native-actor-clears bounds` for its default attachment clear. The harness verifies the requested clear count and leaves the DS run unchanged. To compare both Vulkan modes directly, use [the course benchmark](../course/README.md#compare-actor-clears).
 
 The DS player starts from a temporary clean save and replays the earlier courses on each run. Allow time for the first 30,229 frames before measurement starts. The benchmark measures DS frames 30,229 through 32,216 inclusive and checks that all 1,988 button masks match the standalone hall route. The standalone player starts directly in World 1-8 with fresh counters. It must reach the same door with 16 coins, one Star Coin and no bonus lives. Both tests finish before the boss fight. To include display and pacing costs, add `--window-height 1080`.
 

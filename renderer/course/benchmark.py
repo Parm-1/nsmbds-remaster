@@ -19,7 +19,7 @@ ROUTE_TICKS = {
 
 
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
-            terrain_threads=None):
+            terrain_threads=None, actor_clears=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
@@ -27,6 +27,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         options.extend(['--actor-images', actor_images])
     if actor_batches:
         options.extend(['--actor-batches', actor_batches])
+    if actor_clears:
+        options.extend(['--actor-clears', actor_clears])
     if terrain_threads:
         options.extend(['--terrain-threads', terrain_threads])
     if window_tiles:
@@ -75,10 +77,17 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         fields['recorded_commands'] = str(rendered - reused)
         if rendered:
             fields['recorded_pct'] = 100 * (rendered - reused) / rendered
+    if actor_clears and ('row_clears' not in fields or 'actor_pixels' not in fields):
+        raise SystemExit('Player does not report row clears')
     if 'actor_pixels' in fields and 'actor_passes' in fields:
         passes = int(fields['actor_passes'])
         cleared = int(fields['actor_pixels'])
-        # Both the fixed and adaptive areas contain whole, scaled 8x8 tiles.
+        if 'row_clears' in fields:
+            rows = int(fields['row_clears'])
+            if (not 0 <= rows <= passes or (actor_clears == 'bounds' and rows)
+                    or (actor_clears == 'rows' and rows != passes)):
+                raise SystemExit('Inconsistent actor row clear count')
+        # Both the bounding box and the row spans contain whole, scaled 8x8 tiles.
         tile = (8 * scale) ** 2
         full = 768 * tile * passes
         if not 0 <= passes <= int(ticks) or not passes * tile <= cleared <= full or cleared % tile:
@@ -266,6 +275,8 @@ def compare(args, route):
         targets = {'joined': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
+    elif args.compare_actor_clears:
+        targets = {'bounds': args.player.resolve(), 'rows': args.player.resolve()}
     elif args.compare_actor_batches:
         targets = {'fixed': args.player.resolve(), 'auto': args.player.resolve()}
     elif args.compare_instancing:
@@ -285,14 +296,21 @@ def compare(args, route):
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
-                                     terrain_threads={'single': '64', 'paired': '32'}.get(name))
-            if args.compare_terrain_threads:
+                                     terrain_threads={'single': '64', 'paired': '32'}.get(name),
+                                     actor_clears=name if args.compare_actor_clears else None)
+            if args.compare_terrain_threads or args.compare_actor_clears:
                 workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'],
                             fields.get('empty_foreground_groups'), fields.get('projected_distant_groups'),
                             fields.get('projected_near_groups'))
                 if terrain_workload is not None and workload != terrain_workload:
                     raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
                 terrain_workload = workload
+            if args.compare_actor_clears:
+                workload = tuple(fields[k] for k in ('actor_passes', 'actor_draws', 'actor_instances',
+                                                      'actor_cache_hits', 'culled_actors', 'counted_actor_passes'))
+                if actor_workload is not None and workload != actor_workload:
+                    raise SystemExit('Actor workloads differ between clear modes. Discarding timing.')
+                actor_workload = workload
             if compare_batches and 'actor_batch_limit' not in fields:
                 raise SystemExit('Player does not report actor batching support')
             if args.compare_instancing and 'actor_draws' not in fields:
@@ -325,7 +343,7 @@ def compare(args, route):
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
-                'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
+                'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'empty_foreground_groups', 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
@@ -376,6 +394,8 @@ def main():
                             help='alternate automatic single-instance draws and grouped instances in the same build')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
+    comparison.add_argument('--compare-actor-clears', action='store_true',
+                            help='alternate bounding box and GPU tile row clears with the same actor draws')
     parser.add_argument('--rom', type=Path, required=True)
     parser.add_argument('--scale', type=int, default=1, choices=range(1, 13))
     parser.add_argument('--gpu', choices=('low-power', 'performance'),

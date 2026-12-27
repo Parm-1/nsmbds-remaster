@@ -13,7 +13,7 @@ import benchmark
 
 
 class CourseBenchmark(unittest.TestCase):
-    def compare(self, fault=None, route=None, gpu=None, window=None):
+    def compare(self, fault=None, route=None, gpu=None, window=None, clears=None):
         ticks = {
             'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
             'relay': 6072, 'canopy': 7873, 'summit': 8445,
@@ -52,7 +52,8 @@ class CourseBenchmark(unittest.TestCase):
                 segments.append((15657, ticks - 8445))
         calls = []
         args = SimpleNamespace(scale=1, rom=Path('test'), native_course=Path('course'),
-                               native_route=route, native_gpu=gpu, runs=2, timestamps=False, window_height=window)
+                               native_route=route, native_gpu=gpu, native_actor_clears=clears,
+                               runs=2, timestamps=False, window_height=window)
 
         def run(command, text):
             course = '--dump' in command
@@ -71,6 +72,10 @@ class CourseBenchmark(unittest.TestCase):
                 self.assertEqual(command[command.index('--gpu') + 1], gpu)
             else:
                 self.assertNotIn('--gpu', command)
+            if course and clears:
+                self.assertEqual(command[command.index('--actor-clears') + 1], clears)
+            else:
+                self.assertNotIn('--actor-clears', command)
             cpu = 180 if skip == 8306 else 90
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
@@ -83,6 +88,9 @@ class CourseBenchmark(unittest.TestCase):
                     info += ' drawable=1920x1080' if fault == 'size' else ' drawable=1280x720'
                     metrics += f' batched_presents={rendered - int(fault == "missed")}'
                 metrics += f' rendered_frames={rendered}'
+                if clears and fault != 'missing_clears':
+                    rows = rendered if clears == 'rows' else 0
+                    metrics += f' actor_passes={rendered} row_clears={rows + int(fault == "wrong_clears")}'
                 image = Path(command[command.index('--dump') + 1])
                 color = int(fault == 'pixels' and calls.count(True) > 1)
                 size = 256 * 192 * 3 - int(fault == 'truncated')
@@ -213,6 +221,13 @@ class CourseBenchmark(unittest.TestCase):
     def test_gpu_preference(self):
         self.compare(route='damage', gpu='low-power')
         self.compare(route='triple', gpu='performance')
+
+    def test_actor_clears(self):
+        for clears in ('bounds', 'rows'):
+            self.compare(route='hall', clears=clears, gpu='low-power', window=720)
+            for fault in ('missing_clears', 'wrong_clears'):
+                with self.subTest(fault=fault, clears=clears), self.assertRaisesRegex(SystemExit, 'actor clears'):
+                    self.compare(fault, clears=clears)
 
     def test_hill(self):
         self.compare(route='hill')

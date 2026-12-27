@@ -57,6 +57,7 @@ struct Options {
     g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
     g3::ColorBuffering color = g3::ColorBuffering::Shared;
     g3::ActorBatching batching = g3::ActorBatching::Auto;
+    g3::ActorClears clears = g3::ActorClears::Bounds;
     g3::TerrainThreads threads = g3::TerrainThreads::Auto;
     bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
@@ -115,6 +116,15 @@ struct Options {
                     batching = g3::ActorBatching::Instanced;
                 } else {
                     throw std::invalid_argument("Expected --actor-batches auto, fixed or instanced");
+                }
+            } else if (key == "--actor-clears") {
+                std::string_view mode = value();
+                if (mode == "bounds") {
+                    clears = g3::ActorClears::Bounds;
+                } else if (mode == "rows") {
+                    clears = g3::ActorClears::Rows;
+                } else {
+                    throw std::invalid_argument("Expected --actor-clears bounds or rows");
                 }
             } else if (key == "--terrain-threads") {
                 std::string_view count = value();
@@ -187,8 +197,8 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|off] [--actor-images "
                        "1|3]\n"
-                       "          [--actor-batches auto|fixed|instanced] [--terrain-threads auto|32|64] "
-                       "[--headless] [--realtime]"
+                       "          [--actor-batches auto|fixed|instanced] [--actor-clears bounds|rows]\n"
+                       "          [--terrain-threads auto|32|64] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|duel|ridge|sky|castle|hall]"
@@ -321,7 +331,7 @@ int main(int argc, char **argv) try {
                                                  g3::Presenter::Vulkan);
     }
     g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles, opt.color, opt.batching,
-                        opt.threads);
+                        opt.threads, opt.clears);
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain);
     renderer.loadTerrain(course->terrain);
     std::unique_ptr<native::Stage> stage;
@@ -540,6 +550,7 @@ int main(int argc, char **argv) try {
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses
+                  << " row_clears=" << stats.rowClears - warmup.rowClears
                   << " actor_draws=" << stats.actorDraws - warmup.actorDraws
                   << " actor_instances=" << stats.actorInstances - warmup.actorInstances
                   << " culled_actors=" << stats.culledActors - warmup.culledActors
