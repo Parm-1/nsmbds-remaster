@@ -5,7 +5,6 @@ layout(local_size_x=8, local_size_y=8) in;
 layout(constant_id=0) const uint scale=1u;
 // Specialize away the mask and all blending during ordinary play.
 layout(constant_id=1) const bool wiping=false;
-layout(constant_id=2) const bool sparse=false;
 struct Layer { ivec4 params; ivec2 rates[512]; };
 layout(std430,binding=0) readonly buffer Terrain {
     uint characters[24576], palette[8192], distantMap[2048], nearMap[2048];
@@ -161,12 +160,12 @@ uint transmission(uvec2 p) {
 }
 
 void main() {
-    // One workgroup per damaged tile. Ordinary camera motion uses the
-    // direct grid specialization, with no tile list or lookup.
+    // The dispatch width is uniform across all groups. A full row
+    // uses x directly. Single-column dispatches index the tile list by y.
     uvec2 tile=gl_WorkGroupID.xy;
     uvec2 p=gl_GlobalInvocationID.xy;
-    if (sparse) {
-        uint id=view.tileIds[tile.x>>2][tile.x&3u];
+    if (gl_NumWorkGroups.x==1u) {
+        uint id=view.tileIds[tile.y>>2][tile.y&3u];
         tile=uvec2(id&31u,id>>5);
         p=tile*8u+gl_LocalInvocationID.xy;
     }

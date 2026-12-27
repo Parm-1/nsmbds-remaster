@@ -407,7 +407,7 @@ static void pixels() {
         CHECK(rgb(x * 2) == 0x123456 && rgb(x == 4 ? 30 : 8) != 0x123456);
     }
     CHECK(gpu.terrainStats().reusedCommands >= initial + 6);
-    // Reuse a complete output for each of three interleaved targets.
+    // All three actor targets feed one retained terrain output.
     // Moving and then removing an actor must restore the previous location
     // even when no scenery changed. The last group exercises tile ID 767.
     g3::TerrainDamage none;
@@ -422,14 +422,14 @@ static void pixels() {
         CHECK(rgb(30) != 0x123456 && rgb(512 * 384 - 1) == 0x123456);
     }
     // Two tiles under the old actor, one under the new actor.
-    CHECK(gpu.terrainStats().terrainGroups - groups == 9);
+    CHECK(gpu.terrainStats().terrainGroups - groups == 3);
     for (int i = 0; i < 3; ++i) {
         gpu.submitTerrain({}, true, {}, none);
         CHECK(rgb(512 * 384 - 1) != 0x123456);
     }
-    CHECK(gpu.terrainStats().terrainGroups - groups == 12);
-    // A change on a single tick must reach two more slots. Once all
-    // three agree even captured submissions can skip every group.
+    CHECK(gpu.terrainStats().terrainGroups - groups == 4);
+    // The next two slots inherit the two changed tiles. Captures of
+    // the same scene need no further terrain dispatch.
     g3::TerrainDamage glyph;
     glyph.add(0, 0, 8, 16);
     hud.setCounters(27, 400);
@@ -437,9 +437,25 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, i == 0 ? glyph : none);
         CHECK(rgb(0) == (251 << 8));
     }
-    CHECK(gpu.terrainStats().terrainGroups - groups == 18);
+    CHECK(gpu.terrainStats().terrainGroups - groups == 6);
+    // A single complete row and a vertical strip both contain 32
+    // groups. The dispatch width selects the addressing mode. Change
+    // shapes on every submission, including when the ring wraps.
+    g3::TerrainDamage top, strip;
+    top.add(0, 0, 256, 8);
+    strip.add(248, 0, 256, 192);
+    strip.add(0, 0, 8, 64);
+    auto reuse = gpu.terrainStats();
+    for (int i = 0; i < 12; ++i) {
+        auto view = hud;
+        view.setCounters(i % 2 ? 27 : 28, 400);
+        gpu.submitTerrain(view, true, {}, i % 2 ? top : strip);
+        CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+    }
+    CHECK(gpu.terrainStats().terrainGroups - reuse.terrainGroups == 32 * 12);
+    CHECK(gpu.terrainStats().reusedCommands >= reuse.reusedCommands + 9);
     // Insert and remove a draw on either side of a stationary actor.
-    // Only the lower-right tile changes on each of the three targets.
+    // Only the lower-right tile changes on each insertion and removal.
     for (int i = 0; i < 3; ++i) {
         gpu.submitTerrain({}, true, draws, i ? none : g3::TerrainDamage::full());
     }
@@ -458,9 +474,24 @@ static void pixels() {
             CHECK(rgb(30) == 0x123456 && rgb(512 * 384 - 1) != 0x123456);
         }
     }
-    CHECK(gpu.terrainStats().terrainGroups - stable == 12);
-    // A foreground change with a stationary camera covers four 8x8
-    // groups per buffered target. Duplicate and offscreen writes add none.
+    CHECK(gpu.terrainStats().terrainGroups - stable == 4);
+
+    // Each slot reuses its own actor attachment after the first lap.
+    // Composite against the previous frame, even when this slot hits.
+    auto hits = gpu.terrainStats().reusedActors;
+    for (int i = 0; i < 12; ++i) {
+        auto moving = draws[0];
+        unsigned x = 40 + (i % 3) * 24;
+        moving.anchor[0] = float(x);
+        gpu.submitTerrain({}, true, std::span(&moving, 1), none);
+        CHECK(rgb(x * 2) == 0x123456);
+        if (i) {
+            CHECK(rgb((40 + ((i - 1) % 3) * 24) * 2) != 0x123456);
+        }
+    }
+    CHECK(gpu.terrainStats().reusedActors - hits == 9);
+    // A cell edit reaches the retained output once. Duplicate and
+    // offscreen writes add no dispatches.
     auto checkCell = [&](g3::Camera camera, int sample, unsigned count) {
         for (int i = 0; i < 3; ++i) {
             gpu.submitTerrain(camera, true, {}, i ? none : g3::TerrainDamage::full());
@@ -474,14 +505,14 @@ static void pixels() {
             gpu.submitTerrain(camera, true, {}, none);
             CHECK(rgb(sample) == 251);
         }
-        CHECK(gpu.terrainStats().terrainGroups - before == count * 3);
+        CHECK(gpu.terrainStats().terrainGroups - before == count);
         gpu.updateCell(1, 1, 0);
         gpu.updateCell(250, 130, 0);
         for (int i = 0; i < 3; ++i) {
             gpu.submitTerrain(camera, true, {}, none);
             CHECK(rgb(sample) == 0);
         }
-        CHECK(gpu.terrainStats().terrainGroups - before == count * 6);
+        CHECK(gpu.terrainStats().terrainGroups - before == count * 2);
     };
     checkCell({16, 16}, 0, 4);
     checkCell({8191, 4095}, (17 * 512 + 17) * 2, 9);
@@ -599,12 +630,16 @@ static void pixels() {
     t.palette[8192 + 1] = 31;
 
     auto display = std::make_unique<g3::Display>();
-    gpu.submitScreens({}, *display, true);
-    CHECK(rgb(0) == 0xffffff);
-    expectError<std::logic_error>([&] { gpu.submitTerrain({}); });
-    gpu.loadTerrain(t);
-    gpu.submitTerrain({16, 16, 0, 0}, true);
-    CHECK(rgb(0) == 251);
+    // Rotate every slot between dual LCD storage and the smaller
+    // retained terrain plane. The first native frame must be complete.
+    for (int i = 0; i < 6; ++i) {
+        gpu.submitScreens({}, *display, true);
+        CHECK(rgb(0) == 0xffffff && gpu.secondaryPixels().size() == 512 * 384 * 4);
+        expectError<std::logic_error>([&] { gpu.submitTerrain({}); });
+        gpu.loadTerrain(t);
+        gpu.submitTerrain({16, 16, 0, 0}, true, {}, none);
+        CHECK(rgb(0) == 251);
+    }
     // The same rigid triangle spans 4 pixels front-on and 12 after a
     // quarter turn. Local +Z normals rotate away from the light. Check
     // the far tile as well as the original tile across all three slots.

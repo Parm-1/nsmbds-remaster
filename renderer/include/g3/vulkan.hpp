@@ -29,7 +29,7 @@ struct TerrainStats {
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
 };
 
-// One graphics queue, three asynchronous offscreen targets. Single producer.
+// One graphics queue, three asynchronous frame slots. Single producer.
 class Vulkan final : public ActorUpload {
 public:
     explicit Vulkan(unsigned scale = 1, bool timestamps = false, Surface *surface = nullptr,
