@@ -714,6 +714,16 @@ static void pixels() {
     };
     checkCell({16, 16}, 0, 4);
     checkCell({8191, 4095}, (17 * 512 + 17) * 2, 9);
+    // Remove a panel during a diagonal step across the world seam.
+    // Only one of its old four tiles overlaps its new footprint.
+    gpu.updateCell(1, 1, 2);
+    gpu.submitTerrain({8192, 4096}, true);
+    CHECK(rgb((16 * 512 + 16) * 2) == 251);
+    auto edited = gpu.terrainStats().terrainGroups;
+    gpu.updateCell(1, 1, 0);
+    gpu.submitTerrain({8184, 4088}, true, {}, none);
+    CHECK(rgb((16 * 512 + 16) * 2) == 0);
+    CHECK(gpu.terrainStats().terrainGroups - edited == 7);
     auto reused = gpu.terrainStats().reusedCommands;
     // A changed cell forces a one-shot transfer. The transfer must not replay
     // once the ring wraps, even when the draw list and camera are identical.

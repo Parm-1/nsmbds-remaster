@@ -604,6 +604,7 @@ static void cameraSteps() {
     }
     t.characters[64] = 1;
     t.panels[1][0] = 1;
+    t.panels[1][3] = 14; // A currently blank animation can acquire ink.
     FrameChanges changes(t);
     // Check a conservative bound independently for every tile crossing,
     // including both directions and the edges of the wrapping cell map.
@@ -629,9 +630,10 @@ static void cameraSteps() {
                 for (auto camera : {a, b}) {
                     for (unsigned dy : {0, 7}) {
                         for (unsigned dx : {0, 7}) {
-                            auto cy = ((camera.y + 8 * y + dy) >> 4) & 255;
-                            auto cx = ((camera.x + 8 * x + dx) >> 4) & 511;
-                            CHECK(!t.cells[cy][cx]);
+                            auto ty = ((camera.y + 8 * y + dy) >> 3) & 511;
+                            auto tx = ((camera.x + 8 * x + dx) >> 3) & 1023;
+                            auto cell = t.cells[ty / 2][tx / 2];
+                            CHECK(!t.panels[cell][(ty & 1) * 2 + (tx & 1)]);
                         }
                     }
                 }
@@ -643,6 +645,8 @@ static void cameraSteps() {
     auto empty = std::make_unique<g3::Terrain>();
     auto &f = *empty;
     f.counters.columns[255] = 0x8000;
+    f.characters[64] = 1;
+    f.panels[1][1] = 0xfc01;
     FrameChanges track(f);
     auto full = g3::TerrainDamage::full().tiles;
     CHECK(track.updateScene({}, {}, false));
@@ -651,10 +655,11 @@ static void cameraSteps() {
     f.cells[0][0] = 1;
     CHECK(track.updateScene({1, 0}, {}, true));
     CHECK(track.updateScene({2, 0}, {}, false));
-    CHECK(track.sceneryDamage().tiles[0] == 3);
+    CHECK(track.sceneryDamage().tiles[0] == 3 && !track.sceneryDamage().tiles[1]);
     f.cells[0][0] = 0;
     CHECK(track.updateScene({3, 0}, {}, true));
-    CHECK(track.sceneryDamage().tiles == full);
+    // The renderer marks both footprints of the edit separately.
+    CHECK(track.sceneryDamage().tiles == g3::TerrainDamage{}.tiles);
     g3::Camera hud{4, 0};
     hud.setCounters(9, 400);
     CHECK(track.updateScene(hud, {}, false));
@@ -678,6 +683,51 @@ static void cameraSteps() {
         CHECK(solid.updateScene({1, 0}, {}, false));
         CHECK(solid.sceneryDamage().tiles == full);
     }
+}
+
+static void hiddenBackground() {
+    auto t = std::make_unique<g3::Terrain>();
+    // Every distant tile moves. The near layer rests at a fractional
+    // tile offset and wraps at both edges of the 512x512 map.
+    std::fill_n(t->distant, 4096, 1);
+    t->characters[32768 + 64] = 1;
+    std::fill_n(t->near, 4096, 2);
+    std::fill_n(t->characters + 32768 + 128, 128, 2);
+    t->characters[32768 + 192] = 0;
+    t->layers[1].offset = 511;
+    for (unsigned j = 0; j < 512; ++j) {
+        t->layers[0].rows[j].horizontalRate = 4096;
+        t->layers[1].rows[j].horizontalRate = 2048;
+    }
+    auto check = [&](const g3::TerrainDamage &expected) {
+        FrameChanges changes(*t);
+        CHECK(changes.updateScene({1022, 0}, {}, false));
+        for (unsigned x : {1023, 1022}) {
+            CHECK(changes.updateScene({x, 0}, {}, false));
+            CHECK(changes.sceneryDamage().tiles == expected.tiles);
+        }
+    };
+    g3::TerrainDamage expected;
+    expected.tiles[0] = ~0u; // The first line uses a separate HBlank phase.
+    check(expected);
+    // A hole in column zero can expose both neighboring output tiles.
+    for (unsigned y = 0; y < 64; ++y) {
+        t->near[64 * y] = 0xfc03;
+    }
+    std::fill(expected.tiles.begin() + 1, expected.tiles.end(), 3u);
+    check(expected);
+    // A mid-tile rate change prevents a whole-row opacity proof.
+    t->layers[1].rows[17].horizontalRate = 0;
+    expected.tiles[2] = ~0u;
+    check(expected);
+    // A fully opaque layer can itself change. Its own updates must
+    // survive even if all the distant updates were discarded.
+    t->characters[32768 + 192] = 3;
+    for (auto &rate : t->layers[1].rows) {
+        rate.horizontalRate = 4096;
+    }
+    std::fill_n(t->near, 4096, 3);
+    check(g3::TerrainDamage::full());
 }
 
 static void parallaxSteps() {
@@ -1836,6 +1886,7 @@ int main(int argc, char **argv) {
     counters();
     panelDamage();
     cameraSteps();
+    hiddenBackground();
     parallaxSteps();
     verticalParallax();
     parallaxStrips();

@@ -4,7 +4,6 @@
 #include "pan_damage.hpp"
 #include <algorithm>
 #include <array>
-#include <type_traits>
 
 namespace native {
 // The layer tables stay immutable while this view is active. Track the
@@ -54,7 +53,7 @@ class FrameChanges {
     bool haveAnimation = false;
     // Two bits for each of the panel's four 8x8 characters.
     enum PanelAnimation : std::uint8_t { Still, Coin, Brick, Question };
-    std::array<std::uint8_t, std::extent_v<decltype(g3::Terrain::panels)>> animations;
+    PanelMasks animations;
 
     // Mirror the three animated tile groups in terrain.comp. Only scan
     // the visible panels if an animation advances while the camera rests.
@@ -120,7 +119,7 @@ public:
             }
             animations[id] = std::uint8_t(mask);
         }
-        pan.prepare(animations[0] != 0);
+        pan.prepare(animations);
         // Read the same layout as counterPixel in terrain.comp. A
         // digit can straddle tile boundaries or be absent altogether.
         for (unsigned x = 0; x < std::size(t.counters.columns); ++x) {
@@ -154,10 +153,8 @@ public:
     // remaining scenery and all actors are unchanged.
     bool updateScene(g3::Camera next, std::span<const g3::Actor> actors, bool cellsChanged) {
         if (cellsChanged) {
-            // During a pan we no longer have the prior cell contents.
-            if (next.x != last.x || next.y != last.y) {
-                return update(next, actors, true);
-            }
+            // The renderer marks edits in both camera views. Rebuild
+            // nearby coverage from the new cells before trimming a pan.
             pan.invalidate();
             haveAnimation = false;
         }

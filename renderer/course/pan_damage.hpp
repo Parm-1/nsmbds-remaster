@@ -5,10 +5,13 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 namespace native {
-// Both parallax layers must preserve the sampled colors. During a pan
-// the old and new foreground must also be transparent at the tile.
+using PanelMasks = std::array<std::uint8_t, std::extent_v<decltype(g3::Terrain::panels)>>;
+
+// During a pan, reuse only transparent foreground tiles whose visible
+// background layers preserve the sampled colors.
 class PanDamage {
     const g3::Terrain &terrain;
     bool enabled = false;
@@ -22,8 +25,12 @@ class PanDamage {
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
-    // A 128x64 camera region needs a 32x17-cell window. Expand each
-    // occupied 16x16 cell to two bits in each of two 8-pixel rows.
+    // One bit per fully opaque near tile. Only this layer can hide
+    // the distant map across a whole 8x8 sample.
+    std::array<std::uint64_t, 64> opaque;
+    // A 128x64 camera region needs a 32x17-cell window. Each 16x16
+    // cell supplies four independent bits, one per 8x8 character.
+    PanelMasks ink;
     unsigned cached = ~0u;
     std::array<std::uint64_t, 34> occupancy;
 
@@ -174,30 +181,60 @@ class PanDamage {
         return bottom;
     }
 
+    // Before adding near-layer changes, drop distant tiles hidden in
+    // the new view. If their cover changed, the near pass restores them.
+    void hideDistant(g3::Camera view, g3::TerrainDamage &damage) const {
+        const auto &layer = terrain.layers[1];
+        unsigned top = firstLine(layer, view.y);
+        // Leave the first row alone. Its top line precedes HBlank.
+        for (unsigned r = 1; r < 24; ++r) {
+            unsigned line = (top + 8 * r) & 511, j = (line - 1) & 511;
+            if (!damage.tiles[r] || maps[1].run[j] < 8) {
+                continue;
+            }
+            // Every source character touched by the sample must be
+            // opaque. Intersect neighbors where either axis straddles.
+            auto bits = opaque[line / 8];
+            if (top & 7) {
+                bits &= opaque[(line / 8 + 1) & 63];
+            }
+            if (!bits) {
+                continue;
+            }
+            auto rate = layer.rows[j];
+            unsigned left = ((view.x - layer.left) * rate.horizontalRate + (view.frame + 1) * rate.velocity) >> 12;
+            bits = std::rotr(bits, (left / 8) & 63);
+            if (left & 7) {
+                bits &= bits >> 1;
+            }
+            damage.tiles[r] &= ~std::uint32_t(bits);
+        }
+    }
+
     void fill(unsigned column, unsigned row) {
         for (unsigned y = 0; y < 17; ++y) {
             const auto &cells = terrain.cells[(row + y) & 255];
-            std::uint64_t bits = 0;
-            for (unsigned x = 0; x < 32; x += 4) {
-                const auto *p = cells + ((column + x) & 511);
-                std::uint64_t four;
-                std::memcpy(&four, p, sizeof(four));
-                if (four) {
-                    for (unsigned j = 0; j < 4; ++j) {
-                        bits |= std::uint64_t(p[j] != 0) << ((x + j) * 2);
-                    }
+            std::uint64_t upper = 0, lower = 0;
+            for (unsigned x = 0; x < 32; ++x) {
+                auto id = cells[(column + x) & 511];
+                if (id) {
+                    // Match the shader's clamp for malformed panel IDs.
+                    auto mask = ink[std::min<unsigned>(id, ink.size() - 1)];
+                    upper |= std::uint64_t(mask & 3) << (2 * x);
+                    lower |= std::uint64_t(mask >> 2) << (2 * x);
                 }
             }
-            occupancy[2 * y] = occupancy[2 * y + 1] = bits * 3;
+            occupancy[2 * y] = upper;
+            occupancy[2 * y + 1] = lower;
         }
     }
 
 public:
     explicit PanDamage(const g3::Terrain &t) : terrain(t) {}
 
-    void prepare(bool animatedZero) {
+    void prepare(const PanelMasks &animations) {
         // Foreground transparency is only required when the camera moves.
-        enabled = !animatedZero &&
+        enabled = !animations[0] &&
                   std::ranges::all_of(terrain.panels[0], [&](auto tile) { return transparent((tile & 1023) * 64); });
         scrolling = 0;
         for (unsigned i = 0; i < 2; ++i) {
@@ -214,6 +251,31 @@ public:
         for (unsigned id = 0; id < flat.size(); ++id) {
             auto p = terrain.characters + 32768 + 64 * id;
             flat[id] = {uniformRows(p), std::memcmp(p, p + 8, 56) == 0};
+        }
+        if (enabled) {
+            std::array<bool, 1024> solid, visible;
+            for (unsigned id = 0; id < 1024; ++id) {
+                auto p = terrain.characters + 32768 + 64 * id;
+                solid[id] = !std::memchr(p, 0, 64);
+                visible[id] = !transparent(id * 64);
+            }
+            for (unsigned y = 0; y < 64; ++y) {
+                std::uint64_t bits = 0;
+                for (unsigned x = 0; x < 64; ++x) {
+                    bits |= std::uint64_t(solid[terrain.near[y * 64 + x] & 1023]) << x;
+                }
+                opaque[y] = bits;
+            }
+            for (unsigned id = 0; id < ink.size(); ++id) {
+                unsigned mask = 0;
+                for (unsigned i = 0; i < 4; ++i) {
+                    // A transparent animation frame can acquire ink later.
+                    if (visible[terrain.panels[id][i] & 1023] || ((animations[id] >> (2 * i)) & 3)) {
+                        mask |= 1u << i;
+                    }
+                }
+                ink[id] = mask;
+            }
         }
         build(0, terrain.distant, flat);
         build(1, terrain.near, flat);
@@ -252,11 +314,16 @@ public:
                 project<false, true>(i, line, before, after, changed);
             } else if (dx || (scrolling & (1u << i))) {
                 project<false, false>(i, line, before, after, changed);
+            } else {
+                continue;
+            }
+            if (i == 0) {
+                hideDistant(after, changed);
             }
         }
 
-        // Each projected 8x8 screen tile spans at most two 16x16 cells
-        // per axis across both views. Test the two extremes together.
+        // An unaligned step can touch three characters along either axis
+        // across the two views. Include the middle one in that case.
         unsigned x = (left & 8191) >> 7, y = (top & 4095) >> 6;
         unsigned key = x | (y << 6);
         if (key != cached) {
@@ -267,7 +334,14 @@ public:
         unsigned y0 = (top & 63) >> 3, y1 = ((top & 63) + dy + 7) >> 3;
         for (unsigned i = 0; i < 24; ++i) {
             auto bits = occupancy[i + y0] | occupancy[i + y1];
-            damage.tiles[i] = changed.tiles[i] | (bits >> x0) | (bits >> x1);
+            if (y1 - y0 == 2) {
+                bits |= occupancy[i + y0 + 1];
+            }
+            auto columns = (bits >> x0) | (bits >> x1);
+            if (x1 - x0 == 2) {
+                columns |= bits >> (x0 + 1);
+            }
+            damage.tiles[i] = changed.tiles[i] | std::uint32_t(columns);
         }
     }
 };

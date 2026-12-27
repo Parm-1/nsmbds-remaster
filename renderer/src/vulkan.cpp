@@ -334,6 +334,7 @@ struct Vulkan::Impl {
     // writes, but invalidate just the edited cells in the retained image.
     std::array<std::uint32_t, 32> changedCells{};
     unsigned cellCount = 0;
+    Camera previousCamera{};
     bool resetTerrain = true;
     vk::UniqueQueryPool queries;
     std::uint64_t timestampMask = 0;
@@ -1209,9 +1210,17 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
                 // Match the wrapped 512x256 cell map in terrain.comp.
                 // Include the partially visible cell at either leading edge.
                 unsigned cell = changedCells[i];
-                int x = int(((cell % 512) * 16 + 15 - camera->x) & 8191) - 15;
-                int y = int(((cell / 512) * 16 + 15 - camera->y) & 4095) - 15;
-                windowDamage.add(x, y, x + 16, y + 16);
+                auto mark = [&](const Camera &view) {
+                    int x = int(((cell % 512) * 16 + 15 - view.x) & 8191) - 15;
+                    int y = int(((cell / 512) * 16 + 15 - view.y) & 4095) - 15;
+                    windowDamage.add(x, y, x + 16, y + 16);
+                };
+                mark(*camera);
+                // A removed panel can leave pixels outside the new
+                // footprint if the camera moved on the same tick.
+                if (previousCamera.x != camera->x || previousCamera.y != camera->y) {
+                    mark(previousCamera);
+                }
             }
         }
         auto &output = *slot.output3D;
@@ -1347,6 +1356,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
     endPage = cellCount = 0;
     resetTerrain = false;
     if (camera) {
+        previousCamera = *camera;
         atlasDirty = false;
     }
     if (dual) {

@@ -123,15 +123,17 @@ When a room loads, the tracker stores the animation type of each panel in one by
 
 When the camera rests and a background scrolls, the tracker checks the edges of the sampled tiles in each moving layer. A flat strip of sky can stay on screen while a cloud moves across it. The tracker advances the scroll position even when every pixel stays the same, so the next check covers just the latest step. A jump of more than eight background pixels redraws the affected band. Foreground animations and map edits still mark their own tiles.
 
-For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. It caches nearby cell coverage in 272 bytes and invalidates it on a map edit. Larger jumps, screen wipes, debug tinting and edits during motion trigger a full update.
+For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. For each 16 × 16 panel, it records which of the four 8 × 8 characters can draw anything. A blank character in a partially visible panel can stay untouched. Animated characters always count as potentially visible. An unaligned step can cross three characters along either axis, so the test includes the middle character. The panel table takes 1,536 bytes. The nearby coverage cache takes 272 bytes and is invalidated on map edits. Larger camera jumps, screen wipes and debug tinting during movement trigger a full update.
 
-During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels refreshes the full view.
+During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels marks every tile of that layer.
 
-At room load, the tracker records which neighboring background tiles have identical horizontal scanlines. A repeating vertical gradient qualifies because each line has a constant color across both tiles. The test includes palette and flip flags. The two maps need 1 KiB of masks in total. During a horizontal pan, the tracker shifts these masks to match the old and new views. It checks up to three source columns and two source rows per 8 × 8 output tile. Vulkan can reuse the tile when both backgrounds are unchanged and both foreground views are clear. Animated foreground cells, counters and actors retain their own update masks.
+At room load, the tracker records which neighboring background tiles have identical horizontal scanlines. A repeating vertical gradient qualifies because each line has a constant color across both tiles. The test includes palette and flip flags. Each map stores horizontal and vertical masks with extra rows for wrapping. During a horizontal pan, the tracker shifts these masks to match the old and new views. It checks up to three source columns and two source rows per 8 × 8 output tile. Vulkan can reuse the tile when the visible background is unchanged and both foreground views are clear. Animated foreground cells, counters and actors retain their own update masks.
 
-The [Vulkan renderer](../src/vulkan.cpp) retains one terrain image on the graphics queue. Each slot has its own actor image, command buffers, staging memory and synchronization. The next terrain dispatch waits on the GPU for earlier reads and writes of the shared image. This allows the CPU to prepare later frames while the queue processes the current frame. Actor coverage for compositing is relative to the previous submission, even if an older slot already contains the correct actor poses.
+During camera movement a 512-byte mask identifies fully opaque tiles in the near background. A distant change can be skipped only when every near tile covering that 8 × 8 sample is opaque. The first screen row of tiles and rows with a scrolling rate change keep their distant updates. The tracker then adds the near layer’s own changes so that moving or disappearing cover is always redrawn.
 
-One 12-byte indirect dispatch covers either complete rows or scattered tiles. A width of 32 selects a row grid of up to 24 rows. A width of one indexes the list of changed tiles. Both paths reuse the same command buffer and shader. An empty update skips the pass. A visible 16 × 16 cell edit usually needs four to nine 8 × 8 workgroups once, depending on alignment and clipping. Offscreen edits update the map without adding visible work. More than 32 pending edits, a new atlas or other VRAM changes trigger a full refresh. Full-resolution window captures also refresh the complete view.
+The [Vulkan renderer](../src/vulkan.cpp) retains one terrain image on the graphics queue. The native course player shares an actor image by default. Each slot has its own command buffers, staging memory and synchronization. The next terrain dispatch waits on the GPU for earlier reads and writes of the shared image. This allows the CPU to prepare later frames while the queue processes the current frame. Actor coverage for compositing is relative to the previous submission, even if an older slot already contains the correct actor poses.
+
+One 12-byte indirect dispatch covers either complete rows or scattered tiles. A width of 32 selects a row grid of up to 24 rows. A width of one indexes the list of changed tiles. Both paths reuse the same command buffer and shader. An empty update skips the pass. At a fixed camera position a visible 16 × 16 cell edit usually needs four to nine 8 × 8 workgroups, depending on alignment and clipping. If the camera moves during an edit, Vulkan redraws the union of the old and new footprints. This clears any remaining pixels when an item disappears. Edits outside both views update the map without adding visible work. More than 32 pending edits, a new atlas or other VRAM changes trigger a full refresh. Full-resolution window captures also refresh the complete view.
 
 At 1× the standalone headless output uses one 192 KiB RGBA plane. Earlier builds reserved three pairs of planes totaling 1,152 KiB. These figures exclude actor attachments, assets, optional capture staging and driver allocation overhead. Dual-screen rendering retains its own output per slot so that the lower LCD can reuse sprite history.
 
@@ -194,17 +196,17 @@ At 1× and 4×, `--verify-ridge` matched the full RGBA redraw on all 16,553 tick
 
 | Full redraw baseline | Full workgroups | Incremental workgroups | Reduction |
 | --- | ---: | ---: | ---: |
-| All 16,553 ticks | 12,712,704 | 4,649,003 | 63.4% |
-| Only the 14,987 submitted frames | 11,510,016 | 4,649,003 | 59.6% |
+| All 16,553 ticks | 12,712,704 | 4,465,259 | 64.9% |
+| Only the 14,987 submitted frames | 11,510,016 | 4,465,259 | 61.2% |
 
-The table compares terrain workgroups with [175711a](https://github.com/Parm-1/nsmbds-remaster/commit/175711ab68c0b5d9869dcb2198268fd704245046), which reused uniform horizontal strips. The longer route includes climbs in World 1-3 and the first tower.
+The following comparison uses [37090ce](https://github.com/Parm-1/nsmbds-remaster/commit/37090ce630f486d2379fa2d846d66bddc6544a44) as the baseline. It already tracks both scrolling layers and uses indirect Vulkan window comparisons.
 
 | Route | Ticks | Previous | Current | Reduction |
 | --- | ---: | ---: | ---: | ---: |
 | `idle` at the start of World 1-1 | 450 | 13,164 | 13,164 | 0.0% |
-| `stars` through World 1-1 | 3,116 | 667,539 | 658,955 | 1.3% |
-| `relay` through World 1-2 | 6,072 | 1,733,932 | 1,712,811 | 1.2% |
-| `ridge` through World 1-4 | 16,553 | 4,802,149 | 4,649,003 | 3.2% |
+| `stars` through World 1-1 | 3,116 | 658,955 | 626,306 | 5.0% |
+| `relay` through World 1-2 | 6,072 | 1,712,811 | 1,567,921 | 8.5% |
+| `ridge` through World 1-4 | 16,553 | 4,649,003 | 4,465,259 | 4.0% |
 
 These counts cover the terrain compute pass. The display, actor draws and CPU simulation have separate costs.
 
