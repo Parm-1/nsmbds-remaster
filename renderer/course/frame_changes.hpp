@@ -12,17 +12,10 @@ namespace native {
 class FrameChanges {
     const g3::Terrain &terrain;
     PanDamage pan{terrain};
-    struct Scroll {
-        unsigned left, rate, velocity, tickOffset, top, bottom;
-    };
-    std::vector<Scroll> moving;
-    std::array<const g3::Terrain::Layer *, std::extent_v<decltype(g3::Terrain::layers)>> scrolling{};
-    unsigned layers = 0;
     std::vector<g3::Actor> lastActors;
     g3::Camera last{};
     bool valid = false;
     unsigned rows = 192, scenery = 192;
-    unsigned scanY = ~0u;
     g3::TerrainDamage damage;
     // Both rows of the 16-pixel HUD use the same tile columns.
     std::array<std::uint32_t, 5> digits{};
@@ -109,54 +102,6 @@ class FrameChanges {
         return bottom;
     }
 
-    // Only needed when the camera stops. Match the signed vertical
-    // offset and the horizontal-blank delay in terrain.comp. Line zero
-    // precedes the first update. Lines 1..191 use rates from 0..190.
-    void scan(unsigned y) {
-        moving.clear();
-        for (unsigned i = 0; i < layers; ++i) {
-            const auto &layer = *scrolling[i];
-            unsigned line = layer.offset + (((std::int64_t(y) - layer.bottomCameraY) * layer.verticalRate) >> 12);
-            for (unsigned row = 0; row < 192; ++row) {
-                unsigned delay = row != 0;
-                auto r = layer.rows[(line + row - delay) & 511u];
-                if (!r.velocity) {
-                    continue;
-                }
-                if (!moving.empty()) {
-                    auto &band = moving.back();
-                    if (band.left == unsigned(layer.left) && band.rate == unsigned(r.horizontalRate) &&
-                        band.velocity == unsigned(r.velocity) && band.tickOffset == delay && band.bottom == row) {
-                        band.bottom = row + 1;
-                        continue;
-                    }
-                }
-                moving.push_back(
-                    {unsigned(layer.left), unsigned(r.horizontalRate), unsigned(r.velocity), delay, row, row + 1});
-            }
-        }
-        scanY = y;
-    }
-
-    unsigned scrollRows(g3::Camera next) {
-        if (!layers || last.frame == next.frame) {
-            return 0;
-        }
-        if (next.y != scanY) {
-            scan(next.y);
-        }
-        unsigned bottom = 0;
-        for (auto s : moving) {
-            unsigned origin = (next.x - s.left) * s.rate;
-            auto pixel = [&](unsigned tick) { return ((origin + (tick + s.tickOffset) * s.velocity) >> 12) & 511u; };
-            if (pixel(next.frame) != pixel(last.frame)) {
-                damage.add(0, s.top, 256, s.bottom);
-                bottom = std::max(bottom, s.bottom);
-            }
-        }
-        return bottom;
-    }
-
 public:
     explicit FrameChanges(const g3::Terrain &t) : terrain(t) {
         // Each panel selects four 8x8 characters. Classify their
@@ -176,13 +121,6 @@ public:
             animations[id] = std::uint8_t(mask);
         }
         pan.prepare(animations[0] != 0);
-        // The scroll table is immutable for the lifetime of this
-        // tracker. Static layers never need a line scan at camera stops.
-        for (const auto &layer : t.layers) {
-            if (std::ranges::any_of(layer.rows, [](auto &row) { return row.velocity != 0; })) {
-                scrolling[layers++] = &layer;
-            }
-        }
         // Read the same layout as counterPixel in terrain.comp. A
         // digit can straddle tile boundaries or be absent altogether.
         for (unsigned x = 0; x < std::size(t.counters.columns); ++x) {
@@ -232,7 +170,7 @@ public:
         scenery = rows = 192;
         if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0) {
             damage = {};
-            scenery = scrollRows(next);
+            scenery = pan.scrollRows(last, next, damage);
             scenery = std::max(scenery, animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
                 unsigned bottom = 16;
@@ -260,9 +198,9 @@ public:
             }
             if (std::equal(actors.begin(), actors.end(), lastActors.begin(), lastActors.end())) {
                 rows = scenery;
-                if (rows) {
-                    last = next;
-                }
+                // An identical image is also valid at the new sample
+                // positions. Keep each subsequent scroll step small.
+                last = next;
                 return rows != 0;
             }
         } else {

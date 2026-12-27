@@ -723,6 +723,45 @@ static void parallaxStrips() {
     check(1, 2, g3::TerrainDamage::full());
 }
 
+static void stationaryParallax() {
+    auto t = std::make_unique<g3::Terrain>();
+    // The camera stays still while a patterned tile approaches from
+    // the right. Animated panel zero prevents foreground pan reuse.
+    t->panels[0][0] = 14;
+    t->characters[32768 + 64] = 3;
+    t->distant[35] = 1;
+    t->layers[0].rows[0].velocity = 4096;
+    FrameChanges still(*t);
+    CHECK(still.updateScene({}, {}, false));
+    for (unsigned tick = 1; tick < 24; ++tick) {
+        CHECK(!still.updateScene({0, 0, tick}, {}, false));
+        CHECK(!still.sceneryRows() && still.sceneryDamage().tiles == g3::TerrainDamage{}.tiles);
+    }
+    // The delayed scroll reaches the new tile on LCD line one first.
+    CHECK(still.updateScene({0, 0, 24}, {}, false));
+    g3::TerrainDamage wanted;
+    wanted.tiles[0] = 1u << 31;
+    CHECK(still.sceneryRows() == 2 && still.sceneryDamage().tiles == wanted.tiles);
+    CHECK(still.updateScene({0, 0, 40}, {}, false));
+    wanted.tiles[0] = ~0u;
+    CHECK(still.sceneryDamage().tiles == wanted.tiles);
+
+    // Two moving layers, opposite directions, wrapped Y, and a half
+    // pixel carry. Only the two bands intersecting ink require work.
+    t->distant[35] = 0;
+    t->distant[0] = t->near[64] = 1;
+    t->layers[0].rows[0] = {};
+    t->layers[0].offset = 511;
+    t->layers[0].rows[511].velocity = 2048;
+    t->layers[1].rows[14].velocity = -4096;
+    FrameChanges wrap(*t);
+    CHECK(wrap.updateScene({}, {}, false));
+    CHECK(wrap.updateScene({0, 0, 1}, {}, false));
+    wanted.tiles[0] = 1;
+    wanted.tiles[1] = 3;
+    CHECK(wrap.sceneryRows() == 16 && wrap.sceneryDamage().tiles == wanted.tiles);
+}
+
 static void counterDamage() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &columns = terrain->counters.columns;
@@ -758,6 +797,8 @@ static void counterDamage() {
     // An absent digit cannot change a pixel. A simultaneous scroll
     // still needs its own tiles, including in the HUD band.
     columns[255] = 0;
+    terrain->distant[5] = 1;
+    terrain->characters[32768 + 64] = 3;
     terrain->layers[0].rows[0].velocity = 4096;
     FrameChanges partial(*terrain);
     CHECK(partial.updateScene(hud, {}, false));
@@ -766,7 +807,7 @@ static void counterDamage() {
     hud.setCounters(11, 98);
     ++hud.frame;
     CHECK(partial.updateScene(hud, {}, false));
-    CHECK(partial.sceneryDamage().tiles[0] == ~0u && partial.sceneryDamage().tiles[1] == 0xc);
+    CHECK(partial.sceneryDamage().tiles[0] == 0x3c && partial.sceneryDamage().tiles[1] == 0xc);
 }
 
 static void counters() {
@@ -1673,8 +1714,9 @@ template <bool prepare> static double cpuSample(const Cartridge &cart) {
     }
     auto end = std::clock();
     CHECK(begin != std::clock_t(-1) && end != std::clock_t(-1) && end > begin);
+    // Includes two unchanged views during background scrolling in World 1-2 area 2.
     CHECK(stage.cleared() && !stage.deaths && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
-          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1502u : 0u));
+          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1504u : 0u));
     return 1e9 * double(end - begin) / CLOCKS_PER_SEC / Controls::duelTicks;
 }
 
@@ -1725,6 +1767,7 @@ int main(int argc, char **argv) {
     cameraSteps();
     parallaxSteps();
     parallaxStrips();
+    stationaryParallax();
     counterDamage();
     coinContacts();
     slope();

@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 
 namespace g3 {
 // Packed little-endian resident course, shared with terrain.comp. Each 16x16
@@ -42,7 +43,8 @@ struct TerrainDamage {
     unsigned packTiles(TileIds &out) const {
         static constexpr auto table = [] {
             struct Lookup {
-                std::uint8_t offsets[256][8], counts[256];
+                std::array<std::uint16_t, 8> offsets[256];
+                std::uint8_t counts[256];
             } t{};
             for (unsigned mask = 0; mask < 256; ++mask) {
                 for (auto bits = mask; bits; bits &= bits - 1) {
@@ -53,14 +55,21 @@ struct TerrainDamage {
         }();
         unsigned count = 0;
         for (unsigned y = 0; y < tiles.size(); ++y) {
-            unsigned base = y * 32;
-            for (auto bits = tiles[y]; bits; bits >>= 8, base += 8) {
-                unsigned mask = bits & 255;
-                // At most 'base' IDs precede this group. An eight-lane
-                // store always fits, including at the last map column.
-                for (unsigned i = 0; i < 8; ++i) {
-                    out[count + i] = base + table.offsets[mask][i];
-                }
+            auto bits = tiles[y];
+            if (!bits) {
+                continue;
+            }
+            for (unsigned x = 0; x < 32; x += 8) {
+                unsigned mask = (bits >> x) & 255;
+                // Each 16-bit ID is its aligned base plus a 3-bit offset.
+                // Broadcast the base to four lanes without carries.
+                auto base = std::uint64_t(y * 32 + x) * 0x0001000100010001ull;
+                auto ids = std::bit_cast<std::array<std::uint64_t, 2>>(table.offsets[mask]);
+                ids[0] |= base;
+                ids[1] |= base;
+                // At most y*32+x IDs precede this group, so all eight
+                // lanes fit. The next store overwrites the unused tail.
+                std::memcpy(out.data() + count, ids.data(), sizeof(ids));
                 count += table.counts[mask];
             }
         }

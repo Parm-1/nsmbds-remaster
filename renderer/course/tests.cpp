@@ -209,6 +209,8 @@ static void rewards() {
 
 static void changes() {
     auto t = std::make_unique<g3::Terrain>();
+    // Repeated map entry zero contains a horizontal pattern.
+    t->characters[32768] = 1;
     t->layers[0].rows[0].velocity = 1024;
     t->counters.columns[240] = 0x8020; // clock units
     FrameChanges check(*t);
