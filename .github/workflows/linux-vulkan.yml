@@ -1,0 +1,54 @@
+name: Native Linux renderer
+
+on:
+  push:
+    branches: [feature/linux-vulkan-runtime]
+    paths:
+      - .github/workflows/linux-vulkan.yml
+      - renderer/**
+      - include/**
+      - libs/**
+      - src/**
+      - nsmb_usa.sha1
+
+permissions:
+  contents: read
+
+jobs:
+  renderer:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Linux renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build \
+            libssl-dev libsdl2-dev libvulkan-dev mesa-vulkan-drivers glslang-tools \
+            spirv-tools spirv-cross
+      - name: Build the portable core without graphics dependencies
+        run: |
+          cmake -S renderer -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DG3_COURSE=ON -DG3_NATIVE=OFF -DG3_VULKAN=OFF
+          cmake --build build/core --parallel 2
+          ctest --test-dir build/core --output-on-failure --no-tests=error
+      - name: Build the Vulkan player and check shader translation
+        run: |
+          cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DG3_COURSE=ON -DG3_NATIVE=OFF -DG3_IOS_SHADERS=ON
+          cmake --build build/linux --parallel 2
+          cmake --build build/linux --target g3_ios_shaders --parallel 2
+      - name: Run synthetic Vulkan and gameplay tests on Mesa
+        env:
+          LP_NUM_THREADS: '2'
+        run: |
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${icds[0]}"
+          export VK_DRIVER_FILES="${icds[0]}"
+          ctest --test-dir build/linux --output-on-failure --no-tests=error
