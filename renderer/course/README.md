@@ -111,6 +111,8 @@ build/core/course/g3_course_core_tests --benchmark-castle "$rom"
 
 Use `--benchmark` for the tower fight route (`duel`) or `--benchmark-castle` for the seven sections through the castle hall. The longer benchmark reports each section and the full replay. It reads the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
+The ROM test also runs each benchmark’s scene preparation once. With the current tower camera, `duel` reuses 1,485 images and `castle` reuses 1,623. A change to these counts now fails the ROM test before timing a release build.
+
 Both benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
 The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
@@ -235,9 +237,20 @@ For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker c
 
 The same foreground check also helps when a background or actor changes. The tracker keeps a 96-byte mask of tiles with transparent foreground in both views. Each marked workgroup can skip the cell map and panel atlas for all 64 pixels. It still draws the scrolling layers, actors and counters. This mask remains valid while the camera rests. Editing cells invalidates it before the next draw, and a new camera step can rebuild it from the updated map. The collision view needs panel flags even on invisible tiles. It disables the shortcut, as does `--full-redraw`.
 
-The tracker already computes the horizontal scroll offset when it checks each band. If the band covers all eight lines of a tile row, it shares that offset with the [terrain shader](../shaders/terrain.comp). The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for every visible pixel. A row that crosses a rate or timing boundary keeps the per-line calculation, including the first line’s horizontal-blank delay. When the camera rests, only moving bands need new offsets.
+The tracker shares a horizontal scroll offset with the [terrain shader](../shaders/terrain.comp) when it can prove that the same offset applies to all eight lines of a tile row. The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for each visible pixel. The first line precedes the first horizontal blank. It can share the offset for lines 1–7 when both phases land on the same whole pixel. Otherwise the shader computes each line separately.
 
-On the 21,149-tick headless `castle` replay at 1×, 5,525,019 of 6,469,335 dispatched tiles (85.4%) had a shared offset for the distant layer and 5,791,086 (89.5%) for the near layer. These counts measure where the shader can use the shortcut. Opaque pixels can already hide either layer. Use `--timestamps` to collect the counts and `--full-redraw` to force the per-line calculation for comparison.
+When the incremental renderer refreshes the whole screen, the tracker can fill all 24 offsets at once for a layer with a single static scroll rate. A vertical camera step can leave one layer on the same map lines. The tracker keeps that layer’s offsets if its horizontal position also stays fixed. For a layer that changes lines, it clears the old offsets before checking the new rate boundaries. When building the map masks at room load, it checks a pair of uniform tile rows once for all 64 columns, including the seam between the last and first rows.
+
+On the 21,149-tick headless `castle` replay at 1×, both builds dispatched 6,469,335 terrain tiles. Each tile can use a shared offset independently for the distant and near layers.
+
+| Shared offset coverage | [6b07438](https://github.com/Parm-1/nsmbds-remaster/commit/6b0743826b238b687a983baa22d45101221a47d3) | With retained offsets |
+|---|---:|---:|
+| Distant layer | 5,525,019 (85.4%) | 6,319,820 (97.7%) |
+| Near layer | 5,791,086 (89.5%) | 6,309,940 (97.5%) |
+
+Across both layers, the number of tile and layer combinations without a shared offset fell from 1,622,565 to 308,910 (81.0%). This measures where the shader can avoid the calculation. Opaque pixels can already hide either layer. Use `--timestamps` to collect the counts and `--full-redraw` to force the per-line calculation for comparison.
+
+On a single Linux x86-64 logical CPU, `--benchmark-castle` measured a median of 654 ns per tick for gameplay and scene preparation before the change and 631 ns after it. The baseline uses [8e8092c](https://github.com/Parm-1/nsmbds-remaster/commit/8e8092ce8c854a5326c54aee7a59ba9303033711) for the corrected image reuse checks. The median paired reduction was 3.05% across 16 alternating pairs. Eleven pairs improved. The castle hall alone took 1.51% longer at the median of the paired changes. This test excludes graphics submission.
 
 During a climb the tracker tests vertical movement at the old horizontal position, then horizontal movement at the new height. Both checks must preserve the sampled colors for the tile to stay on screen. A striped wall can scroll along the stripes without changing the image. A change of palette, tile orientation or pattern can require a redraw. The tracker splits a band wherever the scroll rate changes in either view. A vertical background jump of more than eight pixels marks every tile of that layer.
 
@@ -358,7 +371,7 @@ Before the [tower camera change](#tower-camera-during-pipe-launches), the shorte
 
 The World 1-5 window checks sample 42 ticks each at the springs, pulley lifts, red ring and vertical Koopa. The samples start at route ticks 16,750, 17,394, 17,979 and 18,197 at 720p, 1080p, 1440p and 2160p respectively. At 1× and 4×, all 336 presented images matched the centered 4:3 reference, including the side borders. The tests used Mesa software Vulkan on Linux.
 
-At 1×, `--verify-ridge` matched all 16,553 full redraws through World 1-4 and reused 1,570 images. The two-course `--verify-tiles` check matched all 6,072 ticks and reused 481 images.
+Before the tower camera change, `--verify-ridge` at 1× matched all 16,553 full redraws through World 1-4 and reused 1,570 images. The two-course `--verify-tiles` check matched all 6,072 ticks and reused 481 images.
 
 The following comparison counts terrain workgroups before and after tracking the horizontal starting offset within each source tile. The baseline [99b6cb9](https://github.com/Parm-1/nsmbds-remaster/commit/99b6cb949f01ea5306f815f1a04fb2fd7100d657) already skips hidden background tiles and reuses a shared actor image.
 

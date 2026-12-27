@@ -213,14 +213,16 @@ public:
         } else {
             damage = g3::TerrainDamage::full();
             empty = {};
-            scroll = {};
-            if (dirty) {
-                pan.invalidate();
-            } else if (valid && !stationary) {
+            if (valid && !stationary && !dirty) {
                 pan.trim(last, next, damage, empty, scroll);
                 if ((next.options ^ last.options) & g3::Camera::counterMask) {
                     counterRows(next);
                 }
+            } else {
+                if (dirty) {
+                    pan.invalidate();
+                }
+                pan.resetScroll(next, scroll);
             }
         }
         if (actors.empty()) {

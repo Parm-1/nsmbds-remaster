@@ -81,9 +81,26 @@ class PanDamage {
     template <unsigned layerIndex> void build(const std::uint16_t *map, const std::array<TileProfile, 1024> &profiles) {
         auto &m = maps[layerIndex];
         bool clearZero = transparent(32768);
+        auto changesDown = [&](unsigned a, unsigned b, const TileProfile &tile) {
+            return (a != b || !tile.vertical) && !(clearZero && !((a | b) & 1023));
+        };
+        auto uniform = [](const std::uint16_t *row) { return std::memcmp(row, row + 1, 63 * sizeof(*row)) == 0; };
         for (unsigned y = 0; y < 64; ++y) {
             auto row = map + y * 64;
             auto next = map + ((y + 1) & 63) * 64;
+            // Repeated tiles give the same answer at every column.
+            // Check both rows because a vertical pan can cross the seam.
+            if (uniform(row) && uniform(next)) {
+                const auto &tile = profiles[row[0] & 1023];
+                for (auto &edge : m.across) {
+                    edge[y] = tile.width[0] == 8 ? 0 : ~std::uint64_t{};
+                }
+                m.down[y] = changesDown(row[0], next[0], tile) ? ~std::uint64_t{} : 0;
+                if constexpr (layerIndex == 1) {
+                    opaque[y] = tile.opaque ? ~std::uint64_t{} : 0;
+                }
+                continue;
+            }
             std::uint64_t down = 0, solid = 0;
             // A one-pixel pan compares nine pixels on each line. At
             // offset k, the first character supplies 8-k and its neighbor
@@ -96,7 +113,7 @@ class PanDamage {
                 if constexpr (layerIndex == 1) {
                     solid |= std::uint64_t(leftTile.opaque) << x;
                 }
-                if ((a != next[x] || !leftTile.vertical) && !(clearZero && !((a | next[x]) & 1023))) {
+                if (changesDown(a, next[x], leftTile)) {
                     down |= bit;
                 }
                 // A repeated tile contributes all eight columns, even
@@ -213,6 +230,11 @@ class PanDamage {
         const auto &m = maps[i];
         scroll.top[i] = top;
         unsigned line = top, prior = vertical ? firstLine(layer, before.y) : top;
+        if constexpr (vertical) {
+            // Rate boundaries moved. A formerly complete row can now
+            // straddle two bands and must return to per-line sampling.
+            scroll.rows[i] = {};
+        }
         unsigned upper = prior, dy = vertical ? distance(upper, top) : 0;
         if (dy > 8) {
             damage = g3::TerrainDamage::full();
@@ -225,18 +247,23 @@ class PanDamage {
                     return;
                 }
             }
-            auto shift = [&](g3::Camera v, unsigned j) {
+            auto shift = [&](g3::Camera v, unsigned j, unsigned tick) {
                 auto rate = layer.rows[j];
-                unsigned dx = (v.x - layer.left) * rate.horizontalRate + (v.frame + delay) * rate.velocity;
+                unsigned dx = (v.x - layer.left) * rate.horizontalRate + (v.frame + tick) * rate.velocity;
                 return (dx >> 12) & 511u;
             };
-            unsigned old = shift(before, vertical ? prior : line);
-            unsigned next = shift(after, line);
+            unsigned old = shift(before, vertical ? prior : line, delay);
+            unsigned next = shift(after, line, delay);
             // Publish the projection already needed for the damage test.
             // Horizontal blank can change the rate mid-tile. Only whole
             // tile rows contained in this band have a common X offset.
             for (unsigned row = (y + 7) / 8; row < end / 8; ++row) {
                 scroll.rows[i][row] = std::uint16_t(next + 1);
+            }
+            // Scanline zero precedes HBlank. Keep the shared offset
+            // only when the delayed rate gives the same whole texel.
+            if (y == 1 && end >= 8) {
+                scroll.rows[i][0] = next == shift(after, line, 0) ? std::uint16_t(next + 1) : 0;
             }
             unsigned left = old, dx = distance(left, next);
             if (dx > 8) {
@@ -392,6 +419,24 @@ public:
         std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
     }
 
+    // A full refresh has no previous view to project against. A single
+    // static band covers the display when entries 0 through 190 match.
+    void resetScroll(g3::Camera view, g3::TerrainScroll &scroll) const {
+        scroll = {};
+        if (!enabled && !scrolling) {
+            return;
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto &layer = terrain.layers[i];
+            unsigned top = firstLine(layer, view.y);
+            if (maps[i].run[top] >= 191 && !layer.rows[top].velocity) {
+                unsigned dx = (view.x - layer.left) * layer.rows[top].horizontalRate;
+                scroll.top[i] = top;
+                scroll.rows[i].fill(std::uint16_t(1 + ((dx >> 12) & 511u)));
+            }
+        }
+    }
+
     unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
                         g3::TerrainScroll &scroll) const {
         unsigned bottom = 0;
@@ -411,12 +456,10 @@ public:
 
     void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty,
               g3::TerrainScroll &scroll) {
-        if (!enabled || ((before.options | after.options) & (1u | g3::Camera::wipeMask))) {
-            return;
-        }
         unsigned left = std::min(before.x, after.x), top = std::min(before.y, after.y);
         unsigned dx = std::max(before.x, after.x) - left, dy = std::max(before.y, after.y) - top;
-        if (dx > 8 || dy > 8) {
+        if (!enabled || dx > 8 || dy > 8 || ((before.options | after.options) & (1u | g3::Camera::wipeMask))) {
+            resetScroll(after, scroll);
             return;
         }
         g3::TerrainDamage changed;
@@ -429,6 +472,8 @@ public:
             } else if (dx || (scrolling & (1u << i))) {
                 touched = project<false, false>(i, line, before, after, changed, scroll);
             } else {
+                // The camera moved vertically but this layer stayed
+                // on its previous map lines. Its offsets still apply.
                 continue;
             }
             if (i == 0 && touched) {

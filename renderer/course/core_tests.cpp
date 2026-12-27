@@ -1220,8 +1220,8 @@ static void scrollOffsets() {
         checkProjection(*t, tracker.projection(), camera);
         return tracker.projection();
     };
-    auto none = g3::TerrainScroll{}.rows;
-    CHECK(update({510, 0, 0}).rows == none);
+    const auto &entry = update({510, 0, 0});
+    CHECK(entry.rows[0].front() == 511 && entry.rows[0].back() == 511 && !entry.rows[1][0]);
     const auto &pan = update({511, 0, 1});
     CHECK(pan.rows[0].front() == 512 && pan.rows[0].back() == 512);
     CHECK(pan.rows[1][0] == 0 && pan.rows[1][1] == 0 && pan.rows[1][2] == 511);
@@ -1230,9 +1230,46 @@ static void scrollOffsets() {
     // layer advances, even across a wrapping 32-bit animation clock.
     CHECK(update({512, 1, ~0u}).rows[1][2] == 1);
     CHECK(update({512, 1, 0}).rows[1][2] == 512);
-    CHECK(update({700, 1, 1}).rows == none);
+    CHECK(update({700, 1, 1}).rows[0].front() == 189);
     CHECK(update({701, 1, 2}).rows[0][0] != 0);
-    CHECK(update({702, 1, 3, 1}).rows == none);
+    CHECK(update({702, 1, 3, 1}).rows[0].back() == 191);
+}
+
+static void fractionalScroll() {
+    auto t = std::make_unique<g3::Terrain>();
+    auto &far = t->layers[0];
+    far.offset = 511;
+    far.verticalRate = 2048;
+    for (auto &rate : far.rows) {
+        rate = {4096, 0};
+    }
+    auto &near = t->layers[1];
+    near.verticalRate = 4096;
+    for (unsigned y = 0; y < 512; ++y) {
+        near.rows[y] = {0, y < 7 ? 2048 : -2048};
+    }
+    FrameChanges tracker(*t);
+    auto update = [&](g3::Camera camera, bool dirty = false) -> const g3::TerrainScroll & {
+        tracker.update(camera, {}, dirty);
+        checkProjection(*t, tracker.projection(), camera);
+        return tracker.projection();
+    };
+    // The first eight lines use rate entries 0 to 6. The half-texel
+    // step changes the integer coordinate only on alternate ticks.
+    CHECK(update({31, 0, 1}).rows[0][0] == 32);
+    CHECK(update({32, 0, 2}).rows[1][0] == 2);
+    CHECK(!update({32, 0, 3}).rows[1][0]);
+    CHECK(update({32, 0, 4}).rows[1][0] == 3);
+    // Only the near layer moved. Its first tile now straddles a rate
+    // change. The far layer remains at the last line before the seam.
+    const auto &pan = update({32, 1, 5});
+    CHECK(!pan.rows[1][0] && pan.top[0] == 511 && pan.rows[0][23] == 33);
+    CHECK(update({32, 2, 6}).top[0] == 0);
+    CHECK(update({40, 3, 7}, true).rows[0][4] == 41);
+    g3::Camera iris{41, 4, 8};
+    iris.setIris(8);
+    CHECK(update(iris).rows[0][0] == 42);
+    CHECK(update({42, 5, 9}).rows[0][0] == 43);
 }
 
 static void retainedBackdrop() {
@@ -2502,6 +2539,7 @@ int main(int argc, char **argv) {
     parallaxStrips();
     parallaxOffsets();
     scrollOffsets();
+    fractionalScroll();
     retainedBackdrop();
     stationaryParallax();
     counterDamage();
