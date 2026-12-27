@@ -152,7 +152,16 @@ build/linux/course/g3_course_tests --verify-canopy "$rom"
 python3 renderer/course/benchmark.py --rom "$rom" --compare-redraw --route canopy --runs 3
 ```
 
-The second command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
+The last command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
+
+For example, `--verify-ridge` at [28d2a4f](https://github.com/Parm-1/nsmbds-remaster/commit/28d2a4f98c7528cf45ca552e887326802fac7fa9) matched the reference RGBA image on all 16,553 ticks at 1×. The incremental path reused the previous image on 1,564 ticks. The terrain work saved depends on which frames you count.
+
+| Full redraw baseline | Full workgroups | Incremental workgroups | Reduction |
+| --- | ---: | ---: | ---: |
+| All 16,553 ticks | 12,712,704 | 7,525,609 | 40.8% |
+| Only the 14,989 submitted frames | 11,511,552 | 7,525,609 | 34.6% |
+
+These counts cover the terrain compute pass. The display, actor draws and CPU simulation have separate costs.
 
 Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel` or `ridge`.
 
@@ -322,7 +331,18 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `device_us_per_tick` | Vulkan command time before the window pass, averaged across all ticks including those with no new work |
 
-Only `--timestamps` copies the four-byte indirect tile count to the CPU. The program reads it after the existing presentation fence. Omit `--timestamps` on devices without query support. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass. A power comparison requires hardware measurements over the same route, duration, output size and display brightness.
+With `--timestamps`, each tiled window draw copies a [24-byte record](../src/window_history.hpp) to host-visible memory. It contains the indirect draw command, the number of tiles and the shaded pixel count. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. Vulkan timestamps exclude the window pass.
+
+### Check power use on hardware
+
+Run the same route with the same output size, actor scale, brightness and refresh rate. Check the reported device and drawable size. The first command collects counters on devices with timestamp support. The second omits instrumentation for an external power measurement.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power --window-height 1080 --timestamps --runs 1
+python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power --window-height 1080 --runs 3
+```
+
+Record joules per completed route and check whether each run sustains 60 Hz. Compare `process_cpu_us` alongside `main_cpu_us` to include driver workers. A software Vulkan device such as llvmpipe runs the graphics work on the CPU. Use a physical GPU for power measurements representative of hardware rendering.
 
 ## Measure uncapped throughput
 
