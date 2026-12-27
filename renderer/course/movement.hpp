@@ -271,6 +271,21 @@ struct Controls {
                                          {176, 1}, {22, 1, true}, {657, 1}};
         return sprint(tick - ridgeTicks, inputs);
     }
+    // Cross the castle ropes, stomp Dry Bones and reach the red
+    // door. Leave the Up press out until the arena is playable.
+    static constexpr unsigned castleTicks = skyTicks + 1988;
+    static Controls castle(unsigned tick) {
+        if (tick < skyTicks) {
+            return sky(tick);
+        }
+        static constexpr Run inputs[] = {
+            {24, 1},  {15, 1, true}, {33, 1}, {5, 1, true},  {99, 1}, {38, 1, true}, {90, 1},  {32, 1, true},
+            {39, 1},  {32, 1, true}, {35, 1}, {28, 1, true}, {50, 1}, {6, 1, true},  {30, 1},  {32, 1, true},
+            {525, 1}, {27, 1, true}, {37, 1}, {3, 1, true},  {62, 1}, {4, 1, true},  {101, 1}, {35, 1, true},
+            {50, 1},  {32, 1, true}, {48, 1}, {28, 1, true}, {46, 1}, {34, 1, true}, {158, 1}, {34, 1, true},
+            {56, 1},  {32, 1, true}, {8, 1},  {27, -1},      {53, 0}};
+        return sprint(tick - skyTicks, inputs);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -346,6 +361,31 @@ struct Pulley {
         return origin.y * Body::unit + length(side) + fall;
     }
     void advance(int rider, bool left);
+};
+
+struct Tightrope {
+    explicit Tightrope(Course::Rope origin);
+    Course::Rope origin;
+    int angle, along, rise; // current bend, fixed12 relative to the left pin
+    int sag = -8 * Body::unit, speed = 0, drag = 0;
+    unsigned turns = 0;
+    bool loaded = false;
+    int lineHeight(int distance) const;
+    unsigned advance(const Body *rider);
+};
+
+struct LavaBubble {
+    Course::Spawn origin;
+    int y = 0, vy = 0;
+    unsigned wait = 0, frame = 0, image = 0;
+    bool active = false;
+    struct Spark {
+        int x, y;
+        unsigned age = 12;
+    };
+    std::array<Spark, 3> trail{};
+    unsigned nextSpark = 4;
+    void advance(int surface, unsigned &random);
 };
 
 struct MovingStone {
@@ -525,6 +565,10 @@ class Stage {
     void selectSprings(int viewX);
     void advanceSprings(int oldY, bool pressed);
     void advancePulleys(int viewX);
+    unsigned ropeJump = 0;
+    void advanceRopes();
+    unsigned bubbleRandom = 0;
+    void advanceLava(int viewX);
     bool advanceStones(int viewX, int viewY, int oldX, int oldY, bool entrancePass = false);
     std::array<int, 4> stoneWindow{};
     void advanceBones(int viewY, bool diving);
@@ -569,6 +613,9 @@ class Stage {
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     int cameraX, cameraY;
+    int cameraLead = 0;
+    bool leadLimited = false;
+    void followHall(int x, int oldX);
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
     void move(Body &b, bool player, bool centerFoot = false);
@@ -602,6 +649,8 @@ public:
         return std::span(springs).subspan(firstSpring, lastSpring - firstSpring);
     }
     std::vector<Pulley> pulleys;
+    std::vector<Tightrope> ropes;
+    std::vector<LavaBubble> bubbles;
     std::vector<MovingStone> stones;
     std::vector<unsigned> activeStones;
     std::vector<DryBones> dryBones;

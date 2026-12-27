@@ -19,6 +19,7 @@ class CourseBenchmark(unittest.TestCase):
             'relay': 6072, 'canopy': 7873, 'summit': 8445,
             'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
             'sky': 19161,
+            'castle': 21149,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
         tower_results = {
@@ -28,6 +29,7 @@ class CourseBenchmark(unittest.TestCase):
             'duel': (0, 10, 2, 3),
             'ridge': (0, 10, 2, 0),
             'sky': (0, 12, 2, 0),
+            'castle': (456, 13, 2, 0),
             'spire': (406, 10, 2, 2),
         }
         tower = route in tower_results
@@ -36,10 +38,12 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
-            if route in ('ridge', 'sky'):
+            if route in ('ridge', 'sky', 'castle'):
                 segments.extend([(15657, 6072), (23255, 2036)])
-                if route == 'sky':
+                if route in ('sky', 'castle'):
                     segments.append((26397, 2608))
+                if route == 'castle':
+                    segments.append((30229, 1988))
             elif tower:
                 segments.append((15657, ticks - 8445))
         calls = []
@@ -91,6 +95,7 @@ class CourseBenchmark(unittest.TestCase):
                         'duel': ('353,496', 17, 'small', 4, 7, 0, 19600),
                         'ridge': ('3816,480', 27, 'small', 2, 0, 0, 18250),
                         'sky': ('6376,752', 41, 'small', 4, 3, 0, 17600),
+                        'castle': ('4280,432', 57, 'small', 2, 2, 0, 0),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
                         'ascent': ('430,1040', 99, 'small', 1, 5, 0, 0),
@@ -107,7 +112,8 @@ class CourseBenchmark(unittest.TestCase):
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
+                    end = ('final_course=1-8 final_area=1 goal_points=0' if route == 'castle' else
+                           'final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
                            'final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
                            'final_course=1-7 final_area=2 goal_points=0' if route == 'duel' else
                            'final_course=1-7 final_area=1 goal_points=0' if tower else
@@ -163,6 +169,8 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='ridge', window=1080)
         self.compare(route='sky')
         self.compare(route='sky', window=2160)
+        self.compare(route='castle')
+        self.compare(route='castle', window=720)
         for fault in ('goal', 'view', 'checkpoint', 'one_up'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'ridge')
@@ -245,6 +253,11 @@ class CourseBenchmark(unittest.TestCase):
         self.assertEqual(sky[21091:22197], [4095] * 504 + [4079] * 100 + [4095] * 48 + [4031] * 105 +
                          [4095] * 22 + [4094] * 8 + [4095] * 319)
         self.assertEqual(sky[22197:], [2030] * 2608)
+        self.assertEqual(list(benchmark.gameplay_segments('castle'))[-2:], [(26397, 2608), (30229, 1988)])
+        castle = benchmark.relay_movie([2031] * 19161 + [2030] * 1988)
+        self.assertEqual(castle[24805:26029], [4095] * 442 + [4079] * 80 + [4095] * 30 + [4094] * 6 +
+                         [4095] * 290 + [4094] * 10 + [4095] * 366)
+        self.assertEqual(castle[26029:], [2030] * 1988)
         linked = benchmark.relay_movie([2031] * 14517 + [2030] * 2036)
         self.assertEqual(linked[17529:19055], [4095] * 910 + [4079] * 8 + [4095] * 12 + [4094] * 6 +
                          [4095] * 80 + [4079] * 124 + [4095] * 58 + [4094] * 8 + [4095] * 320)

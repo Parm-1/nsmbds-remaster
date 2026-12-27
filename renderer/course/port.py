@@ -296,6 +296,11 @@ parts.append('constexpr struct { s32 cosine, sine; } slopeSteps[] = {')
 for i in directions:
     parts.append(f'{{{pairs[i+1]}, {pairs[i]}}},')
 parts.append('};')
+approach = (root / 'src/autoload_2/approach_target_values.cpp').read_text()
+parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').replace('ScaleFixed12Rounded', 'scaled'))
+rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
+for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
+    parts.append('constexpr ' + select(rebound, rf'^const (\w+ {name}\[.*?;)'))
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 
 # Compile slot 17's OBJ records to a resident pose table. Offsets are in
@@ -340,4 +345,20 @@ for i, name in [(0, 'koopaWalk'), (1, 'koopaSpin'), (2, 'koopaTurn'), (4, 'koopa
         raise SystemExit('Invalid Koopa animation')
     indices = ', '.join(str(int(frame) - low) for frame, length in sequence for _ in range(int(length)))
     parts.append(f'constexpr unsigned char {name}[] = {{{indices}}};')
+images = (root / 'src/ov054/file_table_slot_image_oam_entries.cpp').read_text()
+file_id = select(images, r'^FileTableEntry gFileTableSlot21Table\[2\] = \{\{(0x\w+),')
+parts.append(f'constexpr unsigned bubbleFile = {file_id};')
+parts.append('constexpr struct { unsigned tile; int x, y; } bubbleFrames[] = {')
+for i in range(11):
+    row = select(images, rf'^OamSourceEntry gFileTableSlot21Tables0Entry{i} = \{{([^}}]+)\}};')
+    attr, tile = (int(v, 16) for v in row.split(','))
+    if attr & 0xfe00ff00 != 0x40002000 or tile & 1023 not in range(0, 10, 2):
+        raise SystemExit('Unexpected lava sprite')
+    parts.append(f'    {{{(tile & 1023) // 2}, {((attr >> 16) & 511) - 512}, {(attr & 255) - 256}}},')
+parts.append('};')
+waves = (root / 'src/ov054/surface_waves.cpp').read_text()
+rows = select(waves, r'^const WaveParameters gWaveParameters\[3\] = \{(.*?)\};')
+lava = re.findall(r'\{([^}]+)\}', rows)[1]
+parts.append('constexpr struct { int firstX, secondX, firstHeight, firstStep, secondHeight, secondStep, '
+             'firstRate, secondRate, scale, delay, ripple; } lavaWave = {' + lava + '};')
 Path(sys.argv[1]).with_name('koopa.inc').write_text('\n'.join(parts) + '\n')

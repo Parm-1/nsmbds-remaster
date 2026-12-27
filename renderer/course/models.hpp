@@ -24,6 +24,12 @@ class Models {
     g3::Actor launcher{}, cannon{};
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     g3::Actor ring{};
+    struct Castle {
+        g3::Actor surface{}, pin{};
+        std::array<g3::Actor, 11> bubbles{};
+        std::vector<std::array<g3::Actor, 2>> ropes;
+    };
+    std::unique_ptr<Castle> castle;
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
     struct Arena {
         std::array<g3::Actor, Stage::Door::opening> open{}, close{};

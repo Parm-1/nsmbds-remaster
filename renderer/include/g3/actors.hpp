@@ -33,7 +33,11 @@ struct Actor {
     bool curved = false;
     // Models spinning on Y retain their material coordinates. Spring
     // caps use position.w as the weight of the vertical displacement.
-    bool yaw = false, spring = false;
+    bool yaw : 1 = false, spring : 1 = false;
+    // The castle reuses the two signed turn components for a rope's
+    // bend in 1/128 pixels or the phases of the two surface waves.
+    enum class Effect : std::uint8_t { None, Rope, Lava };
+    Effect effect = Effect::None;
     unsigned pose = 0;
     bool operator==(const Actor &) const = default;
 };
@@ -198,6 +202,14 @@ public:
                     cover(a, std::min(0.f, mid) - 16, std::max(0.f, mid) + 16, -17, midY + 16);
                     cover(a, std::min(mid, tip) - 16, std::max(mid, tip) + 16, midY - 16, tipY + 16);
                 }
+                visit(a, visible);
+                continue;
+            }
+            if (a.effect != Actor::Effect::None) {
+                // The wave mesh already includes the highest crest.
+                // A rope's control point stays between its pins in X.
+                float dy = a.effect == Actor::Effect::Rope ? a.turn[1] / 128.f : 0.f;
+                cover(a, x0, x1, box.top + std::min(0.f, dy), box.bottom + std::max(0.f, dy));
                 visit(a, visible);
                 continue;
             }

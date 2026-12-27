@@ -64,6 +64,8 @@ spire = route('spire')
 duel = route('duel')
 ridge = route('ridge')
 sky = route('sky')
+castle = route('castle')
+assert len(castle) == 21149 and castle[:len(sky)] == sky
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
 assert len(ridge) == 16553 and ridge[:len(duel)] == duel
 assert len(duel) == 14517 and duel[:len(spire)] == spire
@@ -83,7 +85,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pipe, 0xb19166b4), (finish, 0x1287d6eb), (stars, 0xc5ddbf76), (relay, 0x3be86af4),
                        (canopy, 0x547c28e8), (summit, 0x447a1a83), (tower, 0xdb8ae23e), (ascent, 0xe71b99fc),
                        (vault, 0x8b7debf2), (spire, 0xa5bcf7fd), (duel, 0x20ed5f41), (ridge, 0x67989659),
-                       (sky, 0x837ca492)):
+                       (sky, 0x837ca492), (castle, 0x4f32eabd)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

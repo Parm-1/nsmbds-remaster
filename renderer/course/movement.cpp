@@ -60,6 +60,9 @@ struct ContactBox {
     int x, y, halfWidth, halfHeight;
 };
 using BoundsRect = ContactBox;
+constexpr int scaled(int value, int scale) {
+    return int((std::int64_t(value) * scale + 0x800) >> 12);
+}
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -74,10 +77,6 @@ constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
 constexpr auto turnAt(int angle) {
     return lineTurns[std::uint16_t(angle) >> 4];
 }
-constexpr int scaled(int value, int scale) {
-    return int((std::int64_t(value) * scale + 0x800) >> 12);
-}
-
 // UpdateAccelerationByInput uses the surface on the previous tick. On
 // takeoff the target and step switch to air values, while the incline
 // still affects acceleration and displacement for this one tick.
@@ -267,6 +266,18 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto pulley : course->pulleys) {
         pulleys.emplace_back(pulley);
     }
+    ropes.clear();
+    ropes.reserve(course->ropes.size());
+    for (auto rope : course->ropes) {
+        ropes.emplace_back(rope);
+    }
+    ropeJump = 0;
+    bubbleRandom = 0;
+    bubbles.clear();
+    bubbles.reserve(course->bubbles.size());
+    for (auto spawn : course->bubbles) {
+        bubbles.push_back({spawn});
+    }
     riding = false;
     seesaws.clear();
     seesaws.reserve(course->seesaws.size());
@@ -306,6 +317,12 @@ void Stage::place(const Course::Entrance *entry) {
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
+        if (!ropes.empty()) {
+            cameraLead = 32 * unit;
+            cameraX = at.x - 96;
+            leadLimited = cameraX <= course->left;
+            cameraY = course->top + course->height - 192;
+        }
         auto view = camera();
         advanceStones(view.x, view.y, player.x, player.y, true);
     }
@@ -945,7 +962,10 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
     // Every swept rectangle ends on a tile boundary. Rounding the
     // window out to whole tiles preserves the half-open intersection
     // test. Reuse the list for walking enemies and draw submission.
-    std::array window{(viewX - 320) & ~15, (viewY - 400) & ~15, (viewX + 576 + 15) & ~15, (viewY + 576 + 15) & ~15};
+    // The castle scrolls horizontally. Activate movers as their inset
+    // left edge enters the spawn region, before the first visible step.
+    int ahead = course->lava ? 416 - 1 : 576;
+    std::array window{(viewX - 320) & ~15, (viewY - 400) & ~15, (viewX + ahead + 15) & ~15, (viewY + 576 + 15) & ~15};
     if (window != stoneWindow) {
         stoneWindow = window;
         activeStones.clear();
@@ -960,6 +980,7 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
     auto &p = player;
     bool lifted = false;
     bool hurt = false, floor = p.grounded, carried = false, ceiling = false, left = false, right = false;
+    int approach = p.x;
     for (unsigned i : activeStones) {
         auto &m = stones[i];
         auto &s = course->stones[i];
@@ -973,6 +994,26 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
         int top = m.y, base = m.y + (s.height - 1) * unit;
         if (p.x + 11 * unit < x0 || p.x - 11 * unit > x1 || p.y + 3 * unit < top || p.y - height() > base + 3 * unit) {
             continue;
+        }
+        if (s.spikes & Course::Stone::Bottom) {
+            // SetupBodyCorners excludes the spike row. Its contact
+            // strip pushes the player out at either end, with damage
+            // only beyond eight pixels of horizontal overlap.
+            const int leftEdge = m.x - 4 * unit, rightEdge = m.x + (s.width + 4) * unit;
+            if (p.y - height() + 4 * unit < base && p.y > base - 16 * unit && p.x > leftEdge && p.x < rightEdge) {
+                if (p.x - leftEdge <= 8 * unit) {
+                    // ResolveEdgeColliderContact doubles the truncated
+                    // half-overlap, retaining the low fixed-point bit.
+                    p.x = leftEdge + ((p.x - leftEdge) & 1);
+                    p.vx = std::min(p.vx, 0);
+                } else if (rightEdge - p.x <= 8 * unit) {
+                    p.x = rightEdge - ((rightEdge - p.x) & 1);
+                    p.vx = std::max(p.vx, 0);
+                } else {
+                    hurt = true;
+                }
+            }
+            base -= 16 * unit;
         }
         bool spawnRider = !ticks && oldY == prevY;
         // FindTopContacts tests the platform before applying its pending
@@ -997,7 +1038,8 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
             p.vy = 0;
             ceiling = true;
             hurt |= (s.spikes & Course::Stone::Bottom) != 0;
-        } else if (s.scan != 1 && p.y - 4 * unit >= top && p.y - height() + 5 * unit <= base) {
+        } else if (s.scan != 1 && p.y - 4 * unit >= top &&
+                   p.y - height() + 5 * unit <= base + ((s.spikes & Course::Stone::Bottom) ? prevY - m.y : 0)) {
             // The side probes use the previous bounds. When jumping
             // through a one-way stair, an inward push that starts inside
             // its side also carries the player through the pending shift.
@@ -1020,6 +1062,9 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
             }
         }
     }
+    if (!ropes.empty() && !entrancePass) {
+        followHall(left || right || carried ? p.x : approach, oldX);
+    }
     if ((floor && ceiling) || (left && right) || (left && (flags(p.x + 6 * unit, p.y - 4 * unit) & solid)) ||
         (right && (flags(p.x - 7 * unit, p.y - 4 * unit) & solid)) || (ceiling && (flags(p.x, p.y - 1) & solid)) ||
         (floor && (flags(p.x, p.y - height()) & solid))) {
@@ -1038,6 +1083,7 @@ bool Stage::advanceStones(int viewX, int viewY, int oldX, int oldY, bool entranc
 
 void Stage::advanceBones(int viewY, bool diving) {
     auto &p = player;
+    const int right = cameraX + 256 + (ropes.empty() ? 64 : 48);
     for (size_t i = 0; i < dryBones.size(); ++i) {
         auto &k = dryBones[i];
         auto &b = k.body;
@@ -1046,7 +1092,7 @@ void Stage::advanceBones(int viewY, bool diving) {
             continue;
         }
         if (!k.direction) {
-            if (viewY >= spawn.y + 32 || viewY + 256 < spawn.y) {
+            if (viewY >= spawn.y + 32 || viewY + 256 < spawn.y || cameraX > spawn.x + 64 || right <= spawn.x - 8) {
                 continue;
             }
             k.direction = p.column() < spawn.x ? -1 : 1;
@@ -1055,7 +1101,8 @@ void Stage::advanceBones(int viewY, bool diving) {
                 continue;
             }
         }
-        if (b.row() > viewY + 512 || b.row() < viewY - 320) {
+        if (b.row() > viewY + 512 || b.row() < viewY - 320 || b.column() < cameraX - 320 ||
+            b.column() >= cameraX + 576) {
             k = {};
             continue;
         }
@@ -1160,6 +1207,12 @@ int snap(const Line &line, const Body &p, int oldX, int oldY) {
     return d;
 }
 
+// FX_Div rounds its signed 32.32 quotient to 20.12.
+int divideFixed(int value, int span) {
+    auto numerator = std::int64_t(value) << 32;
+    return int(((numerator / span) + (1 << 19)) >> 20);
+}
+
 // LineAttachment::TrySnapToSlopedLine projects vertically, then holds
 // the distance along the segment through the next rotation. Preserve the
 // fixed12 intermediate rounding, even for nearly horizontal platforms.
@@ -1168,8 +1221,7 @@ int snapSloped(const Line &line, const Body &p) {
     if (x < 0 || x >= line.dx) {
         return -1;
     }
-    std::int64_t numerator = std::int64_t(scaled(x, line.dy)) << 32;
-    int rise = int(((numerator / line.dx) + (1 << 19)) >> 20);
+    int rise = divideFixed(scaled(x, line.dy), line.dx);
     int depth = p.y - (line.top - rise);
     if (depth < -unit || depth > 8 * unit || (p.grounded && depth <= 0)) {
         return -1;
@@ -1452,6 +1504,206 @@ void Stage::advanceBoards(int viewX, int oldX, int oldY) {
         s.advance(x < s.pivot.x * unit ? -1 : 1);
         p.x = boardLeft(s) + scaled(distance, s.turn[0]);
         p.y = boardTop(s) - scaled(distance, s.turn[1]);
+    }
+}
+
+// SaggingRope and ThreePartLine have two identical inner points for
+// one player. Store one bend and evaluate just the occupied segment.
+Tightrope::Tightrope(Course::Rope r) : origin(r) {
+    int slope = std::abs(r.rise) * 128 / r.length;
+    angle = int(std::atan(slope / 128.) * (32768. / std::acos(-1.)) + .5);
+    if (r.rise < 0) {
+        angle = -angle;
+    }
+    along = r.length * (unit / 2);
+    rise = r.rise * (unit / 2) + sag;
+}
+
+int Tightrope::lineHeight(int distance) const {
+    if (distance < along) {
+        return divideFixed(scaled(distance, rise), along);
+    }
+    return rise + divideFixed(scaled(distance - along, origin.rise * unit - rise), origin.length * unit - along);
+}
+
+unsigned Tightrope::advance(const Body *rider) {
+    const int length = origin.length * unit;
+    const int half = length / 2;
+    unsigned jump = 0;
+    if (rider) {
+        along = rider->x - origin.x * unit;
+        int baseline = divideFixed(along * origin.rise, length);
+        if (!loaded) {
+            sag = origin.y * unit - rider->y - baseline;
+        }
+        int edge = std::min(along, length - along);
+        int target = scaled(std::min(unit, edge >> 4), -24 * unit);
+        ApproachTargetValueByFraction(&sag, target, 0x400, unit, 16);
+        int factor = std::min(unit, scaled(divideFixed(edge, half), 0x1200));
+        int depth = scaled(divideFixed(-sag, 24 * unit), (factor + 1) / 2 + unit / 2);
+        jump = std::clamp(depth * 22 >> 12, 0, 22);
+        rise = baseline + sag;
+    } else {
+        constexpr int rest = -8 * unit;
+        if (!loaded && sag == rest && along == half && !drag) {
+            return 0;
+        }
+        ApproachTargetValueByFraction(&along, half, 0x200, unit, 16);
+        // SmoothedValue::AdvanceSpringToTarget retargets only at
+        // the turning points. A released rope returns to an 8px sag.
+        if (loaded) {
+            turns = 16;
+            drag = 0;
+        }
+        if (!drag) {
+            speed = scaled(rest - sag, 0x400);
+            if (std::abs(speed) < 0x400 || !turns) {
+                sag = rest;
+            } else {
+                drag = scaled(speed, 0x140);
+                --turns;
+            }
+        }
+        if (drag) {
+            sag += speed;
+            speed -= drag;
+            if ((speed < 0) != (drag < 0)) {
+                drag = 0;
+            }
+        }
+        rise = divideFixed(along * origin.rise, length) + sag;
+    }
+    loaded = rider != nullptr;
+    return jump;
+}
+
+// TileMapView::AdvanceHorizontalLead looks ahead by up to 32px.
+// At a scroll boundary the lead relaxes by half a pixel per moving
+// tick. Use the position before any push from a moving spike.
+void Stage::followHall(int x, int oldX) {
+    if (x != oldX) {
+        if (leadLimited) {
+            cameraLead -= std::clamp(cameraLead, -unit / 2, unit / 2);
+        } else {
+            int step = (player.vx & -0x200) >> 1;
+            if ((cameraLead < 0 && step > 0) || (cameraLead > 0 && step < 0)) {
+                cameraLead += step >> 1;
+            }
+            cameraLead = std::clamp(cameraLead + step, -32 * unit, 32 * unit);
+        }
+    }
+    int left = x + cameraLead - 128 * unit;
+    leadLimited = left <= course->left * unit || left > (course->left + course->width - 256) * unit;
+    cameraX = left >> 12;
+}
+
+void Stage::advanceRopes() {
+    auto &p = player;
+    ropeJump = 0;
+    for (auto &rope : ropes) {
+        const auto &r = rope.origin;
+        int x = p.x - r.x * unit;
+        int length = r.length * unit;
+        bool attached = false;
+        if (!riding && p.vy >= 0 && x >= -8 * unit && x < length + 8 * unit) {
+            bool right = x > length / 2;
+            int top = (r.y - (right ? r.rise : 0) - 3) * unit;
+            int depth = p.y - top;
+            if (std::abs(x - (right ? length : 0)) < 8 * unit && depth >= -unit && depth <= 8 * unit &&
+                (!p.grounded || depth > 0)) {
+                p.y = top;
+                p.grounded = true;
+                p.vy = 2 * unit;
+                boardAngle = 0;
+                groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+            } else if (x > 0 && x < length) {
+                int y = r.y * unit - rope.lineHeight(x);
+                depth = p.y - y;
+                if (depth >= -unit && depth <= 8 * unit && (!p.grounded || depth > 0)) {
+                    p.x = r.x * unit + std::clamp(x, 8 * unit, length - 8 * unit);
+                    p.y = y;
+                    boardAngle = rope.angle;
+                    floorShape = boardShape(boardAngle);
+                    p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+                    riding = p.grounded = attached = true;
+                    groundTimer = 0;
+                }
+            }
+        }
+        unsigned hold = rope.advance(attached ? &p : nullptr);
+        if (attached) {
+            ropeJump = hold;
+        }
+    }
+}
+
+void LavaBubble::advance(int surface, unsigned &random) {
+    auto roll = [&]() {
+        random = random * 0x19660d + 0x3c6ef35f;
+        return random >> 16;
+    };
+    for (auto &spark : trail) {
+        if (spark.age < 12) {
+            ++spark.age;
+        }
+    }
+    if (wait && --wait) {
+        frame = image = 0;
+        nextSpark = 8;
+        return;
+    }
+    vy = std::min(vy + 0x200, 4 * unit);
+    y += vy;
+    if (y > surface + 20 * unit) {
+        unsigned index = ((y - origin.y * unit) >> 16) + 1;
+        vy = -gSurfaceRebounderLaunchValues[std::min(index, 16u)];
+        wait = 64 + (roll() & 63);
+    }
+    frame = (frame + 1) & 7;
+    image = gSurfaceRebounderImageIndices[frame + (vy > 0 ? 8 : 0)];
+    if (nextSpark) {
+        --nextSpark;
+    } else {
+        nextSpark = 4;
+        for (auto &spark : trail) {
+            if (spark.age == 12) {
+                spark = {origin.x - 4 + int(roll() & 7), (y >> 12) - 8, 0};
+                break;
+            }
+        }
+    }
+}
+
+void Stage::advanceLava(int viewX) {
+    const int surface = (*course->lava + 3) * unit;
+    auto &p = player;
+    if (p.y > surface) {
+        die();
+        return;
+    }
+    for (auto &bubble : bubbles) {
+        int x = bubble.origin.x - viewX;
+        if (x < -96 || x >= 320) {
+            bubble.active = false;
+            continue;
+        }
+        if (!bubble.active) {
+            bubble = LavaBubble{bubble.origin};
+            bubble.y = bubble.origin.y * unit;
+            bubble.active = true;
+        }
+        bubble.advance(surface, bubbleRandom);
+        if (!bubble.wait && !star && !protection && std::abs(p.x - bubble.origin.x * unit) < 14 * unit &&
+            p.y > bubble.y - 16 * unit && p.y - height() < bubble.y) {
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                changeForm(Form::Small);
+                protection = 60;
+            }
+            return;
+        }
     }
 }
 
@@ -2804,12 +3056,27 @@ void Stage::step(Controls input) {
             int launch =
                 stats.mJumpSpeed + (speed >= stats.mRunSpeed ? 0x480 : gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
             p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
+            if (ropeJump) {
+                jumpStage = 0;
+                p.vy = -stats.mJumpSpeed;
+                forcedRise = ropeJump;
+            }
         }
         if (turnTicks && p.grounded && p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
             p.vx -= std::clamp(p.vx, -brake, brake);
             --turnTicks;
+        } else if (ropeJump && p.vy >= 0) {
+            // SlotPlayer::UpdateTargetSpeed always selects the normal
+            // walking table while balanced on a rope, even with Run.
+            int target =
+                input.direction * scaled(stats.mNoRunSpeed, gSlopeRunScales[floorShape][2 + (input.direction < 0)]);
+            if (target && (target > 0 ? p.vx > target : p.vx < target)) {
+                p.vx = target;
+            }
+            int step = gAccelerationTable.mFlaggedGroundSpeedPerCall;
+            p.vx += std::clamp(target - p.vx, -step, step);
         } else {
             turnTicks = 0;
             p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
@@ -2893,7 +3160,7 @@ void Stage::step(Controls input) {
     if (!launchers.empty()) {
         advanceLaunchers(oldX, oldY);
     }
-    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty()) {
+    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !ropes.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (!seesaws.empty()) {
@@ -2905,12 +3172,21 @@ void Stage::step(Controls input) {
         if (!pulleys.empty()) {
             advancePulleys(int(old.x));
         }
+        if (!ropes.empty()) {
+            advanceRopes();
+        }
         if (steppedOff && !riding) {
             startFall = true;
         }
     }
     if (!springs.empty()) {
         advanceSprings(oldY, pressed);
+    }
+    if (course->lava) {
+        advanceLava(int(old.x));
+        if (deathTicks || transform) {
+            return;
+        }
     }
     if (p.grounded) {
         if (p.vx && jumping) {
@@ -2987,11 +3263,13 @@ void Stage::step(Controls input) {
         collect(dx, bounds[2].mFirst);
         collect(dx, bounds[2].mSecond);
     }
-    cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
+    if (ropes.empty()) {
+        cameraX = std::clamp(int(old.x), p.column() - 112, p.column() - 64);
+        cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
+    }
     if (course->ring) {
         updateRing();
     }
-    cameraY = std::clamp(int(old.y), p.row() - 176, p.row() - 48);
     if (course->width == 256 && course->height > 192 && !stones.empty()) {
         cameraY = std::clamp(int(old.y), p.row() - 136, p.row() - 96);
     }

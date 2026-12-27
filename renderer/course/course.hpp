@@ -61,6 +61,12 @@ struct Course {
         int x, y, spacing, left, right; // wheel origin and hanging lengths in pixels
     };
     std::vector<Pulley> pulleys;
+    struct Rope {
+        int x, y, length, rise; // left pin and signed rise to the right pin, in pixels
+    };
+    std::vector<Rope> ropes;
+    std::optional<int> lava;
+    std::vector<Spawn> bubbles;
     struct RedRing {
         Spawn center;
         std::array<Spawn, 8> coins; // centre X, bottom Y

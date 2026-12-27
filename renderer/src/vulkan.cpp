@@ -76,8 +76,8 @@ struct ActorCommand {
 };
 static_assert(sizeof(ActorCommand) == sizeof(ActorDraw) + sizeof(ActorInstance));
 ActorInstance attributes(const Actor &a) {
-    Word appearance = a.paletteShift | (Word(a.spring) << 28) | (Word(a.yaw) << 29) | (Word(a.curved) << 30) |
-                      (Word(a.rotateZ) << 31);
+    Word appearance = a.paletteShift | (Word(a.effect) << 26) | (Word(a.spring) << 28) | (Word(a.yaw) << 29) |
+                      (Word(a.curved) << 30) | (Word(a.rotateZ) << 31);
     return {a.anchor, a.scaleY, appearance, a.turn};
 }
 struct ActorRun {

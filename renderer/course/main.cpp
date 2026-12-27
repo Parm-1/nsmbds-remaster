@@ -46,6 +46,7 @@ constexpr Route routes[] = {
     {"duel", Controls::duel, Controls::duelTicks, true, 3},
     {"ridge", Controls::ridge, Controls::ridgeTicks, true, 4},
     {"sky", Controls::sky, Controls::skyTicks, true, 5},
+    {"castle", Controls::castle, Controls::castleTicks, true, 6},
 };
 
 struct Options {
@@ -86,9 +87,9 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument(
-                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, duel, ridge or sky");
+                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                                                "duel, ridge, sky or castle");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -187,7 +188,7 @@ struct Options {
                        "[--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|duel|ridge|sky]"
+                       "spire|duel|ridge|sky|castle]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -296,7 +297,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 5);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 6);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

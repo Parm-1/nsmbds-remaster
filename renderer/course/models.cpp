@@ -403,6 +403,58 @@ struct Cache {
         return finish(a, base);
     }
 
+    // One immutable strip spans the viewport plus a 16px alignment
+    // margin. Each pair of vertices carries its two angular offsets.
+    g3::Actor lava(Material m) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.effect = g3::Actor::Effect::Lava;
+        static_assert(lavaWave.scale == 0xc00);
+        for (int i = 0; i <= 136; ++i) {
+            if (i) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(i * 2 + offset));
+                }
+            }
+            for (float y : {4.f, -32.f}) {
+                vertices.push_back({{float(i * 2), y, float((i * lavaWave.firstStep) & 65535),
+                                     float((i * lavaWave.secondStep) & 65535)},
+                                    lavaWave.firstHeight / 4096.f,
+                                    lavaWave.secondHeight / 4096.f,
+                                    0xffffffffu,
+                                    m.texture,
+                                    m.palette});
+            }
+        }
+        return finish(a, base);
+    }
+
+    // The unloaded rope follows a quadratic curve. With one rider
+    // the segment on each side runs toward the same moving bend.
+    g3::Actor rope(Material m, Course::Rope r, bool loaded) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.effect = g3::Actor::Effect::Rope;
+        for (int i = 0; i <= 8; ++i) {
+            if (i) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(i * 2 + offset));
+                }
+            }
+            float t = i / 8.f;
+            float w = loaded ? 1.f - std::abs(2 * t - 1) : 2 * t * (1 - t);
+            for (float v : {0.f, 8.f}) {
+                vertices.push_back({{t * r.length, t * r.rise - v * .5f, 0, w},
+                                    2 * t * r.length,
+                                    v,
+                                    0xffffffffu,
+                                    m.texture,
+                                    m.palette});
+            }
+        }
+        return finish(a, base);
+    }
+
     // NinePartQuad repeats texels over the centre and edges. Even a
     // room-wide wall needs at most nine quads plus two spike strips.
     g3::Actor stone(const Course::Stone &s, const std::array<Material, 13> &materials) {
@@ -560,6 +612,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false;
+    const Course *hall = nullptr;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -573,6 +626,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             pulleys |= !room->pulleys.empty();
             rings |= room->ring.has_value();
+            if (room->lava && (!hall || !room->ropes.empty())) {
+                hall = room.get();
+            }
             checkpoints |= room->checkpoint.has_value();
             if (!(palettes & (1u << room->paletteIndex))) {
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
@@ -581,7 +637,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
                                               room->launchers.size() + room->springs.size() + room->seesaws.size() +
                                               room->stones.size() + room->dryBones.size() + room->cannons.size() +
-                                              7 * room->pulleys.size() + (room->ring ? 9 : 0));
+                                              7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                                              4 * room->bubbles.size() + bool(room->lava));
         }
     }
     visible.reserve(capacity + 16);
@@ -794,6 +851,26 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         board = cache.append(p, 1.f);
         board.rotateZ = true;
     }
+    if (hall) {
+        castle = std::make_unique<Castle>();
+        auto data = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
+        Resource root{data};
+        TextureBank bank(gpu, root.at(root.word(16)), 0x5d000, 0x6600);
+        castle->surface = cache.lava(bank.material(0, 0x10000, 0));
+        if (!hall->ropes.empty()) {
+            Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
+            TextureBank rope(gpu, cord.at(cord.word(16)), 0x5d800, 0x6640);
+            Model end(gpu, cart.file(FILE_ENEMY_ROPE_END_NSBMD), 0, 0x5d840, 0x6660);
+            Pose pin(Pose::View::Front);
+            pin.send(0x13, 0);
+            end.shape(pin, 0, 0, 0, 0);
+            castle->pin = cache.append(pin, 1.f);
+            auto m = rope.material(0, 0x10000);
+            for (auto r : hall->ropes) {
+                castle->ropes.push_back({cache.rope(m, r, false), cache.rope(m, r, true)});
+            }
+        }
+    }
     if (rings) {
         // ObjE3Ring holds the texture animation at frame one.
         Model model(gpu, cart.file(FILE_ENEMY_OBJ_E3_RING_NSBMD), 0, 0x5c200, 0x65c0);
@@ -895,6 +972,17 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
     }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
+    if (hall && !hall->bubbles.empty()) {
+        auto sprites = unpack(cart.file(bubbleFile));
+        Word textures[5];
+        for (unsigned i = 0; i < std::size(textures); ++i) {
+            textures[i] = cache.sprite(gpu, sprites, i * 256);
+        }
+        for (unsigned i = 0; i < castle->bubbles.size(); ++i) {
+            auto [tile, x, y] = bubbleFrames[i];
+            castle->bubbles[i] = cache.quad(textures[tile], 2, 16, x, false, 8 + y);
+        }
+    }
     auto tiles = unpack(cart.file(koopaFile));
     static_assert(std::size(koopaFrames) == std::tuple_size_v<decltype(koopa)>);
     std::array<Word, std::size(koopaFrames)> textures{};
@@ -1274,6 +1362,50 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.paletteShift += shift;
         add(draw, body, direction, depth);
     };
+    if (auto lava = stage.room().lava) {
+        int left = (int(view.x) - 1) & ~15;
+        int y = *lava - 2 - int(view.y);
+        if (y < 196 && y >= -32) {
+            const unsigned tick = stage.ticks + 1;
+            auto surface = castle->surface;
+            surface.anchor = {float(left - int(view.x)), float(y), 1, 0.08f};
+            surface.turn = {std::int16_t(left * lavaWave.firstX - tick * lavaWave.firstRate),
+                            std::int16_t(left * lavaWave.secondX - tick * lavaWave.secondRate)};
+            surface.paletteShift = ((tick / lavaWave.delay) & 7) * (256 / 8);
+            visible.push_back(surface);
+        }
+        for (size_t i = 0; i < stage.ropes.size(); ++i) {
+            const auto &line = stage.ropes[i];
+            auto r = line.origin;
+            int x = r.x - int(view.x), y = r.y - int(view.y);
+            if (x >= 264 || x + r.length <= -8) {
+                continue;
+            }
+            auto cord = castle->ropes[i][line.loaded];
+            cord.anchor = {float(x), float(y + 2), 1, 0.62f};
+            cord.turn = {std::int16_t((line.along >> 5) - r.length * 64), std::int16_t((line.rise >> 5) - r.rise * 64)};
+            visible.push_back(cord);
+            for (int side : {0, 1}) {
+                auto pin = castle->pin;
+                pin.anchor = {float(x + r.length * side), float(y + 5 - r.rise * side), 1, 0.51f};
+                visible.push_back(pin);
+            }
+        }
+        for (const auto &bubble : stage.bubbles) {
+            if (!bubble.active) {
+                continue;
+            }
+            if (!bubble.wait) {
+                sprite(castle->bubbles[bubble.image], {bubble.origin.x * Body::unit, bubble.y}, 1, 0.32f);
+            }
+            for (const auto &spark : bubble.trail) {
+                if (spark.age < 12) {
+                    sprite(castle->bubbles[7 + spark.age / 3], {spark.x * Body::unit, (spark.y + 8) * Body::unit}, 1,
+                           0.35f);
+                }
+            }
+        }
+    }
     if (const auto &group = stage.room().ring) {
         int x = group->center.x - int(view.x);
         if (stage.ring.age <= 29 && x >= -28 && x <= 284) {

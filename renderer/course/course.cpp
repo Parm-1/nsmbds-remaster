@@ -235,6 +235,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.launchers.clear();
     c.springs.clear();
     c.pulleys.clear();
+    c.ropes.clear();
+    c.lava.reset();
+    c.bubbles.clear();
     c.ring.reset();
     c.stones.clear();
     c.dryBones.clear();
@@ -263,6 +266,20 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        // The first castle has a fixed surface and unlinked ropes.
+        // Other worlds can move the surface with events and switches.
+        if (address.world == 1 && address.course == 8 && !word(entry, 6)) {
+            unsigned settings = dword(entry, 8);
+            if (kind == 0xea && settings == 0x1f0000) {
+                c.lava = y;
+            } else if (kind == 0x36 && !settings) {
+                c.bubbles.push_back({x + 8, y + 16});
+            } else if (kind == 0x8e && !(settings & 0xffffff)) {
+                int length = settings >> 28;
+                int rise = int((settings >> 24) & 15);
+                c.ropes.push_back({x, y, (length ? length : 16) * 16, (rise < 8 ? rise : rise - 16) * 16});
+            }
+        }
         // A regular timed ring and its eight coins share a flag handle.
         // Resolve the group now so play never needs to scan actor records.
         if (kind == 0x22 && word(entry, 6) && !dword(entry, 8) && !c.ring) {
@@ -495,13 +512,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
-    if (!count || address.world != 1 || (address.course > 4 && address.course != 7)) {
+    // Towers and castles have separate slots in the cartridge's course table.
+    constexpr unsigned exits[]{0, 2, 3, 7, 5, 8, 0, 4};
+    if (!count || address.world != 1 || address.course >= std::size(exits) || !exits[address.course]) {
         return;
     }
     if (!following) {
-        // The normal path climbs the tower before 1-4. Towers have
-        // their own slot in the cartridge's course table.
-        unsigned next = address.course == 3 ? 7 : address.course == 7 ? 4 : address.course + 1;
+        unsigned next = exits[address.course];
         following = std::make_unique<Level>(cart, Address{1, next, 1});
     }
     following->preloadNext(cart, count - 1);

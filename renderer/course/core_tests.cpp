@@ -2071,17 +2071,62 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
     CHECK(ridden && hash == 0x31ceb056u);
     CHECK(s.atCheckpoint() && s.coins == 41 && s.stomps == 4 && s.extraLives == 2 && s.completedStars == 10 &&
-          s.starCoinMask == 3 && s.goal.timeBonus == 17600 && s.goal.points == 1000 && !s.canAdvance());
+          s.starCoinMask == 3 && s.goal.timeBonus == 17600 && s.goal.points == 1000 && s.canAdvance());
     CHECK(!s.ring.active() && std::popcount(s.ring.collected) == 2);
     std::cout << "sky_frames=" << Controls::skyTicks << " sky_hash=" << std::hex << hash << std::dec << '\n';
+    auto retry = s;
+    retry.restart();
+    CHECK(!retry.ring.age && !retry.ring.collected && !retry.atCheckpoint() && retry.coins == 27 &&
+          !retry.starCoinMask);
+
+    CHECK(s.advance());
+    const auto &hall = s.room();
+    CHECK(hall.address.course == 8 && hall.lava == 480 && hall.ropes.size() == 8 && hall.bubbles.size() == 8);
+    CHECK(hall.stones.size() == 16 && hall.dryBones.size() == 3 && hall.checkpoint && hall.starCoins.size() == 2);
+    CHECK(s.player.column() == 40 && s.player.row() == 464 && s.completedStars == 12 && s.coins == 41);
+    CHECK(s.ropes[0].origin.rise == 16 && s.ropes[2].origin.rise == -16 && s.ropes[5].origin.length == 192);
+    hash = 2166136261u;
+    unsigned waves = 0, loaded = 0, animated = 0;
+    std::uint32_t scroll = 2166136261u;
+    for (unsigned i = Controls::skyTicks; i < Controls::castleTicks; ++i) {
+        s.step(Controls::castle(i));
+        hash = towerSample(hash, s);
+        CHECK(!s.dying() && !s.cleared());
+        auto view = s.camera();
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        for (auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+            waves += actor.effect == g3::Actor::Effect::Lava;
+            loaded += actor.effect == g3::Actor::Effect::Rope && actor.turn[0] != 0;
+        }
+        for (auto &bubble : s.bubbles) {
+            animated += bubble.active && bubble.y < *hall.lava * Body::unit;
+        }
+        s.dirty.clear();
+    }
+    std::cout << "castle_frames=" << Controls::castleTicks << " castle_hash=" << std::hex << hash
+              << " scroll_hash=" << scroll << std::dec << '\n';
+    // 1,988 samples of the player, counters, clock and camera in the USA replay.
+    CHECK(hash == 0xadacbbefu && scroll == 0x8f371c9au);
+    CHECK(waves == Controls::castleTicks - Controls::skyTicks && loaded && animated);
+    CHECK(s.atCheckpoint() && s.coins == 57 && s.stomps == 2 && s.starCoinMask == 2 && s.extraLives == 2 &&
+          s.seconds() == 456 && !s.canAdvance() && !s.player.vx && s.player.column() == 4280 && s.player.row() == 432);
+    // Falling into lava after the flag loses the unbanked Star Coin.
+    s.player = {410 * Body::unit, 484 * Body::unit};
+    s.step({});
+    CHECK(s.dying());
+    for (unsigned i = 0; s.dying() && i < 256; ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && !s.starCoinMask && s.coins == 57 && s.player.column() == 2760);
     s.restart();
-    CHECK(!s.ring.age && !s.ring.collected && !s.atCheckpoint() && s.coins == 27 && !s.starCoinMask);
+    CHECK(!s.atCheckpoint() && s.coins == 41 && s.player.column() == 40 && !s.starCoinMask);
 }
 
 static void tower(const Cartridge &cart) {
     stairContacts(cart);
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 5);
+    level.preloadNext(cart, 6);
     Stage stage(level);
     Resources gpu;
     Models models(cart, gpu, level);
@@ -2160,70 +2205,111 @@ static void tower(const Cartridge &cart) {
               << " vertices=" << gpu.vertexCount << " indices=" << gpu.indexCount << '\n';
 }
 
-// Time a complete route with no graphics API, presentation waits or per-tick
-// timing calls. Each run starts with fresh terrain and preloaded model data.
-template <bool prepare> static double cpuSample(const Cartridge &cart) {
+// Time only gameplay. Read the process clock at course boundaries so
+// a fast section never needs a timing call on every simulation tick.
+constexpr unsigned boundaries[]{0,
+                                Controls::starTicks,
+                                Controls::relayTicks,
+                                Controls::summitTicks,
+                                Controls::duelTicks,
+                                Controls::ridgeTicks,
+                                Controls::skyTicks,
+                                Controls::castleTicks};
+constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower", "1-4", "1-5", "castle"};
+static_assert(std::size(boundaries) == std::size(sections) + 1);
+using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
+
+template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool castle) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 3);
+    level.preloadNext(cart, castle ? 6 : 3);
     Stage stage(level);
     Resources resources;
     Models models(cart, resources, level);
     const Course *room = nullptr;
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto begin = std::clock();
-    for (unsigned i = 0; i < Controls::duelTicks; ++i) {
-        if (stage.cleared()) {
-            CHECK(stage.advance());
+    CpuSample sample{};
+    sample[0] = std::clock();
+    unsigned count = castle ? std::size(sections) : 4;
+    for (unsigned part = 1; part <= count; ++part) {
+        if (part > 1) {
+            CHECK(stage.cleared() && stage.advance());
         }
-        stage.step(Controls::duel(i));
-        if constexpr (prepare) {
-            if (room != &stage.room()) {
-                room = &stage.room();
-                changes.emplace(room->terrain);
+        for (unsigned i = boundaries[part - 1]; i < boundaries[part]; ++i) {
+            stage.step(castle ? Controls::castle(i) : Controls::duel(i));
+            if constexpr (prepare) {
+                if (room != &stage.room()) {
+                    room = &stage.room();
+                    changes.emplace(room->terrain);
+                }
+                auto view = stage.camera();
+                auto actors = models.draw(stage, view);
+                skipped += !changes->updateScene(view, actors, !stage.dirty.empty());
             }
-            auto view = stage.camera();
-            auto actors = models.draw(stage, view);
-            skipped += !changes->updateScene(view, actors, !stage.dirty.empty());
+            stage.dirty.clear();
         }
-        stage.dirty.clear();
+        sample[part] = std::clock();
     }
-    auto end = std::clock();
-    CHECK(begin != std::clock_t(-1) && end != std::clock_t(-1) && end > begin);
-    // Includes two unchanged views during scroll in World 1-2 area 2
-    // and four more where only the first scanline moves in World 1-3.
-    CHECK(stage.cleared() && !stage.deaths && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
-          stage.goal.timeBonus == 19600 && skipped == (prepare ? 1508u : 0u));
-    return 1e9 * double(end - begin) / CLOCKS_PER_SEC / Controls::duelTicks;
+    CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
+    if (castle) {
+        CHECK(!stage.cleared() && stage.atCheckpoint() && stage.completedStars == 12 && stage.starCoinMask == 2 &&
+              stage.coins == 57 && stage.stomps == 2 && stage.seconds() == 456 && stage.player.column() == 4280 &&
+              stage.player.row() == 432 && skipped == (prepare ? 1646u : 0u));
+    } else {
+        CHECK(stage.cleared() && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
+              stage.goal.timeBonus == 19600 && skipped == (prepare ? 1508u : 0u));
+    }
+    return sample;
 }
 
-static void benchmarkCore(const Cartridge &cart) {
-    std::array<double, 11> simulation{}, prepared{};
-    cpuSample<false>(cart);
-    cpuSample<true>(cart);
-    for (unsigned i = 0; i < simulation.size(); ++i) {
+static void benchmarkCore(const Cartridge &cart, bool castle) {
+    constexpr unsigned runs = 11;
+    std::array<CpuSample, runs> simulation{}, prepared{};
+    cpuSample<false>(cart, castle);
+    cpuSample<true>(cart, castle);
+    for (unsigned i = 0; i < runs; ++i) {
         if (i % 2) {
-            prepared[i] = cpuSample<true>(cart);
-            simulation[i] = cpuSample<false>(cart);
+            prepared[i] = cpuSample<true>(cart, castle);
+            simulation[i] = cpuSample<false>(cart, castle);
         } else {
-            simulation[i] = cpuSample<false>(cart);
-            prepared[i] = cpuSample<true>(cart);
+            simulation[i] = cpuSample<false>(cart, castle);
+            prepared[i] = cpuSample<true>(cart, castle);
         }
     }
-    std::ranges::sort(simulation);
-    std::ranges::sort(prepared);
-    std::cout << "route=duel ticks=" << Controls::duelTicks << " runs=" << simulation.size()
-              << " median_simulation_ns=" << simulation[simulation.size() / 2]
-              << " median_simulation_and_scene_ns=" << prepared[prepared.size() / 2] << '\n';
+    auto report = [&](unsigned first, unsigned last) {
+        unsigned ticks = boundaries[last] - boundaries[first];
+        auto median = [&](const auto &samples) {
+            std::array<std::clock_t, runs> elapsed;
+            for (unsigned i = 0; i < runs; ++i) {
+                elapsed[i] = samples[i][last] - samples[i][first];
+            }
+            std::ranges::sort(elapsed);
+            return 1e9 * double(elapsed[runs / 2]) / CLOCKS_PER_SEC / ticks;
+        };
+        std::cout << "route=" << (castle ? "castle" : "duel");
+        if (last == first + 1) {
+            std::cout << " section=" << sections[first];
+        }
+        std::cout << " ticks=" << ticks << " runs=" << runs << " median_simulation_ns=" << median(simulation)
+                  << " median_simulation_and_scene_ns=" << median(prepared) << '\n';
+    };
+    if (castle) {
+        for (unsigned i = 0; i < std::size(sections); ++i) {
+            report(i, i + 1);
+        }
+    }
+    report(0, castle ? std::size(sections) : 4);
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && std::string_view(argv[1]) == "--benchmark") {
-        benchmarkCore(Cartridge(argv[2]));
+    std::string_view option = argc > 1 ? argv[1] : "";
+    bool benchmark = option == "--benchmark" || option == "--benchmark-castle";
+    if (argc == 3 && benchmark) {
+        benchmarkCore(Cartridge(argv[2]), option == "--benchmark-castle");
         return 0;
     }
-    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) == "--benchmark")) {
-        std::cerr << "Usage: g3_course_core_tests [[--benchmark] ROM]\n";
+    if (argc > 2 || benchmark) {
+        std::cerr << "Usage: g3_course_core_tests [[--benchmark|--benchmark-castle] ROM]\n";
         return 2;
     }
     pacing();

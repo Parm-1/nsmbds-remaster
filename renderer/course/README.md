@@ -32,7 +32,9 @@ To practice just the fight, use `--play --course 1-7-2`. A direct start has a fr
 
 **World 1-4** — Use `--play --course 1-4` for a fresh start. Run across the first slopes and jump before the edge of the pit. Time the next jump to land on the hopping Koopa. A stomp removes its wings. Jump up through the brick column and take the high path past the checkpoint. The `ridge` replay demonstrates this route. The side pipes, enemy generators and alternate paths still need work. Press Enter at the castle to continue.
 
-**World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. The standalone campaign ends here.
+**World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
+
+**World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. The bonus room and castle boss fight are unfinished. The door stays closed.
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
@@ -104,16 +106,29 @@ cmake --build build/core -j4
 ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests "$rom"
 build/core/course/g3_course_core_tests --benchmark "$rom"
+build/core/course/g3_course_core_tests --benchmark-castle "$rom"
 ```
 
-The benchmark measures process CPU time per tick across the complete `duel` replay. It warms up both paths and alternates their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes the camera, draw lists and frame change detection. The second number includes the first workload. Both exclude course loading, model baking, Vulkan submission and display waits. Run a release build on the target device when comparing CPU costs.
+Use `--benchmark` for the tower fight route (`duel`) or `--benchmark-castle` for the seven sections through the castle hall. The longer benchmark reports each section and the full replay. It reads the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
-The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+Both benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
+
+The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
 | `finish` | 2,725 | `6f01d306` | 87,468 | 1 | 18,050 |
 | `stars` | 3,116 | `a99615d5` | 101,565 | 3 | 17,600 |
+
+### Castle animation on Vulkan
+
+The hall has eight tightropes, sixteen moving stone blocks, eight Lava Bubble spawns and three Dry Bones. The CPU simulates contacts in fixed point and keeps the camera level over the lava. It updates the list of nearby stone blocks when the camera crosses a tile boundary. Bubbles outside the activation region sleep.
+
+The surface uses a single resident mesh with 137 pairs of vertices at two-pixel intervals. The vertex shader adds the two waves from [SurfaceWaves](../../src/ov054/surface_waves.cpp). Each tick the host sends two phases and the texture frame in one 28-byte actor instance. The 9,864 bytes of vertex data and 1,632 bytes of indices stay on the device. The ropes use the same instance layout. Their pins stay fixed and the shader moves the bend under the player. Both effects use the normal actor pass.
+
+The surface phases, particle effects and timing of individual Lava Bubbles can differ from the DS. The port uses its own deterministic random sequence for those actors. The gameplay and camera checks below cover one route through the hall.
+
+In a release build on a shared x86-64 Linux VM, `--benchmark-castle` measured 0.42 microseconds of CPU time per tick for simulation alone and 1.03 microseconds with scene preparation across all seven sections. The castle section alone took 0.34 and 0.93 microseconds respectively. These 11-run medians exclude the graphics driver. They cannot predict device power consumption.
 
 ### World 1-5 CPU time
 
@@ -216,9 +231,11 @@ Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fr
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares instanced draws, a shared actor image and incremental terrain updates against individual fixed-count draws, three independent actor images and a full terrain redraw. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares instanced draws, a shared actor image and incremental terrain updates against individual fixed-count draws, three independent actor images and a full terrain redraw. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-castle` for the first castle hall (21,149 ticks), `--verify-sky` for World 1-5 (19,161 ticks), `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
+build/linux/course/g3_course_tests --verify-castle "$rom"
+build/linux/course/g3_course_tests --verify-castle "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-sky "$rom"
 build/linux/course/g3_course_tests --verify-sky "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-ridge "$rom"
@@ -237,7 +254,11 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-The `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It reused the previous image on 1,646 ticks. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+The `--verify-castle` test matched every RGBA pixel of the full redraw on all 21,149 ticks at both 1× and 4×. It reused the previous image on 1,646 ticks. Incremental terrain rendering dispatched 6,464,764 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 60.2% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 56.8%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+
+The castle window checks sample 42 ticks starting at route ticks 19,272, 19,670, 20,504 and 20,711 at 720p, 1080p, 1440p and 2160p respectively. At 1× and 4× all 336 presented frames matched the centered 4:3 reference including the side borders. The checks used Mesa software Vulkan on Linux. The x86-64 and emulated ARM64 builds also produced identical 1× images at 27 points in the hall.
+
+The shorter `--verify-sky` test matched the full RGBA redraw on all 19,161 ticks at both 1× and 4×. It also reused 1,646 images.
 
 | Full redraw baseline for `sky` | Full workgroups | Incremental workgroups | Reduction |
 | --- | ---: | ---: | ---: |
@@ -279,7 +300,7 @@ To compare release builds on one device, set `previous` to the path of the earli
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" --rom "$rom" --route sky --runs 3
 ```
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge` or `sky`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge`, `sky` or `castle`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -392,6 +413,15 @@ python3 renderer/course/benchmark.py --rom "$rom" --route sky --compare-redraw -
 
 The `sky` replay adds 2,608 ticks in World 1-5 for a total of 19,161. It reaches the castle at (6376, 752) with 41 coins, twelve Star Coins, two bonus lives and zero deaths. It collects two red coins, earns 1,000 points at the pole and gets a time bonus of 17,600.
 
+To cross the first castle hall, run
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route castle --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route castle --gpu low-power --scale 1 --timestamps --runs 3
+```
+
+The `castle` route appends 1,988 inputs to `sky`. After 21,149 gameplay ticks the player stands still at (4280, 432) with 57 coins, thirteen Star Coins, two bonus lives, 456 seconds remaining and no deaths. The benchmark checks that the checkpoint is active and the castle remains uncleared.
+
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
 
 ### Compare with the original game
@@ -434,7 +464,9 @@ The `ridge` route adds DS frames 23,255 through 25,290 inclusive. Its input chec
 
 The `sky` replay adds DS frames 26,397 through 29,004 inclusive after 1,106 map and entry ticks. The complete native input checksum is `837ca492`. All 2,608 samples from World 1-5 match the clean boot for fixed-point X and Y, velocity on both axes, form, regular coins, local Star Coin count and fixed-point time remaining. Both traces give `31ceb056`. The two stomps on walking Koopas at local ticks 445 and 469 change the vertical velocity on the contact tick. This check covers the recorded route. The earlier tower timing differences still apply, and the trace does not compare images.
 
-These sequences match the sampled fields of the USA game. The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames.
+The `castle` replay adds DS frames 30,229 through 32,216 inclusive after 1,224 map and entry ticks. Its native input checksum is `4f32eabd`. The port matched the clean boot on all 1,988 castle samples for fixed-point X and Y, velocity on both axes, form, regular coins, local Star Coin count and time remaining (`adacbbef`). The camera's left and top coordinates in pixels also matched (`8f371c9a`). These checks include the horizontal push from a descending spike and the bounce off the final Dry Bones. The earlier tower differences still apply.
+
+The reference uses a fresh save and the menu inputs in [benchmark.py](../play/benchmark.py). Loading a mid-level emulator state can change the timing by a tick. The `stars` detour checks the second Star Coin on tick 1,681, the third on tick 2,149 and a stomp on tick 2,241. Visual parity is separate. For example, the DS counters can trail the simulation by several frames. At the castle boss door, 41,549 of the 49,152 RGB pixels in one native 1× capture exactly matched a DS capture from the same route. Most of the differences were in the bottom 22 rows around the lava.
 
 ### Read the counters
 
@@ -667,7 +699,9 @@ For the translated `g3_actorVertex` entry point, a Metal vertex descriptor can r
 | 4 | Anchor, horizontal scale and depth | Instance | 0 | `.float4` |
 | 5 | Vertical scale | Instance | 16 | `.float` |
 | 6 | Palette offset and animation flags | Instance | 20 | `.uint` |
-| 7 | Fixed-point cosine and sine | Instance | 24 | `.short2` |
+| 7 | Rotation, rope bend or wave phases | Instance | 24 | `.short2` |
+
+Bits 26–27 of attribute 6 select the interpretation of attribute 7. Zero keeps the ordinary rotation or platform transform. One supplies the horizontal and vertical rope bend in 1/128 pixels. Two supplies two signed phases with 65,536 units per revolution. For the wave mesh the low 16 bits of attribute 6 select the texture offset in eight-byte units. Other indexed materials use bits 0–25 for the palette offset.
 
 Each indexed draw contains five 32-bit words in order, matching `MTLDrawIndexedPrimitivesIndirectArguments`. Use the index count, instance count, first index in 16-bit elements, signed base vertex and first instance. The Metal vertex formats above describe storage before vertex fetch converts colors and extends the two signed shorts. Apple SDK compilation and device tests are still pending.
 

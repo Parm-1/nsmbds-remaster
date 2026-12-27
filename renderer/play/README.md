@@ -168,7 +168,16 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 This compares 14,517 gameplay ticks. The last 6,072 cover the tower from DS frame 15,657 through 21,728. As with `spire`, the benchmark excludes 3,012 ticks of map and entry transitions between courses. The native run must clear the tower with three door transfers, ten Star Coins, 17 regular coins, two bonus lives, no deaths and a time bonus of 19,600. The DS player runs the full simulation and both displays. The standalone player runs the supported gameplay systems and renders one view.
 
-For the longest tested route through World 1-5, run
+To benchmark the route through the first castle hall, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route castle --runs 1
+```
+
+The `castle` route measures 21,149 gameplay ticks in seven segments. It skips 6,868 ticks of map navigation and entry animations in the timing calculation. The last 1,988 ticks cover the castle hall up to the red door. The standalone player must arrive with 57 coins, thirteen Star Coins, two bonus lives, the checkpoint active, 456 seconds remaining and no deaths. This comparison stops before the castle boss. The two players still run different sets of game systems.
+
+To stop at World 1-5, run
 
 ```sh
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \

@@ -17,6 +17,7 @@ void main() {
     float vertical = scaleY;
     uv = coord;
     color = rgba;
+    material = params;
     if ((appearance & 0x80000000u) != 0u) {
         vec2 cs = vec2(turn) / 4096.0;
         mat2 rotation = mat2(cs.x,cs.y,-cs.y,cs.x);
@@ -39,6 +40,21 @@ void main() {
         } else {
             local.xy = rotation * local.xy;
         }
+    } else if ((appearance & 0x08000000u) != 0u) {
+        // SurfaceWaves adds two fixed12 waves at two-pixel intervals.
+        // Recreate the 12-bit phase lookup and round each column once.
+        vec2 phase = floor((position.zw + vec2(turn)) / 16.0);
+        vec2 wave = roundEven(sin(phase * (6.28318530718 / 4096.0)) * 4096.0);
+        float crest = floor((dot(floor(wave * coord + 0.5),vec2(1.0)) + 2048.0) / 4096.0);
+        local.y = position.y > 0.0 ? crest : position.y;
+        local.z = 0.0;
+        uv = vec2(position.x, (crest - local.y) * 0.75);
+        material.x += appearance & 0xffffu;
+    } else if ((appearance & 0x04000000u) != 0u) {
+        // End pins stay fixed. Preserve the horizontal texture rate
+        // as the point underneath the player moves along the line.
+        local.xy += vec2(turn) * (position.w / 128.0);
+        uv.x += 2.0 * float(turn.x) * (position.w / 128.0);
     } else if (any(notEqual(turn,ivec2(0)))) {
         // Share one resident mesh across every angle.
         vec2 cs = vec2(turn) / 4096.0;
@@ -62,8 +78,7 @@ void main() {
     }
     vec2 p = anchor.xy + local.xy * vec2(anchor.z,-vertical);
     gl_Position = vec4(p / vec2(128,96) - 1.0, anchor.w - local.z/128.0, 1);
-    material = params;
     // The eyes have their own compressed texture. Only 8-bit indexed
     // materials switch palette for power changes and enemy variants.
-    if (((params.x>>26)&7u)==4u) material.y += appearance & 0x0fffffffu;
+    if (((params.x>>26)&7u)==4u) material.y += appearance & 0x03ffffffu;
 }
