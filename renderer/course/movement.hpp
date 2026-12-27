@@ -232,6 +232,11 @@ struct Controls {
             {44, 0},        {44, -1},       {12, 1},       {4, 0}};
         return sprint(tick - vaultTicks, inputs);
     }
+    // Replay the climb from the default tower entrance with fresh counters.
+    static constexpr unsigned wallsTicks = spireTicks - summitTicks;
+    static Controls walls(unsigned tick) {
+        return tick < wallsTicks ? spire(summitTicks + tick) : Controls{};
+    }
     static constexpr unsigned duelTicks = spireTicks + 1532;
     static Controls duel(unsigned tick) {
         if (tick < spireTicks) {

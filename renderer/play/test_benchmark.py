@@ -21,6 +21,7 @@ class CourseBenchmark(unittest.TestCase):
             'sky': 19161,
             'castle': 21149,
             'hall': 1988,
+            'walls': 4540,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
         tower_results = {
@@ -33,11 +34,14 @@ class CourseBenchmark(unittest.TestCase):
             'castle': (456, 13, 2, 0),
             'hall': (456, 1, 0, 0),
             'spire': (406, 10, 2, 2),
+            'walls': (406, 3, 0, 2),
         }
         tower = route in tower_results
         segments = [(4200, ticks)]
         if route == 'hall':
             segments = [(30229, 1988)]
+        elif route == 'walls':
+            segments = [(15657, 4540)]
         elif tower or route in ('relay', 'canopy', 'summit'):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
@@ -80,7 +84,8 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                self.assertEqual(command[command.index('--course') + 1], '1-8' if route == 'hall' else '1-1')
+                start = {'hall': '1-8', 'walls': '1-7'}.get(route, '1-1')
+                self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
                 info = 'device=GPU'
@@ -111,6 +116,7 @@ class CourseBenchmark(unittest.TestCase):
                         'castle': ('4280,432', 57, 'small', 2, 2, 0, 0),
                         'hall': ('4280,432', 16, 'small', 2, 2, 0, 0),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
+                        'walls': ('327,224', 39, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
                         'ascent': ('430,1040', 99, 'small', 1, 5, 0, 0),
                         'tower': ('488,1632', 96, 'small', 1, 1, 0, 0),
@@ -240,6 +246,24 @@ class CourseBenchmark(unittest.TestCase):
                 self.compare(route=route)
                 with self.assertRaises(SystemExit):
                     self.compare('state', route)
+
+    def test_walls(self):
+        self.compare(route='walls')
+        self.compare(route='walls', window=1080)
+        for fault in ('checkpoint', 'doors', 'view', 'state', 'star', 'one_up'):
+            with self.subTest(fault=fault), self.assertRaises(SystemExit):
+                self.compare(fault, 'walls')
+
+        walls = [2030, 2031] * 2270
+        spire = [4095] * 8445 + walls
+        with patch.object(benchmark, 'course_inputs', side_effect=[walls, spire]):
+            movie = benchmark.course_movie('course', 'walls')
+        self.assertEqual(movie, benchmark.relay_movie(spire))
+        self.assertEqual(movie[15657 - 4200:], walls)
+        spire[-1] ^= 1
+        with patch.object(benchmark, 'course_inputs', side_effect=[walls, spire]):
+            with self.assertRaisesRegex(SystemExit, 'walls inputs'):
+                benchmark.course_movie('course', 'walls')
 
     def test_hall(self):
         self.compare(route='hall')

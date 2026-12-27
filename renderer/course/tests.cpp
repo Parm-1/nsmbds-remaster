@@ -1,5 +1,6 @@
 #include "models.hpp"
 #include "frame_changes.hpp"
+#include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
@@ -572,6 +573,34 @@ static void surfacePixels() {
                 std::memcpy(&actual, pixels.data() + 4 * ((32 + y) * 256 + 16 + x), 4);
                 CHECK(actual == (color >> 24 ? color : 0xff000000u));
             }
+        }
+    }
+}
+
+static void stonePixels() {
+    g3::Vulkan gpu;
+    gpu.loadTerrain(*std::make_unique<g3::Terrain>());
+    StoneTextures::Tile tile;
+    for (unsigned i = 0; i < tile.size(); ++i) {
+        tile[i] = i % 13 ? 0xff800000u | i : 0;
+    }
+    constexpr unsigned address = StoneTextures::address(StoneTextures::count - 1);
+    gpu.writeTexture(address * 8, std::as_bytes(std::span(tile)));
+    auto corner = [](float x, float y) {
+        return g3::Vertex{{x, -y, 0, 0}, x - 7, y - 9, 0xffffffff, address, StoneTextures::material};
+    };
+    g3::Vertex vertices[] = {corner(0, 0), corner(0, 48), corner(48, 0), corner(48, 48)};
+    g3::Index indices[] = {0, 1, 2, 2, 1, 3};
+    gpu.loadActors(vertices, indices);
+    g3::Actor wall{0, 6, {16, 32, 1, 0.08f}};
+    gpu.submitTerrain({}, true, std::span(&wall, 1));
+    auto pixels = gpu.pixels();
+    for (unsigned y = 0; y < 48; ++y) {
+        for (unsigned x = 0; x < 48; ++x) {
+            g3::Word actual;
+            std::memcpy(&actual, pixels.data() + 4 * ((32 + y) * 256 + 16 + x), 4);
+            auto expected = tile[((y + 7) % 16) * 16 + (x + 9) % 16];
+            CHECK(actual == (expected ? expected : 0xff000000u));
         }
     }
 }
@@ -1387,6 +1416,8 @@ static void pipeRoute(const Cartridge &rom) {
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode, unsigned scale) {
     bool hall = mode == "--verify-hall";
+    bool walls = mode == "--verify-walls";
+    bool isolated = hall || walls;
     bool castle = mode == "--verify-castle";
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
@@ -1396,10 +1427,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool ascent = vault || mode == "--verify-ascent";
     bool tower = ascent || mode == "--verify-tower";
     bool summit = tower || mode == "--verify-summit";
-    bool third = !hall && mode != "--verify-tiles";
+    bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {1, hall ? 8u : 1u, 1});
-    if (!hall) {
+    Level level(cart, {1, hall ? 8u : walls ? 7u : 1u, 1});
+    if (!isolated) {
         level.preloadNext(cart, castle ? 6 : sky ? 5 : ridge ? 4 : tower ? 3 : third ? 2 : 1);
     }
     Stage stage(level);
@@ -1416,6 +1447,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
     auto ticks = hall     ? Controls::hallTicks
+                 : walls  ? Controls::wallsTicks
                  : castle ? Controls::castleTicks
                  : sky    ? Controls::skyTicks
                  : ridge  ? Controls::ridgeTicks
@@ -1427,10 +1459,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit ? Controls::summitTicks
                  : third  ? Controls::canopyTicks
                           : Controls::relayTicks;
-    auto controls = hall ? Controls::hall : vault ? Controls::castle : summit ? Controls::ascent : Controls::canopy;
+    auto controls = hall     ? Controls::hall
+                    : walls  ? Controls::walls
+                    : vault  ? Controls::castle
+                    : summit ? Controls::ascent
+                             : Controls::canopy;
     for (unsigned i = 0; i < ticks; ++i) {
-        if (!hall && (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks ||
-                      i == Controls::duelTicks || i == Controls::ridgeTicks || i == Controls::skyTicks)) {
+        if (!isolated && (i == Controls::starTicks || i == Controls::relayTicks || i == Controls::summitTicks ||
+                          i == Controls::duelTicks || i == Controls::ridgeTicks || i == Controls::skyTicks)) {
             CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::skyTicks     ? 3u
                                                             : i == Controls::ridgeTicks ? 0u
                                                             : i == Controls::relayTicks ? 1u
@@ -1495,9 +1531,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         CHECK(stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
               stage.doors == 3 && stage.room().address.area == 2 && stage.boss.phase == TowerBoss::Gone &&
               stage.stomps == 4 && stage.goal.timeBonus == 19600);
-    } else if (spire) {
-        CHECK(!stage.cleared() && stage.starCoinMask == 7 && stage.completedStars == 7 && stage.coins == 17 &&
-              stage.atCheckpoint() && stage.doors == 2 && stage.player.column() == 327 && stage.player.row() == 224);
+    } else if (spire || walls) {
+        CHECK(stage.completedStars == (walls ? 0u : 7u) && stage.coins == (walls ? 39u : 17u));
+        CHECK(!stage.cleared() && stage.starCoinMask == 7 && stage.seconds() == 406 && stage.atCheckpoint() &&
+              stage.doors == 2 && stage.player.column() == 327 && stage.player.row() == 224);
     } else if (vault) {
         CHECK(!stage.cleared() && stage.starCoinMask == 3 && stage.completedStars == 7 && stage.coins == 7 &&
               stage.atCheckpoint() && stage.doors == 2 && stage.room().viewId == 0);
@@ -1523,7 +1560,7 @@ int main(int argc, char **argv) {
         (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
          mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge" || mode == "--verify-sky" ||
-         mode == "--verify-castle" || mode == "--verify-hall")) {
+         mode == "--verify-castle" || mode == "--verify-hall" || mode == "--verify-walls")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -1538,7 +1575,8 @@ int main(int argc, char **argv) {
     }
     if (argc > 2) {
         throw std::invalid_argument(
-            "Expected [ROM] or --verify-{tiles,canopy,summit,tower,ascent,vault,spire,duel,ridge,sky,castle,hall} ROM "
+            "Expected [ROM] or "
+            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,castle,hall} ROM "
             "[--scale N]");
     }
     parser();
@@ -1546,6 +1584,7 @@ int main(int argc, char **argv) {
     rewards();
     changes();
     surfacePixels();
+    stonePixels();
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);
     pixels();

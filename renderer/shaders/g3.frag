@@ -90,10 +90,11 @@ void main() {
         if ((material.y >> 16) == 1u) result.rgb = mix(color.rgb, texel.rgb, texel.a);
         else result *= texel;
     } else if (formatHint == 9u && (material.y & 0x4000u) != 0u) {
-        // Native surface frames use format zero and a reserved palette
-        // bit. The vertex shader has already selected the animation frame.
+        // Native RGBA8 tiles repeat in X. Bit zero selects Y repeat
+        // for walls, while animated surface frames clamp at the edge.
         ivec2 st = ivec2(floor(uv));
-        uint pixel = uint(clamp(st.y, 0, 15)) * 16u + (uint(st.x) & 15u);
+        uint row = (material.y & 1u) != 0u ? uint(st.y) & 15u : uint(clamp(st.y, 0, 15));
+        uint pixel = row * 16u + (uint(st.x) & 15u);
         result = unpackUnorm4x8(data[(material.x * 2u + pixel) & 0x1ffffu]);
     }
     if (result.a == 0.0) discard;

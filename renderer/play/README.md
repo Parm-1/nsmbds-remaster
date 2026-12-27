@@ -169,6 +169,25 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 This measures 12,985 gameplay ticks, including 4,540 tower ticks on DS frames 15,657 through 20,196. The port must finish with ten Star Coins, two bonus lives, 17 regular coins, zero deaths and 406 seconds on the clock. The fight is outside this comparison. See the [player state checks](../course/README.md#compare-with-the-original-game) for two samples that differed on a clean boot.
 
+To time only the climb from tower entry to the red door, run
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route walls --native-gpu low-power --runs 2
+```
+
+The benchmark checks that `walls` matches the last 4,540 inputs of `spire`. The DS core replays the first 15,657 frames from a temporary clean save before timing starts. The native player starts directly in slot 1-7 with fresh counters and finishes with 39 regular coins, three Star Coins and no bonus lives. Both runs exclude the boss fight. The DS core simulates both screens and the complete game. The native timing covers the implemented gameplay systems and one 4:3 Vulkan view.
+
+Two alternating headless pairs on the Linux x86-64 VM gave the following median microseconds per tick at 1×. The DS core used the JIT and single-threaded software graphics. The standalone port used Vulkan with Mesa llvmpipe and two graphics workers. Both runs of the DS player ended with matching RAM (`248a9d3f`), top screen (`24ad90df`) and bottom screen (`e703a1d0`) checksums. The native runs matched each other in final state and pixels.
+
+| Metric | melonDS 1.1 | Standalone |
+| --- | ---: | ---: |
+| Main thread CPU | 7,234.07 | 32.58 |
+| Process CPU | 7,234.07 | 1,499.79 |
+| Elapsed time | 7,240.87 | 1,169.78 |
+
+These are end-to-end measurements with different simulation and display workloads. The [native texture comparison](../course/README.md#tower-replay-results) isolates the wall rendering change. The DS image at the door still differs from the port.
+
 To include the first tower fight and clear, run
 
 ```sh

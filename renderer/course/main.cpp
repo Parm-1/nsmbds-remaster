@@ -43,6 +43,7 @@ constexpr Route routes[] = {
     {"ascent", Controls::ascent, Controls::ascentTicks, "1-1", 3},
     {"vault", Controls::vault, Controls::vaultTicks, "1-1", 3},
     {"spire", Controls::spire, Controls::spireTicks, "1-1", 3},
+    {"walls", Controls::walls, Controls::wallsTicks, "1-7"},
     {"duel", Controls::duel, Controls::duelTicks, "1-1", 3},
     {"ridge", Controls::ridge, Controls::ridgeTicks, "1-1", 4},
     {"sky", Controls::sky, Controls::skyTicks, "1-1", 5},
@@ -93,7 +94,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                                                 "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "duel, ridge, sky, castle or hall");
+                                                "walls, duel, ridge, sky, castle or hall");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -201,7 +202,7 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|duel|ridge|sky|castle|hall]"
+                       "spire|walls|duel|ridge|sky|castle|hall]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"

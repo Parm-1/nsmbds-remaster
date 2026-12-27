@@ -1,6 +1,7 @@
 #include "models.hpp"
 #include "frame_changes.hpp"
 #include "frame_clock.hpp"
+#include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
 #include <algorithm>
@@ -607,6 +608,46 @@ static void surfaceColors() {
     }
     expectError<std::runtime_error>([&] { WaveTexture bad{std::span(indices).first(2047), palette}; });
     expectError<std::runtime_error>([&] { WaveTexture bad{indices, std::span(palette).first(63)}; });
+}
+
+static void stoneColors() {
+    // Offset each 4x4 selector past two unused colors. Alternate the
+    // index order each row so both block and row strides are exercised.
+    std::array<std::uint8_t, 12> palette = {1, 0, 2, 0, 31, 0, 0, 124, 224, 3, 255, 255};
+    std::array<std::uint8_t, 64> blocks;
+    std::array<std::uint8_t, 32> selectors;
+    for (unsigned i = 0; i < 16; ++i) {
+        selectors[2 * i] = 1;
+        selectors[2 * i + 1] = ((i / 4 + i % 4) % 4) << 6;
+        for (unsigned y = 0; y < 4; ++y) {
+            blocks[4 * i + y] = y % 2 ? 0x1b : 0xe4;
+        }
+    }
+    constexpr g3::Word red = 0xff0000ff, blue = 0xffff0000, green = 0xff00ff00;
+    constexpr g3::Word colors[][4] = {{red, blue, green, 0},
+                                      {red, blue, 0xff800080, 0},
+                                      {red, blue, green, 0xffffffff},
+                                      {red, blue, 0xff60009f, 0xff9f0060}};
+    auto tile = StoneTextures::compressed(blocks, selectors, palette);
+    for (unsigned y = 0; y < 16; ++y) {
+        for (unsigned x = 0; x < 16; ++x) {
+            CHECK(tile[16 * y + x] == colors[(x / 4 + y / 4) % 4][y % 2 ? 3 - x % 4 : x % 4]);
+        }
+    }
+    std::array<std::uint8_t, 128> spikes{};
+    spikes.front() = 0x32;
+    spikes.back() = 0x40;
+    auto edge = StoneTextures::indexed(spikes, palette);
+    CHECK(edge[0] == red && edge[1] == blue && edge[254] == 0 && edge[255] == green);
+    expectError<std::runtime_error>([&] { StoneTextures::indexed(std::span(spikes).first(127), palette); });
+    spikes[0] = 15;
+    expectError<std::runtime_error>([&] { StoneTextures::indexed(spikes, palette); });
+    expectError<std::runtime_error>(
+        [&] { StoneTextures::compressed(blocks, std::span(selectors).first(31), palette); });
+    expectError<std::runtime_error>(
+        [&] { StoneTextures::compressed(std::span(blocks).first(63), selectors, palette); });
+    expectError<std::runtime_error>(
+        [&] { StoneTextures::compressed(blocks, selectors, std::span(palette).first(11)); });
 }
 
 static void overhang() {
@@ -2420,6 +2461,7 @@ int main(int argc, char **argv) {
     launchers();
     movingStones();
     surfaceColors();
+    stoneColors();
     boards();
     overhang();
     shells();

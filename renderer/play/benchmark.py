@@ -12,7 +12,9 @@ import tempfile
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
-                'sky': 19161, 'castle': 21149, 'hall': 1988}
+                'sky': 19161, 'castle': 21149, 'hall': 1988, 'walls': 4540}
+# Full replay, preceding replay and starting course for isolated segments.
+ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'walls': ('spire', 'summit', '1-7')}
 # Native tick and number of intervening DS world-map ticks at each exit.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
@@ -66,19 +68,20 @@ def relay_movie(inputs):
 
 def course_movie(course, route):
     inputs = course_inputs(course, route)
-    if route == 'hall':
-        # A clean DS save must reach the castle through all earlier levels.
-        # Verify the isolated replay before seeking to the timed segment.
-        castle = course_inputs(course, 'castle')
-        if castle[COURSE_TICKS['sky']:] != inputs:
-            raise SystemExit('Standalone hall inputs differ from the castle replay')
-        inputs = castle
+    if route in ISOLATED:
+        # A clean DS save must traverse the earlier levels. Verify the
+        # isolated replay against its full route before seeking.
+        parent, prefix, _ = ISOLATED[route]
+        full = course_inputs(course, parent)
+        if full[COURSE_TICKS[prefix]:] != inputs:
+            raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
+        inputs = full
     return relay_movie(inputs)
 
 
 def gameplay_segments(route):
-    if route == 'hall':
-        yield list(gameplay_segments('castle'))[-1]
+    if route in ISOLATED:
+        yield list(gameplay_segments(ISOLATED[route][0]))[-1]
         return
     skip, start = 4200, 0
     for tick, length in HANDOFFS:
@@ -199,15 +202,16 @@ def compare_course(args, player, movie):
               'hall': 'First castle hall to the boss door',
               'duel': 'World 1-1 through the first tower fight',
               'spire': 'World 1-1 to the first tower boss door',
+              'walls': 'First tower entrance to the boss door',
               'vault': 'World 1-1 through both tower doors',
               'ascent': 'World 1-1 past the tower checkpoint'}.get(route, 'World 1-1')
     window = args.window_height
     mode = f'paced {window}p window' if window else 'headless'
     print(f'{levels} ({route}), {mode}, same {ticks} inputs. Workloads differ.')
     excluded = sum(length for tick, length in HANDOFFS if tick < int(ticks))
-    if route == 'hall':
+    if route in ISOLATED:
         skip, _ = next(gameplay_segments(route))
-        print(f'DS timing excludes the first {skip} frames. The standalone hall starts with fresh counters.')
+        print(f'DS timing excludes the first {skip} frames. The standalone route starts with fresh counters.')
     elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
@@ -228,7 +232,7 @@ def compare_course(args, player, movie):
             else:
                 # Read the final native image once, after draining the measured queue.
                 image = movie.parent / f'course-{index}.ppm'
-                start = '1-8' if route == 'hall' else '1-1'
+                start = ISOLATED[route][2] if route in ISOLATED else '1-1'
                 cmd = [args.native_course.resolve(), '--course', start, '--play', '--route', route, '--dump', image]
                 if args.native_gpu:
                     cmd.extend(['--gpu', args.native_gpu])
@@ -275,6 +279,7 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'duel': ('353,496', '17', '0', 'small', '4', '7', '0'),
                     'spire': ('327,224', '17', '0', 'small', '1', '7', '0'),
+                    'walls': ('327,224', '39', '0', 'small', '1', '7', '0'),
                     'vault': ('472,1344', '7', '0', 'small', '1', '3', '0'),
                     'ascent': ('430,1040', '99', '0', 'small', '1', '5', '0'),
                     'tower': ('488,1632', '96', '0', 'small', '1', '1', '0'),
@@ -285,7 +290,7 @@ def compare_course(args, player, movie):
                     goal = fields['cleared'], fields['goal_one_up'], fields['time_bonus']
                     if goal != ('1', '1', bonus):
                         raise SystemExit('Unexpected standalone castle result')
-                if route == 'hall' or COURSE_TICKS[route] > HANDOFFS[0][0]:
+                if route in ISOLATED or COURSE_TICKS[route] > HANDOFFS[0][0]:
                     goal = tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'total_star_coins',
                                                      'bonus_lives', 'time_bonus', 'goal_points', 'goal_one_up', 'seconds'))
                     castle = {
@@ -297,6 +302,7 @@ def compare_course(args, player, movie):
                         'castle': ('0', '1-8', '1', '13', '2', '0', '0', '0', '456'),
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'spire': ('0', '1-7', '1', '10', '2', '0', '0', '0', '406'),
+                        'walls': ('0', '1-7', '1', '3', '0', '0', '0', '0', '406'),
                         'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
                         'ascent': ('0', '1-7', '1', '9', '1', '0', '0', '0', '438'),
                         'tower': ('0', '1-7', '1', '8', '1', '0', '0', '0', '462'),
@@ -306,9 +312,9 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('ascent', 'vault', 'spire', 'duel', 'ridge', 'sky', 'castle', 'hall') and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
-                if route in ('vault', 'spire', 'duel', 'ridge', 'sky', 'castle', 'hall'):
+                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall'):
                     doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
                         raise SystemExit('Unexpected final room or door count')

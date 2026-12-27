@@ -120,6 +120,31 @@ The optional ROM run checks all five tower routes, the boss positions, fireball 
 | `finish` | 2,725 | `6f01d306` | 87,468 | 1 | 18,050 |
 | `stars` | 3,116 | `a99615d5` | 101,565 | 3 | 17,600 |
 
+### Moving walls on Vulkan
+
+The tower and first castle reuse the same nine stone tiles and four spike strips. The [loader](stone_textures.hpp) expands them once when the first room with moving stones loads. It resolves each 4 × 4 block's palette selector and interpolation mode, rounds the final channels to RGBA8 and preserves transparent spike pixels. Each visible wall still uses up to nine quads and two spike strips.
+
+The 13 tiles occupy 13,312 bytes starting at byte `0x72000` in the existing texture buffer. They replace 2,000 bytes of packed images, selectors and palettes. One upload covers every room in the route. The [fragment shader](../shaders/g3.frag) reads a single word per sample, with no palette lookup. In the native actor path, texture format zero and palette value `0x4001` select a 16 × 16 tile that repeats in both directions. The lava surface uses `0x4000` to clamp Y. These values apply to the translated Metal shader too.
+
+#### Tower replay results
+
+Four pairs at each scale alternated the two renderers on the same 4,540-tick `walls` replay. The baseline linked the new replay selector with the [previous course and renderer libraries](https://github.com/Parm-1/nsmbds-remaster/commit/4f513718cee6c24ece4f3bce5669cd8e10f4301e). Both builds submitted 29,194 actor draws and 1,265,367 terrain workgroups. The runs used three logical CPUs on Linux x86-64, Mesa llvmpipe with two workers, headless rendering and no timestamp queries.
+
+Times are median microseconds per tick. The percentage compares medians. The last column counts pairs where the new build used less time.
+
+| Scale | Metric | Packed | RGBA8 | Change | Lower in |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | Main thread CPU | 26.20 | 20.64 | −21.2% | 4/4 |
+| 1× | Process CPU | 1,393.66 | 1,226.93 | −12.0% | 3/4 |
+| 1× | Elapsed time | 1,053.75 | 937.37 | −11.0% | 4/4 |
+| 4× | Main thread CPU | 45.82 | 46.95 | +2.5% | 2/4 |
+| 4× | Process CPU | 9,370.59 | 7,478.31 | −20.2% | 4/4 |
+| 4× | Elapsed time | 5,539.68 | 4,578.38 | −17.4% | 4/4 |
+
+Process CPU includes software rasterization. At 4× the main thread used slightly more time while total CPU time fell in all four pairs. A hardware GPU and power measurements are still needed to estimate battery impact.
+
+Separate pixel checks matched all 4,540 frames against the previous build at both 1× and 4×. At both scales, `--verify-walls` also matched incremental rendering against full redraws, skipping 374 unchanged frames. The ARM64 Linux build under QEMU matched x86 player states and camera positions on all 4,540 ticks and rendered identical pixels on 78 sampled frames.
+
 ### Castle animation on Vulkan
 
 The hall has eight tightropes, sixteen moving stone blocks, eight Lava Bubble spawns and three Dry Bones. The CPU simulates contacts in fixed point and keeps the camera level over the lava. It updates the list of nearby stone blocks when the camera crosses a tile boundary. Bubbles outside the activation region sleep.
@@ -267,6 +292,7 @@ build/linux/course/g3_course_tests --verify-ridge "$rom"
 build/linux/course/g3_course_tests --verify-ridge "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-duel "$rom"
 build/linux/course/g3_course_tests --verify-spire "$rom"
+build/linux/course/g3_course_tests --verify-walls "$rom"
 build/linux/course/g3_course_tests --verify-vault "$rom"
 build/linux/course/g3_course_tests --verify-ascent "$rom"
 build/linux/course/g3_course_tests --verify-tower "$rom"
@@ -341,7 +367,7 @@ To compare release builds on one device, set `previous` to the path of the earli
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" --rom "$rom" --route sky --runs 3
 ```
 
-Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `duel`, `ridge`, `sky`, `castle` or `hall`.
+Run the paced test without a window to measure the cost of the simulation and rendering. Set `--route` to `idle`, `run`, `mushroom`, `hill`, `damage`, `triple`, `pipe`, `finish`, `stars`, `relay`, `canopy`, `summit`, `tower`, `ascent`, `vault`, `spire`, `walls`, `duel`, `ridge`, `sky`, `castle` or `hall`.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route idle --realtime --timestamps --runs 3
@@ -431,7 +457,16 @@ build/linux/course/g3_course --rom "$rom" --play --route spire --window-height 1
 python3 renderer/course/benchmark.py --rom "$rom" --route spire --window-height 1080 --compare-window-tiles --runs 3 --timestamps
 ```
 
-The 12,985-tick `spire` route adds 1,419 inputs to `vault`. It finishes at (327, 224) with 406 seconds left, 17 regular coins, ten Star Coins across the four courses, two bonus lives and zero deaths. The player is standing still in front of the red door. To enter the arena and watch the clear, run
+The 12,985-tick `spire` route adds 1,419 inputs to `vault`. It finishes at (327, 224) with 406 seconds left, 17 regular coins, ten Star Coins across the four courses, two bonus lives and zero deaths. The player is standing still in front of the red door.
+
+To measure the moving walls without playing the three earlier courses, use `walls`. It starts at the tower entrance in slot 1-7 with fresh counters and replays the final 4,540 inputs of `spire`. It passes through both side room doors and reaches the same red door with 39 regular coins, all three tower Star Coins and zero deaths.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route walls --window-height 1080 --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route walls --gpu low-power --scale 4 --timestamps --runs 3
+```
+
+To enter the arena and watch the clear, run
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route duel --window-height 1080 --scale 4

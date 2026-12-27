@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "main/file_ids.h"
 #include <algorithm>
@@ -174,6 +175,49 @@ struct Pose {
 struct Material {
     Word texture = 0, palette = 0;
 };
+
+using StoneMaterials = std::array<Material, StoneTextures::count>;
+
+StoneMaterials loadStones(g3::ActorUpload &gpu, Bytes faces, std::array<Bytes, 4> spikes) {
+    static_assert(WaveTexture::base + sizeof(WaveTexture) <= StoneTextures::base);
+    StoneTextures pages;
+    auto load = [&](Bytes file, unsigned first, unsigned count) {
+        auto data = unpack(file.subspan(4));
+        Resource root{data};
+        auto tex = root.at(root.word(16));
+        auto images = tex.at(tex.u16(14)), palettes = tex.at(tex.word(52));
+        Resource colors{tex.range(tex.word(56), tex.u16(48) * 8)};
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned attr = images.entry(i).word(0);
+            unsigned offset = (attr & 65535) * 8;
+            bool packed = first + i < StoneTextures::faces;
+            if (((attr >> 20) & 63) != 9 || ((attr >> 26) & 7) != (packed ? 5u : 3u) ||
+                (!packed && !(attr & (1u << 29)))) {
+                throw std::runtime_error("Expected 16x16 wall or spike texture");
+            }
+            auto palette = colors.at(palettes.entry(i).u16(0) * 8).bytes;
+            auto &tile = pages.tiles[first + i];
+            if (packed) {
+                unsigned size = tex.u16(28) * 8;
+                Resource blocks{tex.range(tex.word(36), size)}, selectors{tex.range(tex.word(40), size / 2)};
+                tile = StoneTextures::compressed(blocks.range(offset, 64), selectors.range(offset / 2, 32), palette);
+            } else {
+                Resource indices{tex.range(tex.word(20), tex.u16(12) * 8)};
+                tile = StoneTextures::indexed(indices.range(offset, 128), palette);
+            }
+        }
+    };
+    load(faces, 0, StoneTextures::faces);
+    for (unsigned i = 0; i < spikes.size(); ++i) {
+        load(spikes[i], StoneTextures::faces + i, 1);
+    }
+    gpu.writeTexture(StoneTextures::base, std::as_bytes(std::span(pages.tiles)));
+    StoneMaterials materials;
+    for (unsigned i = 0; i < materials.size(); ++i) {
+        materials[i] = {StoneTextures::address(i), StoneTextures::material};
+    }
+    return materials;
+}
 
 struct TextureBank {
     Resource tex;
@@ -458,7 +502,7 @@ struct Cache {
 
     // NinePartQuad repeats texels over the centre and edges. Even a
     // room-wide wall needs at most nine quads plus two spike strips.
-    g3::Actor stone(const Course::Stone &s, const std::array<Material, 13> &materials) {
+    g3::Actor stone(const Course::Stone &s, const StoneMaterials &materials) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         auto quad = [&](unsigned part, int l, int t, int r, int b) {
@@ -1014,27 +1058,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     Material caps[2]{}, stem{};
     constexpr unsigned capFiles[] = {FILE_ENEMY_I_KINOKO_ASHIBA_NSBTX, FILE_ENEMY_I_KINOKO_ASHIBA2_NSBTX};
     Material springCap{}, springStem{};
-    std::array<Material, 13> stoneMaterials{};
+    StoneMaterials stoneMaterials{};
     std::vector<std::pair<const Course::Stone *, g3::Actor>> meshes;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             if (!room->stones.empty()) {
                 if (!stoneMaterials[0].texture) {
-                    // Only the materials survive the upload. All instances
-                    // share the same compressed texture and selector pages.
-                    auto load = [&](unsigned file, unsigned base, unsigned palette, unsigned first, unsigned count) {
-                        auto data = unpack(cart.file(file).subspan(4));
-                        Resource root{data};
-                        TextureBank bank(gpu, root.at(root.word(16)), base, palette);
-                        for (unsigned i = 0; i < count; ++i) {
-                            stoneMaterials[first + i] = bank.material(i);
-                        }
-                    };
-                    load(0x618, 0x45000, 0x7500, 0, 9);
-                    constexpr unsigned files[] = {0x557, 0x558, 0x555, 0x556};
-                    for (unsigned i = 0; i < 4; ++i) {
-                        load(files[i], 0x45800 + 128 * i, 0x7740 + 16 * i, 9 + i, 1);
-                    }
+                    stoneMaterials =
+                        loadStones(gpu, cart.file(0x618),
+                                   {cart.file(0x557), cart.file(0x558), cart.file(0x555), cart.file(0x556)});
                 }
                 auto &set = stoneSets.emplace_back(room.get());
                 set.poses.reserve(room->stones.size());
