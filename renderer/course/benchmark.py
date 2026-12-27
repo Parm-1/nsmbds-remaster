@@ -96,6 +96,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             empty = int(fields['empty_foreground_groups'])
             if not args.timestamps or not 0 <= empty <= groups or (full_redraw and empty):
                 raise SystemExit('Inconsistent foreground coverage')
+        offsets = ('projected_distant_groups', 'projected_near_groups')
+        if any(key in fields for key in offsets):
+            if not args.timestamps or not all(key in fields and 0 <= int(fields[key]) <= groups for key in offsets):
+                raise SystemExit('Inconsistent background projection counts')
+            if full_redraw and any(int(fields[key]) for key in offsets):
+                raise SystemExit('Full redraw used a cached scroll offset')
     if 'atlas_frame_us' in fields:
         builds = int(fields['atlas_builds'])
         rendered = int(fields['rendered_frames'])
@@ -280,7 +286,8 @@ def compare(args, route):
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name))
             if args.compare_terrain_threads:
                 workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'],
-                            fields.get('empty_foreground_groups'))
+                            fields.get('empty_foreground_groups'), fields.get('projected_distant_groups'),
+                            fields.get('projected_near_groups'))
                 if terrain_workload is not None and workload != terrain_workload:
                     raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
                 terrain_workload = workload
@@ -318,7 +325,7 @@ def compare(args, route):
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
                 'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
-                'terrain_id_bytes', 'empty_foreground_groups',
+                'terrain_id_bytes', 'empty_foreground_groups', 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',

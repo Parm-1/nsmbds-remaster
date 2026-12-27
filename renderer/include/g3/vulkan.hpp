@@ -3,6 +3,7 @@
 #include "actors.hpp"
 #include "display.hpp"
 #include "terrain.hpp"
+#include <array>
 #include <bitset>
 #include <memory>
 #include <string_view>
@@ -38,6 +39,8 @@ struct TerrainStats {
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
     // Timed runs only. Dispatched tiles that skip all foreground lookups.
     std::uint64_t emptyForegroundGroups = 0;
+    // Tile rows with a precomputed scroll offset, counted per dispatched tile.
+    std::array<std::uint64_t, 2> projectedGroups{};
     std::uint64_t batchedPresents = 0;
     std::uint64_t partialPresents = 0, windowPixels = 0;
     // Optional incremental presentation hints sent to the driver.
@@ -84,10 +87,12 @@ public:
     // mask for a full redraw. Actor damage is computed independently.
     // Each set bit in emptyForeground guarantees all 64 foreground
     // samples are transparent in the current view, including animations.
+    // Optional offsets must refer to this camera and the loaded layer tables.
     void submitTerrain(const Camera &camera, bool capture = false, std::span<const Actor> actors = {},
-                       const TerrainDamage &scenery = TerrainDamage::full(), const TerrainDamage &emptyForeground = {});
+                       const TerrainDamage &scenery = TerrainDamage::full(), const TerrainDamage &emptyForeground = {},
+                       const TerrainScroll &scroll = {});
     void presentTerrain(const Camera &camera, std::span<const Actor> actors, const TerrainDamage &scenery,
-                        const TerrainDamage &emptyForeground = {});
+                        const TerrainDamage &emptyForeground = {}, const TerrainScroll &scroll = {});
     // Submit the terrain and the window pass together. No readback.
     // Rows at and below changedRows must match the previous window image.
     // A smaller sceneryRows excludes actor changes on either path.

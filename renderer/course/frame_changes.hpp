@@ -11,6 +11,7 @@ namespace native {
 class FrameChanges {
     const g3::Terrain &terrain;
     PanDamage pan{terrain};
+    g3::TerrainScroll scroll;
     std::vector<g3::Actor> lastActors;
     g3::Camera last{};
     bool valid = false;
@@ -152,6 +153,10 @@ public:
         return empty;
     }
 
+    const g3::TerrainScroll &projection() const {
+        return scroll;
+    }
+
     // The renderer already knows which cells were written. Invalidate
     // the cached animation lookup and submit those edits even if the
     // remaining scenery and all actors are unchanged.
@@ -172,7 +177,7 @@ public:
         scenery = rows = 192;
         if (stationary && ((next.options ^ last.options) & ~(126u | g3::Camera::counterMask)) == 0) {
             damage = {};
-            scenery = pan.scrollRows(last, next, damage);
+            scenery = pan.scrollRows(last, next, damage, scroll);
             scenery = std::max(scenery, animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
                 unsigned bottom = 16;
@@ -208,10 +213,11 @@ public:
         } else {
             damage = g3::TerrainDamage::full();
             empty = {};
+            scroll = {};
             if (dirty) {
                 pan.invalidate();
             } else if (valid && !stationary) {
-                pan.trim(last, next, damage, empty);
+                pan.trim(last, next, damage, empty, scroll);
                 if ((next.options ^ last.options) & g3::Camera::counterMask) {
                     counterRows(next);
                 }

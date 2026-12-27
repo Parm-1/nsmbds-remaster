@@ -207,9 +207,11 @@ class PanDamage {
     // can come from different map lines on the two frames. When panning,
     // a zero return means that no band needed a mask update.
     template <bool stationary, bool vertical>
-    unsigned project(unsigned i, unsigned top, g3::Camera before, g3::Camera after, g3::TerrainDamage &damage) const {
+    unsigned project(unsigned i, unsigned top, g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
+                     g3::TerrainScroll &scroll) const {
         const auto &layer = terrain.layers[i];
         const auto &m = maps[i];
+        scroll.top[i] = top;
         unsigned line = top, prior = vertical ? firstLine(layer, before.y) : top;
         unsigned upper = prior, dy = vertical ? distance(upper, top) : 0;
         if (dy > 8) {
@@ -229,7 +231,14 @@ class PanDamage {
                 return (dx >> 12) & 511u;
             };
             unsigned old = shift(before, vertical ? prior : line);
-            unsigned left = old, dx = distance(left, shift(after, line));
+            unsigned next = shift(after, line);
+            // Publish the projection already needed for the damage test.
+            // Horizontal blank can change the rate mid-tile. Only whole
+            // tile rows contained in this band have a common X offset.
+            for (unsigned row = (y + 7) / 8; row < end / 8; ++row) {
+                scroll.rows[i][row] = std::uint16_t(next + 1);
+            }
+            unsigned left = old, dx = distance(left, next);
             if (dx > 8) {
                 damage.add(0, y, 256, end);
                 bottom = end;
@@ -383,13 +392,14 @@ public:
         std::copy_n(opaque.begin(), 24, opaque.begin() + 64);
     }
 
-    unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage) const {
+    unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
+                        g3::TerrainScroll &scroll) const {
         unsigned bottom = 0;
         if (before.frame != after.frame) {
             for (auto layers = scrolling; layers; layers &= layers - 1) {
                 unsigned i = std::countr_zero(layers);
                 unsigned top = firstLine(terrain.layers[i], after.y);
-                bottom = std::max(bottom, project<true, false>(i, top, before, after, damage));
+                bottom = std::max(bottom, project<true, false>(i, top, before, after, damage, scroll));
             }
         }
         return bottom;
@@ -399,7 +409,8 @@ public:
         cached = ~0u;
     }
 
-    void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty) {
+    void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty,
+              g3::TerrainScroll &scroll) {
         if (!enabled || ((before.options | after.options) & (1u | g3::Camera::wipeMask))) {
             return;
         }
@@ -414,9 +425,9 @@ public:
             unsigned line = firstLine(layer, after.y);
             unsigned touched;
             if (before.y != after.y && firstLine(layer, before.y) != line) {
-                touched = project<false, true>(i, line, before, after, changed);
+                touched = project<false, true>(i, line, before, after, changed, scroll);
             } else if (dx || (scrolling & (1u << i))) {
-                touched = project<false, false>(i, line, before, after, changed);
+                touched = project<false, false>(i, line, before, after, changed, scroll);
             } else {
                 continue;
             }

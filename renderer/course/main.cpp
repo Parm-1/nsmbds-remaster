@@ -494,10 +494,12 @@ int main(int argc, char **argv) try {
             bool full = repaint || opt.fullRedraw;
             const auto &damage = full ? all : changes->sceneryDamage();
             const auto &empty = full ? unknown : changes->emptyForeground();
+            static constexpr g3::TerrainScroll perLine{};
+            const auto &scroll = full ? perLine : changes->projection();
             if (window) {
-                renderer.presentTerrain(camera, actors, damage, empty);
+                renderer.presentTerrain(camera, actors, damage, empty, scroll);
             } else {
-                renderer.submitTerrain(camera, false, actors, damage, empty);
+                renderer.submitTerrain(camera, false, actors, damage, empty, scroll);
             }
             ++rendered;
         } else if (window && repaint) {
@@ -587,7 +589,9 @@ int main(int argc, char **argv) try {
         if (opt.timestamps) {
             double scene = device * rendered / frames;
             std::cout << " device_us=" << device << " device_us_per_tick=" << scene
-                      << " empty_foreground_groups=" << stats.emptyForegroundGroups - warmup.emptyForegroundGroups;
+                      << " empty_foreground_groups=" << stats.emptyForegroundGroups - warmup.emptyForegroundGroups
+                      << " projected_distant_groups=" << stats.projectedGroups[0] - warmup.projectedGroups[0]
+                      << " projected_near_groups=" << stats.projectedGroups[1] - warmup.projectedGroups[1];
             if (builds) {
                 double atlas = stats.atlasFrameUs - warmup.atlasFrameUs;
                 std::cout << " atlas_frame_us=" << atlas / builds;

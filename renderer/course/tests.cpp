@@ -1391,7 +1391,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         bool changed = changes->updateScene(view, actors, !stage.dirty.empty());
         stage.dirty.clear();
         if (changed) {
-            sparse.submitTerrain(view, true, actors, changes->sceneryDamage(), changes->emptyForeground());
+            sparse.submitTerrain(view, true, actors, changes->sceneryDamage(), changes->emptyForeground(),
+                                 changes->projection());
         } else {
             ++skipped;
         }

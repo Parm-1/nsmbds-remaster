@@ -54,9 +54,10 @@ layout(std140,binding=4) uniform Camera {
     uint frame, options;
     uvec4 rows[6];
     uvec4 windowWork[13]; // Dispatch header and 96 packed groups
-    uvec4 bandEnds; // Exclusive ends of rows 23..16 and 15..8
+    uvec4 bandEnds; // Two exclusive tile-list ends and the two vertical map origins
     uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
     uvec4 emptyForeground[6]; // One bit per 8x8 tile in the current view
+    uvec4 projectedX[6]; // 24 uint16 offsets per layer, distant first
 } view;
 
 #endif
@@ -150,6 +151,15 @@ uint counterPixel(uvec2 p) {
     return rgba555(halfAt(counterPalette[entry>>1],entry));
 }
 uint scroll(uint layer, uvec2 p) {
+    // A shared offset is valid only for eight complete scanlines in
+    // one band. A split row still uses the DS horizontal-blank timing.
+    uint row = p.y >> 3;
+    uint word = view.projectedX[3u*layer+(row>>3)][(row>>1)&3u];
+    uint projected = halfAt(word,row);
+    if (projected!=0u) {
+        uint line = (p.y+view.bandEnds[2u+layer])&511u;
+        return line*512u+((p.x+projected-1u)&511u);
+    }
     ivec4 a = layers[layer].params;
     int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
     uint line = (p.y+uint(v))&511u;

@@ -32,6 +32,14 @@ struct Terrain {
     std::uint8_t iris[128][128];
 };
 static_assert(sizeof(Terrain) == 0x6f380);
+// A projected row covers eight output lines. A nonzero entry is the
+// common horizontal offset plus one. Zero requests per-line sampling.
+struct TerrainScroll {
+    std::array<std::uint32_t, 2> top{};
+    std::array<std::array<std::uint16_t, 24>, 2> rows{};
+};
+static_assert(sizeof(TerrainScroll) == 104);
+
 // Native 8x8 tiles. A bit marks a tile whose old pixels cannot be reused.
 // Keep this independent of internal actor scale and of the graphics API.
 struct TerrainDamage {

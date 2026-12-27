@@ -1114,6 +1114,60 @@ static unsigned backdrop(const g3::Terrain &t, g3::Camera view, unsigned x, unsi
     return 0;
 }
 
+// Every published offset must match all eight scanlines. Use the
+// cartridge's individual rate entries independently of the band cache.
+static void checkProjection(const g3::Terrain &terrain, const g3::TerrainScroll &scroll, g3::Camera view) {
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto &layer = terrain.layers[i];
+        unsigned dy = (view.y - layer.bottomCameraY) * layer.verticalRate;
+        unsigned top = (layer.offset + (dy >> 12)) & 511;
+        for (unsigned y = 0; y < 192; ++y) {
+            unsigned encoded = scroll.rows[i][y / 8];
+            if (encoded) {
+                CHECK(scroll.top[i] == top);
+                unsigned delay = y != 0;
+                auto rate = layer.rows[(top + y - delay) & 511];
+                unsigned dx = (view.x - layer.left) * rate.horizontalRate + (view.frame + delay) * rate.velocity;
+                CHECK(encoded == 1 + ((dx >> 12) & 511));
+            }
+        }
+    }
+}
+
+static void scrollOffsets() {
+    auto t = std::make_unique<g3::Terrain>();
+    auto &distant = t->layers[0];
+    distant.offset = 511;
+    distant.verticalRate = 4096;
+    for (auto &rate : distant.rows) {
+        rate.horizontalRate = 4096;
+    }
+    // The delayed velocity change splits the second tile row on line 11.
+    auto &near = t->layers[1];
+    for (unsigned y = 0; y < 512; ++y) {
+        near.rows[y] = {0, y < 10 ? 4096 : -4096};
+    }
+    FrameChanges tracker(*t);
+    auto update = [&](g3::Camera camera) -> const g3::TerrainScroll & {
+        tracker.updateScene(camera, {}, false);
+        checkProjection(*t, tracker.projection(), camera);
+        return tracker.projection();
+    };
+    auto none = g3::TerrainScroll{}.rows;
+    CHECK(update({510, 0, 0}).rows == none);
+    const auto &pan = update({511, 0, 1});
+    CHECK(pan.rows[0].front() == 512 && pan.rows[0].back() == 512);
+    CHECK(pan.rows[1][0] == 0 && pan.rows[1][1] == 0 && pan.rows[1][2] == 511);
+    CHECK(update({512, 1, 2}).rows[0][0] == 1);
+    // A stationary camera retains static projections while the near
+    // layer advances, even across a wrapping 32-bit animation clock.
+    CHECK(update({512, 1, ~0u}).rows[1][2] == 1);
+    CHECK(update({512, 1, 0}).rows[1][2] == 512);
+    CHECK(update({700, 1, 1}).rows == none);
+    CHECK(update({701, 1, 2}).rows[0][0] != 0);
+    CHECK(update({702, 1, 3, 1}).rows == none);
+}
+
 static void retainedBackdrop() {
     auto t = std::make_unique<g3::Terrain>();
     for (unsigned i = 1; i < 16; ++i) {
@@ -1152,7 +1206,9 @@ static void retainedBackdrop() {
             std::swap(a, b);
         }
         changes.updateScene(a, {}, false);
+        checkProjection(*t, changes.projection(), a);
         changes.updateScene(b, {}, false);
+        checkProjection(*t, changes.projection(), b);
         for (unsigned y = 0; y < 192; ++y) {
             auto dirty = changes.sceneryDamage().tiles[y / 8];
             for (unsigned x = 0; x < 256; ++x) {
@@ -2350,6 +2406,7 @@ int main(int argc, char **argv) {
     verticalParallax();
     parallaxStrips();
     parallaxOffsets();
+    scrollOffsets();
     retainedBackdrop();
     stationaryParallax();
     counterDamage();

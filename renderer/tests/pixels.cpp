@@ -1,7 +1,9 @@
 #include "g3/vulkan.hpp"
 #include "check.hpp"
 #include "../src/replay.hpp"
+#include <algorithm>
 #include <iostream>
+#include <vector>
 
 using namespace g3;
 
@@ -98,6 +100,56 @@ void textures(Vulkan &gpu) {
     }
     checkPixel(gpu, green);
 }
+// Exercise every packed row in the camera uniform without a cartridge.
+// The near map has gaps so both origins and both sets of offsets matter.
+void projectedBackgrounds(Vulkan &gpu) {
+    auto t = std::make_unique<Terrain>();
+    for (unsigned i = 0; i < 4096; ++i) {
+        unsigned tile = 1 + (i % 64 + 7 * (i / 64)) % 64;
+        t->distant[i] = tile;
+        t->near[i] = (i & 1) ? tile : 0;
+    }
+    for (unsigned i = 64; i < 65 * 64; ++i) {
+        unsigned index = 1 + i % 255;
+        t->characters[32768 + i] = index;
+        t->palette[12288 + index] = index;
+    }
+    TerrainScroll scroll;
+    scroll.top = {509, 511};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &layer = t->layers[i];
+        layer.offset = scroll.top[i];
+        for (unsigned y = 0; y < 192; ++y) {
+            unsigned row = y / 8;
+            unsigned x = (row * (17 + 2 * i) + 511 + i) & 511;
+            unsigned line = (scroll.top[i] + y - (y != 0)) & 511;
+            layer.rows[line].horizontalRate = int(x << 12);
+            scroll.rows[i][row] = std::uint16_t(1 + x);
+        }
+    }
+    gpu.loadTerrain(*t);
+    // Alternate shared offsets and the per-line fallback, including
+    // after a frame slot is reused with an unchanged dispatch grid.
+    std::vector<std::byte> reference;
+    for (unsigned step = 1; step <= 4; ++step) {
+        Camera camera{step, 0, 0, 0};
+        gpu.submitTerrain(camera, true);
+        auto pixels = gpu.pixels();
+        CHECK(!std::ranges::equal(pixels, reference));
+        reference.assign(pixels.begin(), pixels.end());
+        auto mixed = scroll;
+        for (unsigned row = 0; row < 24; ++row) {
+            for (auto &layer : mixed.rows) {
+                layer[row] = std::uint16_t(1 + ((layer[row] - 1) * step & 511));
+            }
+            if (step > 1) {
+                mixed.rows[(row + step) & 1][row] = 0;
+            }
+        }
+        gpu.submitTerrain(camera, true, {}, TerrainDamage::full(), {}, mixed);
+        CHECK(std::ranges::equal(gpu.pixels(), reference));
+    }
+}
 } // namespace
 
 int main() {
@@ -129,6 +181,7 @@ int main() {
     expectError<std::logic_error>([&] { gpu.pixels(); });
     packedPolygons(gpu);
     textures(gpu);
+    projectedBackgrounds(gpu);
 
     Vulkan scaled(2);
     scaled.submit(g.frame(), true);
