@@ -16,7 +16,8 @@ ROUTE_TICKS = {
 }
 
 
-def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None):
+def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
+            terrain_threads=None):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
@@ -24,6 +25,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         options.extend(['--actor-images', actor_images])
     if actor_batches:
         options.extend(['--actor-batches', actor_batches])
+    if terrain_threads:
+        options.extend(['--terrain-threads', terrain_threads])
     if window_tiles:
         options.extend(['--window-tiles', window_tiles])
     if args.window_height:
@@ -68,6 +71,14 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if not 0 <= reused <= rendered <= int(ticks):
             raise SystemExit('Inconsistent command buffer reuse count')
         fields['recorded_commands'] = str(rendered - reused)
+    if terrain_threads and fields.get('terrain_threads') != terrain_threads:
+        raise SystemExit('Player did not use the requested terrain workgroup size')
+    if 'terrain_threads' in fields:
+        threads = int(fields['terrain_threads'])
+        groups = int(fields['terrain_groups'])
+        if threads not in (32, 64) or not 0 <= groups <= 768 * int(fields['rendered_frames']):
+            raise SystemExit('Inconsistent terrain workload')
+        fields['terrain_invocations'] = str(groups * threads)
     if 'atlas_frame_us' in fields:
         builds = int(fields['atlas_builds'])
         rendered = int(fields['rendered_frames'])
@@ -229,10 +240,13 @@ def compare(args, route):
         targets = {'fixed': args.player.resolve(), 'auto': args.player.resolve()}
     elif args.compare_instancing:
         targets = {'auto': args.player.resolve(), 'instanced': args.player.resolve()}
+    elif args.compare_terrain_threads:
+        targets = {'single': args.player.resolve(), 'paired': args.player.resolve()}
     compare_batches = args.compare_actor_batches or args.compare_instancing
     samples = {name: [] for name in targets}
     expected = None
     actor_workload = None
+    terrain_workload = None
     color_size = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
@@ -240,7 +254,13 @@ def compare(args, route):
             tile_mode = name if args.compare_window_tiles or args.compare_window_runs else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      window_tiles=tile_mode, actor_images=count,
-                                     actor_batches=name if compare_batches else None)
+                                     actor_batches=name if compare_batches else None,
+                                     terrain_threads={'single': '64', 'paired': '32'}.get(name))
+            if args.compare_terrain_threads:
+                workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'])
+                if terrain_workload is not None and workload != terrain_workload:
+                    raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
+                terrain_workload = workload
             if compare_batches and 'actor_batch_limit' not in fields:
                 raise SystemExit('Player does not report actor batching support')
             if args.compare_instancing and 'actor_draws' not in fields:
@@ -274,7 +294,8 @@ def compare(args, route):
     for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels',
-                'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_id_bytes',
+                'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
+                'terrain_id_bytes',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
@@ -306,6 +327,8 @@ def main():
     parser.add_argument('--player', type=Path, default=Path('build/linux/course/g3_course'))
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument('--previous', type=Path, help='optional previous g3_course executable')
+    comparison.add_argument('--compare-terrain-threads', action='store_true',
+                            help='alternate 64 and 32 threads per 8x8 terrain tile')
     comparison.add_argument('--compare-redraw', action='store_true',
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',

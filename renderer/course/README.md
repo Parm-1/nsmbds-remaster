@@ -454,7 +454,9 @@ These sequences match the sampled fields of the USA game. The reference uses a f
 | `actor_pixels` | Sum of those render areas in scaled pixels. This measures clear area, excluding actual triangle overdraw and driver compression |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
-| `terrain_groups` | 8 × 8 terrain workgroups, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
+| `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
+| `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
+| `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
 | `terrain_id_bytes` | Bytes the CPU copied for Vulkan terrain tile IDs and their band boundaries. A retained list can issue workgroups with zero new bytes |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | High-resolution actor frames and total occupied tiles before checking window damage. Includes frames without a comparison. At 1× both layers share one compute pass |
@@ -499,6 +501,38 @@ python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power 
 ```
 
 Record joules per completed route and check whether each run sustains 60 Hz. Compare `process_cpu_us` alongside `main_cpu_us` to include driver workers. A software Vulkan device such as llvmpipe runs the graphics work on the CPU. Use a physical GPU for power measurements representative of hardware rendering.
+
+### Compare terrain workgroup sizes
+
+The native player accepts `--terrain-threads auto`, `32` or `64`. Automatic mode reads the Vulkan subgroup size once at startup. It uses 32 threads per tile on devices with subgroups of up to 32 lanes and 64 threads on wider devices. This keeps a 64-lane subgroup occupied on GPUs that use one. The best setting can depend on the driver, so measure on the target hardware.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route sky --compare-terrain-threads --scale 1 --timestamps --runs 4
+python3 renderer/course/benchmark.py --rom "$rom" --route run --compare-terrain-threads --window-height 1080 --scale 4 --runs 4
+```
+
+The benchmark alternates `single` (64 threads) and `paired` (32 threads). It checks the device, final pixels, player state, frames rendered, terrain groups and atlas rebuilds before comparing timings. The [incremental rendering tests](#verify-incremental-rendering) force 32 threads for the incremental path and 64 for the full redraw, comparing every frame.
+
+Both modes cover the same pixels. The paired shader uses a 4 × 8 workgroup. Each invocation decodes the tile once, then shades columns X and X+4 of one row. Adjacent lanes access consecutive texels. Each pixel still resolves its own panel, scrolling layers, counters, transitions and actor coverage. The camera uniform, tile IDs and dispatch dimensions stay the same, and the CPU sends no extra frame data.
+
+The 1× offscreen `sky` replay uses 5,330,455 terrain tiles. Pairing reduces shader invocations from 341,149,120 to 170,574,560. The two pixels still need their own color calculations, so timing and energy savings must be measured separately.
+
+The commands above gave these medians across four runs per mode on a shared Linux x86-64 VM. Mesa llvmpipe used two workers with process affinity to logical CPUs 0, 2 and 4. The window test used Xvfb and 450 simulation ticks. Process CPU includes the software Vulkan workers. GPU timestamps were enabled only for the offscreen run.
+
+| Test | Metric | 64 threads | 32 threads |
+| --- | --- | ---: | ---: |
+| Six courses offscreen | Frames per second | 868.14 | 911.57 |
+| Six courses offscreen | Process CPU µs per tick | 1,190.53 | 1,142.30 |
+| Six courses offscreen | Main thread µs per tick | 25.26 | 25.48 |
+| Six courses offscreen | Device µs per tick | 1,012.99 | 956.71 |
+| 1080p window | Frames per second | 59.09 | 59.26 |
+| 1080p window | Process CPU µs per tick | 13,986.90 | 13,736.75 |
+| 1080p window | Main thread µs per tick | 210.46 | 233.73 |
+| 1080p window | Late ticks out of 450 | 62 | 46 |
+
+Pairing improved offscreen throughput in three of the four comparisons. Whole-process CPU time fell in both tests, while the main thread used more CPU time, particularly during presentation. Both window modes missed deadlines. Repeat on physical hardware before drawing conclusions about frame pacing or battery life.
+
+For the translated Metal kernels `g3_terrainShader`, `g3_actorTerrain`, `g3_windowTerrain` and `g3_windowActors`, set unsigned function constant 2 to the threadgroup width. Use 4 for paired pixels or 8 for single pixels and dispatch groups of that width by 8 by 1. The separate `g3_terrainAtlas` kernel always uses 8 × 8 × 1 threads.
 
 ### Compare actor batching
 

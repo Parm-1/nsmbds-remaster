@@ -408,7 +408,7 @@ struct Vulkan::Impl {
     vk::Extent2D extent;
 
     Impl(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-         ColorBuffering color, ActorBatching batching);
+         ColorBuffering color, ActorBatching batching, TerrainThreads threads);
     ~Impl() {
         (void) vkDeviceWaitIdle(*device);
     }
@@ -464,7 +464,7 @@ struct Vulkan::Impl {
 };
 
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-                   ColorBuffering color, ActorBatching batching)
+                   ColorBuffering color, ActorBatching batching, TerrainThreads threads)
     : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
       predictArea(instanced || (batching == ActorBatching::Auto && factor >= 4)),
       areaStep(instanced ? (factor == 1 ? 16 : 8)
@@ -515,6 +515,16 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     if (window && properties.deviceType == vk::PhysicalDeviceType::eCpu && !window->allowCpuPresentation()) {
         throw std::runtime_error("CPU Vulkan driver, preferring SDL blit");
     }
+    if (threads == TerrainThreads::Auto) {
+        // Avoid leaving half of a wide subgroup idle. The reported
+        // subgroup size is a core Vulkan 1.1 property.
+        vk::PhysicalDeviceSubgroupProperties subgroup;
+        vk::PhysicalDeviceProperties2 info;
+        info.pNext = &subgroup;
+        selected.getProperties2(&info);
+        threads = subgroup.subgroupSize > 32 ? TerrainThreads::Single : TerrainThreads::Paired;
+    }
+    stats.terrainThreads = threads == TerrainThreads::Paired ? 32u : 64u;
     memory = selected.getMemoryProperties();
     float priority = 1;
     vk::DeviceQueueCreateInfo q({}, family, 1, &priority);
@@ -961,9 +971,9 @@ void Vulkan::Impl::initCompositor(bool terrain, bool actors) {
                           : select(compositor, windowScreens);
     auto shader = device->createShaderModuleUnique({{}, code.size_bytes(), code.data()});
     auto make = [&](unsigned resolution, bool wipe = false) {
-        const uint32_t values[] = {resolution, wipe};
-        const vk::SpecializationMapEntry entries[] = {{0, 0, 4}, {1, 4, 4}};
-        const vk::SpecializationInfo params(terrain ? 2u : 1u, entries, sizeof(values), values);
+        const uint32_t values[] = {resolution, wipe, stats.terrainThreads / 8};
+        const vk::SpecializationMapEntry entries[] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
+        const vk::SpecializationInfo params(terrain ? 3u : 1u, entries, sizeof(values), values);
         vk::PipelineShaderStageCreateInfo stage({}, Shader::eCompute, *shader, "main", &params);
         return device->createComputePipelineUnique(*cache, {{}, stage, *compositeLayout}).value;
     };
@@ -1442,8 +1452,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Camera 
 }
 
 Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
-               ColorBuffering color, ActorBatching batching)
-    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching)) {}
+               ColorBuffering color, ActorBatching batching, TerrainThreads threads)
+    : impl(std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads)) {}
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
     return impl->properties.deviceName.data();

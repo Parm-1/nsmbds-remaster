@@ -493,7 +493,7 @@ static void sharedActorPixels(g3::ActorBatching batching) {
     CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
 }
 
-static void atlasPixels() {
+static void atlasPixels(g3::TerrainThreads threads) {
     // Put the last character in each layer through all four flip modes.
     // Include a transparent word, isolated transparent bytes and index 255.
     auto terrain = std::make_unique<g3::Terrain>();
@@ -517,7 +517,9 @@ static void atlasPixels() {
         t.palette[12288 + 14 * 256 + key] = color << 5;
         t.palette[12288 + 15 * 256 + key] = color << 10;
     }
-    g3::Vulkan gpu(1);
+    g3::Vulkan gpu(1, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, threads);
+    CHECK(gpu.terrainStats().terrainThreads == (threads == g3::TerrainThreads::Paired ? 32u : 64u));
     gpu.loadTerrain(t);
     gpu.submitTerrain({}, true);
     auto pixels = gpu.pixels();
@@ -1304,8 +1306,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Stage stage(level);
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced),
-        full(scale);
+                      g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired),
+        full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+             g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single);
+    CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);
     Models models(cart, sparse, level), reference(cart, full, level);
@@ -1424,7 +1428,8 @@ int main(int argc, char **argv) {
     movement();
     rewards();
     changes();
-    atlasPixels();
+    atlasPixels(g3::TerrainThreads::Single);
+    atlasPixels(g3::TerrainThreads::Paired);
     pixels();
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);

@@ -1,7 +1,12 @@
 #version 450
 // Resolve foreground first, then sample only the background layers still visible.
 // Course geometry lives in world coordinates, independent of the DS VRAM ring.
+#ifdef BUILD_ATLAS
 layout(local_size_x=8, local_size_y=8) in;
+#else
+// Specialization 2 selects four or eight lanes per row of an 8x8 tile.
+layout(local_size_x=4, local_size_x_id=2, local_size_y=8) in;
+#endif
 layout(constant_id=0) const uint scale=1u;
 // Specialize away the mask and all blending during ordinary play.
 layout(constant_id=1) const bool wiping=false;
@@ -178,20 +183,7 @@ uint transmission(uvec2 p) {
     return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
 }
 
-void main() {
-    // The dispatch width is uniform across all groups. A full row
-    // uses x directly. Single-column dispatches index the tile list by y.
-    uvec2 tile=gl_WorkGroupID.xy;
-    uvec2 p=gl_GlobalInvocationID.xy;
-    if (gl_NumWorkGroups.x==1u) {
-        // One group shades one tile. All lanes share the two
-        // comparisons that identify its eight-row band.
-        uint word=view.tileIds[tile.y>>4][(tile.y>>2)&3u];
-        uint id=(word>>((tile.y&3u)*8u))&255u;
-        uint band=uint(tile.y<view.bandEnds.x)+uint(tile.y<view.bandEnds.y);
-        tile=uvec2(id&31u,(id>>5)+(band<<3));
-        p=tile*8u+gl_LocalInvocationID.xy;
-    }
+void shadePixel(uvec2 tile, uvec2 p) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -244,5 +236,23 @@ void main() {
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
             storePixel(p*scale+uvec2(dx,dy), color);
+}
+void main() {
+    // The dispatch width is uniform across all groups. A full row
+    // uses x directly. Single-column dispatches index the tile list by y.
+    uvec2 tile=gl_WorkGroupID.xy;
+    if (gl_NumWorkGroups.x==1u) {
+        // One group shades one tile. All lanes share the two
+        // comparisons that identify its eight-row band.
+        uint word=view.tileIds[tile.y>>4][(tile.y>>2)&3u];
+        uint id=(word>>((tile.y&3u)*8u))&255u;
+        uint band=uint(tile.y<view.bandEnds.x)+uint(tile.y<view.bandEnds.y);
+        tile=uvec2(id&31u,(id>>5)+(band<<3));
+    }
+    uvec2 p=tile*8u+gl_LocalInvocationID.xy;
+    // Keep neighboring lanes on consecutive texels. Both halves reuse
+    // the decoded tile, but have independent counters, wipes and actors.
+    shadePixel(tile,p);
+    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0));
 }
 #endif

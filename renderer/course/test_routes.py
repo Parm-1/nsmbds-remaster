@@ -19,6 +19,11 @@ run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
 for mode in ('fixed', 'auto'):
     assert route('run', '--actor-batches', mode) == run
+for count in ('auto', '32', '64'):
+    assert route('run', '--terrain-threads', count) == run
+result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--terrain-threads', '16'],
+                        capture_output=True, text=True)
+assert result.returncode != 0 and '--terrain-threads' in result.stderr
 result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--actor-batches', 'unknown'],
                         capture_output=True, text=True)
 assert result.returncode != 0 and '--actor-batches' in result.stderr
