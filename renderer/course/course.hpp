@@ -246,6 +246,9 @@ struct Course {
     std::vector<AngledCoin> angledCoins;
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
+    std::vector<Spawn> chomps;
+    // Local mouth translation at each half frame of the bite clip.
+    std::vector<std::array<int, 3>> bitePath;
     static constexpr unsigned fishPerZone = 2;
     size_t movingCoinCapacity() const {
         return angledCoins.size() + 2 * std::ranges::count(angledCoins, true, &AngledCoin::trail);
@@ -417,6 +420,7 @@ class Cartridge {
     std::array<std::uint8_t, 128 * 128> iris;
     void readWipe();
     void readPlantHeads(Course &room) const;
+    void readBitePath(Course &room) const;
     void readSandWorm(Course::SandArena &room) const;
 
 public:

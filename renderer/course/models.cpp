@@ -902,6 +902,30 @@ void Cartridge::readSandWorm(Course::SandArena &room) const {
     room.keyStart = final.head;
 }
 
+// Bakubaku checks the root joint from the preceding draw. Decode that
+// track here so a headless Stage never needs a model or GPU readback.
+void Cartridge::readBitePath(Course &room) const {
+    auto clip = Resource{file(FILE_ENEMY_BAKUBAKU_NSBCA)}.at(20).item(1);
+    if (clip.u16(4) != 80 || clip.u16(6) != 6) {
+        throw std::runtime_error("Invalid bite animation");
+    }
+    auto &path = room.bitePath;
+    path.resize(clip.u16(4) * 2);
+    for (unsigned frame = 0; frame < clip.u16(4); ++frame) {
+        auto key = sampleJoint(clip, frame, 0);
+        if (!key.translation) {
+            throw std::runtime_error("Missing bite translation");
+        }
+        path[frame * 2] = *key.translation;
+    }
+    for (unsigned i = 1; i < path.size(); i += 2) {
+        const auto &next = path[std::min(i + 1, unsigned(path.size()) - 2)];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            path[i][axis] = (path[i - 1][axis] + next[axis]) >> 1;
+        }
+    }
+}
+
 // PakkunWithBubble::RefreshNodeOffsetPosition attaches the bite to
 // joint six. Bake the local offsets once, including for CPU-only play.
 void Cartridge::readPlantHeads(Course &room) const {
@@ -963,6 +987,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
+    bool hasChomp = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, 2> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -990,6 +1015,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasRightSign |= room->rightSign.has_value();
             hasAngledCoins |= !room->angledCoins.empty();
             hasCurrents |= !room->currents.empty();
+            hasChomp |= !room->chomps.empty();
             fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
@@ -1044,9 +1070,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                room->rightSign.has_value() + room->fishCapacity() + room->walkers.size() + room->koopas.size() +
-                    room->mushrooms.size() + room->launchers.size() + room->springs.size() + room->seesaws.size() +
-                    room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
+                room->rightSign.has_value() + !room->chomps.empty() + room->fishCapacity() + room->walkers.size() +
+                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
+                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
                     room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
@@ -1175,6 +1201,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         pose.send(0x13, 0);
         sign.shape(pose, 0, 0, 0, 0xb0000); // The sign mirrors only the vertical texture coordinate.
         rightSign = cache.append(pose, 0x1200 / 4096.f);
+    }
+    if (hasChomp) {
+        // The body and eyes share a six-joint rig. Keep the indexed
+        // poses resident and rotate them with per-instance angles.
+        Model model(gpu, cart.file(FILE_ENEMY_BAKUBAKU_NSBMD), 0, 0x6a400, 0x16100);
+        auto clips = Resource{cart.file(FILE_ENEMY_BAKUBAKU_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 0, 0, 0, 0};
+        for (unsigned bite : {0u, 1u}) {
+            auto clip = clips.item(bite);
+            auto &frames = chomp[bite];
+            frames.resize(clip.u16(4));
+            for (unsigned i = 0; i < frames.size(); ++i) {
+                Pose pose(Pose::View::Flag);
+                pose.animate(clip, i, parents, true);
+                model.shape(pose, 3, 2, 1);
+                model.shape(pose, 3, 1, 0, 0xf0000);
+                model.shape(pose, 2, 0, 1, 0xf0000);
+                frames[i] = cache.append(pose, 1.25f);
+                frames[i].rotateZ = true;
+            }
+        }
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
     // at load time, so each visible fish only selects a resident pose.
@@ -2376,7 +2423,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
     }
     auto &door = stage.door;
-    bool hidden = stage.cannon.phase == Stage::Cannon::Carry;
+    bool hidden = stage.cannon.phase == Stage::Cannon::Carry || stage.chomp.hidden;
     if (door.entering) {
         Body origin{stage.doorCenter() * Body::unit, p.y};
         bool closing = door.age >= door.closing();
@@ -3139,6 +3186,21 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         glint.anchor = {x, y, phase >= 20 ? scale : 1.f, frame ? 0.69f : 0.71f};
         glint.scaleY = phase < 20 ? scale : 1.f;
         glint.paletteShift += shift;
+    }
+    if (const auto &f = stage.chomp; f.phase != CheepChomp::Waiting) {
+        float x = float(f.body.x) / Body::unit - view.x;
+        float y = float(f.body.y) / Body::unit - view.y;
+        if (x >= -48 && x <= 304 && y >= -48 && y <= 240) {
+            auto &draw = visible.emplace_back(chomp[f.biting()][f.frame / 2]);
+            draw.anchor = {x, y, f.yaw < 0 ? 1.f : -1.f, f.phase == CheepChomp::Bite ? 0.34f : 0.44f};
+            draw.turn = fixedTurn(f.pitch);
+            if (std::abs(f.yaw) != 0x4000) {
+                auto [c, s] = fixedTurn(f.yaw + 0x4000);
+                draw.yaw = true;
+                draw.anchor[2] = c / 4096.f;
+                draw.scaleY = s / 4096.f;
+            }
+        }
     }
     for (const auto &f : stage.fish) {
         float x = float(f.body.x) / Body::unit - view.x;

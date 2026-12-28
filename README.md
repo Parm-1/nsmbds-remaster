@@ -26,7 +26,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 **16 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-1-beach-and-underwater-opening) clears seven courses in World 1, eight in World 2 and World 3-1. It reaches the flag on the beach after 61,998 gameplay updates with 82 coins, 14 Star Coins and three extra lives.
 
-In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. A separate test follows a fish collision through the underwater death animation and a direct checkpoint retry.
+In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
 The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 

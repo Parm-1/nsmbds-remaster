@@ -34,6 +34,8 @@ struct Actor {
     // Curved platforms use scaleY for stalk length in native pixels.
     // The anchor is its base and turn is the cap rotation.
     bool curved = false;
+    // With rotateZ and yaw both set, pitch the side view first, then
+    // turn in depth using anchor[2] and scaleY as yaw cosine and sine.
     // Models spinning on Y retain their material coordinates. Spring
     // caps use position.w as the weight of the vertical displacement.
     bool yaw : 1 = false, spring : 1 = false;
@@ -274,6 +276,21 @@ public:
                 // would cause hundreds of empty tiles to be shaded.
                 // Cover it in short strips using the shader's XY rotation.
                 float c = a.turn[0] / 4096.f, s = a.turn[1] / 4096.f;
+                if (a.yaw) {
+                    // Project the rotated box into XZ exactly as in
+                    // actor.vert, including the nose when facing us.
+                    float cx = (x0 + x1) * .5f, cy = (box.top + box.bottom) * .5f;
+                    float dx = (x1 - x0) * .5f, dy = (box.bottom - box.top) * .5f;
+                    float x = (c * cx - s * cy) * a.anchor[2], y = s * cx + c * cy;
+                    float rx =
+                        (std::abs(c) * dx + std::abs(s) * dy) * std::abs(a.anchor[2]) + std::abs(a.scaleY) * box.depth;
+                    float ry = std::abs(s) * dx + std::abs(c) * dy;
+                    auto projected = a;
+                    projected.anchor[2] = projected.scaleY = 1;
+                    cover(projected, x - rx, x + rx, y - ry, y + ry);
+                    finish(a);
+                    continue;
+                }
                 float pivot = a.curved ? a.scaleY * .5f : 0;
                 float y = (box.top + box.bottom) * .5f + pivot;
                 float dy = (box.bottom - box.top) * .5f;

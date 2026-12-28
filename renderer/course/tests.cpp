@@ -1886,6 +1886,17 @@ static void pixels() {
         CHECK((rgb(512 * 28 + 33) == 0xffffffu) == bool(i % 2));
         CHECK((rgb(512 * 34 + 33) == 0xffffffu) != bool(i % 2));
     }
+    // At a quarter turn in depth the screen X coordinate comes from
+    // local Z. Pitch still controls Y, including the tip two tiles away.
+    flat.yaw = true;
+    flat.anchor[2] = 0.f;
+    flat.turn = {2896, 2896};
+    for (int i = 0; i < 8; ++i) {
+        flat.scaleY = i % 2 ? 1.f : -1.f;
+        gpu.submitTerrain({}, true, std::span(&flat, 1));
+        CHECK((rgb(512 * 29 + 48) == 0xffffffu) == bool(i % 2));
+        CHECK((rgb(512 * 29 + 15) == 0xffffffu) != bool(i % 2));
+    }
     // Last texel of a 16x32 OBJ, including a palette change on an
     // otherwise identical draw and index zero over a moving camera.
     for (auto &v : vertices) {
@@ -2189,7 +2200,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool coast = mode == "--verify-coast" || mode == "--verify-coast-run";
-    bool swimHit = mode == "--verify-swim-hit";
+    bool chomp = mode == "--verify-chomp";
+    bool swimHit = chomp || mode == "--verify-swim-hit";
     bool jets = mode == "--verify-jets" || mode == "--verify-jets-run";
     bool shoal = mode == "--verify-shoal" || mode == "--verify-shoal-run";
     bool shore = swimHit || mode == "--verify-coast" || mode == "--verify-jets" || mode == "--verify-shoal" ||
@@ -2289,6 +2301,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
     auto ticks = coast       ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
+                 : chomp     ? Controls::chompTicks
                  : swimHit   ? Controls::swimHitTicks
                  : jets      ? (shoreRun ? Controls::jetsRunTicks : Controls::jetsTicks)
                  : shoal     ? (shoreRun ? Controls::shoalRunTicks : Controls::shoalTicks)
@@ -2336,6 +2349,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
     auto controls = coast       ? (shoreRun ? Controls::coastRun : Controls::coast)
+                    : chomp     ? Controls::chomp
                     : swimHit   ? Controls::swimHit
                     : jets      ? (shoreRun ? Controls::jetsRun : Controls::jets)
                     : shoal     ? (shoreRun ? Controls::shoalRun : Controls::shoal)
@@ -2681,9 +2695,9 @@ int main(int argc, char **argv) {
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-swim-hit" ||
-         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
-         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-rectangles-run" ||
-         mode == "--verify-castle-stars")) {
+         mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
+         mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
+         mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2703,7 +2717,7 @@ int main(int argc, char **argv) {
                                     "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
-                                    "jets-run,coast,coast-run,swim-hit,rectangles,rectangles-run} ROM "
+                                    "jets-run,coast,coast-run,swim-hit,chomp,rectangles,rectangles-run} ROM "
                                     "[--scale N]");
     }
     parser();

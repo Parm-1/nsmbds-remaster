@@ -1122,6 +1122,7 @@ build/linux/course/g3_course_core_tests --benchmark-coast "$rom"
 build/linux/course/g3_course_tests --verify-coast "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-coast-run "$rom" --scale 1
 build/linux/course/g3_course_tests --verify-swim-hit "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-chomp "$rom" --scale 4
 ```
 
 | Replay | Start | Updates | Clears | Coins | Star Coins | Extra lives |
@@ -1150,7 +1151,20 @@ The [portable checks](core_tests.cpp) compare fixed-point player state and camer
 
 Two alternate swim routes exercise [the original player’s transition rules](../../src/ov010/slot_player.cpp). A strike from below against a brick or item block stops the ascent. The next update applies a downward impulse before water drag. An ordinary ceiling still just stops the ascent. A Jump press on the first update after landing switches the swimmer to walking on the seabed. Release Jump and press it again to swim up.
 
-The portable tests check player state and camera position for 3,302 updates on the brick route and 4,210 on the landing route. Both comparisons end before Cheep Chomp grabs the player. The standard `coast` replay avoids that encounter.
+#### Cheep Chomp pursuit in World 3-1
+
+The passage contains three [Cheep Chomp](../../src/ov046/bakubaku.cpp) placements. Only one can be active at a time. The fish patrols, follows the swimmer within 120 pixels and starts a bite within 80 pixels. It locks its heading partway through the animation. After a miss it glides for 90 updates before turning to pursue again. The `coast` clear escapes two bites and reaches the overhead pipe.
+
+The [portable simulation](movement.cpp) reads the mouth position from a table that the [model loader](models.cpp) builds from the ROM's bite animation. The game uses the previous pose for contact. A grab freezes the timer and pulls the player toward the mouth. The renderer hides the player as the mouth closes. The fish keeps moving for 65 updates after the swallow. The native player retries at the underwater checkpoint on the update where the original deducts a life.
+
+| USA replay | Grab | Player hidden | Swallow | Death starts | Checkpoint retry |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Strike a brick and keep swimming | 3,302 | 3,304 | 3,315 | 3,380 | 3,500 |
+| Land under the exit pipe | 4,210 | 4,212 | 4,229 | 4,294 | 4,414 |
+
+Updates start at zero on the beach. The [CPU tests](core_tests.cpp) compare player state and camera coordinates through the last update before each retry. They also check the fish's position, pitch, yaw and animation progress on both catches and the escape. The [Vulkan test](tests.cpp) `--verify-chomp` compares every pixel on the brick route against a full native redraw through the retry, for 3,501 updates.
+
+Only levels with Cheep Chomp load its two animation clips. [The actor vertex shader](../shaders/actor.vert) pitches and turns the resident mesh. During a turn the two scale fields carry yaw cosine and sine, keeping the instance size unchanged. [Actor coverage](../include/g3/actors.hpp) includes the model's depth when calculating which screen tiles to redraw. The CPU can resolve captures without GPU readback.
 
 The separate `--verify-swim-hit` test continues the last stroke pattern into a fish on update 3,033. The player pauses for 31 updates, rises and sinks. The [DS player code](../../src/ov010/slot_player.cpp) checks depth after moving the player two pixels up. At least 32 pixels below the surface, the launch speed is three pixels per update and the fall speed caps at one. The portable tests compare movement and camera coordinates through the update where the DS deducts a life. The native player retries directly at the underwater checkpoint on update 3,142. It skips the return to the world map.
 
@@ -1199,7 +1213,7 @@ To reproduce the comparison, run this command on each build and subtract `empty_
 build/linux/course/g3_course --rom "$rom" --play --route shoal-run --headless --scale 1 --timestamps
 ```
 
-Two shorter tests branch after the checkpoint. Holding Right collects a moving coin on update 1,815. Two extra strokes pass above it. The [Cheep Chomp chase](../../src/ov046/bakubaku.cpp), underwater lighting and plants remain incomplete.
+Two shorter tests branch after the checkpoint. Holding Right collects a moving coin on update 1,815. Two extra strokes pass above it. Underwater lighting and plants still need work.
 
 ### Compare with the original game
 

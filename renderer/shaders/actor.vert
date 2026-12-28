@@ -57,6 +57,13 @@ void main() {
             }
         } else {
             local.xy = rotation * local.xy;
+            if ((appearance & 0x20000000u) != 0u) {
+                // A side-on swimmer turning in depth. Its two scale
+                // slots carry the yaw cosine and sine after pitch.
+                local.xz = mat2(horizontal,-vertical,vertical,horizontal) * local.xz;
+                horizontal = 1.0;
+                vertical = 1.0;
+            }
             if ((params.x >> 30) == 2u) {
                 // The rolling core reflects a 32x32 environment map.
                 // Geometry::normal stores its local XY normal divided by 16.

@@ -951,6 +951,16 @@ struct Controls {
     static Controls coastRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : coast(tick - mummyRunTicks);
     }
+    // Hit a submerged brick, then keep swimming until Cheep Chomp
+    // catches the player. Inputs during the grab should have no effect.
+    static constexpr unsigned chompTicks = 3501;
+    static Controls chomp(unsigned tick) {
+        if (tick < jetsTicks) {
+            return jets(tick);
+        }
+        bool stroke = tick >= 3001 && (tick < 3041 ? (tick - 3001) % 20 < 9 : (tick - 3041) % 38 < 13);
+        return {1, false, stroke};
+    }
     // Extend the last stroke pattern through a fish hit, then wait
     // for the native checkpoint retry in the same room.
     static constexpr unsigned swimHitTicks = 3142;
@@ -1132,6 +1142,24 @@ struct MovingCoin {
     Body body;
     unsigned age = 0;
     bool horizontalFirst = false, trail = false;
+};
+
+struct CheepChomp {
+    // The original spends 120 updates in the hidden death state.
+    static constexpr unsigned lostTicks = 120;
+    enum Phase { Waiting, Patrol, Pursue, Bite, Glide, Swallow, Lost } phase = Waiting;
+    Body body;
+    int center = 0, pitch = 0, yaw = 0;
+    int aimX = 0, aimY = 0, speed = 0;
+    unsigned frame = 0, hold = 0, timer = 0; // Half frames, hold updates, phase countdown.
+    bool left = false, patrolLeft = false, rising = false;
+    bool touched = false, inMouth = false, caught = false, hidden = false;
+    bool biting() const {
+        return phase == Bite || phase == Swallow;
+    }
+    void patrol(unsigned ticks);
+    void chase(const Body &player, bool lockAim);
+    void turn();
 };
 
 struct FishSchool {
@@ -1582,6 +1610,7 @@ class Stage {
     void advanceAngledCoins(int left);
     void spawnFish(int left);
     void advanceFish(int left, int top);
+    void advanceChomp(int left);
     void advanceSchools(int left, int top);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     bool touchBellows(int oldY, bool diving);
@@ -1756,6 +1785,8 @@ public:
     std::vector<MovingCoin> angledCoins;
     size_t nextAngledCoin = 0;
     std::vector<Fish> fish;
+    CheepChomp chomp;
+    size_t nextChomp = 0;
     std::vector<FishSchool> fishSchools;
     CourseRandom underwaterRandom{};
     size_t nextFish = 0;

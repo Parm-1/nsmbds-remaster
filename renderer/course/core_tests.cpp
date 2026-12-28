@@ -4275,6 +4275,7 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
                                   {1617, 1282, 444, -1024}};
     unsigned created = 0;
     CHECK(s.room().fishZones.size() == 2 && s.fish.capacity() >= s.room().fishCapacity());
+    CHECK(s.room().chomps.size() == 3 && s.room().bitePath.size() == 160);
     for (unsigned t = Controls::shoreTicks; t < Controls::shoalTicks; ++t) {
         s.step(Controls::shoalRun(Controls::mummyRunTicks + t));
         hash = towerSample(hash, s);
@@ -4466,24 +4467,39 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
         }
     }
 
-    // Alternate USA traces through the last swim, up to the first
-    // Cheep Chomp grab. One hits a brick. The other lands under the pipe.
+    // USA traces for two captures and a successful escape. Include
+    // pitch, yaw and the animation half frame as well as position.
+    std::uint32_t chase;
+    auto sampleChomp = [&] {
+        auto &f = s.chomp;
+        CHECK(f.phase != CheepChomp::Waiting);
+        for (int value : {f.body.x, f.body.y, f.pitch, f.yaw, int(f.frame)}) {
+            chase = (chase ^ std::uint32_t(value)) * 16777619u;
+        }
+    };
     for (bool land : {false, true}) {
         s.restart();
-        hash = scroll = 2166136261u;
-        unsigned end = land ? 4210 : 3302;
-        for (unsigned t = 0; t < end; ++t) {
-            auto keys = Controls::coast(t);
-            if (!land && t >= Controls::jetsTicks) {
-                bool stroke = t >= 3001 && (t < 3041 ? (t - 3001) % 20 < 9 : (t - 3041) % 38 < 13);
-                keys = {1, false, stroke};
-            } else if (land && t >= 3900) {
+        deaths = s.deaths;
+        hash = scroll = chase = 2166136261u;
+        unsigned grab = land ? 4210 : 3302;
+        unsigned swallowed = land ? 4229 : 3315;
+        unsigned lost = land ? 4294 : 3380;
+        unsigned retry = land ? 4414 : Controls::chompTicks - 1;
+        for (unsigned t = 0; t < retry; ++t) {
+            auto keys = land ? Controls::coast(t) : Controls::chomp(t);
+            if (land && t >= 3900) {
                 keys = t < 4045 ? Controls{1, false, (t - 3040) % 37 < 10, t >= 4000 ? -1 : 0} : Controls{};
             }
             s.step(keys);
             hash = towerSample(hash, s);
             auto view = s.camera();
             scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+            if (t >= 2040 && t < lost) {
+                sampleChomp();
+            }
+            CHECK(s.chomp.caught == (t >= grab) && s.chomp.hidden == (t >= grab + 2));
+            CHECK((s.chomp.phase == CheepChomp::Swallow) == (t >= swallowed && t < lost));
+            CHECK(s.dying() == (t >= lost) && s.deaths == deaths + unsigned(t >= lost));
             if (!land && t == 3054) {
                 CHECK(s.swimming && s.player.y == 1703936 && !s.player.vy);
             } else if (!land && t == 3055) {
@@ -4493,12 +4509,22 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
             } else if (land && t == 3965) {
                 CHECK(s.swimming && !s.player.grounded && s.player.vy == -4944);
             }
+            if (t + 1 == grab) {
+                CHECK(hash == (land ? 0x7bc95036u : 0x25105da9u));
+                CHECK(scroll == (land ? 0xd519b46du : 0xca551b0cu));
+            }
             s.dirty.clear();
         }
-        CHECK(hash == (land ? 0x7bc95036u : 0x25105da9u));
-        CHECK(scroll == (land ? 0xd519b46du : 0xca551b0cu));
+        CHECK(chase == (land ? 0xa8134bc7u : 0x63376bd5u));
+        CHECK(hash == (land ? 0x7be95beau : 0xd5836b5bu));
+        CHECK(scroll == (land ? 0x22017aadu : 0x67dd163eu));
+        s.step({});
+        CHECK(s.atCheckpoint() && !s.dying() && !s.ticks && s.seconds() == 300);
+        CHECK(s.coins == (land ? 82u : 80u) && s.player.x == 5341184 && s.player.y == 2031616);
+        CHECK(s.chomp.phase == CheepChomp::Waiting && !s.chomp.caught && !s.chomp.hidden);
     }
 
+    chase = 2166136261u;
     s.restart();
     deaths = s.deaths;
     hash = scroll = 2166136261u;
@@ -4506,6 +4532,11 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
         s.step(Controls::coast(t));
         hash = towerSample(hash, s);
         auto view = s.camera();
+        if (t >= 2040 && t < 4148) {
+            sampleChomp();
+        } else {
+            CHECK(s.chomp.phase == CheepChomp::Waiting);
+        }
         // During the victory zoom the native camera keeps the entire playfield.
         if (t < 4571 || t >= 4755) {
             scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
@@ -4531,7 +4562,7 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0xc54bb826u && scroll == 0xe1d66811u);
+    CHECK(hash == 0xc54bb826u && scroll == 0xe1d66811u && chase == 0x0d5e30b4u);
     CHECK(s.deaths == deaths);
     CHECK(s.room().address.area == 1 && s.room().viewId == 1 && s.atCheckpoint());
     CHECK(s.ticks == 4351 && !s.seconds() && s.goal.points == 400 && !s.goal.oneUp);

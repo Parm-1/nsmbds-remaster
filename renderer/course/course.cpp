@@ -333,6 +333,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.chomps.clear();
+    c.bitePath.clear();
     c.rightSign.reset();
     c.groundPlants.clear();
     c.plantHeads.clear();
@@ -490,6 +492,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // Unscaled Yajirusi, pointing right without a pivot offset.
         if (c.coastCourse() && kind == 0x5d && !word(entry, 6) && dword(entry, 8) == 1) {
             c.rightSign = {x + 8, y + 16};
+        }
+        if (c.coastCourse() && address.area == 2 && kind == 0x71 && !word(entry, 6) && !dword(entry, 8)) {
+            c.chomps.push_back({x + 8, y + 16});
         }
         // Ordinary Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
@@ -895,6 +900,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     std::ranges::sort(c.currents, {}, &Course::Current::x);
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
+    if (!c.chomps.empty()) {
+        std::ranges::sort(c.chomps, {}, &Course::Spawn::x);
+        readBitePath(c);
+    }
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {

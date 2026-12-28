@@ -48,6 +48,7 @@ class Models {
     };
     std::unique_ptr<Sewer> sewer;
     std::array<std::vector<g3::Actor>, 2> fish;
+    std::array<std::vector<g3::Actor>, 2> chomp;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     std::array<g3::Actor, 2> toggle{};
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};

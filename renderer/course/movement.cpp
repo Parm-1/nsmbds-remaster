@@ -65,10 +65,10 @@ using BoundsRect = ContactBox;
 constexpr int scaled(int value, int scale) {
     return int((std::int64_t(value) * scale + 0x800) >> 12);
 }
-// FX_Div for the angle table uses positive pixel distances within the
-// level bounds. The larger component is always the nonzero denominator.
+// FX_Div for the angle table uses positive distances. Pursuit passes
+// fixed12 offsets, so widen before shifting by another 12 bits.
 constexpr int pixelRatio(int minor, int major) {
-    return ((minor << 12) + major / 2) / major;
+    return int(((std::int64_t(minor) << 12) + major / 2) / major);
 }
 struct PointRecord {
     int mX, mY, mTargetY;
@@ -297,7 +297,7 @@ void Stage::place(const Course::Entrance *entry) {
     bool fixedHorizon = course->coastCourse() && (course->address.area == 1 || course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
     roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
-    roomRules.hasFish = course->fishCapacity() != 0;
+    roomRules.hasFish = course->fishCapacity() != 0 || !course->chomps.empty();
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -334,7 +334,8 @@ void Stage::place(const Course::Entrance *entry) {
     angledCoins.reserve(course->movingCoinCapacity());
     nextAngledCoin = 0;
     fish.clear();
-    nextFish = 0;
+    nextFish = nextChomp = 0;
+    chomp = {};
     fish.reserve(course->fishCapacity());
     fishSchools.assign(course->fishZones.size(), {});
     // Local stream at underwater room entry on the clean USA route.
@@ -1423,6 +1424,238 @@ void Stage::advanceAngledCoins(int left) {
         }
     }
     spawnAngledCoins(left);
+}
+
+namespace {
+// Nitro VEC_Normalize truncates the reciprocal and square root separately.
+// Negate Y around the rounded products to retain the DS tie direction.
+std::array<int, 2> swimDirection(int x, int y) {
+    auto length2 = std::int64_t(x) * x + std::int64_t(y) * y;
+    if (!length2) {
+        return {};
+    }
+    auto root = std::int64_t(std::sqrt(double(length2 * 4)));
+    auto factor = ((std::int64_t{1} << 56) / length2) * root;
+    auto scale = [factor](int v) { return int((factor * v + (std::int64_t{1} << 44)) >> 45); };
+    return {scale(x), -scale(-y)};
+}
+
+void aimChomp(CheepChomp &fish, int dx, int dy, int step) {
+    int target = ComputeAngleFromComponents(dx, fish.left ? dy : -dy) + (fish.left ? 0x4000 : -0x4000);
+    fish.pitch = std::int16_t(fish.pitch + std::clamp<int>(std::int16_t(target - fish.pitch), -step, step));
+}
+
+bool withinSwimRadius(int x, int y, int pixels) {
+    // The DS rounds the two squared components separately.
+    return std::abs(x) <= pixels * unit && std::abs(y) <= pixels * unit &&
+           scaled(x, x) + scaled(y, y) <= pixels * pixels * unit;
+}
+} // namespace
+
+void CheepChomp::turn() {
+    int target = left ? -0x4000 : 0x4000;
+    yaw += std::clamp(target - yaw, -0x200, 0x200);
+}
+
+void CheepChomp::patrol(unsigned ticks) {
+    auto &b = body;
+    if (!(ticks & 7)) {
+        b.vy += rising ? -0x100 : 0x100;
+        if (std::abs(b.vy) == 0x400) {
+            rising = !rising;
+        }
+    }
+    auto [dx, dy] = swimDirection(b.vx, b.vy);
+    aimChomp(*this, dx, dy, 0x40);
+    bool reverse = (patrolLeft ? center - b.x : b.x - center) >= 96 * unit;
+    int target = patrolLeft ? -0x800 : 0x800;
+    if (reverse) {
+        left = !patrolLeft;
+        if (!b.vx) {
+            patrolLeft = left;
+        }
+        target = 0;
+    }
+    int step = reverse ? 0x40 : 0x80;
+    b.vx += std::clamp(target - b.vx, -step, step);
+    b.x += b.vx;
+    b.y += b.vy;
+    turn();
+}
+
+void CheepChomp::chase(const Body &player, bool lockAim) {
+    if (!lockAim) {
+        aimX = player.x - body.x;
+        aimY = player.y - body.y - 6 * unit;
+    }
+    // GetNearestHorizontalSignBit compares whole columns, even when
+    // the player and the pursuing fish are fractions of a pixel apart.
+    if (!lockAim && left != (player.column() < body.column())) {
+        left = !left;
+    } else {
+        aimChomp(*this, aimX, aimY, 0x200);
+    }
+    auto [x, y] = swimDirection(aimX, aimY);
+    body.vx = scaled(x, speed);
+    body.vy = -scaled(-y, speed);
+    body.x += body.vx;
+    body.y += body.vy;
+    turn();
+}
+
+// Bakubaku uses the previous draw's root as the contact center. The
+// pitch and yaw also drive the separate collider ahead of its mouth.
+void Stage::advanceChomp(int left) {
+    using C = CheepChomp;
+    auto &f = chomp;
+    auto &b = f.body;
+    const auto &spawns = course->chomps;
+    // The camera activates an entry 72 pixels beyond the LCD. Only
+    // one instance may pursue the player across subsequent placements.
+    if (f.phase == C::Waiting) {
+        while (nextChomp < spawns.size() && spawns[nextChomp].x <= left + 328) {
+            auto at = spawns[nextChomp++];
+            if (at.x >= left - 72) {
+                f = {};
+                f.phase = C::Patrol;
+                f.center = at.x * unit;
+                b = {f.center, at.y * unit};
+                f.left = f.patrolLeft = player.column() < b.column();
+                f.yaw = f.left ? -0x4000 : 0x4000;
+                break;
+            }
+        }
+        return;
+    }
+    if (f.phase == C::Lost) {
+        if (!--f.timer) {
+            respawn();
+        }
+        return;
+    }
+    // Half of the 256-pixel end bounds plus the normal 80-pixel pad.
+    if (!f.caught && (b.x < (left - 208) * unit || b.x > (left + 464) * unit)) {
+        f = {};
+        return;
+    }
+
+    int nodeX = b.x, nodeY = b.y;
+    if (f.phase == C::Bite) {
+        auto [x, y, z] = course->bitePath[f.frame];
+        auto [c, s] = turnAt(f.pitch);
+        auto [cy, sy] = turnAt(f.yaw);
+        constexpr int size = 0x1400;
+        nodeX += (scaled(cy, size) * x + scaled(scaled(s, sy), size) * y + scaled(scaled(c, sy), size) * z) >> 12;
+        nodeY -= (scaled(c, size) * y - scaled(s, size) * z) >> 12;
+    }
+    bool open = false;
+    switch (f.phase) {
+        case C::Patrol:
+            f.patrol(ticks);
+            if (std::abs(f.yaw) == 0x4000 && !star &&
+                withinSwimRadius(player.x - b.x, player.y - b.y - 6 * unit, 120)) {
+                f.phase = C::Pursue;
+            } else if (std::abs(f.yaw) != 0x4000) {
+                f.frame += 2;
+            }
+            break;
+        case C::Pursue:
+            f.speed = 0x1400;
+            f.chase(player, false);
+            if (std::abs(f.yaw) == 0x4000 && withinSwimRadius(f.aimX, f.aimY, 80)) {
+                f.phase = C::Bite;
+                f.speed = 0xc00;
+                f.frame = 0;
+                f.inMouth = false;
+            }
+            break;
+        case C::Bite: {
+            // The animation tests a one-based key before advancing.
+            // Hold key 33 for 16 extra updates as the lunge begins.
+            unsigned key = 1 + f.frame / 2;
+            if (f.hold) {
+                --f.hold;
+            } else if (f.frame == 64) {
+                f.hold = 16;
+            }
+            f.speed = key >= 33 && key <= 37 ? std::min(0x2000, f.speed + 0x800) : std::max(0x800, f.speed - 0x1000);
+            f.chase(player, key >= 20);
+            open = key >= 18 && key <= 44;
+            if (open && f.inMouth && f.touched && !star && !protection && !exitProtection) {
+                f.caught = true;
+            }
+            if (f.caught) {
+                if (key >= 42) {
+                    f.hidden = true;
+                    f.phase = C::Swallow;
+                    f.timer = 65;
+                } else if (!f.hidden) {
+                    int dx = nodeX - player.x, dy = nodeY - player.y;
+                    f.hidden = std::abs(dx) <= 12 * unit && std::abs(dy) <= 12 * unit;
+                    auto [x, y] = swimDirection(dx, dy);
+                    player.x += 2 * x;
+                    player.y += 2 * y;
+                }
+                player.vx = player.vy = 0;
+            } else if (key >= 64) {
+                f.phase = C::Glide;
+                f.timer = 90;
+                f.frame = 0;
+            }
+            break;
+        }
+        case C::Glide:
+            // The lunge finished with a fixed heading and minimum speed.
+            b.x += b.vx;
+            b.y += b.vy;
+            if (!--f.timer) {
+                f.phase = C::Pursue;
+            }
+            break;
+        case C::Swallow:
+            f.speed = std::max(0x800, f.speed - 0x200);
+            f.chase(player, false);
+            if (!--f.timer) {
+                f.phase = C::Lost;
+                f.timer = C::lostTicks;
+                deathTicks = 1;
+                f.frame = 0;
+                ++deaths;
+            }
+            break;
+        default:
+            return;
+    }
+    if (!f.hold) {
+        f.frame = f.biting() ? std::min(f.frame + 1, 159u) : (f.frame + 1) % 60;
+    }
+    if (f.caught || transit.mouth != Pipe::None) {
+        return;
+    }
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (swimming) {
+        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+    }
+    int dx = player.x - nodeX, dy = player.y - box.y - nodeY;
+    int reach = 16 * unit + (box.halfWidth + box.halfHeight) / 2;
+    f.touched = std::abs(dx) <= reach && std::abs(dy) <= reach &&
+                std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(reach) * reach;
+    if (open) {
+        auto [c, s] = turnAt(f.pitch);
+        int mx = b.x + scaled(c * 16, turnAt(f.yaw)[1]);
+        int my = b.y + s * 16;
+        f.inMouth |= std::abs(player.x - mx) < 12 * unit + box.halfWidth &&
+                     std::abs(player.y - box.y - my) < 12 * unit + box.halfHeight;
+    } else {
+        f.inMouth = false;
+        if (f.touched) {
+            if (star) {
+                f = {};
+            } else {
+                hitHazard();
+            }
+        }
+    }
 }
 
 void Stage::spawnFish(int left) {
@@ -4923,6 +5156,18 @@ void Stage::step(Controls input) {
         finishTower();
         return;
     }
+    if (chomp.caught) {
+        // Inert movement suspends the timer. The course clock stops
+        // one update after the swallowed player loses a life.
+        auto oldX = player.x;
+        bool lost = chomp.phase == CheepChomp::Lost;
+        ticks += !lost || chomp.timer == CheepChomp::lostTicks;
+        advanceChomp(viewOrigin().x);
+        if (!lost) {
+            followHall(player.x, oldX, 0);
+        }
+        return;
+    }
     if (!deathTicks && worm.locksPlayer()) {
         held = input.jump;
         runHeld = input.run;
@@ -5028,6 +5273,8 @@ void Stage::step(Controls input) {
         // but the ball still completes its last step before the freeze.
         if (door.drop) {
             advanceIronBalls(viewOrigin().x);
+        } else if (chomp.phase != CheepChomp::Waiting) {
+            advanceChomp(viewOrigin().x);
         }
         return;
     }
@@ -5653,6 +5900,12 @@ void Stage::step(Controls input) {
     if (course->pendulum) {
         advancePendulum(old.x, before, input);
     }
+    if (!course->chomps.empty()) {
+        advanceChomp(old.x);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
     // Preserve fractional camera motion for actors on moving platforms.
     // Rendering and activation use the integer viewport origin.
     int cloudView = old.x * unit;
@@ -5755,7 +6008,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (roomRules.hasFish) {
+    if (roomRules.hasFish && !chomp.caught) {
         advanceFish(old.x, old.y);
         if (deathTicks || transform) {
             return;
