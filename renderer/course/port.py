@@ -153,7 +153,7 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                        ['gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
                         'gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
                         'gNotUphillInputSpeedPerCallTable', 'gNotUphillNoInputSpeedPerCallTable']),
-                      (contact, ['gTopSlopeProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',
+                      (contact, ['gTopSlopeProfiles', 'gUndersideProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',
                                  'gSlopeRunScales', 'gSlopeAccelerationScales', 'gSlopeBrakeScales'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))

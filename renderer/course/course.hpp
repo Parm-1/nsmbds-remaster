@@ -27,9 +27,13 @@ struct Course {
     bool cloudCourse() const {
         return address.world == 2 && address.course == 2;
     }
+    bool sewerCourse() const {
+        return address.world == 2 && address.course == 3;
+    }
     bool desertLead() const {
         return firstDesertCourse() || cloudCourse();
     }
+    bool slideChute = false;
     unsigned viewId = 0, spawnId = 0;
     unsigned paletteIndex = 0, enemyPalette = 0;
     struct Spawn {
@@ -39,6 +43,12 @@ struct Course {
         int x, y;
         unsigned id, view, type, flags, targetArea, targetId;
         Pipe pipe() const;
+        bool slideEntry() const {
+            return type == 9;
+        }
+        bool acceptsPassage(bool fromDoor) const {
+            return fromDoor ? type == 0 : pipe() != Pipe::None || slideEntry();
+        }
         bool door() const {
             return type == 2;
         }
@@ -92,6 +102,14 @@ struct Course {
     };
     std::optional<CloudZone> cloudZone;
     std::vector<Spawn> pipePlants;
+    struct Arrow {
+        int x, y;
+        unsigned direction;
+    };
+    std::vector<Arrow> arrows;
+    std::vector<Spawn> manholes;
+    std::vector<Spawn> leftGates;
+    std::optional<Spawn> upperStop;
     struct Lift {
         enum Axis { Vertical, Horizontal, Stream } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels

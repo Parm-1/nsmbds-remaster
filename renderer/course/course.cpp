@@ -269,6 +269,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (!start) {
         start = &c.entrances.front();
     }
+    c.slideChute = start->slideEntry();
     c.spawnId = start->id;
     c.spawnX = start->x;
     c.spawnY = start->y;
@@ -295,6 +296,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.platforms.clear();
     c.cloudZone.reset();
     c.pipePlants.clear();
+    c.arrows.clear();
+    c.manholes.clear();
+    c.leftGates.clear();
+    c.upperStop.reset();
     c.lifts.clear();
     c.spiked.clear();
     c.ropes.clear();
@@ -365,6 +370,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        if (c.slideChute && !word(entry, 6)) {
+            unsigned settings = dword(entry, 8);
+            if (kind == 0x92 && !settings) {
+                c.manholes.push_back({x + 16, y + 1});
+            } else if (kind == 0x115 && (settings & 0xf8ffffffu) == 0x10000000u) {
+                c.arrows.push_back({x + 16, y + 16, settings >> 24 & 7});
+            } else if (kind == 0x117 && settings == 3) {
+                c.leftGates.push_back({x + 8, y + 8});
+            } else if (kind == 0xc7 && settings == 0x10000000u && (!c.upperStop || y < c.upperStop->y)) {
+                c.upperStop = {x + 32, y};
+            }
+        }
         if (c.cloudCourse() && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x93) {
@@ -509,7 +526,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.cloudCourse() || !c.ropes.empty()) {
+    if (c.towerShaft() || c.cloudCourse() || c.slideChute || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -527,7 +544,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.walking = lines(0);
         c.launching = lines(8);
     }
-    std::ranges::sort(c.koopas, {}, &Course::KoopaSpawn::x);
+    // A chute reveals a column of enemies from top to bottom. Keep
+    // the same single-cursor activation cost as a horizontal course.
+    std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {
@@ -676,8 +695,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
         return;
     }
     if (!following) {
-        if (start().firstDesertCourse()) {
-            following = std::make_unique<Level>(cart, Address{2, 2, 1});
+        if (start().firstDesertCourse() || start().cloudCourse()) {
+            following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
         } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
             following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});
         } else {
@@ -691,7 +710,7 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
     for (auto &room : rooms) {
         if (room->address.area == area) {
             auto entry = room->find(id);
-            if (entry && entry->view == room->viewId && (door ? entry->type == 0 : entry->pipe() != Pipe::None)) {
+            if (entry && entry->view == room->viewId && entry->acceptsPassage(door)) {
                 return room.get();
             }
         }
@@ -725,7 +744,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             auto target = std::make_unique<Course>();
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
-            if (exit && exit->view == target->viewId && (door ? exit->type == 0 : exit->pipe() != Pipe::None) &&
+            if (exit && exit->view == target->viewId && exit->acceptsPassage(door) &&
                 (!arena || target->towerBoss || target->bridge)) {
                 rooms.push_back(std::move(target));
             }

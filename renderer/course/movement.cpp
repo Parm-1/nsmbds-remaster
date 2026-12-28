@@ -185,7 +185,6 @@ Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
 }
 Stage::Stage(Course &room) : home(&room), course(&room) {
     enemies.reserve(course->walkers.size());
-    koopas.reserve(course->koopas.size());
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
@@ -246,7 +245,7 @@ void Stage::respawn(Form initial) {
         !home->spawnId && remaining) {
         remaining -= 4 * timerStep;
     }
-    stomps = ticks = transfers = doors = 0;
+    slideHits = stomps = ticks = transfers = doors = 0;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
@@ -270,7 +269,11 @@ void Stage::place(const Course::Entrance *entry) {
     }
     door = {};
     cannon = {};
-    downHeld = false;
+    downHeld = slipping = slideFall = false;
+    slideDrop = 0;
+    slideBoost = false;
+    gateAges.assign(course->leftGates.size(), 0);
+    openManholes.assign(course->manholes.size(), false);
     slideSide = 0;
     wallGrace = wallCooldown = doorFall = 0;
     wallLaunch = wallRising = false;
@@ -288,6 +291,7 @@ void Stage::place(const Course::Entrance *entry) {
     stride = groundTimer = deathTicks = exitProtection = 0;
     enemies.clear();
     koopas.clear();
+    koopas.reserve(course->koopas.size());
     nextKoopa = recovery = 0;
     bumps.clear();
     items.clear();
@@ -375,7 +379,8 @@ void Stage::place(const Course::Entrance *entry) {
     cameraY = at.y - 176;
     sinking = false;
     // The desert surface accepts input before the first clock tick.
-    entranceStep = course->desertLead() && course->address.area == 1 && entry && entry->type == 0;
+    entranceStep =
+        (course->desertLead() || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
     if (entranceStep) {
         cameraLead = 32 * unit;
         cameraX = at.x - 96;
@@ -410,6 +415,19 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
+    }
+    if (entry && entry->slideEntry()) {
+        // The first simulation step runs on the last frame of the
+        // reveal. The entry drops with a fixed-point speed of one
+        // before gravity takes over and the floor initiates the slide.
+        entranceStep = true;
+        slideDrop = 8;
+        player.vy = 1;
+        player.grounded = false;
+        cameraX = at.x - 128;
+        cameraY = at.y - course->walking.upper;
+        cameraLead = 0;
+        leadLimited = true;
     }
     if (entry && entry->type == 8) {
         // Ground-pound entrance. The lead-in has already taken two halt
@@ -732,7 +750,9 @@ void Stage::transfer() {
     }
     bool swap = transit.swapScreens, bottom = transit.fromBottom;
     place(transit.exit);
-    if ((swap || changeRoom) && transit.mouth != Pipe::None) {
+    if (changeRoom && slideDrop) {
+        transit.wait = transit.timing(*course).open;
+    } else if ((swap || changeRoom) && transit.mouth != Pipe::None) {
         transit.swapScreens = swap;
         transit.fromBottom = bottom;
         transit.wait = transit.timing(*course).open;
@@ -788,7 +808,8 @@ void Stage::spawn() {
     // Activate when the inner edge of the spawn reaches the view margin.
     while (nextKoopa < course->koopas.size()) {
         const auto &p = course->koopas[nextKoopa];
-        if (p.x - (p.winged ? wingWidth / unit : 4) > view.x + 256 + 64) {
+        if (course->slideChute ? p.y >= view.y + 192 + 62
+                               : p.x - (p.winged ? wingWidth / unit : 4) > view.x + 256 + 64) {
             break;
         }
         ++nextKoopa;
@@ -878,6 +899,21 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             y -= scaled(b.vx, step.sine);
         }
         floorShape = flat;
+    }
+    // TileContact::SnapToUndersideSlope tests the centre before
+    // the side correction. A low slide can brush a slanted ceiling
+    // even on the downward part of the trajectory.
+    if (controlled && slideFall) {
+        int head = y - (height - 4 * unit);
+        auto info = flags(x, head);
+        unsigned i = info & 255;
+        if ((info & 0x400000) && i < std::size(gUndersideProfiles)) {
+            auto profile = gUndersideProfiles[i];
+            int depth = profile.mLeftDepth + scaled(x & (tileSize - 1), profile.mDepthSlope);
+            if ((head & (tileSize - 1)) < depth) {
+                y += depth - (head & (tileSize - 1)) + 1;
+            }
+        }
     }
     // The mirrored player probe ends on the first free pixel at
     // the left wall. The right edge is exclusive at subpixel precision.
@@ -1075,7 +1111,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             if (--groundTimer) {
                 b.vy = 0;
             } else {
-                startFall = true;
+                startFall = !slideFall;
             }
         }
     }
@@ -1457,6 +1493,12 @@ int snapSloped(const Line &line, const Body &p) {
 
 std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle) {
     return turnAt(angle);
+}
+
+std::array<std::int16_t, 2> Stage::slideTurn() const {
+    // The actor shader mirrors the pose after the rotation.
+    auto slope = slopeSteps[floorShape];
+    return {std::int16_t(slope.cosine), std::int16_t(facing * slope.sine)};
 }
 
 void Stage::advanceLaunchers(int oldX, int oldY) {
@@ -2186,6 +2228,24 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         auto walk = [&] { set(Phase::Walk, gGroundVelocityXByDirection[k.direction < 0]); };
         auto old = b;
         ++k.age;
+        if (slipping && k.phase == Phase::Walk && std::abs(b.x - p.x) < 15 * unit && std::abs(b.y - p.y) < 16 * unit) {
+            ++slideHits;
+            k.direction = facing;
+            auto surface = flags(b.x, b.y);
+            auto shape = surface & 255;
+            auto angle = slopeSteps[(surface & 0x200000) && shape < std::size(slopeSteps) ? shape : flat];
+            set(Phase::Flipped, facing * angle.cosine);
+            k.flightStep = -facing * angle.sine;
+            b.vy = -3 * unit;
+        }
+        if (k.phase == Phase::Flipped) {
+            // Retain the inclination at impact while falling through
+            // the terrain. A flipped shell cannot hurt the player.
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            b.x += b.vx;
+            b.y += b.vy + k.flightStep;
+            return b.row() > viewOrigin().y + 256 || b.column() < viewX - 64 || b.column() > viewX + 320;
+        }
         if (k.phase == Phase::Vertical) {
             // AdvanceVerticalSpeedCycle moves before changing speed.
             // The initial hold starts halfway through a 48-tick leg.
@@ -2203,7 +2263,19 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             if (k.phase != Phase::Reverse) {
                 b.vy = std::min(4 * unit, b.vy + (winged ? hopGravity : 0x300));
             }
+            if (course->slideChute && k.phase == Phase::Walk && b.grounded) {
+                // AdvancePosAlongAngle uses scalar speed for the next
+                // tick even though the tile probe sees the projection.
+                auto floor = flags(b.x, b.y);
+                unsigned shape = floor & 255;
+                if ((floor & 0x200000) && shape < std::size(slopeSteps)) {
+                    b.vx = scaled(b.vx, slopeSteps[shape].cosine);
+                }
+            }
             move(b, false, true);
+            if (course->slideChute && k.phase == Phase::Walk && b.vx && (b.vx < 0) == (old.vx < 0)) {
+                b.vx = old.vx;
+            }
         }
         if (b.row() > course->top + course->height + 24 || b.column() < viewX - 64 || b.column() > viewX + 256 + 80) {
             return true;
@@ -2498,7 +2570,8 @@ void Stage::updateShots(bool fire) {
                 return true;
             }
             auto koopa = std::find_if(koopas.begin(), koopas.end(), [&](const Koopa &k) {
-                return std::abs(k.body.x - b.x) < 12 * unit && std::abs(k.body.y - b.y - 4 * unit) < 12 * unit;
+                return k.phase != Koopa::Phase::Flipped && std::abs(k.body.x - b.x) < 12 * unit &&
+                       std::abs(k.body.y - b.y - 4 * unit) < 12 * unit;
             });
             if (koopa == koopas.end()) {
                 return false;
@@ -3124,8 +3197,15 @@ void Stage::step(Controls input) {
         }
         return;
     }
-    // In the castle a standing exit accepts input on the last reveal
-    // step, one tick before the course timer resumes.
+    // A chute exit has a reveal but no pipe motion in the new room.
+    if (transit.wait && transit.mouth == Pipe::None) {
+        --transit.wait;
+        held = input.jump;
+        runHeld = input.run;
+        return;
+    }
+    // A standing castle exit accepts input on the last reveal step,
+    // one tick before the course timer resumes.
     bool firstStep = (door.bridge && door.exitWait == 1) || entranceStep;
     entranceStep = false;
     if (door.entering || door.exitWait) {
@@ -3259,8 +3339,12 @@ void Stage::step(Controls input) {
     if (guided) {
         advanceCannon();
     }
+    if (slipping && (pressed || (input.vertical <= 0 && (input.direction || input.vertical)))) {
+        slipping = slideBoost = false;
+    }
     bool spinning = spin.active || (spin.driven && p.grounded && pressed);
-    bool pounding = !guided && !spinning && advancePound(input);
+    bool dropping = slideDrop != 0;
+    bool pounding = !guided && !spinning && !dropping && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -3276,7 +3360,20 @@ void Stage::step(Controls input) {
     if (spinning || guided || pounding) {
         wallLaunch = wallRising = false;
     }
-    if (spinning) {
+    if (dropping) {
+        if (slideDrop > 1) {
+            --slideDrop;
+        } else {
+            p.vy = gravity(p.vy, false);
+        }
+    } else if (slipping && p.grounded) {
+        int target = floorShape == flat ? 0 : (slopeSteps[floorShape].sine < 0 ? 4 : -4) * unit;
+        int delta = floorShape == flat ? gAccelerationTable.mInAirBrakeAcceleration
+                                       : gNotUphillInputSpeedPerCallTable[gSlopeClassByShape[floorShape]];
+        p.vx = slideBoost ? target : p.vx + std::clamp(target - p.vx, -delta, delta);
+        slideBoost = false;
+        p.vy = gravity(p.vy, false);
+    } else if (spinning) {
         advanceSpin(input);
     } else if (sinking && !pounding && !guided) {
         // SlotPlayer::UpdateTargetSpeedByDirectionTable caps movement
@@ -3427,6 +3524,21 @@ void Stage::step(Controls input) {
             pipeSide = touchCannon(before.x, before.y, input);
         }
     }
+    if (course->slideChute) {
+        advanceChute(before, diving);
+        diving = pound.phase == GroundPound::Phase::Dive;
+    }
+    if (dropping && p.grounded) {
+        slideDrop = 0;
+        slipping = floorShape != flat;
+    } else if (slipping && (!p.grounded || pressed || !p.vx)) {
+        slideFall = !p.grounded && !pressed;
+        slipping = false;
+    }
+    if ((slipping || slideFall) && p.grounded && floorShape == flat) {
+        p.vy = 0;
+        slideFall = false;
+    }
     if (p.grounded || p.vy <= 0 || spinning || pounding || guided) {
         slideSide = wallGrace = 0;
     } else {
@@ -3443,7 +3555,9 @@ void Stage::step(Controls input) {
         // probe. Slide speed stays active briefly when steering away.
         // In the last two tiles of a fall the sensor alone is not
         // enough. Brake only if the wall stopped the horizontal step.
-        if (!wallCooldown && input.direction && p.vy >= -gVerticalTargetTables[0][2] &&
+        if (!wallCooldown && input.direction &&
+            (p.vy >= -gVerticalTargetTables[0][2] ||
+             (course->slideChute && p.vy > 0 && before.vx * input.direction > 0 && !p.vx)) &&
             !(flags(p.x, p.y + tileSize) & solid)) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
@@ -3521,9 +3635,13 @@ void Stage::step(Controls input) {
     if (diving && p.grounded) {
         landPound();
     } else if (pound.phase == GroundPound::Phase::Break) {
-        if (p.grounded) {
+        if (p.grounded && pound.cover && floorShape != flat) {
+            facing = slopeSteps[floorShape].sine > 0 ? -1 : 1;
+            slipping = slideBoost = true;
+            pound = {};
+        } else if (p.grounded) {
             pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
-        } else if (!pound.entrance && pound.frame <= 3) {
+        } else if (!pound.entrance && !pound.cover && pound.frame <= 3) {
             // The impact state clears velocity after movement, before
             // the next falling step accumulates acceleration.
             p.vy = 0;
@@ -3591,7 +3709,9 @@ void Stage::step(Controls input) {
     if (course->cloudZone && !leadLimited) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
-    if (course->desertLead()) {
+    if (course->slideChute) {
+        followChute(old.y, before.x);
+    } else if (course->desertLead()) {
         if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
             cameraX = old.x + std::clamp(target - old.x, -1, 1);

@@ -180,7 +180,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the World 2-3 slides and first gate, both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -733,7 +733,7 @@ The Vulkan tests compare every pixel of the incremental renderer with a full nat
 
 ### World 2-2
 
-Press Enter after World 2-1 or start with `--play --course 2-2`. Run under the first group of Koopas. After the second group, jump across the pipe and use the next jump to stomp Lakitu above the red pipe. Cross the checkpoint, jump from the cannon rim and ride both rocking mushrooms. The native progression currently ends at the flagpole exit.
+Press Enter after World 2-1 or start with `--play --course 2-2`. Run under the first group of Koopas. After the second group, jump across the pipe and use the next jump to stomp Lakitu above the red pipe. Cross the checkpoint, jump from the cannon rim and ride both rocking mushrooms. Press Enter after the flagpole exit to continue into World 2-3.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 2-2 --window-height 1080 --scale 4
@@ -754,6 +754,29 @@ The [cloud encounter](cloud.cpp) runs on fixed simulation ticks. Models, animati
 This verifies one main path. A separate 1,582-tick test stops on the cannon rim, presses Down, then holds Up near the top of the shot. It checks the eleven coins, entry to the bonus room and the first steps after emerging. The view follows the shot at fixed scale during the original game's zoom. Completing the upper route and the bonus room, riding an empty cloud and collecting all three Star Coins in this course remain unverified or incomplete. Platform bumps from below, hand positions during throws, shell bounces and some enemy animations differ from the DS. The Vulkan tests compare two native render paths. They do not establish pixel identity with the DS.
 
 On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,278 terrain workgroups out of 1,456,128 and reused 136 frames. Across all nine courses at 1×, it dispatched 7,939,914 out of 21,225,216 and reused 2,126 frames. These counts measure the work skipped by the incremental renderer. Device power and frame time require hardware measurements.
+
+### World 2-3
+
+Press Enter after clearing World 2-2, or start at the surface with `--play --course 2-3`. Run right, jump onto the pipe and press Down. Release the controls as you enter. The slope carries the player through five green Koopas. Run right at the bottom, jump above the manhole cover and press Down in midair. The ground pound breaks the cover and starts the second slide. Hold Left to pass through the first swinging gate.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-3 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route chute --headless
+build/linux/course/g3_course --rom "$rom" --play --route chute-run --headless
+build/linux/course/g3_course_tests --verify-chute "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-chute-run "$rom" --scale 1
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
+|---|---|---:|---:|---:|---:|
+| `chute` | 2-3 | 1,007 | 0 | 0 | 0 |
+| `chute-run` | 1-1 | 28,644 | 87 | 14 | 2 |
+
+Both routes stop in area 2 after the first gate with 483 seconds left and zero deaths. The combined route has nine verified clears across 86 main-world course slots. The loader can read all 176 main-world areas. World 2-3 remains partial. Later gates, the water puzzle, collectibles, checkpoint and exits still need gameplay work. Missing effects include the sliding dust and score popups.
+
+The [chute simulation](sewer.cpp) uses the room's cover positions, gate hinges and camera stop. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around the gate hinge and draws the signs from the ROM's sprite sheet.
+
+The cartridge test checks the last 1,007 gameplay ticks against USA frames 42,142 through 43,148 from a fresh save. It compares position, velocity, form, regular and Star Coin counts and the fixed-point clock (checksum `025a053e`), plus both camera axes (`e5c43305`). The two Vulkan tests compare incremental rendering against redrawing the native scene in full. The original game supplies the state reference. Visual differences from the DS remain.
 
 ### Compare with the original game
 
@@ -1082,7 +1105,7 @@ The command alternates the two headless players. It checks repeatability within 
 
 The optional ROM test loads every main-world area and compares rolling checksums of the player's fixed-point X and Y coordinates against a reference run of the USA game. The primary sequence covers all 450 updates including nine coins and the damage reaction. A second sequence tests 407 updates including a short jump, braking, a reversal and walking off two ledges. The subsequent enemy encounter differs when backtracking. A third sequence checks position, form and transformation timer on all 450 updates of the mushroom route. Four more sequences check walking, braking, running and jumping at the hill against the USA game. The checksums do not cover visual parity.
 
-The optional Vulkan test checks two 16×32 Koopa sprites against RGB samples from the original game, the 1,932-tick round trip, the Star Coin detour, rotating meshes, each phase of the flagpole sequence, the state of both rooms after a restart, and isolated ceiling and side contacts. It resolves 182 direct links between ordinary pipe records and excludes three links to other exit types. Some records occupy different sections of one pipe. These counts describe the ROM data, and gameplay through every link is unverified. Normal CTest runs use synthetic resources without a ROM.
+The optional Vulkan test checks two 16×32 Koopa sprites against RGB samples from the original game, the 1,932-tick round trip, the Star Coin detour, rotating meshes, each phase of the flagpole sequence, the state of both rooms after a restart, and isolated ceiling and side contacts. It resolves 182 direct links between ordinary pipe records and one pipe leading to a slide entrance. Two other special exits remain unsupported. Some records occupy different sections of one pipe. These counts describe the ROM data, and gameplay through every link is unverified. Normal CTest runs use synthetic resources without a ROM.
 
 ## CPU and GPU work
 

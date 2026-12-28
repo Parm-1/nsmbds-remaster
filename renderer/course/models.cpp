@@ -255,12 +255,13 @@ struct Model {
         : mdl(Resource{bytes}.at(Resource{bytes}.word(16)).item(index)),
           textures(gpu, Resource{bytes}.at(Resource{bytes}.word(20)), textureOffset, paletteOffset) {}
 
-    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000) const {
+    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000,
+               unsigned paletteIndex = ~0u) const {
         p.send(0x14, joint);
         for (int i = 0; i < 3; i++) {
             p.send(0x1b, mdl.word(28));
         }
-        auto m = textures.material(texture, wrap);
+        auto m = textures.material(texture, wrap, paletteIndex);
         p.send(0x2a, m.texture);
         p.send(0x2b, m.palette);
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
@@ -676,13 +677,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr;
-    bool desertActors = false, cloudActors = false;
+    bool desertActors = false, cloudActors = false, chute = false;
     unsigned liftWidths = 0, platformWidths = 0;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
+            chute |= room->slideChute;
             fight |= room->towerBoss.has_value();
             if (room->bridge) {
                 bridgeFight = true;
@@ -717,7 +719,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                                               7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                                               4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
                                               3 * room->lifts.size() + room->platforms.size() +
-                                              room->pipePlants.size() + (room->cloudZone ? 6 : 0));
+                                              room->pipePlants.size() + (room->cloudZone ? 6 : 0) +
+                                              room->arrows.size() + room->manholes.size() + room->leftGates.size());
         }
     }
     visible.reserve(capacity + 16);
@@ -771,6 +774,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (unsigned i = 0; i < character.grab.size(); ++i) {
             character.grab[i] = player(finishing, 5, 6 * i);
             character.leap[i] = player(finishing, 27, 8 * i);
+        }
+        if (chute) {
+            // PLAYER_ANIMATION_SLIP in gStartAnimationTable.
+            character.slip = player(finishing, 0, 0);
         }
         character.slide = player(finishing, 8, 0);
         character.wait = player(finishing, 6, 0);
@@ -969,6 +976,40 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             marker.shape(p, 3, 0, 0, 0xf0000);
             checkpoint[i] = cache.append(p, 1.f);
+        }
+    }
+    if (chute) {
+        // Four covers share the same textured mesh. Rotate the authored
+        // face onto the floor at load time. Texture and palette orders
+        // differ for the two sides of this model.
+        Model lid(gpu, cart.file(FILE_ENEMY_M_HOLE_NSBMD), 0, 0x5e000, 0x15000);
+        Pose p(Pose::View::Front);
+        for (int v : {4096, 0, 0, 0, 0, -4096, 0, 4096, 0}) {
+            p.send(0x1a, v);
+        }
+        p.send(0x13, 0);
+        lid.shape(p, 0, 0, 0, 0x80030000);
+        lid.shape(p, 0, 1, 1, 0x80030000, 2);
+        lid.shape(p, 0, 2, 3);
+        lid.shape(p, 0, 3, 2, 0x80030000, 1);
+        manhole = cache.append(p, 1.f);
+        // Turn the flap around its upper left corner in actor.vert.
+        Model flap(gpu, cart.file(FILE_ENEMY_W_BEN_NSBMD), 0, 0x5e400, 0x15200);
+        Pose q(Pose::View::Front);
+        q.send(0x13, 0);
+        flap.shape(q, 0, 0, 0);
+        auto base = cache.vertices.size();
+        gate = cache.append(q, 1.f);
+        gate.rotateZ = true;
+        for (auto &v : std::span(cache.vertices).subspan(base)) {
+            v.position[0] = 8 - v.position[0];
+            v.position[1] -= 24;
+        }
+        // The vertical, horizontal and diagonal signs share OBJ palette 3.
+        auto signs = unpack(cart.file(0x69c));
+        for (unsigned i = 0; i < arrows.size(); ++i) {
+            arrows[i] = cache.quad(cache.sprite(gpu, signs, i * 1024, 32, 32), 3, 32, -16, false, 16);
+            arrows[i].rotateZ = true;
         }
     }
     // One mesh and texture for all platform angles and instances.
@@ -1455,6 +1496,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         pose = character.spin;
         pose.turn = fixedTurn(stage.spin.angle);
     }
+    if (stage.slipping) {
+        pose = character.slip;
+        pose.rotateZ = true;
+        pose.turn = stage.slideTurn();
+    }
     if (stage.sliding()) {
         pose = character.wall;
     }
@@ -1764,6 +1810,42 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
+    if (stage.room().slideChute) {
+        auto &room = stage.room();
+        auto outside = [&](auto at, int x, int y) {
+            return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||
+                   at.y >= int(view.y) + 192 + y;
+        };
+        for (auto a : room.arrows) {
+            if (outside(a, 16, 16)) {
+                continue;
+            }
+            // Directions advance clockwise in eighths from up. The
+            // diagonal artwork already contains the first eighth turn.
+            bool diagonal = a.direction & 1;
+            auto draw = arrows[diagonal ? 2 : (a.direction & 2) ? 1 : 0];
+            unsigned turns = diagonal ? a.direction - 1 : a.direction & 4;
+            draw.turn = fixedTurn(-int(turns) * 0x2000);
+            sprite(draw, {a.x * Body::unit, a.y * Body::unit}, 1, 0.7f);
+        }
+        for (size_t i = 0; i < room.manholes.size(); ++i) {
+            auto at = room.manholes[i];
+            if (!stage.openManholes[i] && !outside(at, 20, 12)) {
+                add(manhole, {at.x * Body::unit, (at.y + 4) * Body::unit}, 1, 0.6f);
+            }
+        }
+        for (size_t i = 0; i < room.leftGates.size(); ++i) {
+            auto at = room.leftGates[i];
+            if (outside(at, 56, 48)) {
+                continue;
+            }
+            auto flap = gate;
+            flap.turn = fixedTurn(-int(stage.gateAges[i]) * 0x4000 / int(Stage::gateOpen));
+            // The hinge can be above the screen with the tip still visible.
+            flap.anchor = {float(at.x - 8 - int(view.x)), float(at.y - 8 - int(view.y)), 1, 0.6f};
+            visible.push_back(flap);
+        }
+    }
     if (auto lava = stage.room().lava) {
         int left = (int(view.x) - 1) & ~15;
         int y = *lava - 2 - int(view.y);
@@ -1887,7 +1969,15 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw = koopa[frame];
         }
         draw.paletteShift = k.red ? 64 : 0;
-        sprite(draw, k.body, k.direction, 0.75f);
+        if (k.phase == Phase::Flipped) {
+            draw.rotateZ = true;
+            draw.turn = fixedTurn(0x8000);
+            auto top = k.body;
+            top.y -= int(koopaFrames[koopaSpin[0]].height) * Body::unit;
+            sprite(draw, top, k.direction, 0.75f);
+        } else {
+            sprite(draw, k.body, k.direction, 0.75f);
+        }
     }
     return visible;
 }

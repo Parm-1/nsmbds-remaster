@@ -26,6 +26,8 @@ class CourseBenchmark(unittest.TestCase):
             'bridge': 4223,
             'desert': 2357,
             'dunes': 25741,
+            'chute': 1007,
+            'chute-run': 28644,
             'cloud': 1896,
             'cloud-run': 27637,
             'walls': 4540,
@@ -45,6 +47,8 @@ class CourseBenchmark(unittest.TestCase):
             'bridge': (0, 1, 0, 1),
             'desert': (0, 1, 0, 0),
             'dunes': (0, 14, 2, 0),
+            'chute': (483, 0, 0, 0),
+            'chute-run': (483, 14, 2, 0),
             'cloud': (0, 0, 0, 0),
             'cloud-run': (0, 14, 2, 0),
             'spire': (406, 10, 2, 2),
@@ -54,6 +58,8 @@ class CourseBenchmark(unittest.TestCase):
         segments = [(4200, ticks)]
         if route in ('hall', 'castle-stars', 'bridge'):
             segments = [(30229, ticks)]
+        elif route == 'chute':
+            segments = [(42142, ticks)]
         elif route == 'cloud':
             segments = [(39348, ticks)]
         elif route == 'desert':
@@ -64,14 +70,16 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
-            if route in ('ridge', 'sky', 'castle', 'castle-clear', 'dunes', 'cloud-run'):
+            if route in ('ridge', 'sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run'):
                 segments.extend([(15657, 6072), (23255, 2036)])
-                if route in ('sky', 'castle', 'castle-clear', 'dunes', 'cloud-run'):
+                if route in ('sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run'):
                     segments.append((26397, 2608))
-                if route in ('dunes', 'cloud-run'):
+                if route in ('dunes', 'cloud-run', 'chute-run'):
                     segments.extend([(30229, 4223), (36111, 2357)])
-                    if route == 'cloud-run':
+                    if route in ('cloud-run', 'chute-run'):
                         segments.append((39348, 1896))
+                    if route == 'chute-run':
+                        segments.append((42142, 1007))
                 elif route in ('castle', 'castle-clear'):
                     segments.append((30229, ticks - 19161))
             elif tower:
@@ -106,7 +114,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -144,6 +152,8 @@ class CourseBenchmark(unittest.TestCase):
                         'castle-stars': ('4278,432', 20, 'small', 2, 7, 2, 0),
                         'castle-clear': ('1288,464', 57, 'small', 2, 2, 0, 22350),
                         'desert': ('1016,496', 24, 'small', 0, 1, 1, 13100),
+                        'chute': ('692,928', 0, 'small', 0, 0, 1, 0),
+                        'chute-run': ('692,928', 87, 'small', 0, 0, 1, 0),
                         'cloud': ('5048,944', 6, 'small', 1, 0, 0, 18400),
                         'cloud-run': ('5048,944', 87, 'small', 1, 0, 0, 18400),
                         'dunes': ('1016,496', 81, 'small', 0, 1, 1, 13100),
@@ -161,11 +171,12 @@ class CourseBenchmark(unittest.TestCase):
                     if fault == 'goal':
                         bonus = 0
                     one_up = int(route in ('finish', 'stars') or fault == 'one_up')
-                    checkpoint = tower and route != 'tower' and fault != 'checkpoint'
+                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=2-2 final_area=1 goal_points=100' if route in ('cloud', 'cloud-run') else
+                    end = ('final_course=2-3 final_area=2 goal_points=0' if route in ('chute', 'chute-run') else
+                           'final_course=2-2 final_area=1 goal_points=100' if route in ('cloud', 'cloud-run') else
                            'final_course=2-1 final_area=2 goal_points=800' if route in ('desert', 'dunes') else
                            'final_course=1-8 final_area=3 goal_points=0' if route in ('bridge', 'castle-clear') else
                            'final_course=1-8 final_area=1 goal_points=0' if route in ('castle', 'hall', 'castle-stars') else
@@ -338,6 +349,22 @@ class CourseBenchmark(unittest.TestCase):
             inputs.assert_called_with('course', 'sky')
         self.assertEqual(movie, benchmark.relay_movie(sky + stars))
         self.assertEqual(movie[30229 - 4200:], stars)
+
+    def test_chute_handoff(self):
+        self.compare(route='chute')
+        self.compare(route='chute-run')
+        self.compare(route='chute', window=720)
+        for fault in ('state', 'checkpoint', 'one_up', 'view'):
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'chute')
+        chute = [2031] * 1007
+        full = [4095] * 27637 + chute
+        with patch.object(benchmark, 'course_inputs', side_effect=[chute, full]):
+            movie = benchmark.course_movie('course', 'chute')
+        start = 42142 - 4200
+        self.assertEqual(movie[start:], chute)
+        self.assertEqual(movie[start - 322:start - 316], [4095 ^ 16 ^ 1] * 6)
+        self.assertEqual(len(benchmark.relay_movie(full[:27637])), 41244 - 4200)
 
     def test_cloud_handoff(self):
         self.compare(route='cloud')

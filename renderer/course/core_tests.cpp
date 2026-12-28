@@ -517,6 +517,42 @@ static void pulleys() {
     CHECK(lift.fall == 0x200);
 }
 
+static void chuteContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 384;
+    room->slideChute = true;
+    room->spawnX = 80;
+    room->spawnY = 88;
+    room->manholes.push_back({88, 120});
+    room->leftGates.push_back({192, 96});
+    Stage s(*room);
+    // Walking onto the cover is safe. A dive removes it for this visit.
+    s.player = {88 * u, 119 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.player.grounded && s.player.y == 120 * u && !s.openManholes[0]);
+    s.player = {88 * u, 119 * u, 0, 6 * u};
+    s.pound.phase = GroundPound::Phase::Dive;
+    s.step({});
+    CHECK(s.openManholes[0] && !s.player.grounded && s.pound.cover);
+    s.step({});
+    CHECK(s.player.y == 120 * u && !s.player.vy);
+    s.step({});
+    CHECK(s.player.y > 120 * u);
+    s.restart();
+    CHECK(!s.openManholes[0] && !s.pound.cover);
+    // Contact from the left never opens this hinge.
+    s.player = {175 * u, 120 * u, 2 * u, 0};
+    s.step({1, true});
+    CHECK(s.player.x == 176 * u && !s.player.vx && !s.gateAges[0]);
+    s.player = {210 * u, 120 * u, -2 * u, 0};
+    s.step({-1, true});
+    CHECK(s.player.x == 209 * u && !s.player.vx && s.gateAges[0] == 1);
+    s.restart();
+    CHECK(!s.gateAges[0]);
+}
+
 static void cloudContacts() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -3230,6 +3266,67 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
+static void chuteRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 9);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned t = 0; t < Controls::cloudRunTicks; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::chuteRun(t));
+        s.dirty.clear();
+    }
+    CHECK(s.cleared() && s.advance());
+    CHECK(s.room().sewerCourse() && s.room().address.area == 1 && !s.room().slideChute);
+    CHECK(s.coins == 87 && s.completedStars == 14 && s.extraLives == 2 && !s.starCoinMask);
+    // Original USA game, clean boot, frames 42142..43148 inclusive.
+    // Check fixed-point motion, counters and both camera axes every tick.
+    std::uint32_t hash = 2166136261u, scroll = 2166136261u;
+    constexpr unsigned impacts[] = {393, 403, 413, 431, 442};
+    for (unsigned t = 0; t < Controls::chuteTicks; ++t) {
+        s.step(Controls::chuteRun(Controls::cloudRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(!s.deaths && !s.cleared() && !s.stomps);
+        CHECK(s.slideHits == std::ranges::count_if(impacts, [t](auto hit) { return t >= hit; }));
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (t == 243) {
+            auto &room = s.room();
+            CHECK(room.slideChute && room.address.area == 2 && room.find(room.spawnId)->slideEntry());
+            CHECK(room.manholes.size() == 4 && room.leftGates.size() == 2 && room.arrows.size() == 6);
+            CHECK(s.transfers == 1 && s.player.vy == 1 && s.ticks == 99);
+            CHECK(view.wipePhase() == g3::Camera::blackPhase);
+        } else if (t == 389 || t == 890) {
+            CHECK(s.slipping && s.player.vx == (t == 389 ? 16384 : -16384));
+            CHECK(s.slideTurn()[0] == 2896 && s.slideTurn()[1] == -2896);
+            CHECK(std::ranges::count(s.openManholes, true) == int(t == 890));
+        } else if (t == 925) {
+            CHECK(!s.slipping && !s.player.vx && s.gateAges.front() > 0 && s.gateAges.front() < Stage::gateOpen);
+        } else if (t == 964) {
+            CHECK(s.gateAges.front() == Stage::gateOpen && s.player.vx < 0);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x025a053eu && scroll == 0xe5c43305u);
+    CHECK(s.ticks == 786 && s.seconds() == 483 && !s.gateAges.front() && !s.atCheckpoint());
+    s.restart();
+    CHECK(!s.transfers && !s.slideHits && !s.slipping && s.room().address.area == 1);
+    CHECK(s.coins == 87 && s.completedStars == 14 && s.extraLives == 2);
+    for (unsigned t = 0; t <= 243; ++t) {
+        s.step(Controls::chute(t));
+    }
+    CHECK(s.room().slideChute && std::ranges::count(s.openManholes, true) == 0);
+    CHECK(s.gateAges.size() == 2 && !s.gateAges.front());
+    std::cout << "chute_run_frames=" << Controls::chuteRunTicks << " chute_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << '\n';
+}
+
 static void cloudRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 8);
@@ -3708,6 +3805,7 @@ int main(int argc, char **argv) {
     pulleys();
     desertContacts();
     cloudContacts();
+    chuteContacts();
     springWindowAndRing();
     launchers();
     movingStones();
@@ -3756,6 +3854,7 @@ int main(int argc, char **argv) {
         tower(cart);
         desert(cart);
         cloudRun(cart);
+        chuteRun(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, false);

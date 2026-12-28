@@ -1964,13 +1964,16 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool chute = mode == "--verify-chute";
+    bool chuteRun = mode == "--verify-chute-run";
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
-    bool isolated = hall || walls || desert || cloud;
-    bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun;
-    bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun;
+    bool isolated = hall || walls || desert || cloud || chute;
+    bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun ||
+                    chute || chuteRun;
+    bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun;
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -1981,16 +1984,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(desert || cloud) ? 2u : 1u, hall ? 8u : walls ? 7u : cloud ? 2u : 1u, 1});
+    Level level(cart, {(desert || cloud || chute) ? 2u : 1u, hall ? 8u : walls ? 7u : chute ? 3u : cloud ? 2u : 1u, 1});
     if (!isolated) {
-        level.preloadNext(cart, cloudRun ? 8
-                                : dunes  ? 7
-                                : castle ? 6
-                                : sky    ? 5
-                                : ridge  ? 4
-                                : tower  ? 3
-                                : third  ? 2
-                                         : 1);
+        level.preloadNext(cart, chuteRun   ? 9
+                                : cloudRun ? 8
+                                : dunes    ? 7
+                                : castle   ? 6
+                                : sky      ? 5
+                                : ridge    ? 4
+                                : tower    ? 3
+                                : third    ? 2
+                                           : 1);
     }
     Stage stage(level);
     auto *room = &stage.room();
@@ -2007,41 +2011,46 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = cloudRun ? Controls::cloudRunTicks
-                 : cloud  ? Controls::cloudTicks
-                 : dunes  ? Controls::dunesTicks
-                 : desert ? Controls::desertTicks
-                 : clear  ? Controls::castleClearTicks
-                 : bridge ? Controls::bridgeTicks
-                 : stars  ? Controls::castleStarTicks
-                 : hall   ? Controls::hallTicks
-                 : walls  ? Controls::wallsTicks
-                 : castle ? Controls::castleTicks
-                 : sky    ? Controls::skyTicks
-                 : ridge  ? Controls::ridgeTicks
-                 : duel   ? Controls::duelTicks
-                 : spire  ? Controls::spireTicks
-                 : vault  ? Controls::vaultTicks
-                 : ascent ? Controls::ascentTicks
-                 : tower  ? Controls::towerTicks
-                 : summit ? Controls::summitTicks
-                 : third  ? Controls::canopyTicks
-                          : Controls::relayTicks;
-    auto controls = cloudRun ? Controls::cloudRun
-                    : cloud  ? Controls::cloud
-                    : dunes  ? Controls::dunes
-                    : desert ? Controls::desert
-                    : clear  ? Controls::castleClear
-                    : bridge ? Controls::bridge
-                    : stars  ? Controls::castleStars
-                    : hall   ? Controls::hall
-                    : walls  ? Controls::walls
-                    : vault  ? Controls::castle
-                    : summit ? Controls::ascent
-                             : Controls::canopy;
+    auto ticks = chuteRun   ? Controls::chuteRunTicks
+                 : chute    ? Controls::chuteTicks
+                 : cloudRun ? Controls::cloudRunTicks
+                 : cloud    ? Controls::cloudTicks
+                 : dunes    ? Controls::dunesTicks
+                 : desert   ? Controls::desertTicks
+                 : clear    ? Controls::castleClearTicks
+                 : bridge   ? Controls::bridgeTicks
+                 : stars    ? Controls::castleStarTicks
+                 : hall     ? Controls::hallTicks
+                 : walls    ? Controls::wallsTicks
+                 : castle   ? Controls::castleTicks
+                 : sky      ? Controls::skyTicks
+                 : ridge    ? Controls::ridgeTicks
+                 : duel     ? Controls::duelTicks
+                 : spire    ? Controls::spireTicks
+                 : vault    ? Controls::vaultTicks
+                 : ascent   ? Controls::ascentTicks
+                 : tower    ? Controls::towerTicks
+                 : summit   ? Controls::summitTicks
+                 : third    ? Controls::canopyTicks
+                            : Controls::relayTicks;
+    auto controls = chuteRun   ? Controls::chuteRun
+                    : chute    ? Controls::chute
+                    : cloudRun ? Controls::cloudRun
+                    : cloud    ? Controls::cloud
+                    : dunes    ? Controls::dunes
+                    : desert   ? Controls::desert
+                    : clear    ? Controls::castleClear
+                    : bridge   ? Controls::bridge
+                    : stars    ? Controls::castleStars
+                    : hall     ? Controls::hall
+                    : walls    ? Controls::walls
+                    : vault    ? Controls::castle
+                    : summit   ? Controls::ascent
+                               : Controls::canopy;
     for (unsigned i = 0; i < ticks; ++i) {
         if (!isolated && Controls::startsNextCourse(i)) {
-            CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::dunesTicks         ? 1u
+            CHECK(stage.cleared() && stage.starCoinMask == (i == Controls::cloudRunTicks      ? 0u
+                                                            : i == Controls::dunesTicks       ? 1u
                                                             : i == Controls::castleClearTicks ? 2u
                                                             : i == Controls::skyTicks         ? 3u
                                                             : i == Controls::ridgeTicks       ? 0u
@@ -2091,7 +2100,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (cloud || cloudRun) {
+    if (chute || chuteRun) {
+        CHECK(!stage.cleared() && !stage.atCheckpoint() && stage.transfers == 1 && !stage.starCoinMask);
+        CHECK(stage.room().slideChute && stage.room().address.area == 2 && stage.seconds() == 483);
+        CHECK(stage.completedStars == (chuteRun ? 14u : 0u) && stage.coins == (chuteRun ? 87u : 0u));
+        CHECK(stage.player.x == 2836240 && stage.player.y == 3801088 && stage.ticks == 786);
+        CHECK(stage.slideHits == 5 && !stage.stomps && !stage.gateAges.front());
+        CHECK(std::ranges::count(stage.openManholes, true) == 1);
+    } else if (cloud || cloudRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.transfers && !stage.starCoinMask && !stage.deaths);
         CHECK(stage.room().cloudCourse() && stage.room().address.area == 1 && !stage.seconds());
         CHECK(stage.completedStars == (cloudRun ? 14u : 0u) && stage.coins == (cloudRun ? 87u : 6u));
@@ -2168,7 +2184,8 @@ int main(int argc, char **argv) {
          mode == "--verify-castle" || mode == "--verify-retained" || mode == "--verify-hall" ||
          mode == "--verify-walls" || mode == "--verify-castle-clear" || mode == "--verify-bridge" ||
          mode == "--verify-desert" || mode == "--verify-dunes" || mode == "--verify-cloud" ||
-         mode == "--verify-cloud-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-cloud-run" || mode == "--verify-chute" || mode == "--verify-chute-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2185,7 +2202,7 @@ int main(int argc, char **argv) {
         throw std::invalid_argument(
             "Expected [ROM] or "
             "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-run} ROM "
+            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-run,chute,chute-run} ROM "
             "[--scale N]");
     }
     parser();
@@ -2219,7 +2236,7 @@ int main(int argc, char **argv) {
         pipeRoute(rom);
         mushroomPixels(rom);
         wingPixels(rom);
-        unsigned entrances = 0, links = 0, special = 0;
+        unsigned entrances = 0, links = 0, slides = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {
             for (unsigned c = 1; c <= 12; c++) {
@@ -2241,9 +2258,14 @@ int main(int argc, char **argv) {
                         CHECK(rooms.start().viewId == e.view && rooms.start().spawnId == e.id);
                         if (auto *to = rooms.destination(e.targetArea, e.targetId)) {
                             auto *exit = to->find(e.targetId);
-                            CHECK(exit && exit->pipe() != Pipe::None && to->viewId == exit->view);
-                            CHECK(to->address.area == e.targetArea);
-                            ++links;
+                            CHECK(exit && to->viewId == exit->view && to->address.area == e.targetArea);
+                            if (exit->slideEntry()) {
+                                CHECK(to->slideChute && w == 2 && c == 3 && e.targetArea == 2);
+                                ++slides;
+                            } else {
+                                CHECK(exit->pipe() != Pipe::None);
+                                ++links;
+                            }
                         } else {
                             Level target(rom, {w, c, e.targetArea}, e.targetId, false);
                             CHECK(target.start().find(e.targetId)->pipe() == Pipe::None);
@@ -2332,7 +2354,8 @@ int main(int argc, char **argv) {
                 CHECK(index == 176);
             }
         }
-        CHECK(entrances == 698 && links == 182 && special == 3);
-        std::cout << "Loaded 176 main-world areas, resolved 182 pipe links and cleared the World 1-1 route\n";
+        CHECK(entrances == 698 && links == 182 && slides == 1 && special == 2);
+        std::cout
+            << "Loaded 176 main-world areas, resolved 182 pipe links and one slide entry, and cleared World 1-1\n";
     }
 }

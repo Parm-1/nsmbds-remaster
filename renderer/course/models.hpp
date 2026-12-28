@@ -19,13 +19,14 @@ class Models {
         std::array<g3::Actor, 3> grab{}, leap{};
         std::array<g3::Actor, 2> land{};
         std::array<g3::Actor, 5> celebrate{};
-        g3::Actor slide{}, wait{};
+        g3::Actor slide{}, slip{}, wait{};
     } small, large;
     using Rising = std::array<g3::Actor, 16>;
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
-    g3::Actor launcher{}, cannon{};
+    g3::Actor launcher{}, cannon{}, manhole{}, gate{};
+    std::array<g3::Actor, 3> arrows{};
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     g3::Actor ring{};
     struct Castle {

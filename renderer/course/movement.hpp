@@ -353,7 +353,8 @@ struct Controls {
     // clear. Keep that input in the castle, even when 2-1 is resident.
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
-               tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks;
+               tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
+               tick == cloudRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -371,6 +372,27 @@ struct Controls {
     static constexpr unsigned cloudRunTicks = dunesTicks + cloudTicks;
     static Controls cloudRun(unsigned tick) {
         return tick < dunesTicks ? dunes(tick) : cloud(tick - dunesTicks);
+    }
+    // World 2-3 through the first one-way gate. The slide is automatic.
+    static constexpr unsigned chuteTicks = 1007;
+    static Controls chute(unsigned tick) {
+        if (tick < 109) {
+            return {tick < 100, tick < 100, tick >= 49 && tick < 79, tick >= 98};
+        }
+        if (tick < 567) {
+            return {};
+        }
+        if (tick < 807) {
+            return {1, true};
+        }
+        if (tick < 909) {
+            return {0, false, tick < 817, tick >= 817};
+        }
+        return {-1, true};
+    }
+    static constexpr unsigned chuteRunTicks = cloudRunTicks + chuteTicks;
+    static Controls chuteRun(unsigned tick) {
+        return tick < cloudRunTicks ? cloudRun(tick) : chute(tick - cloudRunTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -575,7 +597,7 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical };
+    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Flipped };
     Body body;
     bool red;
     int direction;
@@ -609,7 +631,7 @@ struct GroundPound {
     enum class Phase { None, Flip, Halt, Dive, Break, Land };
     Phase phase = Phase::None;
     unsigned frame = 0, down = 0;
-    bool entrance = false;
+    bool entrance = false, cover = false;
 };
 
 enum class Finish { Playing, Grab, Slide, Wait, Turn, Leap, Land, Celebrate, Run, Clear };
@@ -692,6 +714,9 @@ class Stage {
                     return {65, 75};
                 }
             }
+            if (target.slideChute) {
+                return {95, 75};
+            }
             if (target.firstDesertCourse() && address.area == 2) {
                 return {60, 73};
             }
@@ -744,6 +769,10 @@ class Stage {
     void advanceSprings(int oldY, bool pressed);
     void advancePulleys(int viewX);
     bool entranceStep = false, sinking = false;
+    unsigned slideDrop = 0;
+    bool slideFall = false, slideBoost = false;
+    void advanceChute(const Body &before, bool diving);
+    void followChute(int oldY, int oldX);
     void advanceLifts(int viewX, int oldY);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     bool hitHazard();
@@ -902,6 +931,12 @@ public:
         const Course::Spawn *pipe = nullptr;
         unsigned frame = 0;
     } cannon;
+    std::array<std::int16_t, 2> slideTurn() const;
+    bool slipping = false;
+    unsigned slideHits = 0;
+    std::vector<bool> openManholes;
+    std::vector<unsigned> gateAges;
+    static constexpr unsigned gateOpen = 18;
     int sliding() const {
         return slideSide;
     }
