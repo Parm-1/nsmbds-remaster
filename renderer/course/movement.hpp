@@ -1547,9 +1547,10 @@ class Stage {
     bool wasGrounded = false;
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
-            desert;
+            desert, encounter;
     } roomRules{};
     bool enterPassage(Controls);
+    bool advanceEncounter(Controls);
     void advanceDoor();
     void advanceBridge(const Body &before);
     void bridgeSequence();

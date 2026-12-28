@@ -291,6 +291,9 @@ void Stage::respawn(Form initial) {
 void Stage::place(const Course::Entrance *entry) {
     // These rules depend only on the view. Resolve them once on entry,
     // including respawns and same-area transfers.
+    // Boss sequences and swallowed players can take over the course
+    // clock. A waiting pursuer may activate much later in the room.
+    roomRules.encounter = course->towerBoss || course->bridge || course->sandArena || !course->chomps.empty();
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
@@ -2407,11 +2410,31 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 shape = above;
             }
         }
-        auto support = [&](int probe) {
-            // A sloping one-way cap is tested at the centre above its
-            // profile. Neither foot can extend its flat top past the lip.
-            auto info = flags(probe, y);
-            return (info & 0x200000) ? info & ~0x80000000u : info;
+        auto supported = [&] {
+            int floor = y & -tileSize;
+            if (floor < b.y - 4 * unit) {
+                return false;
+            }
+            unsigned mask = solid | (floor >= b.y ? 0x80000000u : 0u);
+            // The previous slope search may have changed the row.
+            auto centre = row == floor ? shape : flags(x, y);
+            if (centerFoot) {
+                return bool(centre & mask);
+            }
+            auto support = [mask](unsigned info) {
+                // A sloping one-way cap has no flat top past its lip.
+                return bool(info & ((info & 0x200000) ? solid : mask));
+            };
+            // The feet span nine pixels, so at least one always shares
+            // the centre tile. Probe only the neighbour across a seam.
+            if (support(centre)) {
+                return true;
+            }
+            int offset = x & (tileSize - 1);
+            if (offset < foot) {
+                return support(flags(x - foot, y));
+            }
+            return offset >= tileSize - 4 * unit && support(flags(x + 4 * unit, y));
         };
         if (controlled && (shape & 0x8000f000u) == 0x80003000u) {
             sinking = b.grounded = true;
@@ -2426,9 +2449,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 b.grounded = true;
                 b.vy = 0;
             }
-        } else if ((y & -tileSize) >= b.y - 4 * unit &&
-                   ((centerFoot ? flags(x, y) : (support(x - foot) | support(x + 4 * unit))) &
-                    (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u)))) {
+        } else if (supported()) {
             y &= -tileSize;
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
@@ -5135,6 +5156,45 @@ void Stage::swim(Controls input, bool pressed) {
     p.vy += std::clamp(fall - p.vy, -acceleration, acceleration);
 }
 
+// Return true when a scripted sequence consumes this entire update.
+bool Stage::advanceEncounter(Controls input) {
+    if (boss.phase >= TowerBoss::Rest) {
+        finishTower();
+        return true;
+    }
+    if (chomp.caught) {
+        // Inert movement suspends the timer. The course clock stops
+        // one update after the swallowed player loses a life.
+        auto oldX = player.x;
+        bool lost = chomp.phase == CheepChomp::Lost;
+        ticks += !lost || chomp.timer == CheepChomp::lostTicks;
+        advanceChomp(viewOrigin().x);
+        if (!lost) {
+            followHall(player.x, oldX, 0);
+        }
+        return true;
+    }
+    if (!deathTicks && worm.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        wormSequence();
+        if (worm.phase == SandWorm::Victory && worm.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
+    if (!deathTicks && (castle.phase == CastleBoss::Intro || castle.pressed())) {
+        held = input.jump;
+        runHeld = input.run;
+        bridgeSequence();
+        if (castle.phase == CastleBoss::Victory && castle.frame >= 14 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
+    return false;
+}
+
 void Stage::step(Controls input) {
     if (goal.phase != Finish::Playing) {
         if (!cleared()) {
@@ -5204,40 +5264,7 @@ void Stage::step(Controls input) {
         advancePipe();
         return;
     }
-    // CourseScene runs its clock during a model change, even while the
-    // player and world animations are held. Zero at entry means untimed.
-    if (boss.phase >= TowerBoss::Rest) {
-        finishTower();
-        return;
-    }
-    if (chomp.caught) {
-        // Inert movement suspends the timer. The course clock stops
-        // one update after the swallowed player loses a life.
-        auto oldX = player.x;
-        bool lost = chomp.phase == CheepChomp::Lost;
-        ticks += !lost || chomp.timer == CheepChomp::lostTicks;
-        advanceChomp(viewOrigin().x);
-        if (!lost) {
-            followHall(player.x, oldX, 0);
-        }
-        return;
-    }
-    if (!deathTicks && worm.locksPlayer()) {
-        held = input.jump;
-        runHeld = input.run;
-        wormSequence();
-        if (worm.phase == SandWorm::Victory && worm.frame >= 20 && remaining) {
-            goal.timeBonus += drainTime(remaining);
-        }
-        return;
-    }
-    if (!deathTicks && (castle.phase == CastleBoss::Intro || castle.pressed())) {
-        held = input.jump;
-        runHeld = input.run;
-        bridgeSequence();
-        if (castle.phase == CastleBoss::Victory && castle.frame >= 14 && remaining) {
-            goal.timeBonus += drainTime(remaining);
-        }
+    if (roomRules.encounter && advanceEncounter(input)) {
         return;
     }
     // The projectile records contact after the player step. Resolve
@@ -5246,8 +5273,11 @@ void Stage::step(Controls input) {
         thrower.contact = false;
         hitHazard();
     }
-    if (!firstStep && !deathTicks && remaining && !worm.holdsClock() && !boss.holdsClock() &&
-        !(boss.phase == TowerBoss::Intro && player.grounded)) {
+    // CourseScene runs its clock during a model change, even while the
+    // player and world animations are held. Zero at entry means untimed.
+    bool clockHeld = roomRules.encounter &&
+                     (worm.holdsClock() || boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
+    if (!firstStep && !deathTicks && remaining && !clockHeld) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
             die();
@@ -5294,28 +5324,30 @@ void Stage::step(Controls input) {
         }
         return;
     }
-    if (boss.phase == TowerBoss::Intro) {
-        // Input is locked for the 61-frame ready animation at half speed.
-        // Only the grounded part stops the level clock.
-        if (!p.grounded) {
-            p.vy = gravity(p.vy, false);
-            move(p, true);
-        } else {
-            p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
+    if (roomRules.encounter) {
+        if (boss.phase == TowerBoss::Intro) {
+            // Input is locked for the 61-frame ready animation at half speed.
+            // Only the grounded part stops the level clock.
+            if (!p.grounded) {
+                p.vy = gravity(p.vy, false);
+                move(p, true);
+            } else {
+                p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
+            }
+            if (++boss.frame >= 122 && p.grounded) {
+                boss.start(TowerBoss::Ready);
+            }
+            return;
         }
-        if (++boss.frame >= 122 && p.grounded) {
-            boss.start(TowerBoss::Ready);
+        if (boss.phase == TowerBoss::Hurt && boss.frame < KOOPA_JR_PLAYER_RELEASE_FRAMES - 1) {
+            held = input.jump;
+            runHeld = input.run;
+            advanceBoss(p.x, p.y, false);
+            return;
         }
-        return;
-    }
-    if (boss.phase == TowerBoss::Hurt && boss.frame < KOOPA_JR_PLAYER_RELEASE_FRAMES - 1) {
-        held = input.jump;
-        runHeld = input.run;
-        advanceBoss(p.x, p.y, false);
-        return;
-    }
-    if (boss.phase == TowerBoss::Defeat) {
-        input = {};
+        if (boss.phase == TowerBoss::Defeat) {
+            input = {};
+        }
     }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.
     // Use the position before this tick's movement, even on pipe entry.
@@ -5627,7 +5659,10 @@ void Stage::step(Controls input) {
     }
     held = input.jump;
     downHeld = !input.direction && input.vertical > 0;
-    updateShots(!pounding && !guided && input.run && !runHeld);
+    // A fireball can still be in flight after losing the power-up.
+    if (form == Form::Fire || fireDelay || !shots.empty()) {
+        updateShots(!pounding && !guided && input.run && !runHeld);
+    }
     runHeld = input.run;
     bool falling = !p.grounded && !groundTimer;
     const Body before = p;

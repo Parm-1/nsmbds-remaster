@@ -2911,6 +2911,37 @@ static void counters() {
     CHECK(!stage.seconds() && !stage.dying() && stage.deaths == 1);
 }
 
+static void floorProbes() {
+    constexpr int unit = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 128;
+    room->spawnY = 128;
+    auto &t = room->terrain;
+    // Cover every step across a seam including the last subpixel, with
+    // support only under the left foot, the centre or the right foot.
+    for (unsigned flags : {0x10000u, 0x80000000u}) {
+        t.flags[1] = flags;
+        for (int column : {7, 8, 9}) {
+            t.cells[10][column] = 1;
+            for (int pixel = 128; pixel < 144; ++pixel) {
+                for (int fraction : {0, unit - 1}) {
+                    Stage stage(*room);
+                    int x = pixel * unit + fraction;
+                    stage.player = {x, 160 * unit, 0, unit};
+                    stage.step({});
+                    bool left = (x - 5 * unit) >> 16 == column;
+                    bool right = (x + 4 * unit) >> 16 == column;
+                    CHECK(stage.player.grounded == (left || right));
+                    CHECK((stage.player.y == 160 * unit) == stage.player.grounded);
+                }
+            }
+            t.cells[10][column] = 0;
+        }
+    }
+}
+
 static void pickupAreas() {
     auto room = std::make_unique<Course>();
     auto &areas = room->pickups;
@@ -5945,6 +5976,7 @@ int main(int argc, char **argv) {
     coveredScroll();
     irisDamage();
     counterDamage();
+    floorProbes();
     pickupAreas();
     coinContacts();
     coinProbeOrder();
