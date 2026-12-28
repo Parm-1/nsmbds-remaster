@@ -79,7 +79,7 @@ constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
-constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
+constexpr unsigned solid = 0x190000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 constexpr int swimSpawnAhead = 256 + 56;
 
@@ -264,7 +264,7 @@ void Stage::respawn(Form initial) {
     }
     for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
         auto c = *it;
-        c.room->terrain.cells[c.y][c.x] = c.original;
+        c.room->storeTile(c.x, c.y, c.original);
         if (c.room == start) {
             dirty.push_back({c.x, c.y});
         }
@@ -1835,10 +1835,10 @@ unsigned Stage::flags(int x, int y) const {
     return cellFlags(*course, x >> 16, y >> 16, course->terrain.cells[y >> 16][x >> 16]);
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
-    auto &cell = course->terrain.cells[y >> 16][x >> 16];
-    changes.push_back({course, x >> 16, y >> 16, cell});
-    cell = value;
-    dirty.push_back({x >> 16, y >> 16});
+    int column = x >> 16, row = y >> 16;
+    changes.push_back({course, column, row, course->terrain.cells[row][column]});
+    course->storeTile(column, row, value);
+    dirty.push_back({column, row});
 }
 
 // LineRider tests the head and feet at eight-pixel intervals along
@@ -3932,6 +3932,52 @@ void Stage::addCoin() {
     }
 }
 
+void Stage::collectCoins(int contactX, int contactY) {
+    auto &p = player;
+    const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
+    unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
+    // Sprite coins use the same sensor offsets as tile coins. The top
+    // sensor also sees the last pixel of a coin just above the head.
+    for (auto at : course->placedCoins) {
+        if (placedCoinMask & at.bit || std::abs(at.column * 16 + 8 - p.column()) > 17) {
+            continue;
+        }
+        auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
+        bool touch = hit((contactX + unit) >> 16, (p.y - height() - 1) >> 16) ||
+                     hit((contactX - 2 * unit) >> 16, (p.y - height() - 1) >> 16);
+        // A sprite's right boundary is inclusive. At a shared seam
+        // the mirrored side probe can collect the coin on its left too.
+        if (!touch && contactX - 9 * unit == (at.column + 1) * tileSize) {
+            touch = hit(at.column, (p.y - 4 * unit) >> 16) ||
+                    hit(at.column, (p.y - (form == Form::Small ? 11 : 19) * unit) >> 16);
+        }
+        for (auto cells = contacts[pixel]; !touch && cells; cells >>= 4) {
+            touch = hit((contactX >> 16) + int(cells & 3) - 2, (p.y >> 16) - int((cells >> 2) & 3));
+        }
+        if (touch) {
+            placedCoinMask |= at.bit;
+            addCoin();
+        }
+    }
+    for (auto cells = contacts[pixel]; cells; cells >>= 4) {
+        int column = (contactX >> 16) + int(cells & 3) - 2;
+        int row = (contactY >> 16) - int((cells >> 2) & 3);
+        if (unsigned(column) >= 512 || unsigned(row) >= 256) {
+            continue;
+        }
+        auto id = course->terrain.cells[row][column];
+        int x = column * tileSize, y = row * tileSize;
+        if ((cellFlags(*course, column, row, id) & 0xffff0000) == Course::coinFlags) {
+            replace(x, y, 0);
+            addCoin();
+        } else if (id == 0x20) {
+            if (std::none_of(outlines.begin(), outlines.end(), [=](auto &c) { return c.x == x && c.y == y; })) {
+                outlines.push_back({x, y, ticks + 30});
+            }
+        }
+    }
+}
+
 // ResolveTileStrike uses separate content tables for question blocks and
 // bricks. Preserve unsupported contents instead of silently consuming them.
 void Stage::strike(int x, int y, unsigned info) {
@@ -3964,7 +4010,7 @@ void Stage::strike(int x, int y, unsigned info) {
                 replace(x, y, 0);
                 // The break creates a one-tick bump before the loose
                 // coin above it starts its ordinary rise animation.
-                if ((flags(column, row - tileSize) & 0xffff0000u) == coin) {
+                if ((flags(column, row - tileSize) & 0xffff0000u) == Course::coinFlags) {
                     replace(column, row - tileSize, 0);
                     items.push_back({{column + tileSize / 2, row, 0, -0x3000}, Reward::Coin, 0, 0, true});
                 }
@@ -5856,8 +5902,6 @@ void Stage::step(Controls input) {
     // wheel can lift the head into a coin one tick before its pickup.
     int contactX = stones.empty() && wheels.empty() && !liftSpeed ? p.x : tileX;
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
-    const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
-    unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
     if (roomRules.aquatic) {
         if (!currents.empty()) {
             advanceCurrents(old.x, before, centre);
@@ -5873,45 +5917,9 @@ void Stage::step(Controls input) {
             }
         }
     }
-    // Sprite coins use the same sensor offsets as tile coins. The top
-    // sensor also sees the last pixel of a coin just above the head.
-    for (auto at : course->placedCoins) {
-        if (placedCoinMask & at.bit || std::abs(at.column * 16 + 8 - p.column()) > 17) {
-            continue;
-        }
-        auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
-        bool touch = hit((contactX + unit) >> 16, (p.y - height() - 1) >> 16) ||
-                     hit((contactX - 2 * unit) >> 16, (p.y - height() - 1) >> 16);
-        // A sprite's right boundary is inclusive. At a shared seam
-        // the mirrored side probe can collect the coin on its left too.
-        if (!touch && contactX - 9 * unit == (at.column + 1) * tileSize) {
-            touch = hit(at.column, (p.y - 4 * unit) >> 16) ||
-                    hit(at.column, (p.y - (form == Form::Small ? 11 : 19) * unit) >> 16);
-        }
-        for (auto cells = contacts[pixel]; !touch && cells; cells >>= 4) {
-            touch = hit((contactX >> 16) + int(cells & 3) - 2, (p.y >> 16) - int((cells >> 2) & 3));
-        }
-        if (touch) {
-            placedCoinMask |= at.bit;
-            addCoin();
-        }
-    }
-    for (auto cells = contacts[pixel]; cells; cells >>= 4) {
-        int column = (contactX >> 16) + int(cells & 3) - 2;
-        int row = (contactY >> 16) - int((cells >> 2) & 3);
-        if (unsigned(column) >= 512 || unsigned(row) >= 256) {
-            continue;
-        }
-        auto id = course->terrain.cells[row][column];
-        int x = column * tileSize, y = row * tileSize;
-        if ((cellFlags(*course, column, row, id) & 0xffff0000) == coin) {
-            replace(x, y, 0);
-            addCoin();
-        } else if (id == 0x20) {
-            if (std::none_of(outlines.begin(), outlines.end(), [=](auto &c) { return c.x == x && c.y == y; })) {
-                outlines.push_back({x, y, ticks + 30});
-            }
-        }
+    // Sprite coins have extra seam probes and are independent of tile edits.
+    if (!course->placedCoins.empty() || course->pickups.possible(contactX >> 16, contactY >> 16)) {
+        collectCoins(contactX, contactY);
     }
     if (course->pendulum) {
         advancePendulum(old.x, before, input);

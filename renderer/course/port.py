@@ -65,7 +65,7 @@ for name in ['TileEntryBlock', 'TileRectWriter']:
 # Only the final store depends on the overlay's heap, global page table and
 # hardcoded 32-bit object offsets. Bind it to native world coordinates instead.
 parts.append('''struct TileMapView {
-    g3::Terrain &map;
+    Course &room;
     std::bitset<0x600> used{};
     void GetOrCreateTilePage(TileRectWriter *w) {
         w->mPageIndex = w->mColumn < RECT_WRITER_COLUMN_LIMIT && w->mRow < RECT_WRITER_ROW_LIMIT
@@ -73,7 +73,7 @@ parts.append('''struct TileMapView {
     }
     void StoreDecodedTile(TileRectWriter *w) {
         if (w->mTileValue == 0 || w->mTileValue > RECT_WRITER_ATTRIBUTE_TILE_LAST) {
-            map.cells[w->mRow][w->mColumn] = w->mTileValue;
+            room.storeTile(w->mColumn, w->mRow, w->mTileValue);
             if (w->mTileValue < used.size())
                 used.set(w->mTileValue);
         }

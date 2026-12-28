@@ -272,6 +272,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     unsigned set = word(settings, 12);
     auto &t = c.terrain;
     std::memset(&t, 0, sizeof(t));
+    // Seeded coins and terrain rectangles share the same indexed store.
+    std::copy_n(gTileFlagsBelow100, 256, t.flags);
+    copy(file(lookup(gTileFlagFileIds, set)), t.flags + 0x100, 0xc00);
+    copy(file(FILE_BG_CHK_NOHARASUBUNITCHANGEDATA_BIN), t.flags + 0x400, 0x800);
+    static_assert(gTileFlagsBelow100[0] == 0);
+    c.pickups.beginDecode();
     std::memcpy(t.wipe, wipe.data(), sizeof(t.wipe));
     std::memcpy(t.iris, iris.data(), sizeof(t.iris));
     auto view = block(7);
@@ -838,7 +844,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // rectangle takes precedence over the seeded cell.
         if (word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8) && x < 8192 && y < 4096) {
             static_assert(gTileFlagsBelow100[0x22] == 0x20000);
-            t.cells[y / 16][x / 16] = 0x22;
+            c.storeTile(x / 16, y / 16, 0x22);
         }
         if (word(entry, 0) == 0x35 && !word(entry, 6) && !dword(entry, 8)) {
             c.dryBones.push_back({x + 8, y + 16});
@@ -1017,13 +1023,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
-    std::copy_n(gTileFlagsBelow100, 256, t.flags);
-    copy(file(lookup(gTileFlagFileIds, set)), t.flags + 0x100, 0xc00);
-    copy(file(FILE_BG_CHK_NOHARASUBUNITCHANGEDATA_BIN), t.flags + 0x400, 0x800);
     auto rectangles = file(gIndexedFileIds[index]);
     const Bytes offsets[] = {file(0x258), file(lookup(gEntryOffsetsFileIds, set)), file(FILE_BG_UNT_I_S_NOHARA_HD_BIN)};
     const Bytes shapes[] = {file(0x257), file(lookup(gEntryDataFileIds, set)), file(FILE_BG_UNT_I_S_NOHARA_BIN)};
-    TileMapView writer{t};
+    TileMapView writer{c};
     TileRectWriter w{};
     for (size_t pos = 0; word(rectangles, pos) != 0xffff; pos += 10) {
         auto row = slice(rectangles, pos, 10);
@@ -1053,7 +1056,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto row = (button.y + 16) / 16, col = button.x / 16;
             require(unsigned(row) < std::size(t.cells) && unsigned(col) < std::size(t.cells[0]),
                     "Switch block outside tile map");
-            t.cells[row][col] = 0x50;
+            c.storeTile(col, row, 0x50);
             writer.used.set(0x50);
         }
     }

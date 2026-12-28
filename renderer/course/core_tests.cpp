@@ -2911,6 +2911,54 @@ static void counters() {
     CHECK(!stage.seconds() && !stage.dying() && stage.deaths == 1);
 }
 
+static void pickupAreas() {
+    auto room = std::make_unique<Course>();
+    auto &areas = room->pickups;
+    CHECK(areas.possible(12, 12));
+    room->terrain.flags[1] = 0x20004;
+    for (int x : {0, 7, 8, 9, 511}) {
+        for (int y : {0, 1, 2, 3, 4, 255}) {
+            areas.beginDecode();
+            room->storeTile(x, y, 0x600);
+            CHECK(!areas.possible(x, y));
+            room->storeTile(x, y, 1);
+            for (int footX = x - 1; footX <= x + 1; ++footX) {
+                for (int footY = y; footY <= y + 3; ++footY) {
+                    CHECK(areas.possible(footX, footY));
+                }
+            }
+            CHECK(!areas.possible(x + 16, y));
+            CHECK(!areas.possible(x, y + 8));
+            room->storeTile(x, y, 0);
+        }
+    }
+    // Sprite coins bypass the tile filter. A newly added outline
+    // schedules its conversion even if the player never changes cells.
+    areas.beginDecode();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[2] = 0x10000;
+    room->terrain.flags[0x22] = 0x20000;
+    room->storeTile(2, 10, 2);
+    room->placedCoins.push_back({2, 9, 1});
+    Stage stage(*room);
+    stage.step({});
+    CHECK(stage.coins == 1 && stage.placedCoinMask == 1 && !areas.possible(2, 10));
+    room->placedCoins.clear();
+    room->storeTile(2, 9, 0x20);
+    CHECK(areas.possible(2, 10));
+    for (int i = 0; i < 30; ++i) {
+        stage.step({});
+    }
+    CHECK(stage.coins == 1 && room->terrain.cells[9][2] == 0x20);
+    stage.step({});
+    CHECK(stage.coins == 2 && !room->terrain.cells[9][2]);
+    stage.restart();
+    CHECK(room->terrain.cells[9][2] == 0x20 && areas.possible(2, 10));
+}
+
 static void coinContacts() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -5897,6 +5945,7 @@ int main(int argc, char **argv) {
     coveredScroll();
     irisDamage();
     counterDamage();
+    pickupAreas();
     coinContacts();
     coinProbeOrder();
     slope();

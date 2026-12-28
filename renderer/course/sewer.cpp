@@ -232,7 +232,7 @@ void Stage::setRedTiles(bool active) {
     // The outline is immutable course data. Restoring it directly
     // keeps repeated presses out of the permanent tile undo list.
     for (auto cell : course->redTiles) {
-        course->terrain.cells[cell.row][cell.column] = active ? Course::redPanel : cell.outline;
+        course->storeTile(cell.column, cell.row, active ? Course::redPanel : cell.outline);
         dirty.push_back({cell.column, cell.row});
     }
 }

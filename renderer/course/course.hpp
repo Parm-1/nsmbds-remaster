@@ -398,6 +398,40 @@ struct Course {
         bool raised;
     };
     std::vector<StarCoin> starCoins;
+    // One bit per 8 x 4 tiles. A set bit proves that none of the
+    // player's sensors can reach a coin or an outline block. Rooms
+    // built without the cartridge decoder default to the full test.
+    struct PickupAreas {
+        std::array<std::uint64_t, 64> empty{};
+        void beginDecode() {
+            empty.fill(~std::uint64_t{0});
+        }
+        // coinContacts reaches one column either side and up to three
+        // rows above the feet. Expand the tile to include every possible
+        // foot position. The two endpoints cover at most two bands per
+        // axis. Wrap both mark and query so probes just outside the map
+        // still see edge tiles. The exact test rejects out-of-range cells.
+        static constexpr std::uint64_t bit(unsigned column) {
+            return std::uint64_t{1} << ((column & 511) / 8);
+        }
+        void include(unsigned column, unsigned row) {
+            auto columns = bit(column - 1) | bit(column + 1);
+            empty[row / 4] &= ~columns;
+            empty[((row + 3) & 255) / 4] &= ~columns;
+        }
+        bool possible(unsigned column, unsigned row) const {
+            return !(empty[(row & 255) / 4] & bit(column));
+        }
+    } pickups;
+    static constexpr unsigned coinFlags = 0x20000;
+    // Removals and overwritten rectangles leave a conservative match.
+    // This also covers undoing edits when retrying from a checkpoint.
+    void storeTile(unsigned column, unsigned row, std::uint16_t id) {
+        terrain.cells[row][column] = id;
+        if (id == 0x20 || (id < std::size(terrain.flags) && (terrain.flags[id] & 0xffff0000u) == coinFlags)) {
+            pickups.include(column, row);
+        }
+    }
     // Simulation only needs the clamped top left of the gameplay view.
     // Leave animation, wipes and counter packing to the display camera.
     struct ViewOrigin {

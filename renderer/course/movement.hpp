@@ -1671,6 +1671,7 @@ class Stage {
     std::vector<CoinBlock> coinBlocks;
     void strike(int x, int y, unsigned info);
     void updateRewards();
+    void collectCoins(int contactX, int contactY);
     void updateShots(bool fire);
     bool updateKoopas(int viewX, bool afterPlayer);
     void updateStarCoins();
