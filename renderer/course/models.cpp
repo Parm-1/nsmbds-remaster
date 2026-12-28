@@ -13,7 +13,7 @@ using g3::Word;
 #include "koopa.inc"
 
 // The cartridge digest is checked before decoding. These readers cover the
-// MDL0, TEX0 and JNT0 records used by the three selected character models.
+// MDL0, TEX0 and JNT0 records used by the resident character models.
 struct Resource {
     Bytes bytes;
     Bytes range(size_t pos, size_t size) const {
@@ -323,9 +323,13 @@ struct Cache {
     unsigned spriteBase = 0x18000;
     static constexpr unsigned paletteBase = 0x8000;
     static constexpr unsigned paletteStride = 4 * 256 * sizeof(Word);
+    static constexpr unsigned switchPalette = 0x12000;
+    // Match the LCD's RGB555 -> RGB666 -> RGBA8 expansion in terrain.comp.
+    static Word spriteColor(unsigned c) {
+        auto channel = [](unsigned v) { return ((v & 31) << 3) | ((v & 31) >> 3); };
+        return 0xff000000u | channel(c) | (channel(c >> 5) << 8) | (channel(c >> 10) << 16);
+    }
     static void spritePalettes(g3::ActorUpload &gpu, const Course &course, Bytes enemyPalette) {
-        // Match the LCD's RGB555 -> RGB666 -> RGBA8 expansion in terrain.comp.
-        // Do it once per palette, keeping the much larger sprite bank indexed.
         std::array<Word, 4 * 256> colors{};
         Resource enemies{enemyPalette};
         for (unsigned i = 0; i < colors.size(); ++i) {
@@ -333,27 +337,41 @@ struct Cache {
                 continue;
             }
             unsigned c = i < 512 ? course.terrain.palette[8192 + i] : enemies.u16((i - 512) * 2);
-            auto channel = [](unsigned v) { return ((v & 31) << 3) | ((v & 31) >> 3); };
-            colors[i] = 0xff000000u | channel(c) | (channel(c >> 5) << 8) | (channel(c >> 10) << 16);
+            colors[i] = spriteColor(c);
         }
         gpu.writePalette(paletteBase + course.paletteIndex * paletteStride, std::as_bytes(std::span(colors)));
     }
 
-    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, bool padded = false) {
-        std::array<std::uint8_t, 512> pixels;
-        auto texels = std::span(pixels).first(height * 16);
+    // OBJ palette 4 is the third palette in the enemy bank. Only the
+    // bridge switch needs it, so keep the per-room stride unchanged.
+    static void switchColors(g3::ActorUpload &gpu, Bytes enemyPalette) {
+        std::array<Word, 256> colors{};
+        Resource enemies{enemyPalette};
+        for (unsigned i = 1; i < colors.size(); ++i) {
+            colors[i] = spriteColor(enemies.u16(0x400 + i * 2));
+        }
+        gpu.writePalette(switchPalette, std::as_bytes(std::span(colors)));
+    }
+    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, unsigned width = 16,
+                bool padded = false) {
+        std::array<std::uint8_t, 32 * 32> pixels;
+        if ((width != 16 && width != 32) || (height != 16 && height != 32) ||
+            (padded && (height != 16 || width != 16))) {
+            throw std::invalid_argument("Unsupported OBJ size");
+        }
+        auto texels = std::span(pixels).first(height * width);
         auto tiles = Resource{source}.range(offset, padded ? 1024 : texels.size());
         for (unsigned y = 0; y < height; ++y) {
-            for (unsigned x = 0; x < 16; ++x) {
-                unsigned tile = (y / 8 + padded) * (padded ? 4 : 2) + x / 8 + padded;
-                texels[y * 16 + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
+            for (unsigned x = 0; x < width; ++x) {
+                unsigned tile = (y / 8 + padded) * (padded ? 4 : width / 8) + x / 8 + padded;
+                texels[y * width + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
             }
         }
         if (spriteBase + texels.size() > flagBase) {
             throw std::length_error("Sprite texture bank full");
         }
         gpu.writeTexture(spriteBase, std::as_bytes(texels));
-        auto attr = (spriteBase / 8) | (1u << 20) | ((height / 16) << 23) | (4u << 26) | (1u << 29);
+        auto attr = (spriteBase / 8) | ((width / 16) << 20) | ((height / 16) << 23) | (4u << 26) | (1u << 29);
         spriteBase += texels.size();
         return attr;
     }
@@ -656,7 +674,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool winged = false, pulleys = false, rings = false;
+    bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -664,6 +682,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
             fight |= room->towerBoss.has_value();
+            if (room->bridge) {
+                bridgeFight = true;
+                Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
+            }
             doors |= std::ranges::any_of(room->entrances, [&](auto &e) {
                 return e.door() && e.view == room->viewId && e.targetArea == room->address.area;
             });
@@ -813,7 +835,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight) {
+    if (fight || bridgeFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -855,14 +877,70 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 frames[i] = sample(clip, (i * last + (frames.size() - 1) / 2) / (frames.size() - 1));
             }
         };
-        bake(arena->intro, 14);
         bake(arena->run, 7);
-        bake(arena->hurt, 8);
-        bake(arena->guard, 19);
-        bake(arena->defeat, 12);
-        bake(arena->recover, 13);
-        bake(arena->launch, 15);
-        arena->flight = sample(16, 12);
+        if (fight) {
+            bake(arena->intro, 14);
+            bake(arena->hurt, 8);
+            bake(arena->guard, 19);
+            bake(arena->defeat, 12);
+            bake(arena->recover, 13);
+            bake(arena->launch, 15);
+            arena->flight = sample(16, 12);
+        }
+    }
+    if (bridgeFight) {
+        bridge = std::make_unique<Bridge>();
+        // Compressed material and selectors stay in the second DS bank.
+        // Only bake the samples used by this variant, once at level load.
+        Model body(gpu, cart.file(FILE_ENEMY_KOOPA_NEW_NSBMD), 0, 0x54000, 0x10000);
+        auto clips = Resource{cart.file(FILE_ENEMY_KOOPA_NEW_NSBCA)}.at(20);
+        constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 8, 9, 7, 11, 12, 7, 14, 0, 16};
+        auto sample = [&](unsigned index, unsigned frame) {
+            Pose p;
+            p.animate(clips.item(index), frame, parent, true);
+            body.shape(p, 9, 0, 0);
+            body.shape(p, 14, 1, 1);
+            return cache.append(p, 1.25f);
+        };
+        auto bake = [&](auto &frames, unsigned index) {
+            unsigned last = clips.item(index).u16(4) - 1;
+            for (unsigned i = 0; i < frames.size(); ++i) {
+                frames[i] = sample(index, i * last / (frames.size() - 1));
+            }
+        };
+        bridge->idle = sample(0, 0);
+        bake(bridge->walk, 1);
+        bake(bridge->roar, 15);
+        bake(bridge->breathe, 6);
+        bake(bridge->jump, 8);
+        bake(bridge->defeat, 11);
+        bake(bridge->rise, 12);
+        // Both models share the skeleton. The second one separates
+        // the eyes and the last body strip into their own shapes.
+        Model skeleton(gpu, cart.file(FILE_ENEMY_BONEKOOPA_NSBMD), 0, 0x58000, 0x12400);
+        auto finalClip = Resource{cart.file(FILE_ENEMY_BONEKOOPA2_NSBCA)}.at(20).item(0);
+        for (unsigned i = 0; i < bridge->bones.size(); ++i) {
+            Pose p;
+            p.animate(finalClip, i * (finalClip.u16(4) - 1) / (bridge->bones.size() - 1), parent, true);
+            skeleton.shape(p, 14, 1, 1);
+            skeleton.shape(p, 15, 0, 0);
+            skeleton.shape(p, 7, 2, 0);
+            bridge->bones[i] = cache.append(p, 1.25f);
+        }
+        Model flame(gpu, cart.file(FILE_ENEMY_KOOPAFIRE1_NSBMD), 0, 0x57000, 0x11800);
+        Pose fire(Pose::View::Front);
+        fire.send(0x13, 0);
+        flame.shape(fire, 0, 0, 0);
+        bridge->flame = cache.append(fire, 1.f);
+
+        // TileClearSwitch draws entries 9, 10 and 11 from the cartridge
+        // OBJ bank. The three states are 32x32, 32x16 and 16x16.
+        auto buttons = unpack(cart.file(0x6b9));
+        auto button = [&](unsigned first, unsigned width, unsigned height) {
+            auto attr = cache.sprite(gpu, buttons, first * 128, height, width);
+            return cache.quad(attr, (Cache::switchPalette - Cache::paletteBase) / 1024, height, -int(width) / 2);
+        };
+        bridge->button = {button(21, 32, 32), button(29, 32, 16), button(33, 16, 16)};
     }
     if (checkpoints) {
         Model marker(gpu, cart.file(FILE_ENEMY_S_FLAG_NSBMD), 0, 0x4a000, 0x7c00);
@@ -1010,7 +1088,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
-    Word cap = cache.sprite(gpu, contents, 0, 16, true);
+    Word cap = cache.sprite(gpu, contents, 0, 16, 16, true);
     auto rising = [&](Rising &out, Word tex, unsigned palette) {
         // Clip the emerging sprite to the top of the block in geometry.
         for (unsigned i = 0; i < 16; ++i) {
@@ -1148,6 +1226,31 @@ g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
     }
 }
 
+g3::Actor Models::Bridge::pose(const CastleBoss &boss) const {
+    using B = CastleBoss;
+    unsigned t = boss.frame;
+    switch (boss.phase) {
+        case B::Intro:
+            return t < 323 ? jump.back() : roar[std::min(13u, (t - 323) / 14)];
+        case B::Walk:
+            return walk[(t / 8) % walk.size()];
+        case B::Jump:
+            return jump[std::min(7u, t / 7)];
+        case B::Breathe:
+            return breathe[std::min(7u, t / 14)];
+        case B::Collapse:
+            if (boss.fall >= B::Bones) {
+                return bones[(t / 10) % bones.size()];
+            }
+            if (boss.fall >= B::Rise) {
+                return rise[(t / 10) % rise.size()];
+            }
+            return defeat[std::min(7u, t / 11)];
+        default:
+            return idle;
+    }
+}
+
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
     if (view.wipePhase() == g3::Camera::blackPhase) {
@@ -1247,6 +1350,32 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
         if (boss.phase == TowerBoss::Rest) {
             pose = character.celebrate[std::min(4u, boss.frame / 30)];
+        }
+    }
+    if (auto &boss = stage.castle; boss.phase != CastleBoss::Absent) {
+        using B = CastleBoss;
+        const auto &room = *stage.room().bridge;
+        unsigned t = boss.frame;
+        if (!boss.pressed() || (boss.phase == B::Collapse && t < 4)) {
+            unsigned state = boss.pressed() ? 1 + t / 2 : 0;
+            Body button{room.button.x * Body::unit, room.button.y * Body::unit};
+            add(bridge->button[state], button, 1, 0.43f, 16);
+        }
+        if (boss.phase == B::Approach || (boss.phase == B::Intro && t < 282)) {
+            Body visitor{room.boss.x * Body::unit, room.floor * Body::unit};
+            int step = std::max(0, int(t) - 230);
+            visitor.y -= std::min(192, step * 4) * Body::unit;
+            add(arena->run[(t / 6) % arena->run.size()], visitor, t < 210 ? -1 : 1, 0.45f, 32);
+        }
+        if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
+            boss.body.row() >= int(view.y)) {
+            add(bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+        }
+        if (boss.fire) {
+            add(bridge->flame, boss.flame, boss.flame.vx < 0 ? -1 : 1, 0.4f);
+        }
+        if (boss.phase == B::Victory && t < 150) {
+            pose = character.celebrate[t / 30];
         }
     }
     pose.scaleY = stage.verticalScale();

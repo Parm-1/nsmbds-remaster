@@ -25,7 +25,7 @@ add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp models.cpp matching.inc movement.inc spin.inc koopa.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp models.cpp matching.inc movement.inc spin.inc koopa.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

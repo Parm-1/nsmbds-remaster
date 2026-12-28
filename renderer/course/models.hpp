@@ -47,6 +47,15 @@ class Models {
         g3::Actor pose(const TowerBoss &) const;
     };
     std::unique_ptr<Arena> arena;
+    struct Bridge {
+        std::array<g3::Actor, 3> button{};
+        std::array<g3::Actor, 10> walk{};
+        std::array<g3::Actor, 14> roar{};
+        std::array<g3::Actor, 8> breathe{}, jump{}, defeat{}, rise{}, bones{};
+        g3::Actor idle{}, flame{};
+        g3::Actor pose(const CastleBoss &) const;
+    };
+    std::unique_ptr<Bridge> bridge;
     std::array<g3::Actor, 8> springs{};
     struct StoneSet {
         const Course *room;

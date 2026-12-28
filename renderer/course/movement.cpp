@@ -256,6 +256,11 @@ void Stage::place(const Course::Entrance *entry) {
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
+    castle = {};
+    if (auto room = course->bridge) {
+        castle.start(CastleBoss::Approach);
+        castle.body = {room->boss.x * unit, room->boss.y * unit};
+    }
     if (auto spawn = course->towerBoss) {
         boss.start(TowerBoss::Intro);
         boss.floor = spawn->y * unit;
@@ -351,6 +356,11 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
+    if (course->bridge) {
+        cameraX = course->left;
+        cameraLead = 0;
+        leadLimited = true;
+    }
     stones.assign(course->stones.size(), {});
     activeStones.clear();
     activeStones.reserve(stones.size());
@@ -467,7 +477,8 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
-        door.arena = destination->towerBoss.has_value();
+        door.bridge = destination->bridge.has_value();
+        door.arena = door.bridge || destination->towerBoss.has_value();
         door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
     }
     transit.sceneStep = !contact.door;
@@ -585,6 +596,10 @@ void Stage::followTower(int previous, bool guided) {
 void Stage::advanceDoor() {
     if (door.exitWait) {
         if (!--door.exitWait) {
+            if (door.bridge) {
+                exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+                return;
+            }
             if (door.arena) {
                 // The first drop step precedes the world clock.
                 player.vy = gravity(0, false);
@@ -605,9 +620,14 @@ void Stage::advanceDoor() {
     }
     if (++door.age == door.transferAt()) {
         transfer();
-        door.arena = course->towerBoss.has_value();
+        door.bridge = course->bridge.has_value();
+        door.arena = door.bridge || course->towerBoss.has_value();
         door.exitWait = door.arena ? 77 : Door::reveal;
         cameraX = player.column() - 128;
+        if (door.bridge) {
+            player.grounded = true;
+            player.vy = 2 * unit;
+        }
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
     } else if (door.age > Door::opening && door.age <= door.closing()) {
         player.x += std::clamp(transit.targetX - player.x, -unit, unit);
@@ -2979,11 +2999,16 @@ void Stage::step(Controls input) {
         }
         return;
     }
+    // In the castle a standing exit accepts input on the last reveal
+    // step, one tick before the course timer resumes.
+    bool firstStep = door.bridge && door.exitWait == 1;
     if (door.entering || door.exitWait) {
         held = input.jump;
         runHeld = input.run;
         advanceDoor();
-        return;
+        if (!firstStep) {
+            return;
+        }
     }
     // Pipe travel blocks the level clock and world animations. The
     // transfer itself advances using simulation ticks, without sleeping.
@@ -2999,7 +3024,17 @@ void Stage::step(Controls input) {
         finishTower();
         return;
     }
-    if (!deathTicks && remaining && !boss.holdsClock() && !(boss.phase == TowerBoss::Intro && player.grounded)) {
+    if (!deathTicks && (castle.phase == CastleBoss::Intro || castle.pressed())) {
+        held = input.jump;
+        runHeld = input.run;
+        bridgeSequence();
+        if (castle.phase == CastleBoss::Victory && castle.frame >= 14 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return;
+    }
+    if (!firstStep && !deathTicks && remaining && !boss.holdsClock() &&
+        !(boss.phase == TowerBoss::Intro && player.grounded)) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
             die();
@@ -3022,7 +3057,7 @@ void Stage::step(Controls input) {
         --recovery;
         return;
     }
-    ++ticks;
+    ticks += !firstStep;
     auto &p = player;
     if (deathTicks) {
         // StartDeadPose pauses the player, then StartDeathRise launches
@@ -3349,6 +3384,12 @@ void Stage::step(Controls input) {
     if (course->goal && tryGoal()) {
         return;
     }
+    if (course->bridge) {
+        advanceBridge(before);
+        if (deathTicks || transform || castle.pressed() || castle.phase == CastleBoss::Intro) {
+            return;
+        }
+    }
     if (boss.phase != TowerBoss::Absent) {
         advanceBoss(before.x, before.y, diving);
         if (deathTicks || transform) {
@@ -3393,14 +3434,14 @@ void Stage::step(Controls input) {
             }
         }
     }
-    if (ropes.empty()) {
+    if (ropes.empty() && !course->bridge) {
         cameraX = std::clamp(old.x, p.column() - 112, p.column() - 64);
         if (course->towerShaft()) {
             followTower(old.y, guided);
         } else {
             cameraY = std::clamp(old.y, p.row() - 176, p.row() - 48);
         }
-    } else {
+    } else if (!ropes.empty()) {
         // The hall normally tracks falls only. Looking up on the
         // jump to the overhead pipe also engages the upper line.
         int y = input.vertical < 0 ? std::min(old.y, p.row() - course->walking.upper) : old.y;

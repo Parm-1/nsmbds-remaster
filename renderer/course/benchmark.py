@@ -13,12 +13,12 @@ ROUTE_TICKS = {
     'relay': 6072, 'canopy': 7873, 'summit': 8445, 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517,
     'ridge': 16553,
     'sky': 19161,
-    'castle': 21149,
+    'castle': 21149, 'castle-clear': 23384,
     'hall': 1988,
-    'castle-stars': 3189,
+    'castle-stars': 3189, 'bridge': 4223,
     'walls': 4540,
 }
-STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'walls': '1-7'}
+STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7'}
 
 
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
@@ -262,7 +262,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             raise SystemExit('The route requires all three Star Coins')
         state += (fields['star_mask'],)
     if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
-                 'castle', 'hall', 'castle-stars'):
+                 'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -273,6 +273,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'sky': ('6376,752', '41', '4', '0', 'small', '2', '1', '1-5', '1', '0', '12', '3', '1000', '0'),
             'castle': ('4280,432', '57', '2', '0', 'small', '2', '0', '1-8', '1', '0', '13', '2', '0', '0'),
             'hall': ('4280,432', '16', '2', '0', 'small', '0', '0', '1-8', '1', '0', '1', '2', '0', '0'),
+            'castle-clear': ('1288,464', '57', '2', '0', 'small', '2', '1', '1-8', '3', '0', '13', '2', '0', '0'),
+            'bridge': ('1288,464', '16', '2', '0', 'small', '0', '1', '1-8', '3', '0', '1', '2', '0', '0'),
             'castle-stars': ('4278,432', '20', '2', '0', 'small', '0', '0', '1-8', '1', '2', '3', '7', '0', '0'),
             'duel': ('353,496', '17', '4', '0', 'small', '2', '1', '1-7', '2', '0', '10', '7', '0', '0'),
             'spire': ('327,224', '17', '1', '0', 'small', '2', '0', '1-7', '1', '0', '10', '7', '0', '0'),
@@ -293,6 +295,10 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         clock = '438' if route == 'castle-stars' else '456'
         if status != ('1', clock, '0', '0', '0'):
             raise SystemExit('Unexpected first castle door result')
+    if route in ('bridge', 'castle-clear'):
+        status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
+        if status != ('1', '0', '22350', '1', '0'):
+            raise SystemExit('Unexpected first castle clear or time bonus')
     if route == 'duel':
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         if status != ('1', '0', '19600', '3', '0'):

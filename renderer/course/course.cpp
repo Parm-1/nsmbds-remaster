@@ -245,6 +245,43 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();
+    c.bridge.reset();
+    // In the first castle the liquid surface and the boss originate
+    // outside the visible rectangle. Resolve their event links at load.
+    if (address.world == 1 && address.course == 8 && address.area == 3) {
+        Course::Bridge bridge{};
+        unsigned event = 0, button = 0;
+        for (size_t i = 0; i < c.objects; ++i) {
+            auto entry = actors.subspan(12 * i, 12);
+            int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+            unsigned link = word(entry, 6), settings = dword(entry, 8);
+            switch (word(entry, 0)) {
+                case 0xea:
+                    if (!link && settings == 0x1f0000) {
+                        c.lava = y;
+                    }
+                    break;
+                case 0x3a:
+                    if (!settings) {
+                        bridge.boss = {x + 8, y + 16};
+                        event = link >> 8;
+                    }
+                    break;
+                case 0x29:
+                    if (settings == 0x100010) {
+                        bridge.button = {x + 16, y + 16};
+                        button = link;
+                    }
+                    break;
+                case 0x44:
+                    bridge.floor = y + 16;
+                    bridge.trigger = x + 56;
+                    break;
+            }
+        }
+        require(button && event == button && bridge.floor && c.lava, "Missing castle bridge actors");
+        c.bridge = bridge;
+    }
     c.checkpoint.reset();
     c.starCoins.clear();
     for (size_t i = 0; i < c.objects; ++i) {
@@ -565,8 +602,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
         for (auto &e : room.entrances) {
-            bool arena = e.door() && room.address.world == 1 && room.address.course == 7 && room.address.area == 1 &&
-                         e.targetArea == 2;
+            bool arena =
+                e.door() && room.address.world == 1 && room.address.area == 1 &&
+                ((room.address.course == 7 && e.targetArea == 2) || (room.address.course == 8 && e.targetArea == 3));
             bool door = e.door() && (arena || e.targetArea == room.address.area);
             if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
                 destination(e.targetArea, e.targetId, door)) {
@@ -582,7 +620,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
             if (exit && exit->view == target->viewId && (door ? exit->type == 0 : exit->pipe() != Pipe::None) &&
-                (!arena || target->towerBoss)) {
+                (!arena || target->towerBoss || target->bridge)) {
                 rooms.push_back(std::move(target));
             }
         }

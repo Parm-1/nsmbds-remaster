@@ -277,7 +277,7 @@ struct Controls {
         return sprint(tick - ridgeTicks, inputs);
     }
     // Cross the castle ropes, stomp Dry Bones and reach the red
-    // door. Leave the Up press out until the arena is playable.
+    // door. The bridge replay continues from this position.
     static constexpr unsigned hallTicks = 1988;
     static Controls hall(unsigned tick) {
         static constexpr Run inputs[] = {
@@ -311,9 +311,28 @@ struct Controls {
             {24, 1},       {27, -1}, {45, 0}};
         return sprint(tick - 2072, finish);
     }
+    // Start at the hall, take the red door, jump over the boss
+    // and make a second, shorter jump onto the bridge switch.
+    static constexpr unsigned bridgeTicks = hallTicks + 2235;
+    static Controls bridge(unsigned tick) {
+        if (tick < hallTicks) {
+            return hall(tick);
+        }
+        tick -= hallTicks;
+        if (tick < 60) {
+            return {0, false, false, -1};
+        }
+        static constexpr Run inputs[] = {{385, 1}, {30, 1, true}, {615, 1}, {38, 1, true},
+                                         {19, 1},  {9, 1, true},  {1079, 0}};
+        return sprint(tick - 60, inputs);
+    }
     static constexpr unsigned castleTicks = skyTicks + hallTicks;
     static Controls castle(unsigned tick) {
         return tick < skyTicks ? sky(tick) : hall(tick - skyTicks);
+    }
+    static constexpr unsigned castleClearTicks = skyTicks + bridgeTicks;
+    static Controls castleClear(unsigned tick) {
+        return tick < skyTicks ? sky(tick) : bridge(tick - skyTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -533,6 +552,25 @@ struct TowerBoss {
     }
 };
 
+struct CastleBoss {
+    enum Phase { Absent, Approach, Intro, Ready, Walk, Turn, Breathe, Jump, Collapse, Victory };
+    Phase phase = Absent;
+    Body body, flame;
+    int facing = -1;
+    unsigned frame = 0, cycle = 0, steps = 0, clearedTiles = 0;
+    enum Fall { Drop, Submerged, Rise, Cry, Sink, Change, Bones, LastFall, Gone };
+    Fall fall = Drop;
+    unsigned wait = 0;
+    bool fire = false, turning = false;
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    bool pressed() const {
+        return phase == Collapse || phase == Victory;
+    }
+};
+
 class Stage {
     Course *home;
     Course *course;
@@ -573,6 +611,8 @@ class Stage {
     bool wasGrounded = false;
     bool enterPassage(Controls);
     void advanceDoor();
+    void advanceBridge(const Body &before);
+    void bridgeSequence();
     void advanceBoss(int oldX, int oldY, bool diving);
     void finishTower();
     unsigned doorFall = 0;
@@ -677,6 +717,7 @@ class Stage {
 public:
     Body player;
     TowerBoss boss;
+    CastleBoss castle;
     GoalState goal;
     GroundPound pound;
     int remainingFixed() const {
@@ -740,13 +781,13 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false;
+        bool entering = false, arena = false, bridge = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            return closing() + (arena ? 120 : 66);
+            return closing() + (bridge ? 142 : arena ? 120 : 66);
         }
     } door;
     struct Cannon {

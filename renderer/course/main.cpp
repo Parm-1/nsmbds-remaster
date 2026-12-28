@@ -48,7 +48,9 @@ constexpr Route routes[] = {
     {"ridge", Controls::ridge, Controls::ridgeTicks, "1-1", 4},
     {"sky", Controls::sky, Controls::skyTicks, "1-1", 5},
     {"castle", Controls::castle, Controls::castleTicks, "1-1", 6},
+    {"castle-clear", Controls::castleClear, Controls::castleClearTicks, "1-1", 6},
     {"hall", Controls::hall, Controls::hallTicks, "1-8"},
+    {"bridge", Controls::bridge, Controls::bridgeTicks, "1-8"},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -94,9 +96,10 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "walls, duel, ridge, sky, castle, hall or castle-stars");
+                    throw std::invalid_argument(
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge or castle-stars");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -219,7 +222,7 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|walls|duel|ridge|sky|castle|hall|castle-stars]"
+                       "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"

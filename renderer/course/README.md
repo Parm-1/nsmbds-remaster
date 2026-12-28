@@ -34,7 +34,11 @@ To practice just the fight, use `--play --course 1-7-2`. A direct start has a fr
 
 **World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
 
-**World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. The door stays closed because the castle boss fight is unfinished.
+**World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. Stand still at the red door and press Up to enter the fight.
+
+**Bridge fight** — Use `--play --course 1-8-3` to practice without the hall checkpoint. Run right and jump onto the bridge. Wait for the boss to land and roar. Sprint right, jump over him, release Jump, then jump again to land on top of the red switch. Hitting the side leaves the bridge intact. The switch clears the bridge one tile at a time, the boss falls into the lava and the remaining time converts to points. A death after entering from the hall sends you back to its checkpoint. The standalone campaign currently ends at this exit.
+
+The [native encounter](bridge.cpp) uses the room's actors, the switch event link and the original models from your ROM. The verified route uses Small form. Patrol and attack timing away from that route, the camera, the opening scene and the victory sequence are approximate. Some platforms, effects and alternate combat outcomes are missing.
 
 **All three castle Star Coins** — The `castle-stars` replay starts at the hall entrance. For the first coin, wait for the moving stones to separate, jump into the gap and hold Right against the smooth side of the right stone. Press Jump again to kick left. The checkpoint banks this coin. Cross the moving platforms to the second coin. Let the last rope sag, jump and hold Up under the hanging pipe. Collect the third coin on the right side of the bonus room. Return to the pipe on the left and hold Down to rejoin the hall.
 
@@ -680,7 +684,20 @@ build/linux/course/g3_course_tests --verify-hall "$rom" --scale 4
 python3 renderer/course/benchmark.py --rom "$rom" --route hall --gpu low-power --scale 1 --runs 5
 ```
 
-For a longer run from the hall entrance, include the bonus room and both pipe transfers.
+To play through the boss door, use `bridge` for the 4,223 ticks from the hall entrance or `castle-clear` for all 23,384 gameplay ticks from World 1-1. Both end in area 3 at (1288, 464) with the second castle Star Coin, no deaths and a time bonus of 22,350. The full run brings 41 regular coins into the hall and finishes with 57 regular coins, thirteen Star Coins and two bonus lives.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route castle-clear --window-height 1080 --scale 4
+build/linux/course/g3_course_tests --verify-bridge "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-castle-clear "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route bridge --compare-actor-clears bounds,retained --runs 2
+```
+
+The optional ROM test compares the red door and exit sequence with a clean-save USA replay. It checks 2,234 player samples including fixed-point position, velocity, form, both coin counts and remaining time (`d6cf4db2`). It skips the black tick between removal and creation of the player. A second check covers the boss's position on all 1,079 ticks from the encounter trigger through the defeat (`b7773035`). The Vulkan commands compare each incremental frame with a full native redraw. Original DS graphics differ from the native view.
+
+On software Vulkan, `bridge` at 1× and 4× reused 153 frames and ran 1,563,775 of the 3,243,264 terrain workgroups needed for full redraws. The 1× `castle-clear` run reused 1,778 frames and ran 6,571,673 of 17,958,912 terrain workgroups. These counts measure how much terrain the renderer processed. Hardware timings and power use depend on the device.
+
+For the alternate route from the hall entrance, include the bonus room and both pipe transfers.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route castle-stars --window-height 1080 --scale 4
@@ -698,7 +715,7 @@ The portable tests also check 522 ticks against the ROM through the first gap to
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
 
-Use `--native-route hall` or `--native-route castle-stars` in the paired benchmark to measure the castle hall separately. The DS player still replays the preceding courses before timing starts at DS frame 30,229. The native player starts at the hall entrance with fresh counters.
+Use `--native-route hall`, `--native-route bridge` or `--native-route castle-stars` in the paired benchmark to measure the castle hall separately. The DS player still replays the preceding courses before timing starts at DS frame 30,229. The native player starts at the hall entrance with fresh counters.
 
 | Route | Ticks | Final position | Form | Regular coins | Stomps | State checksum |
 | --- | ---: | --- | --- | ---: | ---: | --- |

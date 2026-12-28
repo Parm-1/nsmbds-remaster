@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark reaches the first tower after three castles and covers the climb, three tower Star Coins and first boss fight. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. The paired benchmark covers the main route from World 1-1 through the first tower, World 1-4, World 1-5 and the World 1 castle boss. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
 
 ## Build
 
@@ -225,6 +225,15 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 ```
 
 The clean-save movie takes the same path through World 1-5, then uses the standalone controller sequence for DS frames 30,229 through 33,417 inclusive. Only these 3,189 ticks count toward the timings. Both players reach the closed boss door after two pipe transfers. The standalone run collects 20 regular coins. The original carries another 41 into the hall. The original also simulates both screens and additional systems, so these timings compare two different workloads.
+
+To include the first castle fight, use `--native-route bridge` for the hall and fight together. The benchmark checks that its 4,223 controller masks match the end of `castle-clear`. A clean DS save plays through the earlier levels first. Timing for this segment covers frames 30,229 through 34,451 inclusive. Native play starts with fresh counters, so it finishes with 16 regular coins. Use `castle-clear` for all seven timed segments with carried counters and 23,384 gameplay ticks. It ends with 57 coins and thirteen Star Coins. Both native runs require a clear in area 3, a time bonus of 22,350 and no deaths.
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route bridge --runs 2
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route castle-clear --runs 2
+```
 
 To stop at World 1-5, run
 

@@ -51,6 +51,11 @@ struct Course {
     };
     std::optional<Checkpoint> checkpoint;
     std::optional<Spawn> towerBoss;
+    struct Bridge {
+        Spawn boss, button;
+        int floor, trigger;
+    };
+    std::optional<Bridge> bridge;
     std::vector<Spawn> walkers, seesaws, launchers, dryBones;
     std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
     struct Follow {

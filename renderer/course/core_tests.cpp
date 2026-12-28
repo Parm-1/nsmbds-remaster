@@ -814,6 +814,76 @@ static void runningTurn() {
     CHECK(s.player.vx > 3 * u - 0x180);
 }
 
+static void bridgeFight() {
+    constexpr int u = Body::unit;
+    using B = CastleBoss;
+    auto room = std::make_unique<Course>();
+    room->width = 1520;
+    room->height = 192;
+    room->top = 304;
+    room->left = 16;
+    room->spawnX = 96;
+    room->spawnY = 448;
+    room->bridge = Course::Bridge{{936, 288}, {1008, 432}, 448, 824};
+    room->lava = 480;
+    auto &terrain = room->terrain;
+    terrain.flags[1] = 0x10000;
+    for (int x = 46; x < 66; ++x) {
+        terrain.cells[x < 61 ? 28 : 27][x] = 1;
+    }
+    Stage s(*room);
+    CHECK(s.castle.phase == B::Approach);
+    s.player = {830 * u, 410 * u};
+    s.step({1, true});
+    CHECK(s.player.column() <= 827 && s.castle.phase == B::Approach);
+    for (int i = 0; i < 64 && s.castle.phase == B::Approach; ++i) {
+        s.step({});
+    }
+    CHECK(s.castle.phase == B::Intro);
+    const int time = s.remainingFixed();
+    for (int i = 0; i < 516; ++i) {
+        s.step({1, true});
+    }
+    CHECK(s.castle.phase == B::Ready && s.castle.body.row() == 448 && s.remainingFixed() == time);
+    // Waiting produces a live projectile. Its hit box must cause a death
+    // independently of the boss body.
+    for (int i = 0; i < 224 && !s.castle.fire; ++i) {
+        s.step({});
+    }
+    CHECK(s.castle.fire && s.castle.flame.vx < 0 && !s.dying());
+    s.player = {s.castle.flame.x - 4 * u, s.castle.flame.y + 6 * u};
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    CHECK(!s.castle.fire);
+    s.castle.start(B::Walk);
+    s.castle.body = {936 * u, 448 * u};
+    s.player = {993 * u, 432 * u};
+    s.step({1, true});
+    CHECK(!s.castle.pressed() && s.player.column() == 992);
+    s.player = {1008 * u, 415 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.castle.phase == B::Collapse && s.player.row() == 416);
+    unsigned removed = 0;
+    for (unsigned i = 1; !s.cleared() && i < 1100; ++i) {
+        s.dirty.clear();
+        s.step({-1, true, true});
+        if (i >= 13 && i <= 78 && (i - 13) % 5 == 0) {
+            int col = 60 - int(removed++);
+            CHECK(s.dirty.size() == 1 && s.dirty[0].x == col && s.dirty[0].y == 28);
+            CHECK(terrain.cells[28][col] == 0);
+        } else {
+            CHECK(s.dirty.empty());
+        }
+    }
+    CHECK(removed == 14 && terrain.cells[28][46] == 1 && s.cleared());
+    s.restart();
+    CHECK(!s.cleared() && !s.castle.clearedTiles);
+    for (int x = 46; x <= 60; ++x) {
+        CHECK(terrain.cells[28][x] == 1);
+    }
+}
+
 static void boards() {
     constexpr int unit = Body::unit;
     auto room = std::make_unique<Course>();
@@ -2982,6 +3052,68 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
         s.step({});
     }
     CHECK(!s.dying() && s.atCheckpoint() && s.starCoinMask == 1 && s.coins == 61 && s.player.column() == 2760);
+
+    // Enter from the first castle's hall with the actual carried counters.
+    // Miss the jump once to exercise the cross-room checkpoint retry.
+    s.restart();
+    for (unsigned i = 0; i < Controls::hallTicks + 1060; ++i) {
+        s.step(Controls::bridge(i));
+    }
+    CHECK(s.room().address.area == 3 && s.castle.phase == CastleBoss::Ready && s.atCheckpoint());
+    for (unsigned i = 0; !s.dying() && i < 128; ++i) {
+        s.step({1, true});
+    }
+    CHECK(s.dying());
+    for (unsigned i = 0; s.dying() && i < 256; ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.room().address.area == 1 && s.player.column() == 2760 && s.atCheckpoint());
+    CHECK(s.castle.phase == CastleBoss::Absent && !s.starCoinMask);
+
+    s.restart();
+    const auto previousDeaths = s.deaths;
+    std::uint32_t bossPath = 2166136261u;
+    hash = 2166136261u;
+    for (unsigned i = 0; i < Controls::bridgeTicks; ++i) {
+        s.step(Controls::bridge(i));
+        CHECK(!s.dying());
+        if (i < Controls::hallTicks) {
+            continue;
+        }
+        auto t = i - Controls::hallTicks;
+        if (t == 188) {
+            // On the clean-save USA replay this is the one black tick
+            // between destruction and creation of the player objects.
+            CHECK(s.camera().wipePhase() == g3::Camera::blackPhase);
+        } else {
+            hash = towerSample(hash, s);
+        }
+        if (t >= 539 && t <= 1617) {
+            const auto &body = s.castle.body;
+            bossPath = ((bossPath ^ body.x) * 16777619u ^ body.y) * 16777619u;
+        }
+        if (t == 539) {
+            CHECK(s.castle.phase == CastleBoss::Intro && !s.castle.frame);
+        }
+        if (t == 1178) {
+            CHECK(s.castle.phase == CastleBoss::Collapse && !s.castle.frame && s.player.row() == 416);
+        }
+        CHECK(s.cleared() == (t >= 2233));
+    }
+    std::cout << "bridge_frames=" << Controls::bridgeTicks << " bridge_exit_hash=" << std::hex << hash
+              << " bridge_boss_hash=" << bossPath << std::dec << '\n';
+    CHECK(bossPath == 0xb7773035u);
+    CHECK(hash == 0xd6cf4db2u && s.ticks == 3919);
+    CHECK(s.starCoinMask == 2 && s.coins == 57 && s.atCheckpoint() && s.stomps == 2 && s.deaths == previousDeaths);
+    CHECK(s.doors == 1 && !s.transfers && s.room().address.area == 3 && s.castle.clearedTiles == 14);
+    CHECK(!s.seconds() && s.goal.timeBonus == 22350 && s.player.column() == 1288 && s.player.row() == 464);
+    CHECK(s.cleared() && !s.canAdvance());
+    auto &arena = s.room();
+    s.restart();
+    CHECK(s.room().address.area == 1 && !s.goal.timeBonus && !s.cleared() && !s.atCheckpoint());
+    for (int x = 47; x <= 60; ++x) {
+        CHECK(arena.terrain.cells[28][x] != 0);
+    }
 }
 
 static void tower(const Cartridge &cart) {
@@ -3289,6 +3421,7 @@ int main(int argc, char **argv) {
     launchers();
     movingStones();
     stoneKicks();
+    bridgeFight();
     shortDrop();
     runningTurn();
     surfaceColors();
