@@ -248,6 +248,10 @@ void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
             for(uint dx=0;dx<scale;++dx) {
                 vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
                 if (fade<255u) actor.rgb*=float(fade)/255.0;
+                if ((view.options&128u)!=0u && actor.a<1.0) {
+                    actor.rgb+=unpackUnorm4x8(color).rgb*(1.0-actor.a);
+                    actor.a=1.0;
+                }
                 storePixel(p*scale+uvec2(dx,dy), actor.a>0.0 ? packUnorm4x8(actor) : color);
             }
         return;

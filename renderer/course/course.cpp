@@ -360,6 +360,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     c.checkpoint.reset();
     c.starCoins.clear();
+    c.placedCoins.clear();
+    c.cameraFence.reset();
+    c.water.reset();
+    c.waterSwitch.reset();
+    unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
@@ -372,6 +377,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
             c.walkers.push_back({x + 8, y + 16});
+        }
+        if (c.sewerRoom() && word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8)) {
+            require(placed < 32, "Too many placed coins in sewer");
+            if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
+                c.placedCoins.push_back({x / 16, y / 16, 1u << placed});
+            }
+            ++placed;
+            continue;
         }
         // Side exits are placed one tile outside the view. Read these
         // before filtering ordinary in-view actors. A low nibble names
@@ -389,9 +402,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        // Upright, unshifted floor switch with no prerequisite flag.
+        if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
+            c.waterSwitch = {x, y, word(entry, 6)};
+        }
+        if (c.sewerRoom() && kind == 0xe7) {
+            auto param = dword(entry, 8);
+            c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
+        }
         if (c.sewerRoom() && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
-            if (kind == 0x5e && !settings) {
+            if (kind == 0x75 && settings == 0x1010) {
+                c.cameraFence = {x, y};
+            } else if (kind == 0x5e && !settings) {
                 c.swoopers.push_back({x + 8, y + 16});
             } else if (kind == 0x78 && !settings) {
                 c.groundPlants.push_back({x + 16, y + 32});

@@ -251,6 +251,7 @@ void Stage::respawn(Form initial) {
         remaining -= 4 * timerStep;
     }
     slideHits = stomps = ticks = transfers = sideExits = doors = 0;
+    placedCoinMask = 0;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
@@ -298,7 +299,10 @@ void Stage::place(const Course::Entrance *entry) {
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
     held = runHeld = startFall = jumping = false;
-    jumpStage = jumpChain = turnTicks = 0;
+    jumpStage = jumpChain = turnTicks = turned = 0;
+    waterTicks = switchContacts = submergedTicks = strokeTicks = 0;
+    swimming = false;
+    waterRise = 0;
     skidding = false;
     landing = -1;
     fireDelay = horizontalFrames = 0;
@@ -313,7 +317,7 @@ void Stage::place(const Course::Entrance *entry) {
     shots.clear();
     spin = {};
     forcedRise = boostWindow = recentJump = 0;
-    boost = springRise = false;
+    boost = springRise = swimRise = enteringWater = false;
     launchers.clear();
     launchers.reserve(course->launchers.size());
     for (auto top : course->launchers) {
@@ -579,7 +583,7 @@ int Stage::touchCannon(int oldX, int oldY, Controls input) {
                 cannon = {Cannon::Align, &rim};
                 p.vx = p.vy = 0;
                 p.grounded = false;
-                groundTimer = jumpChain = turnTicks = 0;
+                groundTimer = jumpChain = turnTicks = turned = 0;
                 jumping = false;
             }
         } else if (p.y >= top + 4 * unit) {
@@ -956,7 +960,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     }
     // Leaving a ledge during a rise can bring the trailing shoulder
     // into the opposite wall. Preserve the velocity away from the wall.
-    if (controlled && course->slideChute && b.vy < 0 && b.vx < 0 && (flags(x + side, y - upper) & solid) &&
+    if (controlled && course->sewerRoom() && b.vy < 0 && b.vx < 0 && (flags(x + side, y - upper) & solid) &&
         !(flags(x, y - upper) & solid)) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
@@ -1118,11 +1122,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             if (!(info & solid) && !(controlled && (info & 0x20040000u) == 0x20040000u)) {
                 continue;
             }
-            y = (top & -tileSize) + tileSize + height;
+            int stop = (top & -tileSize) + tileSize + height;
+            y = controlled && course->sewerRoom() && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
             b.vy = 0;
-            if (controlled && course->slideChute && !(info & (block | brick))) {
-                y -= unit;
-            }
             if (controlled && cannon.phase == Cannon::Launch) {
                 // The cannon stops on the last pixel inside the head sensor.
                 // Allow Up to enter an overhead pipe on the next tick.
@@ -1620,7 +1622,7 @@ void Stage::advanceSpin(Controls input) {
         spin.active = true;
         spin.speed = spinSpeed;
         p.vy = -spinLaunch;
-        jumpStage = jumpChain = turnTicks = groundTimer = 0;
+        jumpStage = jumpChain = turnTicks = turned = groundTimer = 0;
         jumping = startFall = false;
         landing = -1;
     }
@@ -3254,6 +3256,56 @@ void Stage::finishTower() {
     }
 }
 
+// SlotPlayer::UpdateTargetSpeedWithLimits separates wading from free
+// swimming. On entry it also bleeds off running speed for four steps.
+void Stage::swim(Controls input, bool pressed) {
+    auto &p = player;
+    bool standing = p.grounded && !pressed;
+    strokeTicks = !swimming || (input.jump != held) || standing ? 0 : strokeTicks + 1;
+    swimming = !standing;
+    swimRise = false;
+    if (input.direction) {
+        facing = input.direction;
+    }
+    skidding = jumping = startFall = false;
+    turnTicks = turned = jumpChain = jumpStage = wallGrace = slideSide = 0;
+    landing = -1;
+    int limit = standing ? stats.mSpeedLimit : 0x1200;
+    bool entering = !submergedTicks && !p.grounded;
+    if (entering) {
+        pound = {};
+        // RefreshSurfaceFlags brakes a fast plunge on crossing the surface.
+        if (p.vy > 0x3000) {
+            p.vy = unit;
+        }
+    }
+    if (submergedTicks < SLOT_PLAYER_SPEED_LIMIT_FRAMES) {
+        ++submergedTicks;
+        p.vx -= std::clamp(p.vx - std::clamp(p.vx, -limit, limit), -0x800, 0x800);
+    }
+    const auto &a = gAccelerationTable;
+    int target = input.direction * limit;
+    int step = !target                                       ? a.mUnderSurfaceNoTargetAcceleration
+               : target * p.vx < 0 || std::abs(p.vx) > limit ? a.mUnderSurfaceBrakeAcceleration
+                                                             : a.mUnderSurfaceAcceleration;
+    p.vx += std::clamp(target - p.vx, -step, step);
+    if (standing) {
+        enteringWater = false;
+        p.vy = 2 * unit;
+        return;
+    }
+    if (pressed) {
+        p.vy = std::max(-0x2000, (p.grounded ? 0 : p.vy) - 0x1400);
+    }
+    // AdvanceSwim applies buoyancy after a plunge until downward speed
+    // falls below 0x400. Gravity tests the previous target on entry.
+    enteringWater = entering || (enteringWater && p.vy > 0x400);
+    int fall = enteringWater ? -unit : input.jump ? 0x800 : 0x1800;
+    int previousTarget = entering ? -gVerticalTargetTables[0][0] : fall;
+    int acceleration = -gVerticalAccelerationTables[0][p.vy <= 0 ? 4 : p.vy > previousTarget ? 6 : 5];
+    p.vy += std::clamp(fall - p.vy, -acceleration, acceleration);
+}
+
 void Stage::step(Controls input) {
     if (goal.phase != Finish::Playing) {
         if (!cleared()) {
@@ -3432,7 +3484,16 @@ void Stage::step(Controls input) {
     }
     bool spinning = spin.active || (spin.driven && p.grounded && pressed);
     bool dropping = slideDrop != 0;
-    bool pounding = !guided && !spinning && !dropping && advancePound(input);
+    // The swim and paddle poses halve the usual centre offset. Use
+    // the preceding pose to test the surface before changing handlers.
+    int centre = (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) >> (swimming ? 2 : 1);
+    bool submerged = course->water && p.y - centre >= course->water->level * unit - waterRise;
+    bool surfacing = swimming && !submerged && p.vy <= 0;
+    if (!submerged) {
+        swimming = false;
+        submergedTicks = 0;
+    }
+    bool pounding = !submerged && !guided && !spinning && !dropping && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -3448,7 +3509,14 @@ void Stage::step(Controls input) {
     if (spinning || guided || pounding) {
         wallLaunch = wallRising = false;
     }
-    if (dropping) {
+    if (submerged && !guided) {
+        swim(input, pressed);
+    } else if (surfacing) {
+        swimRise = true;
+        p.vy = gravity(-stats.mJumpSpeedFlagClear, true);
+        p.vx = accelerate(p.vx, input, false, flat);
+        jumping = true;
+    } else if (dropping) {
         if (slideDrop > 1) {
             --slideDrop;
         } else {
@@ -3506,6 +3574,7 @@ void Stage::step(Controls input) {
                     skidding = !riding;
                 } else {
                     // AdvanceSquat starts turning on the release step.
+                    turned = 0;
                     turnTicks = downHeld && !p.vx ? 2 : 3;
                 }
             }
@@ -3548,12 +3617,18 @@ void Stage::step(Controls input) {
             if (!p.vx) {
                 skidding = false;
                 turnTicks = 8;
+                turned = 7;
             }
         } else if (turnTicks && p.grounded && p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
             p.vx -= std::clamp(p.vx, -brake, brake);
             --turnTicks;
+        } else if (turned && p.grounded && p.vy >= 0 && input.direction == facing) {
+            // UpdateAccelerationDuringFacingReversal uses 0x400 while
+            // PLAYER_ANIMATION_TRNED plays after the eight-tick pause.
+            p.vx += facing * 0x400;
+            --turned;
         } else if (ropeJump && p.vy >= 0) {
             // SlotPlayer::UpdateTargetSpeed always selects the normal
             // walking table while balanced on a rope, even with Run.
@@ -3565,7 +3640,7 @@ void Stage::step(Controls input) {
             int step = gAccelerationTable.mFlaggedGroundSpeedPerCall;
             p.vx += std::clamp(target - p.vx, -step, step);
         } else {
-            turnTicks = 0;
+            turnTicks = turned = 0;
             p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
                               riding ? boardAngle : 0);
         }
@@ -3583,7 +3658,9 @@ void Stage::step(Controls input) {
             // TryJumpWithSpeedIgnoreJumpKey keeps a spring launch
             // independent of held input through the fast rise bands.
             springRise &= p.vy < -0x1800;
-            p.vy = gravity(p.vy, input.jump && !springRise);
+            // A surface breach selects the rise bands even after release.
+            swimRise &= p.vy < 0;
+            p.vy = gravity(p.vy, swimRise || (input.jump && !springRise));
         }
     }
     held = input.jump;
@@ -3614,6 +3691,9 @@ void Stage::step(Controls input) {
     }
     if (course->sewerRoom()) {
         advanceChute(before, diving);
+        if (course->water) {
+            advanceWater(before);
+        }
         diving = pound.phase == GroundPound::Phase::Dive;
     }
     if (dropping && p.grounded) {
@@ -3627,15 +3707,19 @@ void Stage::step(Controls input) {
         p.vy = 0;
         slideFall = false;
     }
-    if (p.grounded || p.vy <= 0 || spinning || pounding || guided) {
+    if (p.grounded || p.vy <= 0 || spinning || pounding || guided || submerged) {
         slideSide = wallGrace = 0;
     } else {
-        if (wallGrace && !--wallGrace) {
+        // An established slide under a low overhang lasts until the
+        // foot sensor is within one tile of the floor.
+        bool towardWall = !wallCooldown && input.direction;
+        bool atFloor = (towardWall || (wallGrace && course->water)) && (flags(p.x, p.y + tileSize) & solid);
+        if (wallGrace && (!--wallGrace || (course->water && atFloor))) {
             slideSide = 0;
         }
         // A pipe side is a live collider. It slows the fall only
         // while in contact, until the last tile above the floor.
-        if (pipeSide && pipeSide == input.direction && !wallCooldown && !(flags(p.x, p.y + tileSize) & solid)) {
+        if (towardWall && pipeSide == input.direction && !atFloor) {
             slideSide = pipeSide;
             wallGrace = 1;
         }
@@ -3643,16 +3727,17 @@ void Stage::step(Controls input) {
         // probe. Slide speed stays active briefly when steering away.
         // In the last two tiles of a fall the sensor alone is not
         // enough. Brake only if the wall stopped the horizontal step.
-        if (!wallCooldown && input.direction &&
+        if (towardWall && !atFloor &&
             (p.vy >= -gVerticalTargetTables[0][2] ||
-             (course->slideChute && p.vy > 0 && before.vx * input.direction > 0 && !p.vx)) &&
-            !(flags(p.x, p.y + tileSize) & solid)) {
+             (course->sewerRoom() && before.vx * input.direction > 0 && !p.vx))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact = before.vx * input.direction > 0 && before.x + before.vx != p.x;
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - height()) & solid)) {
                 p.vx = 0;
-                wallGrace = shortDrop ? 1 : SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
+                wallGrace = shortDrop && !(course->water && slideSide == input.direction)
+                                ? 1
+                                : SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
                 slideSide = input.direction;
             }
         }
@@ -3706,12 +3791,12 @@ void Stage::step(Controls input) {
         }
     }
     if (p.grounded) {
-        if (p.vx && jumping) {
+        if (p.vx && (jumping || (course->water && !wasGrounded && !submerged))) {
             facing = p.vx < 0 ? -1 : 1;
         }
         spin.active = spin.diving = false;
         forcedRise = boostWindow = 0;
-        springRise = false;
+        springRise = swimRise = false;
     }
     if (jumpChain) {
         --jumpChain;
@@ -3774,6 +3859,23 @@ void Stage::step(Controls input) {
     int contactX = stones.empty() ? p.x : tileX;
     const auto &contacts = form == Form::Small ? smallContacts : largeContacts;
     unsigned pixel = (p.row() & 15) * 16 + ((contactX >> 12) & 15);
+    // Sprite coins use the same sensor offsets as tile coins. The top
+    // sensor also sees the last pixel of a coin just above the head.
+    for (auto at : course->placedCoins) {
+        if (placedCoinMask & at.bit || std::abs(at.column * 16 + 8 - p.column()) > 17) {
+            continue;
+        }
+        auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
+        bool touch = hit((contactX + unit) >> 16, (p.y - height() - 1) >> 16) ||
+                     hit((contactX - 2 * unit) >> 16, (p.y - height() - 1) >> 16);
+        for (auto cells = contacts[pixel]; !touch && cells; cells >>= 4) {
+            touch = hit((contactX >> 16) + int(cells & 3) - 2, (p.y >> 16) - int((cells >> 2) & 3));
+        }
+        if (touch) {
+            placedCoinMask |= at.bit;
+            addCoin();
+        }
+    }
     for (auto cells = contacts[pixel]; cells; cells >>= 4) {
         int column = (contactX >> 16) + int(cells & 3) - 2;
         int row = (p.y >> 16) - int((cells >> 2) & 3);

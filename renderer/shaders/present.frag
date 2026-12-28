@@ -22,10 +22,14 @@ void main() {
     ivec2 first=tile.xy*side;
     ivec2 p=clamp(ivec2(uv*size),first,first+ivec2(tile.z,1)*side-1);
     color=texelFetch(actors,p,0);
-    if (color.a==0.0 || tile.y<2 || tile.w!=0) {
+    bool blend=(tile.w&2)!=0;
+    if (color.a==0.0 || tile.y<2 || (tile.w&1)!=0 || (blend && color.a<1.0)) {
         vec4 base=texelFetch(scenery,p/scale,0);
         if (color.a==0.0 || base.a==0.0) color=vec4(base.rgb,1);
-        else color.rgb*=base.a;
+        else {
+            color.rgb*=base.a;
+            if (blend) color=vec4(color.rgb+base.rgb*(1.0-color.a),1);
+        }
     }
 }
 #else

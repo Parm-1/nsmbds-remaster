@@ -1167,6 +1167,17 @@ static void surfaceColors() {
     }
     expectError<std::runtime_error>([&] { WaveTexture bad{std::span(indices).first(2047), palette}; });
     expectError<std::runtime_error>([&] { WaveTexture bad{indices, std::span(palette).first(63)}; });
+    auto small = std::span(palette).first(16);
+    WaveTexture water(indices, small, 20);
+    CHECK(!water.flatBottom());
+    for (unsigned i = 0; i < indices.size(); ++i) {
+        unsigned value = indices[i], c = value & 7;
+        unsigned a = ((value / 8 + 1) * 21 - 1) / 32;
+        CHECK(water.pixels[i] == (expand(c) | (expand(31 - c) << 8) | (expand(c + 1) << 16) | ((8 * a + a / 4) << 24)));
+    }
+    indices.fill(255);
+    CHECK(WaveTexture(indices, small, 20).flatBottom());
+    expectError<std::runtime_error>([&] { WaveTexture bad(indices, small, 32); });
 }
 
 static void stoneColors() {
@@ -3475,6 +3486,65 @@ static void chuteRun(const Cartridge &cart) {
             hash = towerSample(hash, s);
         }
         CHECK(hash == (bat ? 0x78d6f01au : 0x87e5a5b5u));
+    }
+
+    // Three USA cartridge inputs. The faster cadence breaks the surface
+    // and re-enters the water. Staying beside the switch instead lets the
+    // water cover the entire display, including the last animated row.
+    for (unsigned cadence : {26u, 18u, 0u}) {
+        s.restart();
+        const auto deaths = s.deaths;
+        hash = scroll = 2166136261u;
+        unsigned end = cadence == 26 ? Controls::floodTicks : cadence ? 3360 : 2980;
+        for (unsigned t = 0; t < end; ++t) {
+            auto input = Controls::floodRun(Controls::cloudRunTicks + t);
+            if (!cadence && t >= 2735) {
+                input = {t < 2750 ? -1 : 1, true};
+            } else if (cadence == 18 && t >= 2830) {
+                input.jump = (t - 2830) % cadence < 8;
+            }
+            s.step(input);
+            auto view = s.camera();
+            if (cadence || t >= 2735) {
+                hash = towerSample(hash, s);
+                scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+            }
+            CHECK(s.deaths == deaths && !s.cleared());
+            auto draws = models.draw(s, view);
+            for (const auto &actor : draws) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+            if (t == 2240) {
+                CHECK(s.room().placedCoins.size() == 2 && !s.placedCoinMask);
+                CHECK(s.room().water && s.room().waterSwitch && s.room().water->event == s.room().waterSwitch->event);
+                CHECK(s.room().water->alpha == 20 && s.waterLevel() == 672);
+            } else if (t == 2255) {
+                CHECK(s.coins == 89 && std::popcount(s.placedCoinMask) == 2);
+            } else if (t == 2737 || t == 2738) {
+                CHECK(s.switchContacts == t - 2736 && s.player.row() == 592 && s.player.grounded);
+            } else if (t == 2742 || t == 2813 || t == 2965) {
+                CHECK(s.waterLevel() == 672 - int(t - 2741));
+                CHECK(!draws.empty() && draws.back().effect == g3::Actor::Effect::Water);
+                CHECK(draws.back().count == (!cadence && t == 2965 ? 6u : 136u * 6));
+            } else if (t == 2830) {
+                CHECK(s.swimming == bool(cadence));
+            } else if (t == 2893) {
+                CHECK(s.swimming == (cadence == 26));
+            }
+            s.dirty.clear();
+        }
+        if (cadence == 26) {
+            CHECK(hash == 0x26fd2e1du && scroll == 0x2dac988fu);
+            CHECK(s.sideExits == 2 && s.room().viewId == 2 && s.coins == 96 && s.ticks == 3049);
+            CHECK(!s.room().water && !s.swimming && !s.waterRise && !s.switchContacts);
+            std::cout << "flood_run_frames=" << Controls::floodRunTicks << " flood_hash=" << std::hex << hash
+                      << " scroll=" << scroll << std::dec << '\n';
+        } else if (cadence) {
+            CHECK(hash == 0xfae916dbu && scroll == 0x115a4a73u);
+        } else {
+            CHECK(hash == 0xb75ea7cau && scroll == 0x321be829u);
+            CHECK(s.waterLevel() == 448 && s.player.grounded && !s.swimming);
+        }
     }
 }
 

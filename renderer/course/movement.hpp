@@ -396,6 +396,7 @@ struct Controls {
     }
     // World 2-3 to the checkpoint. Take the high route above the plant.
     static constexpr unsigned sewerTicks = 2110, sewerRunTicks = cloudRunTicks + sewerTicks;
+    static constexpr unsigned floodTicks = 3424, floodRunTicks = cloudRunTicks + floodTicks;
     static Controls sewer(unsigned tick) {
         if (tick < chuteTicks) {
             return chute(tick);
@@ -423,6 +424,23 @@ struct Controls {
     }
     static Controls sewerRun(unsigned tick) {
         return tick < cloudRunTicks ? cloudRun(tick) : sewer(tick - cloudRunTicks);
+    }
+    static Controls flood(unsigned tick) {
+        if (tick < 2265) {
+            return sewer(tick);
+        }
+        // Backtrack to the shaft, double back below the overhang,
+        // then jump through the ledge and tap Jump to step on the switch.
+        if (tick < 2634) {
+            return {tick < 2411 ? -1 : 1, true};
+        }
+        if (tick < 2735) {
+            return {-1, true, (tick >= 2637 && tick < 2679) || (tick >= 2714 && tick < 2718)};
+        }
+        return {1, true, tick >= 2830 && (tick - 2830) % 26 < 8};
+    }
+    static Controls floodRun(unsigned tick) {
+        return tick < cloudRunTicks ? cloudRun(tick) : flood(tick - cloudRunTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -773,7 +791,7 @@ class Stage {
         }
     } transit;
     int horizontalFrames = 0;
-    unsigned turnTicks = 0;
+    unsigned turnTicks = 0, turned = 0;
     bool skidding = false;
     bool wasGrounded = false;
     bool enterPassage(Controls);
@@ -820,6 +838,8 @@ class Stage {
     bool entranceStep = false, sinking = false;
     unsigned slideDrop = 0;
     bool slideFall = false, slideBoost = false;
+    void swim(Controls input, bool pressed);
+    void advanceWater(const Body &before);
     void advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before);
     void crossSideExit(const Body &before);
@@ -842,7 +862,7 @@ class Stage {
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
-    bool boost = false, springRise = false;
+    bool boost = false, springRise = false, swimRise = false, enteringWater = false;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -965,6 +985,17 @@ public:
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0, sideExits = 0;
+    unsigned placedCoinMask = 0;
+    unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
+    bool swimming = false;
+    unsigned strokeTicks = 0;
+    bool stroking() const {
+        return swimming && held;
+    }
+    int waterRise = 0;
+    int waterLevel() const {
+        return course->water->level - (waterRise >> 12);
+    }
     unsigned doors = 0;
     struct Door {
         // Walk one pixel per tick after the opening clip, then fade

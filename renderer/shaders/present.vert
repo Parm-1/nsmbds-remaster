@@ -10,8 +10,8 @@ void main() {
     uvec2 corner=uvec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1);
 #ifdef ACTORS
     uvec2 cell=uvec2(id&31u,(id>>5)&31u);
-    // GPU-selected runs pack the width and wipe bit above the tile ID.
-    // A direct presentation uses single tiles and vertices 4..7 for wipes.
+    // Both paths pass wipe and premultiplied overlay flags. GPU runs
+    // pack them above the width, direct draws use the first vertex.
     uint width=1u+((id>>10)&7u);
     tile=ivec4(cell,width,(id>>13)|uint(gl_VertexIndex>>2));
     uv=vec2(cell+corner*uvec2(width,1u))/vec2(32,24);

@@ -19,7 +19,7 @@ struct Actor {
     unsigned first, count;
     Vec anchor; // screen x, feet y, signed horizontal scale, depth
     float scaleY = 1;
-    // Indexed materials shift palettes in 16-byte units. The lava
+    // Indexed materials shift palettes in 16-byte units. The wave
     // vertex path shifts the texture address in eight-byte units.
     Word paletteShift = 0;
     // Half-open scissor in native screen coordinates, before internal scaling.
@@ -39,7 +39,9 @@ struct Actor {
     bool yaw : 1 = false, spring : 1 = false;
     // The castle reuses the two signed turn components for a rope's
     // bend in 1/128 pixels or the phases of the two surface waves.
-    enum class Effect : std::uint8_t { None, Rope, Lava };
+    // Water uses the same wave strip as lava and finishes the list.
+    // Its presence selects premultiplied color for this actor pass.
+    enum class Effect : std::uint8_t { None, Rope, Lava, Water };
     Effect effect = Effect::None;
     unsigned pose = 0;
     bool operator==(const Actor &) const = default;

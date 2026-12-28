@@ -92,7 +92,8 @@ void main() {
                     uint length=uint(findLSB(~(covered>>lane)));
                     bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
                     uint at=atomicAdd(prev.actorCount,1u);
-                    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13);
+                    uint blend=(camera.view.w>>7)&1u;
+                    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13)|(blend<<14);
                     if (mode.pitch!=0u) atomicAdd(prev.actorTiles,length);
                 }
             } else {

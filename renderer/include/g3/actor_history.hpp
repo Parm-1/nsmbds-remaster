@@ -33,9 +33,9 @@ struct ActorEdits {
     unsigned prefix = 0, suffix = 0, matches = 0, repaints = 0;
 
     static Change classifyEdit(const Actor &a, const Actor &b) {
-        // Palettes never affect coverage. The lava mesh already bounds
+        // Palettes never affect coverage. The wave mesh already bounds
         // the highest crest at every phase. Keep ordinary rotations exact.
-        bool wave = b.effect == Actor::Effect::Lava && !b.rotateZ;
+        bool wave = (b.effect == Actor::Effect::Lava || b.effect == Actor::Effect::Water) && !b.rotateZ;
         if (!wave && a.paletteShift == b.paletteShift) {
             return Project;
         }

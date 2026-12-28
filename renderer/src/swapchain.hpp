@@ -37,7 +37,8 @@ template <unsigned Slots> class Swapchain {
         vk::DeviceSize tiles = 0;
         std::byte *tileData = nullptr;
         TerrainDamage coverage;
-        bool wiping = false, prepareTiles = false;
+        unsigned overlayFlags = 0;
+        bool prepareTiles = false;
         std::byte *work = nullptr;
         vk::DeviceSize workOffset = 0;
         const std::byte *counter = nullptr;
@@ -285,10 +286,10 @@ public:
                                            {set, 3, 0, 1, Type::eUniformBuffer, nullptr, &camera}};
         device.updateDescriptorSets(writes, {});
     }
-    void setOverlay(unsigned slot, const TerrainDamage &coverage, bool wiping) {
+    void setOverlay(unsigned slot, const TerrainDamage &coverage, bool wiping, bool blending) {
         auto &frame = frames[slot];
         frame.coverage = coverage;
-        frame.wiping = wiping;
+        frame.overlayFlags = unsigned(wiping) | (unsigned(blending) << 1);
         frame.prepareTiles = true;
     }
     void setLCD(unsigned slot, vk::ImageView lcd) {
@@ -425,7 +426,7 @@ public:
             // same list can repaint this slot until its actors change.
             TileDraw tiles;
             tiles.draw.instanceCount = ActorCoverage::listTiles(f.coverage.tiles, tiles.ids);
-            tiles.draw.firstVertex = f.wiping ? 4u : 0u;
+            tiles.draw.firstVertex = f.overlayFlags * 4u;
             std::memcpy(f.tileData, &tiles, sizeof(tiles.draw) + tiles.draw.instanceCount * sizeof(uint32_t));
             f.prepareTiles = false;
         }

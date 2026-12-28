@@ -116,6 +116,24 @@ struct Course {
         unsigned direction;
     };
     std::vector<Arrow> arrows;
+    // Placed coins can overlap a decorative panel. The bit follows
+    // the actor's area-wide order, independently of the chosen view.
+    struct PlacedCoin {
+        int column, row;
+        unsigned bit;
+    };
+    std::vector<PlacedCoin> placedCoins;
+    std::optional<Spawn> cameraFence;
+    struct Water {
+        int level, rise, speed;
+        unsigned event, alpha;
+    };
+    std::optional<Water> water;
+    struct Switch {
+        int x, y;
+        unsigned event;
+    };
+    std::optional<Switch> waterSwitch;
     std::vector<Spawn> manholes, swoopers, groundPlants;
     // Attack clip, one local head position per integral animation frame.
     struct HeadPosition {

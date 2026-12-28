@@ -13,6 +13,9 @@ class Models {
     struct Character {
         g3::Actor idle{}, jump{}, fall{}, spin{}, wall{}, shoot{};
         std::array<g3::Actor, 12> run{};
+        std::array<g3::Actor, 8> swim{};
+        std::array<g3::Actor, 9> paddle{};
+        g3::Actor floatPose{};
         std::array<g3::Actor, 10> flip{};
         std::array<g3::Actor, 4> dive{};
         std::array<g3::Actor, 6> impact{};
@@ -28,6 +31,8 @@ class Models {
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
+        g3::Actor surface{}, submerged{};
+        std::array<g3::Actor, 3> button{};
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
         std::array<g3::Actor, 30> plant{};

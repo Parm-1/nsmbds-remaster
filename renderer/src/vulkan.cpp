@@ -310,7 +310,7 @@ bool covers(vk::Rect2D old, vk::Rect2D next) {
 struct TerrainCommands {
     struct Key {
         unsigned draws;
-        bool keep, shade, wipe, capture, clipped, partial;
+        bool keep, shade, wipe, capture, clipped, partial, blend;
         bool operator==(const Key &) const = default;
     };
     struct Entry {
@@ -415,7 +415,7 @@ struct Slot {
     vk::CommandBuffer cmd;
     vk::UniqueFence fence;
     bool pending = false;
-    bool captured = false, wiping = false, builtAtlas = false;
+    bool captured = false, wiping = false, blending = false, builtAtlas = false;
     unsigned query = 0, queryCount = 0;
 };
 
@@ -443,7 +443,7 @@ struct Vulkan::Impl {
     std::array<vk::UniquePipeline, 32 * 9 * 2> pipelines;
     Buffer vram, meshes;
     vk::DeviceSize meshIndexOffset = 0;
-    vk::UniquePipeline actorsPipeline, rowPipeline;
+    vk::UniquePipeline actorsPipeline, blendedActorsPipeline, rowPipeline;
     ActorCoverage bounds;
     // Single-producer scratch. Recorded indirect draws read only slot data.
     std::vector<ActorRun> actorRuns;
@@ -883,7 +883,8 @@ void Vulkan::Impl::initSlot(Slot &slot) {
 }
 
 vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
-    auto &p = actor ? actorsPipeline : pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
+    auto &p =
+        actor ? (b.blend ? blendedActorsPipeline : actorsPipeline) : pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
     if (p) {
         return *p;
     }
@@ -960,6 +961,12 @@ vk::UniquePipeline Vulkan::Impl::makePipeline(const Batch &b, const vk::Pipeline
     vk::PipelineColorBlendAttachmentState blend(b.blend, Factor::eSrcAlpha, Factor::eOneMinusSrcAlpha,
                                                 vk::BlendOp::eAdd, Factor::eOne, Factor::eOne, vk::BlendOp::eMax,
                                                 Component::eR | Component::eG | Component::eB | Component::eA);
+    if (draw == Draw::Actors && b.blend) {
+        // Source-over on transparent black preserves premultiplied RGB
+        // and coverage for the final composition over the terrain.
+        blend.dstAlphaBlendFactor = Factor::eOneMinusSrcAlpha;
+        blend.alphaBlendOp = vk::BlendOp::eAdd;
+    }
     vk::PipelineColorBlendStateCreateInfo blending({}, false, vk::LogicOp::eCopy, blend);
     const vk::DynamicState states[] = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     vk::PipelineDynamicStateCreateInfo dynamic({}, draw == Draw::Geometry ? 1u : 2u, states);
@@ -1481,7 +1488,12 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         std::optional<TerrainDamage> repaint;
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
+        // Check the full list before narrowing it to damaged actors.
+        bool blend = !actors.empty() && actors.back().effect == Actor::Effect::Water;
         TerrainView view{*camera};
+        if (blend) {
+            view.camera.options |= 1u << 7;
+        }
         if (layered) {
             // Preserve counter priority even if an actor enters the counter area later.
             view.camera.options |= 1u << 30;
@@ -1526,8 +1538,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         if (layered && !actors.empty()) {
             // Preserve coverage for direct repaints. On tiled windows
             // the GPU selects the visible runs from the existing mask.
-            if (sharedColor || !keep || slot.captured || slot.wiping != wiping) {
-                swapchain->setOverlay(next, view.coverage, wiping);
+            if (sharedColor || !keep || slot.captured || slot.wiping != wiping || slot.blending != blend) {
+                swapchain->setOverlay(next, view.coverage, wiping, blend);
             }
             if (!output.tileCount) {
                 for (auto bits : view.coverage.tiles) {
@@ -1559,7 +1571,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 slot.counted = true;
                 ++stats.countedActorPasses;
             }
-            TerrainCommands::Key key{draws, slot.keepActors, shading, wiping, capture, clipped, slot.partial};
+            TerrainCommands::Key key{draws, slot.keepActors, shading, wiping, capture, clipped, slot.partial, blend};
             auto select = [&](auto batch) {
                 return slot.commands.select(*device, *pool, key, batch, clear, area, slot.cmd);
             };
@@ -1573,6 +1585,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         }
         slot.shading = shading;
         slot.wiping = wiping;
+        slot.blending = blend;
         // Keep full coverage and draw history for the next frame, even
         // if this recording only touches a subset of the actor layer.
         actors = list;
@@ -1898,7 +1911,8 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
         }
         cmd.draw(4, slot.output3D->history.covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
     }
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *actorsPipeline);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                     slot.blending ? pipeline({0, 0, 0, 3, true, true, false}, false, true) : *actorsPipeline);
     cmd.bindVertexBuffers(0, *meshes.buffer, vk::DeviceSize(0));
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     auto offset = instanced ? instanceOffset : actorOffset + offsetof(ActorCommand, instance);

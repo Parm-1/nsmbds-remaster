@@ -54,6 +54,7 @@ std::unique_ptr<g3::Terrain> pattern() {
 
 struct Square {
     unsigned x, y, rgb;
+    bool translucent = false;
 };
 
 // Read only this test window, on an isolated 24-bit Xvfb display.
@@ -82,7 +83,9 @@ void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame,
                     expected = (channel(c & 31) << 16) | (channel((c >> 5) & 31) << 8) | channel(c >> 10);
                     for (auto square : squares) {
                         if (u >= square.x && u < square.x + 8 && v >= square.y && v < square.y + 8) {
-                            expected = square.rgb;
+                            // 128/255 opacity over 8-bit channels leaves
+                            // exactly floor(channel / 2) after rounding.
+                            expected = square.translucent ? ((expected & 0xfefefe) >> 1) + square.rgb : square.rgb;
                         }
                     }
                 }
@@ -191,12 +194,14 @@ void checkRetained(unsigned height) {
     auto terrain = pattern();
     gpu.loadTerrain(*terrain);
     auto corner = [](float x, float y) { return g3::Vertex{{x, -y, 0, 1}, 0, 0, 0xff00ff00, 0, 0}; };
-    g3::Vertex vertices[8] = {corner(0, 0), corner(8, 0), corner(0, 8), corner(8, 8)};
+    g3::Vertex vertices[12] = {corner(0, 0), corner(8, 0), corner(0, 8), corner(8, 8)};
     for (unsigned i = 0; i < 4; ++i) {
         vertices[i + 4] = vertices[i];
         vertices[i + 4].rgba = 0xff0000ff;
+        vertices[i + 8] = vertices[i];
+        vertices[i + 8].rgba = 0x800000ff;
     }
-    g3::Index indices[] = {0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7};
+    g3::Index indices[] = {0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7, 8, 9, 10, 9, 10, 11};
     gpu.loadActors(vertices, indices);
     Square squares[] = {{8, 8, 0x00ff00}, {248, 184, 0x00ff00}, {40, 64, 0x00ff00}, {24, 64, 0xff0000}};
     g3::Actor actors[] = {{0, 6, {8, 8, 1, .5f}}, {0, 6, {248, 184, 1, .5f}},
@@ -220,7 +225,16 @@ void checkRetained(unsigned height) {
     CHECK(stats.overlayFrames == 6 && stats.actorPasses == 5);
     CHECK(stats.partialActorPasses == 4 && stats.retainedActors == 13);
     CHECK(stats.actorInstances == 10 && stats.reusedActors == 1);
-    std::printf("actors_verified=%ux%u pixels=%u partial=%llu retained=%llu\n", width, height, width * height * 7,
+    // Move a translucent overlay from scenery onto a retained green
+    // actor and back. Check both layer combinations at fractional zoom.
+    actors[3].first = 12;
+    actors[3].effect = g3::Actor::Effect::Water;
+    squares[3] = {24, 64, 0x800000, true};
+    show(4, 24, true);
+    show(4, 40);
+    show(4, 48);
+    show(3, 48);
+    std::printf("actors_verified=%ux%u pixels=%u partial=%llu retained=%llu\n", width, height, width * height * 11,
                 static_cast<unsigned long long>(stats.partialActorPasses),
                 static_cast<unsigned long long>(stats.retainedActors));
 }

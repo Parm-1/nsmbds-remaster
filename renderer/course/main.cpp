@@ -59,6 +59,8 @@ constexpr Route routes[] = {
     {"chute-run", Controls::chuteRun, Controls::chuteRunTicks, "1-1", 9},
     {"sewer", Controls::sewer, Controls::sewerTicks, "2-3"},
     {"sewer-run", Controls::sewerRun, Controls::sewerRunTicks, "1-1", 9},
+    {"flood", Controls::flood, Controls::floodTicks, "2-3"},
+    {"flood-run", Controls::floodRun, Controls::floodRunTicks, "1-1", 9},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -104,11 +106,11 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument(
-                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
-                        "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, sewer or sewer-run");
+                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                                                "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
+                                                "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
+                                                "sewer, sewer-run, flood or flood-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -232,7 +234,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
-                       "cloud-run|chute|chute-run|sewer|sewer-run]"
+                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"

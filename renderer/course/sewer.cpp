@@ -114,6 +114,49 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
     }
 }
 
+void Stage::advanceWater(const Body &before) {
+    ++waterTicks;
+    const auto &water = *course->water;
+    if (!course->waterSwitch || course->waterSwitch->event != water.event) {
+        return;
+    }
+    // Block::AdvanceActivate lowers the top to four pixels above
+    // the floor after two contacts. Its two animation steps set the
+    // event, then Surface::AdvanceMoveByFlags arms the rising edge.
+    bool pressed = switchContacts >= 2;
+    if (pressed) {
+        if (switchContacts < 5) {
+            ++switchContacts;
+        } else {
+            waterRise = std::min(waterRise + water.speed, water.rise * unit);
+        }
+    }
+    auto &p = player;
+    auto button = *course->waterSwitch;
+    int x = button.x * unit, top = (button.y + (pressed ? 12 : 0)) * unit;
+    if (p.vy >= 0 && before.y <= top && p.y >= top && p.x >= x - 5 * unit && p.x < x + 21 * unit) {
+        p.y = top;
+        p.vy = 2 * unit;
+        p.grounded = true;
+        groundTimer = 4;
+        startFall = false;
+        if (!pressed) {
+            ++switchContacts;
+        }
+        return;
+    }
+    if (!pressed) {
+        switchContacts = 0;
+    }
+    if (p.y - 4 * unit >= top && p.y - height() < (button.y + 16) * unit) {
+        int left = x - 8 * unit, right = x + 25 * unit;
+        if ((before.x >= right && p.x < right) || (before.x <= left && p.x > left)) {
+            p.x = before.x >= right ? right : left;
+            p.vx = 0;
+        }
+    }
+}
+
 // Covers, gate hinges and scroll limits are loaded with the view. Only
 // the broken bits and hinge timer change during play.
 void Stage::advanceChute(const Body &before, bool diving) {
@@ -244,10 +287,11 @@ void Stage::crossSideExit(const Body &before) {
         return;
     }
     for (const auto &exit : course->sideExits) {
-        // The trigger spans the last two pixels. Preserve the fractional
-        // position when a step enters it before touching the edge clamp.
-        bool reached =
-            exit.left ? player.x < (course->left + 2) * unit : player.x >= (course->left + course->width - 2) * unit;
+        // The swimming pose reaches one pixel farther into the exit.
+        // Preserve the fractional position before the edge clamp.
+        int reach = swimming ? 3 : 2;
+        bool reached = exit.left ? player.x < (course->left + reach) * unit
+                                 : player.x >= (course->left + course->width - reach) * unit;
         if (!reached || exit.left != (before.vx < 0) || player.y <= exit.top * unit ||
             player.y > (exit.top + 32) * unit) {
             continue;
@@ -266,8 +310,15 @@ void Stage::crossSideExit(const Body &before) {
 void Stage::followChute(int oldY, const Body &before) {
     auto &p = player;
     // Side contact can cancel the next velocity after the full step.
-    int vx = !p.vx && p.x == before.x + before.vx ? before.vx : p.vx;
+    auto &button = course->waterSwitch;
+    bool blocked = slideSide || (button && (p.x == (button->x - 8) * unit || p.x == (button->x + 25) * unit));
+    int vx = !p.vx && (p.x == before.x + before.vx || (blocked && p.x != before.x)) ? before.vx : p.vx;
     followHall(p.x, before.x, vx);
+    if (auto fence = course->cameraFence; fence && oldY <= fence->y && cameraX >= fence->x - 128) {
+        cameraX = fence->x - 128;
+        leadLimited = true;
+        cameraLead = std::max(0, fence->x * unit - p.x);
+    }
     if (auto stop = course->upperStop; stop && (!course->chuteCorner || oldY < course->chuteCorner->y) &&
                                        cameraX >= stop->x - 256 && p.x < stop->x * unit) {
         cameraX = stop->x - 256;

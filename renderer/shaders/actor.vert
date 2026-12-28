@@ -41,15 +41,19 @@ void main() {
             local.xy = rotation * local.xy;
         }
     } else if ((appearance & 0x08000000u) != 0u) {
-        // SurfaceWaves adds two fixed12 waves at two-pixel intervals.
-        // Recreate the 12-bit phase lookup and round each column once.
-        vec2 phase = floor((position.zw + vec2(turn)) / 16.0);
-        vec2 wave = roundEven(sin(phase * (6.28318530718 / 4096.0)) * 4096.0);
-        float crest = floor((dot(floor(wave * coord + 0.5),vec2(1.0)) + 2048.0) / 4096.0);
-        local.y = position.y > 0.0 ? crest : position.y;
-        local.z = 0.0;
-        uv = vec2(position.x, (crest - local.y) * 0.75);
-        material.x += appearance & 0xffffu;
+        // A fully submerged constant-color quad needs no wave evaluation.
+        if (params.y != 0u) {
+            // SurfaceWaves adds two fixed12 waves at two-pixel intervals.
+            // Recreate the 12-bit phase lookup and round each column once.
+            vec2 phase = floor((position.zw + vec2(turn)) / 16.0);
+            vec2 wave = roundEven(sin(phase * (6.28318530718 / 4096.0)) * 4096.0);
+            float crest = floor((dot(floor(wave * coord + 0.5),vec2(1.0)) + 2048.0) / 4096.0);
+            local.y = position.y > 0.0 ? crest : position.y;
+            local.z = 0.0;
+            float rate = (appearance & 0x04000000u) != 0u ? 1.0 : 0.75;
+            uv = vec2(position.x, (crest - local.y) * rate);
+            material.x += appearance & 0xffffu;
+        }
     } else if ((appearance & 0x04000000u) != 0u) {
         // End pins stay fixed. Preserve the horizontal texture rate
         // as the point underneath the player moves along the line.

@@ -968,6 +968,41 @@ static void surfacePixels(g3::ColorBuffering buffering) {
             CHECK(after.actorUploadBytes - before.actorUploadBytes == 8);
         }
     }
+
+    // An opaque green actor over a blue panel. Switch the same draw
+    // list between ordinary cutout and a half-transparent red surface.
+    // This exercises the pipeline cache as well as both blend stages.
+    auto terrain = std::make_unique<g3::Terrain>();
+    terrain->cells[1][1] = 2;
+    terrain->panels[2][0] = 1;
+    std::fill_n(terrain->characters + 64, 64, 1);
+    terrain->palette[8192 + 1] = 31 << 10;
+    gpu.loadTerrain(*terrain);
+    frames.fill(0x800000ffu);
+    frames[16] = 0;
+    gpu.writeTexture(WaveTexture::base, std::as_bytes(std::span(frames)));
+    auto green = [](float x, float y) { return g3::Vertex{{x, y, 0, 0}, 0, 0, 0xff00ff00, 0, 0}; };
+    g3::Vertex mesh[] = {corner(0, 4), corner(0, -32), corner(32, 4), corner(32, -32),
+                         green(0, 0),  green(0, -8),   green(4, 0),   green(4, -8)};
+    g3::Index triangles[] = {0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7};
+    gpu.loadActors(mesh, triangles);
+    g3::Actor actors[] = {{6, 6, {20, 16, 1, 0.6f}}, {0, 6, {16, 16, 1, 0.08f}}};
+    for (unsigned i = 0; i < 8; ++i) {
+        bool blend = i % 2;
+        actors[1].effect = blend ? g3::Actor::Effect::Water : g3::Actor::Effect::Lava;
+        gpu.submitTerrain({}, true, actors, {});
+        auto pixels = gpu.pixels();
+        auto at = [&](unsigned x, unsigned y) {
+            g3::Word value;
+            std::memcpy(&value, pixels.data() + 4 * (y * 256 + x), 4);
+            return value;
+        };
+        CHECK(at(17, 16) == (blend ? 0xff7d0080u : 0x800000ffu));
+        CHECK(at(21, 16) == (blend ? 0xff007f80u : 0x800000ffu));
+        if (blend) {
+            CHECK(at(16, 17) == 0xfffb0000u);
+        }
+    }
 }
 
 static void stonePixels() {
@@ -1967,10 +2002,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool flood = mode == "--verify-flood";
+    bool floodRun = mode == "--verify-flood-run";
     bool sewer = mode == "--verify-sewer";
     bool sewerRun = mode == "--verify-sewer-run";
-    bool chute = mode == "--verify-chute" || sewer;
-    bool chuteRun = mode == "--verify-chute-run" || sewerRun;
+    bool chute = mode == "--verify-chute" || sewer || flood;
+    bool chuteRun = mode == "--verify-chute-run" || sewerRun || floodRun;
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
@@ -2016,7 +2053,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = sewerRun   ? Controls::sewerRunTicks
+    auto ticks = floodRun   ? Controls::floodRunTicks
+                 : flood    ? Controls::floodTicks
+                 : sewerRun ? Controls::sewerRunTicks
                  : sewer    ? Controls::sewerTicks
                  : chuteRun ? Controls::chuteRunTicks
                  : chute    ? Controls::chuteTicks
@@ -2040,7 +2079,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit   ? Controls::summitTicks
                  : third    ? Controls::canopyTicks
                             : Controls::relayTicks;
-    auto controls = sewerRun   ? Controls::sewerRun
+    auto controls = floodRun   ? Controls::floodRun
+                    : flood    ? Controls::flood
+                    : sewerRun ? Controls::sewerRun
                     : sewer    ? Controls::sewer
                     : chuteRun ? Controls::chuteRun
                     : chute    ? Controls::chute
@@ -2109,7 +2150,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (sewer || sewerRun) {
+    if (flood || floodRun) {
+        CHECK(!stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.sideExits == 2 &&
+              !stage.starCoinMask);
+        CHECK(stage.room().viewId == 2 && stage.room().address.area == 2 && stage.seconds() == 432);
+        CHECK(stage.completedStars == (floodRun ? 14u : 0u) && stage.coins == (floodRun ? 96u : 9u));
+        CHECK(stage.player.x == 7446400 && stage.player.y == 7143424 && stage.ticks == 3049);
+        CHECK(stage.slideHits == 5 && !stage.stomps);
+    } else if (sewer || sewerRun) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.sideExits == 1 &&
               !stage.starCoinMask);
         CHECK(stage.room().viewId == 1 && stage.room().address.area == 2 && stage.seconds() == 460);
@@ -2201,7 +2249,8 @@ int main(int argc, char **argv) {
          mode == "--verify-walls" || mode == "--verify-castle-clear" || mode == "--verify-bridge" ||
          mode == "--verify-desert" || mode == "--verify-dunes" || mode == "--verify-cloud" ||
          mode == "--verify-cloud-run" || mode == "--verify-chute" || mode == "--verify-chute-run" ||
-         mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-flood" ||
+         mode == "--verify-flood-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2218,7 +2267,7 @@ int main(int argc, char **argv) {
         throw std::invalid_argument("Expected [ROM] or "
                                     "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
                                     "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-                                    "run,chute,chute-run,sewer,sewer-run} ROM "
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run} ROM "
                                     "[--scale N]");
     }
     parser();

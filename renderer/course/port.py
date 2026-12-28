@@ -209,6 +209,7 @@ parts.append('constexpr ' + select(contact, r'^extern "C" const (s32 gOffsetXByT
 parts.append('constexpr ' + select((root / 'src/ov000/tile_contact_tile_pairs.cpp').read_text(),
                                   r'^s32 gDoorEntranceResultByTileValue\[6\] = .*?;$'))
 parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_REPEAT_FRAMES \w+$'))
+parts.append(select(player_header, r'^#define SLOT_PLAYER_SPEED_LIMIT_FRAMES \w+$'))
 parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_FRAMES \w+$'))
 chain = (root / 'src/ov010/slot_shakes.cpp').read_text()
 speed, hold = re.search(r'gDefaultChainParams\[2\] = \{\{(\w+), 0x4000, 0x4000, (\w+),', chain).groups()
@@ -369,7 +370,7 @@ for i in range(11):
 parts.append('};')
 waves = (root / 'src/ov054/surface_waves.cpp').read_text()
 rows = select(waves, r'^const WaveParameters gWaveParameters\[3\] = \{(.*?)\};')
-lava = re.findall(r'\{([^}]+)\}', rows)[1]
-parts.append('constexpr struct { int firstX, secondX, firstHeight, firstStep, secondHeight, secondStep, '
-             'firstRate, secondRate, scale, delay, ripple; } lavaWave = {' + lava + '};')
+water, lava, _ = re.findall(r'\{([^}]+)\}', rows)
+parts.append('constexpr struct WaveParameters { int firstX, secondX, firstHeight, firstStep, secondHeight, secondStep, '
+             'firstRate, secondRate, scale, delay, ripple; } waterWave = {' + water + '}, lavaWave = {' + lava + '};')
 Path(sys.argv[1]).with_name('koopa.inc').write_text('\n'.join(parts) + '\n')

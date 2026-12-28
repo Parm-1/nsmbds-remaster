@@ -326,7 +326,7 @@ struct Cache {
     unsigned spriteBase = 0x18000;
     static constexpr unsigned paletteBase = 0x8000;
     static constexpr unsigned paletteStride = 4 * 256 * sizeof(Word);
-    static constexpr unsigned switchPalette = 0x12000;
+    static constexpr unsigned switchPalette = 0x12000, sewerPalette = 0x15800;
     // Match the LCD's RGB555 -> RGB666 -> RGBA8 expansion in terrain.comp.
     static Word spriteColor(unsigned c) {
         auto channel = [](unsigned v) { return ((v & 31) << 3) | ((v & 31) >> 3); };
@@ -345,15 +345,15 @@ struct Cache {
         gpu.writePalette(paletteBase + course.paletteIndex * paletteStride, std::as_bytes(std::span(colors)));
     }
 
-    // OBJ palette 4 is the third palette in the enemy bank. Only the
-    // bridge switch needs it, so keep the per-room stride unchanged.
-    static void switchColors(g3::ActorUpload &gpu, Bytes enemyPalette) {
+    // OBJ palette 4 is the third palette in the enemy bank. The two
+    // switch banks are independent of the four ordinary room palettes.
+    static void switchColors(g3::ActorUpload &gpu, Bytes enemyPalette, unsigned address = switchPalette) {
         std::array<Word, 256> colors{};
         Resource enemies{enemyPalette};
         for (unsigned i = 1; i < colors.size(); ++i) {
             colors[i] = spriteColor(enemies.u16(0x400 + i * 2));
         }
-        gpu.writePalette(switchPalette, std::as_bytes(std::span(colors)));
+        gpu.writePalette(address, std::as_bytes(std::span(colors)));
     }
     Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, unsigned width = 16,
                 bool padded = false) {
@@ -471,25 +471,59 @@ struct Cache {
 
     // One immutable strip spans the viewport plus a 16px alignment
     // margin. Each pair of vertices carries its two angular offsets.
-    g3::Actor lava(Material m) {
+    g3::Actor wave(g3::ActorUpload &gpu, Bytes bytes, const WaveParameters &params, unsigned alpha,
+                   g3::Actor *submerged = nullptr) {
+        static_assert(StoneTextures::base + sizeof(StoneTextures) <= WaveTexture::waterBase);
+        static_assert(lavaWave.scale == 0xc00 && waterWave.scale == 0x1000);
+        bool water = params.scale == 0x1000;
+        auto data = unpack(bytes.subspan(4));
+        Resource root{data};
+        auto tex = root.at(root.word(16));
+        auto entries = tex.at(tex.u16(14));
+        for (unsigned frame = 0; frame < WaveTexture::frames; ++frame) {
+            unsigned attr = entries.entry(frame).word(0);
+            if (((attr >> 26) & 7) != (water ? 6 : 1) || ((attr >> 20) & 7) != 1 || ((attr >> 23) & 7) != 1 ||
+                (attr & 65535) * 8 != frame * WaveTexture::texels) {
+                throw std::runtime_error("Expected consecutive 16x16 surface frames");
+            }
+        }
+        if (tex.u16(48) * 8 != (water ? 16 : 64)) {
+            throw std::runtime_error("Unexpected wave palette");
+        }
+        WaveTexture surface(tex.range(tex.word(20), tex.u16(12) * 8), tex.range(tex.word(56), tex.u16(48) * 8), alpha);
+        unsigned address = water ? WaveTexture::waterBase : WaveTexture::base;
+        gpu.writeTexture(address, std::as_bytes(std::span(surface.pixels)));
+        // Under the last texture row the sampler clamps. If the whole
+        // row is constant across all frames, bake that color into a
+        // screen quad so submerged views can reuse it without sampling.
+        if (submerged && surface.flatBottom()) {
+            unsigned first = vertices.size();
+            g3::Actor tint{unsigned(indices.size()), 0, {0, 0, 1, 0.08f}};
+            tint.effect = g3::Actor::Effect::Water;
+            rectangle(first, {}, 0, 0, 256, 192);
+            for (unsigned i = first; i < vertices.size(); ++i) {
+                vertices[i].rgba = surface.pixels.back();
+            }
+            *submerged = finish(tint, first);
+        }
+        Material m{address / 8, WaveTexture::material};
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
-        a.effect = g3::Actor::Effect::Lava;
-        static_assert(lavaWave.scale == 0xc00);
+        a.effect = water ? g3::Actor::Effect::Water : g3::Actor::Effect::Lava;
         for (int i = 0; i <= 136; ++i) {
             if (i) {
                 for (int offset : {-2, -1, 0, 0, -1, 1}) {
                     indices.push_back(g3::Index(i * 2 + offset));
                 }
             }
-            for (float y : {4.f, -32.f}) {
-                vertices.push_back({{float(i * 2), y, float((i * lavaWave.firstStep) & 65535),
-                                     float((i * lavaWave.secondStep) & 65535)},
-                                    lavaWave.firstHeight / 4096.f,
-                                    lavaWave.secondHeight / 4096.f,
-                                    0xffffffffu,
-                                    m.texture,
-                                    m.palette});
+            for (float y : {4.f, water ? -480.f : -32.f}) {
+                vertices.push_back(
+                    {{float(i * 2), y, float((i * params.firstStep) & 65535), float((i * params.secondStep) & 65535)},
+                     params.firstHeight / 4096.f,
+                     params.secondHeight / 4096.f,
+                     0xffffffffu,
+                     m.texture,
+                     m.palette});
             }
         }
         return finish(a, base);
@@ -695,7 +729,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
-    const Course *hall = nullptr;
+    const Course *hall = nullptr, *pool = nullptr;
     bool desertActors = false, cloudActors = false, chute = false;
     unsigned liftWidths = 0, platformWidths = 0;
     size_t capacity = 0;
@@ -704,6 +738,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
             chute |= room->sewerRoom();
+            if (room->water) {
+                pool = room.get();
+            }
             fight |= room->towerBoss.has_value();
             if (room->bridge) {
                 bridgeFight = true;
@@ -739,7 +776,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size());
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->placedCoins.size() + bool(room->water) + bool(room->waterSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -770,6 +808,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
+        if (pool) {
+            // SWIM_WAIT, SWIM and PADDLE_TWO share the player skeleton.
+            character.floatPose = player(finishing, 58, 0);
+            for (unsigned i = 0; i < character.swim.size(); ++i) {
+                character.swim[i] = player(finishing, 60, 2 * i);
+            }
+            for (unsigned i = 0; i < character.paddle.size(); ++i) {
+                character.paddle[i] = player(finishing, 61, 2 * i);
+            }
+        }
         if (cannons) {
             character.shoot = player(motion, 34, 0, Pose::View::Front);
         }
@@ -1027,6 +1075,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         // The hanging and flying meshes use different skeletons. Bake a
         // small set of poses once. Yaw stays in the instance for actor.vert.
         sewer = std::make_unique<Sewer>();
+        if (pool) {
+            sewer->surface = cache.wave(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), waterWave, pool->water->alpha,
+                                        &sewer->submerged);
+            Cache::switchColors(gpu, unpack(cart.file(pool->enemyPalette)), Cache::sewerPalette);
+            // Block::DrawObject uses entries 6..8. The last state occupies
+            // only the upper half of its 16x16 source tile.
+            auto buttons = unpack(cart.file(0x6b9));
+            constexpr auto palette = (Cache::sewerPalette - Cache::paletteBase) / 1024;
+            sewer->button = {cache.quad(cache.sprite(gpu, buttons, 14 * 128, 32), palette, 32),
+                             cache.quad(cache.sprite(gpu, buttons, 18 * 128), palette),
+                             cache.quad(cache.sprite(gpu, buttons, 20 * 128), palette, 8, -8, false, 8)};
+        }
         Model perch(gpu, cart.file(FILE_ENEMY_BASABASA_WAIT_NSBMD), 0, 0x5e800, 0x15400);
         Model flight(gpu, cart.file(FILE_ENEMY_BASABASA_NSBMD), 0, 0x5e900, 0x15500);
         auto rest = Resource{cart.file(FILE_ENEMY_BASABASA2_NSBCA)}.at(20).item(0);
@@ -1128,20 +1188,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     if (hall) {
         castle = std::make_unique<Castle>();
-        auto data = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
-        Resource root{data};
-        auto tex = root.at(root.word(16));
-        auto entries = tex.at(tex.u16(14));
-        for (unsigned frame = 0; frame < WaveTexture::frames; ++frame) {
-            unsigned attr = entries.entry(frame).word(0);
-            if (((attr >> 26) & 7) != 1 || ((attr >> 20) & 7) != 1 || ((attr >> 23) & 7) != 1 ||
-                (attr & 65535) * 8 != frame * WaveTexture::texels) {
-                throw std::runtime_error("Expected consecutive 16x16 A3I5 surface frames");
-            }
-        }
-        WaveTexture surface(tex.range(tex.word(20), tex.u16(12) * 8), tex.range(tex.word(56), tex.u16(48) * 8));
-        gpu.writeTexture(WaveTexture::base, std::as_bytes(std::span(surface.pixels)));
-        castle->surface = cache.lava({WaveTexture::base / 8, WaveTexture::material});
+        castle->surface = cache.wave(gpu, cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX), lavaWave, 31);
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
             TextureBank rope(gpu, cord.at(cord.word(16)), 0x5d800, 0x6640);
@@ -1549,6 +1596,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
+    if (stage.swimming && !stage.dying() && stage.pipe() == Pipe::None) {
+        unsigned frame = stage.strokeTicks / 2;
+        pose = stage.stroking()                  ? character.swim[frame % character.swim.size()]
+               : frame < character.paddle.size() ? character.paddle[frame]
+                                                 : character.floatPose;
+    }
     auto pound = stage.pound;
     switch (pound.phase) {
         case GroundPound::Phase::Flip:
@@ -1933,6 +1986,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 add(mesh, plant.base, 1, 0.43f, 32);
             }
         }
+        if (auto button = room.waterSwitch) {
+            unsigned state = stage.switchContacts < 3 ? 0 : stage.switchContacts < 5 ? 1 : 2;
+            add(sewer->button[state], {(button->x + 8) * Body::unit, (button->y + 16) * Body::unit}, 1, 0.43f);
+        }
+        for (auto at : room.placedCoins) {
+            if (!(stage.placedCoinMask & at.bit)) {
+                sprite(coin[(stage.ticks >> 3) & 3],
+                       {(at.column * 16 + 8) * Body::unit, (at.row * 16 + 16) * Body::unit}, 1, 0.7f);
+            }
+        }
         for (auto a : room.arrows) {
             if (outside(a, 16, 16)) {
                 continue;
@@ -1964,17 +2027,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             visible.push_back(flap);
         }
     }
-    if (auto lava = stage.room().lava) {
+    auto wave = [&](g3::Actor surface, const WaveParameters &params, int y, unsigned tick) {
         int left = (int(view.x) - 1) & ~15;
+        surface.anchor = {float(left - int(view.x)), float(y), 1, 0.08f};
+        surface.turn = {std::int16_t(left * params.firstX - tick * params.firstRate),
+                        std::int16_t(left * params.secondX - tick * params.secondRate)};
+        surface.paletteShift = (tick / params.delay % WaveTexture::frames) * WaveTexture::stride;
+        visible.push_back(surface);
+    };
+    if (auto lava = stage.room().lava) {
         int y = *lava - 2 - int(view.y);
         if (y < 196 && y >= -32) {
-            const unsigned tick = stage.ticks + 1;
-            auto surface = castle->surface;
-            surface.anchor = {float(left - int(view.x)), float(y), 1, 0.08f};
-            surface.turn = {std::int16_t(left * lavaWave.firstX - tick * lavaWave.firstRate),
-                            std::int16_t(left * lavaWave.secondX - tick * lavaWave.secondRate)};
-            surface.paletteShift = (tick / lavaWave.delay % WaveTexture::frames) * WaveTexture::stride;
-            visible.push_back(surface);
+            wave(castle->surface, lavaWave, y, stage.ticks + 1);
         }
         for (size_t i = 0; i < stage.ropes.size(); ++i) {
             const auto &line = stage.ropes[i];
@@ -2095,6 +2159,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             sprite(draw, top, k.direction, 0.75f);
         } else {
             sprite(draw, k.body, k.direction, 0.75f);
+        }
+    }
+    // Blend last so the surface covers the player and submerged sprites.
+    if (stage.room().water) {
+        // DrawIfSetAndNotBelowBound raises the visual waterline by two
+        // pixels without moving the simulation's centre sensor.
+        int y = stage.waterLevel() - 2 - int(view.y);
+        // Both terms together move the water crest by at most two pixels.
+        if (y <= -17 && y >= -288 && sewer->submerged.count) {
+            visible.push_back(sewer->submerged);
+        } else if (y < 196 && y >= -480) {
+            wave(sewer->surface, waterWave, y, stage.waterTicks + 1);
         }
     }
     return visible;
