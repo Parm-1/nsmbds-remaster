@@ -323,6 +323,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.pulleys.clear();
     c.platforms.clear();
     c.cloudZone.reset();
+    c.batteries.clear();
+    c.barrage.reset();
     c.pipePlants.clear();
     c.arrows.clear();
     c.manholes.clear();
@@ -455,6 +457,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (x < c.left || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
+        if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
+            c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
+        }
         if (c.ironHall() && kind == 0x118 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             if (settings == 0x00c0c006) {
@@ -465,14 +470,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.ironHall() && kind == 0xad && !word(entry, 6) && dword(entry, 8) == 0x01000003) {
             c.pendulum = Course::Spawn{x, y};
         }
-        if (c.ironHall() && (kind == 0x66 || kind == 0x73)) {
+        if ((c.ironHall() || c.batteryHall()) && (kind == 0x66 || kind == 0x73)) {
             auto event = word(entry, 6);
             auto settings = dword(entry, 8);
             bool large = kind == 0x73;
             // These event-linked actors start enabled. The later
             // switches can retire them after they enter the view.
             bool enabled = !event || (large ? event == 9 : event == 10 || event == 12);
-            if (enabled && (settings & 3) && !(settings & ~0x113u)) {
+            if (enabled && ((settings & 3) || (c.batteryHall() && !settings)) && !(settings & ~0x113u)) {
                 c.ironBalls.push_back(
                     {x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large, bool(settings & 0x10)});
             }
@@ -561,11 +566,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
             require(c.scrollPath.size() >= 2, "Missing scrolling camera path");
         }
-        if (c.duneCourse()) {
+        if (c.duneCourse() || c.batteryHall()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
-            if (kind == 0x8d && settings == 0x10000000 && event && event < 256) {
+            if (kind == 0x8d && settings == (c.batteryHall() ? 0x11000000u : 0x10000000u) && event && event < 256) {
                 c.dunes.push_back({x, y, event});
-            } else if (kind == 0x6b && event && event < 256 && (settings & ~1u) == 0x100) {
+            } else if (kind == 0x6b && event && event < 256 &&
+                       ((settings & ~1u) == 0x100 || (c.batteryHall() && settings == 0x100000))) {
                 c.sandSwitches.push_back({{x, y, event}, bool(settings & 1)});
             } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
@@ -616,6 +622,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.upperStop = {x + 32, y};
             }
         }
+        auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
+            auto zones = block(8);
+            for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
+                if (zones[i + 8] == id) {
+                    int left = word(zones, i), top = word(zones, i + 2);
+                    return Course::SpawnZone{left, top, left + word(zones, i + 4), top + word(zones, i + 6), altitude};
+                }
+            }
+            return {};
+        };
+        if (c.batteryHall() && kind == 0x37 && !word(entry, 6) && (dword(entry, 8) & 255) == 2) {
+            // KillerCreator, fixed height, one pixel spread (always zero).
+            c.barrage = spawnZone(dword(entry, 8) >> 8, y + 8);
+            require(c.barrage.has_value(), "Missing barrage zone");
+        }
         if (c.cloudCourse() && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x93) {
@@ -625,14 +646,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (kind == 0xb7) {
                 // JugemCreator uses the referenced zone, including its vertical
                 // extent, independently of the creator's own draw position.
-                auto zones = block(8);
-                for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
-                    if (zones[i + 8] == (param & 255)) {
-                        int left = word(zones, i), top = word(zones, i + 2);
-                        c.cloudZone = {left, top, left + word(zones, i + 4), top + word(zones, i + 6), y};
-                        break;
-                    }
-                }
+                c.cloudZone = spawnZone(param & 255, y);
                 require(c.cloudZone.has_value(), "Missing cloud spawn zone");
             }
         }
@@ -782,7 +796,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
-        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || !c.ropes.empty()) {
+        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

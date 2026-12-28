@@ -316,7 +316,7 @@ void Stage::place(const Course::Entrance *entry) {
     handFrame = 0;
     held = runHeld = startFall = jumping = false;
     jumpStage = jumpChain = turnTicks = turned = 0;
-    dunes.assign(course->dunes.size(), {});
+    dunes.assign(course->dunes.size(), Dune{course->batteryHall()});
     sandButtons.assign(course->sandSwitches.size(), {});
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = false;
@@ -362,6 +362,13 @@ void Stage::place(const Course::Entrance *entry) {
     }
     pendulum = {};
     ironBalls.clear();
+    batteries.assign(course->batteries.size(), {});
+    bullets.clear();
+    if (!batteries.empty()) {
+        bullets.reserve(10 + bool(course->barrage));
+        barrageDelay = 31;
+        barrageRandom = 0;
+    }
     nextBall = 0;
     wheels.clear();
     jumpBoard = {};
@@ -470,6 +477,11 @@ void Stage::place(const Course::Entrance *entry) {
         ironBalls.reserve(course->ironBalls.size());
         advanceIronBalls(viewOrigin().x);
     }
+    for (size_t i = 0; i < batteries.size(); ++i) {
+        if (course->batteries[i].x <= viewOrigin().x + 312) {
+            batteries[i].timer = 48;
+        }
+    }
     if (course->wheelRoom()) {
         cameraY = at.y - 128;
         for (auto &w : wheels) {
@@ -501,7 +513,7 @@ void Stage::place(const Course::Entrance *entry) {
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
     }
-    if (course->sewerRoom() && entry && !entry->slideEntry()) {
+    if ((course->sewerRoom() || course->batteryHall()) && entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
         cameraY = at.y - course->walking.upper;
@@ -710,41 +722,67 @@ void Stage::advanceCannon() {
     }
 }
 
-std::array<Stage::Dune::Point, 12> Stage::Dune::profile() {
+std::array<Stage::Dune::Point, 12> Stage::Dune::profile(bool trough) {
     std::array<Point, 12> points{};
     for (size_t i = 0; i < points.size(); ++i) {
-        const auto &p = gPointsPositiveY[i];
+        const auto &p = (trough ? gPointsNegativeY : gPointsPositiveY)[i];
         points[i] = {p.mX - 128 * unit, p.mTargetY - p.mY};
     }
     return points;
 }
 
-int Stage::Dune::bottom() {
-    return sandBottom;
+int Stage::Dune::bottom(bool trough) {
+    return -gFillBottomYs[trough];
 }
 
-int Stage::Dune::line(int localX, int *angle) const {
-    if (!fraction) {
+int Stage::Dune::line(int localX, int *angle, bool carried) const {
+    if (!fraction && !carried) {
         return 0;
     }
     int x = localX + 128 * unit;
-    for (size_t i = 1; i < std::size(gPointsPositiveY); ++i) {
-        const auto &a = gPointsPositiveY[i - 1], &b = gPointsPositiveY[i];
-        if (x <= b.mX) {
-            int y0 = scaled(a.mTargetY, fraction), y1 = scaled(b.mTargetY, fraction);
+    const auto &points = trough ? gPointsNegativeY : gPointsPositiveY;
+    for (size_t i = 1; i < std::size(points); ++i) {
+        const auto &a = points[i - 1], &b = points[i];
+        if (x < b.mX || (!trough && x == b.mX)) {
+            int slope = carried ? previous : fraction;
+            int y0 = scaled(a.mTargetY, slope), y1 = scaled(b.mTargetY, slope);
+            // PointLine carries the rider by the motion of the left
+            // endpoint after resolving the previous slope.
+            int origin = carried ? scaled(a.mTargetY, fraction) : y0;
             if (angle) {
-                *angle = ComputeAngleFromComponents(y1 - y0, b.mX - a.mX);
+                if (trough) {
+                    // TwoPointLine uses FX_Atan2Idx, with X always positive.
+                    int dx = b.mX - a.mX, dy = std::abs(y1 - y0);
+                    int index = pixelRatio(std::min(dx, dy), std::max(dx, dy)) >> 5;
+                    int tilt = FX_AtanIdxTable_[index];
+                    if (dy > dx) {
+                        tilt = 0x4000 - tilt;
+                    }
+                    *angle = y1 < y0 ? -tilt : tilt;
+                } else {
+                    *angle = ComputeAngleFromComponents(y1 - y0, b.mX - a.mX);
+                }
             }
-            // Every horizontal span in the cartridge profile is a
+            // The 80px bottom of a trough is horizontal.
+            if (y0 == y1) {
+                return origin;
+            }
+            // Every sloped span in the cartridge profile is a
             // power of two. Round to the nearest fixed-point unit.
             int span = b.mX - a.mX;
-            return y0 + int((std::int64_t(y1 - y0) * (x - a.mX) + span / 2) >> std::countr_zero(unsigned(span)));
+            if (trough) {
+                // TrySnapToSlopedLine rounds the multiply before FX_Div.
+                int pixels = span / unit;
+                return origin + ((scaled(x - a.mX, y1 - y0) + pixels / 2) >> std::countr_zero(unsigned(pixels)));
+            }
+            return origin + int((std::int64_t(y1 - y0) * (x - a.mX) + span / 2) >> std::countr_zero(unsigned(span)));
         }
     }
     return 0;
 }
 
 void Stage::advanceSand(const Body &before) {
+    constexpr unsigned duration = 0x36 * 10;
     auto &p = player;
     std::bitset<256> events;
     for (size_t i = 0; i < sandButtons.size(); ++i) {
@@ -760,10 +798,15 @@ void Stage::advanceSand(const Body &before) {
         }
         bool pressed = state.contacts >= 2;
         if (pressed && state.contacts < 5 && ++state.contacts == 5) {
-            state.remaining = 0x36 * 10;
+            state.remaining = duration;
         }
-        if (state.remaining) {
+        // The lowering surface switches states on the event tick.
+        // Displacement starts on its next update.
+        if (state.remaining && (!course->batteryHall() || state.remaining < duration)) {
             events.set(at.event);
+        }
+        if (course->batteryHall() && state.remaining && state.remaining <= duration - 8) {
+            continue;
         }
         int top = (at.y + (!at.hidden && !at.inverted) + (pressed ? 12 : 0)) * unit;
         int x = at.x * unit;
@@ -772,7 +815,9 @@ void Stage::advanceSand(const Body &before) {
             p.y = top;
             p.vy = 2 * unit;
             p.grounded = true;
-            groundTimer = 4;
+            // The switch retracts in two steps. On the first step
+            // the player drops immediately onto the moving cap.
+            groundTimer = course->batteryHall() && !pressed ? 1 : SLOT_PLAYER_GROUND_CONTACT_FRAMES;
             startFall = false;
             if (!pressed) {
                 ++state.contacts;
@@ -811,13 +856,14 @@ void Stage::advanceSand(const Body &before) {
         auto &dune = dunes[i];
         auto at = course->dunes[i];
         bool active = events[at.event];
+        dune.previous = dune.fraction;
         if (dune.fraction != (active ? unit : 0)) {
             int local = p.x - at.x * unit;
             bool carry =
                 p.grounded && local >= -128 * unit && local <= 144 * unit && p.y == at.y * unit - dune.line(local);
             ApproachTargetValueByFraction(&dune.fraction, active ? unit : 0, 0x80, 0x100, 16);
             if (carry) {
-                p.y = at.y * unit - dune.line(local);
+                p.y = at.y * unit - dune.line(local, nullptr, dune.trough);
             }
             // The root follows the same surface as a rider. Update
             // its mesh and jaw collider together only during motion.
@@ -1315,6 +1361,103 @@ void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
 // IronBall and BigIronBall share the same flat-floor motion. Keep
 // velocity even while grounded. A fall or wall hit starts the original
 // series of half-speed bounces, stopping below 3/16 pixel per tick.
+// The base of a KillerCannon is one pixel inside the supporting tile.
+// Its top and side contacts inhibit firing while the player is touching it.
+int Stage::touchBatteries(const Body &before) {
+    auto &p = player;
+    for (size_t i = 0; i < batteries.size(); ++i) {
+        if (batteries[i].timer < 0) {
+            continue;
+        }
+        const auto &mount = course->batteries[i];
+        int dx = p.x - mount.x * unit, top = mount.top() * unit;
+        if (dx < -16 * unit || dx > 17 * unit || p.y < top || p.y - height() >= mount.base * unit) {
+            continue;
+        }
+        if (before.y <= top && p.vy >= 0 && dx >= -12 * unit && dx < 13 * unit) {
+            p.y = top;
+            p.vy = 2 * unit;
+            p.grounded = true;
+            groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+            startFall = false;
+        } else if (p.y - 4 * unit >= top && p.y - 4 * unit < mount.base * unit &&
+                   std::abs(before.x - mount.x * unit) >= 16 * unit) {
+            int side = dx < 0 ? 1 : -1;
+            p.x = (mount.x - (side > 0 ? 16 : -17)) * unit;
+            p.vx = 0;
+            batteries[i].timer = 192;
+            return side;
+        } else {
+            continue;
+        }
+        batteries[i].timer = 192;
+    }
+    return 0;
+}
+
+void Stage::advanceBatteries(int viewX, bool diving) {
+    const auto &p = player;
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (auto &shot : bullets) {
+        if (shot.fall) {
+            shot.y += std::min(shot.fall++ * 0x300, 4 * unit);
+            continue;
+        }
+        shot.x += shot.direction * unit;
+        int dx = shot.x + shot.direction * 2 * unit - p.x;
+        int dy = p.y - box.y - shot.y;
+        if (std::abs(dx) >= box.halfWidth + 12 * unit || std::abs(dy) >= box.halfHeight + 7 * unit) {
+            continue;
+        }
+        if (star || diving || (!p.grounded && p.vy > 0 && p.y - shot.y + 7 * unit < gStompReachLimits[1][0])) {
+            shot.fall = 1;
+            if (!star) {
+                ++stomps;
+                if (!diving) {
+                    bounceFromEnemy();
+                }
+            }
+        } else if (hitHazard()) {
+            return;
+        }
+    }
+    std::erase_if(bullets, [&](const Bullet &shot) {
+        return shot.x < (viewX - 112) * unit || shot.x > (viewX + 368) * unit ||
+               shot.y > (course->top + course->height + 96) * unit;
+    });
+    for (size_t i = 0; i < batteries.size(); ++i) {
+        auto &state = batteries[i];
+        const auto &mount = course->batteries[i];
+        int offset = mount.x - viewX;
+        if (state.timer < 0) {
+            if (offset >= -56 && offset <= 312) {
+                state.timer = 48;
+            }
+        } else if (offset < -88 || offset > 344) {
+            state = {};
+        } else if (state.pulse > 0) {
+            --state.pulse;
+        } else if (state.timer) {
+            --state.timer;
+        } else {
+            state.timer = 192;
+            if (bullets.size() < 10) {
+                state.pulse = 31;
+                int x = mount.x * unit;
+                bullets.push_back({x, (mount.top() + 9) * unit, p.x < x ? -1 : 1});
+            }
+        }
+    }
+    if (auto &zone = course->barrage; zone && p.x >= zone->left * unit && p.x <= zone->right * unit &&
+                                      p.y >= zone->top * unit && p.y <= zone->bottom * unit && !--barrageDelay) {
+        // The creator counts only ticks inside the zone. The first delay
+        // is fixed. Use a room-local stream for subsequent intervals.
+        barrageRandom = barrageRandom * 0x19660d + 0x3c6ef35f;
+        barrageDelay = 240 + ((barrageRandom >> 16) & 63);
+        bullets.push_back({(viewX + 264) * unit, zone->altitude * unit, -1});
+    }
+}
+
 void Stage::advanceIronBalls(int viewX) {
     enum Contact : unsigned { Empty = 0, Stopped = 1, Broken = 2 };
     auto terrain = [&](int x, int y, bool shatter) {
@@ -1334,6 +1477,23 @@ void Stage::advanceIronBalls(int viewX) {
         }
         // Breaking through a block counts as a contact but does not
         // move the ball back to the top of the destroyed tile.
+        ball.incline = 0;
+        if (!hit && course->batteryHall()) {
+            for (size_t i = 0; i < dunes.size(); ++i) {
+                auto at = course->dunes[i];
+                int local = p.x - at.x * unit;
+                if (local < -128 * unit || local >= 144 * unit) {
+                    continue;
+                }
+                int incline = 0;
+                int surface = at.y * unit - dunes[i].line(local, &incline, true);
+                if (p.y >= surface - (p.grounded ? 6 * unit : 0) && p.y <= surface + 8 * unit) {
+                    p.y = surface;
+                    ball.incline = incline;
+                    return true;
+                }
+            }
+        }
         if (hit & Stopped) {
             p.y &= -tileSize;
         }
@@ -1344,12 +1504,22 @@ void Stage::advanceIronBalls(int viewX) {
         auto &p = ball.body;
         bool floor = p.grounded;
         if (floor) {
-            int step = ball.large ? gBigIronBallSpeedPerCallTable[0] : gIronBallSpeedPerCallTable[0];
+            unsigned slope = ball.incline ? GetSlopeClassForAngle(ball.incline) : 0;
+            int step = (ball.large ? gBigIronBallSpeedPerCallTable : gIronBallSpeedPerCallTable)[slope];
+            if (slope && !ball.large) {
+                ball.target = gVelocityXByIndexAndSide[3][ball.incline > 0];
+            }
             p.vx += std::clamp(ball.target - p.vx, -step, step);
         }
         p.vy = std::min(p.vy + 0x300, 4 * unit);
-        p.x += p.vx;
-        p.y += p.vy;
+        if (ball.incline && p.vx) {
+            auto [c, s] = turnAt(ball.incline);
+            p.x += scaled(p.vx, c);
+            p.y += p.vy - scaled(p.vx, s);
+        } else {
+            p.x += p.vx;
+            p.y += p.vy;
+        }
         p.grounded = p.vy >= 0 && land(ball);
         if (p.grounded) {
             if (ball.decay) {
@@ -1494,7 +1664,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     // the ledge pushes right by at most two pixels. The leading
     // sensor still samples the position before that displacement.
     int pushed = 0;
-    if (controlled && (sandJump || course->ironHall()) && b.vy < 0 && b.vx > 0 &&
+    if (controlled && (sandJump || course->ironHall() || course->batteryHall()) && b.vy < 0 && b.vx > 0 &&
         (flags(x - 8 * unit, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
         pushed = std::min(left, (x & -unit) + 2 * unit) - x;
@@ -1687,6 +1857,12 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         int top = y - height;
         for (int probe : {x, x - 2 * unit, x + unit}) {
             auto info = flags(probe, top);
+            // The castle overhang occupies the upper half of its tile.
+            if (controlled && course->batteryHall() && info == 0x08000003 && (top & (tileSize - 1)) < 8 * unit) {
+                y = std::max(y, (top & -tileSize) + 7 * unit + height);
+                b.vy = 0;
+                break;
+            }
             // TileContact allows hidden blocks only on the upward pass.
             if (!(info & solid) && !(controlled && (info & 0x20040000u) == 0x20040000u)) {
                 continue;
@@ -4753,6 +4929,8 @@ void Stage::step(Controls input) {
         }
         if (!course->cannons.empty() && !guided) {
             pipeSide = touchCannon(before.x, before.y, input);
+        } else if (!batteries.empty()) {
+            pipeSide = touchBatteries(before);
         }
     }
     // Upward-facing tower spikes are solid tile 0x124. Damage
@@ -4805,7 +4983,7 @@ void Stage::step(Controls input) {
         // The one-way landings in the vertical sewer shafts break a
         // wall slide within one tile, just as the solid floor does.
         bool landingBelow = (course->sewerRoom() || course->squareRoom()) && (flags(p.x, p.y + tileSize) & 0x80000000u);
-        bool holdSlide = course->water || course->blockCourse();
+        bool holdSlide = course->water || course->blockCourse() || course->batteryHall();
         auto below = towardWall || (wallGrace && holdSlide) ? flags(p.x, p.y + tileSize) : 0u;
         bool atFloor = landingBelow || (below & solid) || (below & 0x8000f000u) == 0x80003000u;
         if (wallGrace && (!--wallGrace || landingBelow || (holdSlide && atFloor))) {
@@ -4826,7 +5004,8 @@ void Stage::step(Controls input) {
              (course->insetProbes() && before.vx * input.direction > 0 && !p.vx))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
-            bool contact = before.vx * input.direction > 0 && before.x + before.vx != p.x;
+            bool contact =
+                before.vx * input.direction > 0 && (before.x + before.vx != p.x || (course->batteryHall() && !p.vx));
             int upperProbe = course->insetProbes() ? (form == Form::Small ? 11 : 19) * unit : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
@@ -5129,6 +5308,12 @@ void Stage::step(Controls input) {
     }
     if (!dryBones.empty()) {
         advanceBones(old.y, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (!batteries.empty()) {
+        advanceBatteries(old.x, diving);
         if (deathTicks || transform) {
             return;
         }

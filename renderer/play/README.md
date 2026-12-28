@@ -326,6 +326,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `iron-run` measures 53,503 gameplay ticks, including 14 complete courses and the same castle segment. It skips the first 4,200 frames and excludes 15,977 frames of map travel and level entry. The castle door transition is part of the measured gameplay. The checkpoint adds no course clear.
 
+#### World 2 castle cannons and sand
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route barrage --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route barrage-run --runs 2
+```
+
+`barrage` measures 2,279 ticks from DS frame 72,079 through 74,357 inclusive. It continues the checkpoint input through a projectile stomp and the first sand switch. The isolated native run ends with 14 coins. The DS player carries 61 additional coins from the earlier levels.
+
+`barrage-run` includes 54,181 gameplay ticks across the same 14 clears as `iron-run` and the longer castle segment. Both new workloads finish at (954, 409) in area 2 with 455 seconds left. Use the original `iron` and `iron-run` lengths when comparing against a build that predates these workloads.
+
 #### World 2-3 main exit
 
 ```sh

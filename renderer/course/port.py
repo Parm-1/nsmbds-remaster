@@ -318,9 +318,12 @@ parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').rep
 curve = (root / 'src/ov010/curve_weight.cpp').read_text()
 parts.append(select(curve, r'^s32 ComputeAngleFromSineRatio\(.*?^\}').replace(
     'FX_SinCosTable_[(boundsSum >> 5) * 2]', 'lineTurns[boundsSum >> 5][1]'))
+atan = (root / 'src/autoload_2/arctangent_table.cpp').read_text()
+parts.append('constexpr ' + select(atan, r'^(s16 FX_AtanIdxTable_\[130\] = .*?;)'))
 sand = (root / 'src/ov097/suna_surface.cpp').read_text()
-parts.append('constexpr ' + select(sand, r'^const (PointRecord gPointsPositiveY\[12\] = .*?;)'))
-parts.append('constexpr int sandBottom = -(' + select(sand, r'^s32 gFillBottomYs\[2\] = \{([^,]+),') + ');')
+for side in ('Positive', 'Negative'):
+    parts.append('constexpr ' + select(sand, rf'^const (PointRecord gPoints{side}Y\[12\] = .*?;)'))
+parts.append('constexpr ' + select(sand, r'^(s32 gFillBottomYs\[2\] = .*?;)'))
 rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
 for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
     parts.append('constexpr ' + select(rebound, rf'^const (\w+ {name}\[.*?;)'))

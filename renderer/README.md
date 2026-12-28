@@ -4,7 +4,7 @@ The Linux x86-64 executable supports a dual-screen native layout and a full-scre
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. For a single view that follows the 3D scene across screen changes, use `--mode main`. The complete campaign has yet to be tested.
 
-The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2-6 replay](course/README.md#world-2-6) verifies 14 consecutive main paths across 86 main-world course slots. Use `--play --route drift-run` for those clears. The longer [World 2 castle replay](course/README.md#world-2-castle-checkpoint) continues through the first door and reaches the checkpoint in area 2.
+The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2-6 replay](course/README.md#world-2-6) verifies 14 consecutive main paths across 86 main-world course slots. Use `--play --route drift-run` for those clears. The [longer castle replay](course/README.md#world-2-castle-cannons-and-sand) continues through the first door, passes the checkpoint, stomps a projectile and activates the first sand switch in area 2. The boss and castle exit remain unverified.
 
 | Practice area | Direct start | Replay |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ The standalone [g3_course](course/README.md) port combines selected decompiled r
 | [World 2-5](course/README.md#world-2-5) | `--course 2-5` | `--route blocks` |
 | [World 2-6](course/README.md#world-2-6) | `--course 2-6` | `--route drift` |
 | [World 2 castle checkpoint](course/README.md#world-2-castle-checkpoint) | `--course 2-9` | `--route iron` |
+| [Castle cannons and sand](course/README.md#world-2-castle-cannons-and-sand) | `--course 2-9` | `--route barrage` |
 
 The World 1 tower and castle replays include their preceding courses. Append `-run` to `cloud`, `drain`, `oasis`, `wheels` or `blocks` to replay from World 1-1. Use `--route dunes` for the sequence through 2-1. Later levels, alternate routes, enemies, cutscenes, menus, map navigation, audio and saving remain incomplete in the standalone port.
 

@@ -20,10 +20,10 @@ ROUTE_TICKS = {
     'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
     'wheels': 4575, 'wheels-run': 40899,
     'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
-    'iron': 1601, 'iron-run': 53503,
+    'iron': 1601, 'iron-run': 53503, 'barrage': 2279, 'barrage-run': 54181,
     'walls': 4540,
 }
-STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9'}
+STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9'}
 
 
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
@@ -270,7 +270,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         state += (fields['star_mask'],)
     if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
                  'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge', 'desert', 'dunes', 'cloud', 'cloud-run',
-                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run'):
+                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -283,6 +283,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'hall': ('4280,432', '16', '2', '0', 'small', '0', '0', '1-8', '1', '0', '1', '2', '0', '0'),
             'castle-clear': ('1288,464', '57', '2', '0', 'small', '2', '1', '1-8', '3', '0', '13', '2', '0', '0'),
             'desert': ('1016,496', '24', '0', '0', 'small', '0', '1', '2-1', '2', '1', '1', '1', '800', '0'),
+            'barrage': ('954,409', '14', '1', '0', 'small', '0', '0', '2-9', '2', '0', '0', '0', '0', '0'),
+            'barrage-run': ('954,409', '75', '1', '0', 'small', '3', '0', '2-9', '2', '0', '14', '0', '0', '0'),
             'iron': ('64,384', '14', '0', '0', 'small', '0', '0', '2-9', '2', '0', '0', '0', '0', '0'),
             'iron-run': ('64,384', '75', '0', '0', 'small', '3', '0', '2-9', '2', '0', '14', '0', '0', '0'),
             'drift': ('1768,496', '13', '0', '0', 'small', '0', '1', '2-6', '1', '2', '0', '0', '200', '0'),
@@ -315,10 +317,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
-    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run'):
+    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('1', '470', '0', '1', '0', '0') if route.startswith('iron') else
+        target = (('1', '455', '0', '1', '0', '0') if route.startswith('barrage') else
+                  ('1', '470', '0', '1', '0', '0') if route.startswith('iron') else
                   ('0', '0', '6200', '0', '2', '0') if route.startswith('drift') else
                   ('1', '0', '18200', '0', '1', '0') if route.startswith('blocks') else
                   ('1', '0', '11200', '1', '0', '0') if route.startswith('wheels') else

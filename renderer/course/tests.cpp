@@ -2073,8 +2073,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
-    bool iron = mode == "--verify-iron";
-    bool ironRun = mode == "--verify-iron-run";
+    bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
+    bool iron = mode == "--verify-iron" || mode == "--verify-barrage";
+    bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run";
     bool drift = mode == "--verify-drift";
     bool driftRun = mode == "--verify-drift-run";
     bool blocks = mode == "--verify-blocks";
@@ -2153,7 +2154,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = ironRun     ? Controls::ironRunTicks
+    auto ticks = barrage     ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
+                 : ironRun   ? Controls::ironRunTicks
                  : iron      ? Controls::ironTicks
                  : driftRun  ? Controls::driftRunTicks
                  : drift     ? Controls::driftTicks
@@ -2191,7 +2193,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = ironRun     ? Controls::ironRun
+    auto controls = barrage     ? (ironRun ? Controls::barrageRun : Controls::barrage)
+                    : ironRun   ? Controls::ironRun
                     : iron      ? Controls::iron
                     : driftRun  ? Controls::driftRun
                     : drift     ? Controls::drift
@@ -2280,10 +2283,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
     if (iron || ironRun) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && !stage.transfers && stage.doors == 1);
-        CHECK(stage.room().address.course == 9 && stage.room().address.area == 2 && stage.ticks == 1366);
+        CHECK(stage.room().batteryHall() && stage.ticks == (barrage ? 2044u : 1366u));
         CHECK(stage.completedStars == (ironRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (ironRun ? 75u : 14u) && stage.extraLives == (ironRun ? 3u : 0u));
-        CHECK(!stage.stomps && stage.player.column() == 64 && stage.player.row() == 384);
+        if (barrage) {
+            CHECK(stage.stomps == 1 && stage.player.x == 3911024 && stage.player.y == 1675595);
+            CHECK(stage.dunes.front().fraction == 3834 && stage.ironBalls.size() == 1);
+        } else {
+            CHECK(!stage.stomps && stage.player.column() == 64 && stage.player.row() == 384);
+        }
     } else if (drift || driftRun) {
         CHECK(stage.cleared() && !stage.atCheckpoint() && stage.transfers == 2 && !stage.doors);
         CHECK(stage.room().skyLiftCourse() && stage.room().address.area == 1 && stage.room().goal);
@@ -2422,7 +2430,8 @@ int main(int argc, char **argv) {
          mode == "--verify-oasis" || mode == "--verify-oasis-run" || mode == "--verify-wheels" ||
          mode == "--verify-wheels-run" || mode == "--verify-blocks" || mode == "--verify-blocks-run" ||
          mode == "--verify-drift" || mode == "--verify-drift-run" || mode == "--verify-iron" ||
-         mode == "--verify-iron-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2436,12 +2445,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM] or "
-                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run} ROM "
-                                    "[--scale N]");
+        throw std::invalid_argument(
+            "Expected [ROM] or "
+            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+            "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,barrage-run} ROM "
+            "[--scale N]");
     }
     parser();
     movement();

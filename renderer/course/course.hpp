@@ -44,6 +44,9 @@ struct Course {
     bool ironHall() const {
         return address.world == 2 && address.course == 9 && address.area == 1;
     }
+    bool batteryHall() const {
+        return address.world == 2 && address.course == 9 && address.area == 2;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -58,13 +61,14 @@ struct Course {
     }
     bool desertLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || ironHall() || (sewerCourse() && address.area == 1 && goal);
+               wheelRoom() || squareRoom() || ironHall() || batteryHall() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
-        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall();
+        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall();
     }
     bool insetProbes() const {
         return sewerRoom() || usesWalkingBounds();
@@ -147,10 +151,17 @@ struct Course {
         int x, y, halfWidth;
     };
     std::vector<BumpPlatform> platforms;
-    struct CloudZone {
+    struct Battery {
+        int x, base, extensions;
+        int top() const {
+            return base - 33 - 16 * extensions;
+        }
+    };
+    std::vector<Battery> batteries;
+    struct SpawnZone {
         int left, top, right, bottom, altitude;
     };
-    std::optional<CloudZone> cloudZone;
+    std::optional<SpawnZone> cloudZone, barrage;
     struct PlantRim {
         int x, y;
         Pipe direction = Pipe::Up;

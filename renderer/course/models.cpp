@@ -538,14 +538,15 @@ struct Cache {
     // SunaSurface draws two strips with shared endpoints. Store the
     // normalized rise in position.w for the same vertex displacement
     // as a spring. Only the height, in pixels, changes at runtime.
-    std::array<g3::Actor, 2> dune(g3::ActorUpload &gpu, Bytes data) {
+    std::array<g3::Actor, 4> dune(g3::ActorUpload &gpu, Bytes data, unsigned variants) {
         Resource root{data};
         TextureBank bank(gpu, root.at(root.word(16)), 0x78000, 0x15c00);
-        auto profile = Stage::Dune::profile();
-        float bottom = Stage::Dune::bottom() / float(Body::unit);
+
         // Both meshes share resident textures. A dormant dune needs
         // only two quads, with no per-vertex displacement.
-        auto bake = [&](bool deform) {
+        auto bake = [&](bool deform, bool trough) {
+            auto profile = Stage::Dune::profile(trough);
+            float bottom = Stage::Dune::bottom(trough) / float(Body::unit);
             unsigned base = vertices.size();
             g3::Actor draw{unsigned(indices.size()), 0, {}};
             draw.spring = deform;
@@ -572,7 +573,14 @@ struct Cache {
             }
             return finish(draw, base);
         };
-        return {bake(false), bake(true)};
+        std::array<g3::Actor, 4> result{};
+        for (unsigned i = 0; i < 2; ++i) {
+            if (variants & (1u << i)) {
+                result[2 * i] = bake(false, i);
+                result[2 * i + 1] = bake(true, i);
+            }
+        }
+        return result;
     }
 
     // The curve shader expands a single resident strip. Each visible
@@ -809,10 +817,11 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool paragoombas = false;
+    bool paragoombas = false, batteries = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
-    const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
-    bool desertActors = false, cloudActors = false, chute = false, dunes = false, groundPlants = false;
+    const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
+    bool desertActors = false, cloudActors = false, chute = false, groundPlants = false;
+    unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasThrower = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false;
@@ -825,7 +834,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             chute |= room->sewerRoom();
             groundPlants |= !room->groundPlants.empty();
             shootingPlants |= !room->shootingPoses.empty();
-            dunes |= !room->dunes.empty();
+            if (!room->dunes.empty()) {
+                dunes |= 1u << room->batteryHall();
+                sandRoom = room.get();
+            }
             if (room->redSwitch) {
                 redRoom = room.get();
             }
@@ -845,6 +857,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
             balls |= !room->ironBalls.empty();
+            batteries |= !room->batteries.empty();
             pendulum |= room->pendulum.has_value();
             wheels |= !room->wheels.empty();
             boardPresent |= room->jumpBoard.has_value();
@@ -871,19 +884,20 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 palettes |= 1u << room->paletteIndex;
             }
             capacity = std::max(
-                capacity,
-                room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
-                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    3 * room->pendulum.has_value() + room->ironBalls.size() + 5 * room->wheels.size() +
-                    room->jumpBoard.has_value() + room->squares.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
-                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
-                    bool(room->waterSwitch || room->redSwitch));
+                capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
+                              room->springs.size() + room->seesaws.size() + room->stones.size() +
+                              room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
+                              3 * room->pendulum.has_value() + room->ironBalls.size() + 5 * room->wheels.size() +
+                              room->jumpBoard.has_value() + room->squares.size() + room->toggles.size() +
+                              room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                              3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
+                              9 * room->spiked.size() + 2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() +
+                              3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
+                              (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                              room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                              (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
+                              room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() +
+                              bool(room->water) + bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -1226,14 +1240,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (chute || dunes || groundPlants) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
-            sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX));
+            sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
         }
         if (pool) {
             sewer->surface = cache.wave(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), waterWave, pool->water->alpha,
                                         &sewer->submerged);
         }
-        if (pool || redRoom) {
-            Cache::switchColors(gpu, unpack(cart.file((pool ? pool : redRoom)->enemyPalette)), Cache::sewerPalette);
+        // The castle can load on its own without a water room.
+        if (auto *switchRoom = pool ? pool : sandRoom ? sandRoom : redRoom) {
+            Cache::switchColors(gpu, unpack(cart.file(switchRoom->enemyPalette)), Cache::sewerPalette);
             // Block::DrawObject uses entries 6..8. The last state occupies
             // only the upper half of its 16x16 source tile.
             auto buttons = unpack(cart.file(0x6b9));
@@ -1243,7 +1258,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                           cache.quad(cache.sprite(gpu, buttons, (first + 4) * 128), palette),
                           cache.quad(cache.sprite(gpu, buttons, (first + 6) * 128), palette, 8, -8, false, 8)};
             };
-            if (pool) {
+            if (pool || sandRoom) {
                 bake(sewer->button, 14);
             }
             if (redRoom) {
@@ -1578,6 +1593,47 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         cache.indices.insert(cache.indices.end(), mesh.indices.begin(), mesh.indices.end());
         jumpBoard = cache.finish({first, 0, {}}, base);
         jumpBoard.spring = true;
+    }
+    if (batteries) {
+        // Keep the barrel in the same indexed draw as the stand except
+        // during recoil, when its scale changes independently.
+        battery = std::make_unique<BatterySet>();
+        auto footData = unpack(cart.file(0x52f).subspan(4));
+        auto bodyData = unpack(cart.file(0x530).subspan(4));
+        auto barrelData = unpack(cart.file(0x531).subspan(4));
+        Model foot(gpu, footData, 0, 0x14500, 0x16b00);
+        Model body(gpu, bodyData, 0, 0x14600, 0x16b20);
+        Model barrel(gpu, barrelData, 0, 0x14680, 0x16b40);
+        for (unsigned height = 0; height < battery->idle.size(); ++height) {
+            Pose mount(Pose::View::Front);
+            mount.send(0x13, 0);
+            auto place = [&](const Model &part, int y) {
+                mount.send(0x14, 0);
+                for (int component : {0, y * Body::unit, 0}) {
+                    mount.send(0x1c, component);
+                }
+                mount.send(0x13, 1);
+                part.shape(mount, 1, 0, 0);
+            };
+            if (height) {
+                place(body, 0);
+            }
+            place(foot, 16 * height);
+            battery->stand[height] = cache.append(mount, 1.f);
+            place(barrel, 16 * (height + 1));
+            battery->idle[height] = cache.append(mount, 1.f);
+        }
+        Pose tube(Pose::View::Front);
+        tube.send(0x13, 0);
+        barrel.shape(tube, 0, 0, 0);
+        battery->barrel = cache.append(tube, 1.f);
+        auto data = unpack(cart.file(0x56f).subspan(4));
+        Model missile(gpu, data, 0, 0x14000, 0x16800);
+        Pose pose(Pose::View::Flag);
+        pose.send(0x13, 0);
+        missile.shape(pose, 0, 0, 0);
+        missile.shape(pose, 0, 1, 1);
+        battery->bullet = cache.append(pose, 1.f);
     }
     if (pendulum) {
         Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
@@ -2162,6 +2218,37 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.paletteShift = (start >> 8) | ((distance >> 8) << 12);
         }
     }
+    if (!stage.batteries.empty()) {
+        for (size_t i = 0; i < stage.batteries.size(); ++i) {
+            const auto &state = stage.batteries[i];
+            const auto &mount = stage.room().batteries[i];
+            int x = mount.x - int(view.x);
+            if (state.timer < 0 || x < -12 || x >= 268) {
+                continue;
+            }
+            float y = float(mount.base - int(view.y) - 8);
+            int age = 31 - state.pulse;
+            int pulse = age < 16 ? std::min(age + 1, 15 - age) : age < 23 && (age & 1) ? 4 : 0;
+            const auto &poses = pulse ? battery->stand : battery->idle;
+            visible.emplace_back(poses[mount.extensions]).anchor = {float(x), y, 1, 0.64f};
+            if (pulse) {
+                auto &barrel = visible.emplace_back(battery->barrel);
+                barrel.scaleY = 1 + pulse / 16.f;
+                barrel.anchor = {float(x), y - 16 * (mount.extensions + 1), barrel.scaleY, 0.62f};
+            }
+        }
+        for (const auto &shot : stage.bullets) {
+            float x = shot.x / float(Body::unit) - view.x, y = shot.y / float(Body::unit) - view.y;
+            if (x >= -16 && x < 272 && y >= -16 && y < 208) {
+                auto &draw = visible.emplace_back(battery->bullet);
+                draw.anchor = {x, y, float(-shot.direction), 0.6f};
+                if (shot.fall) {
+                    draw.rotateZ = true;
+                    draw.turn = fixedTurn(shot.fall * 0x200);
+                }
+            }
+        }
+    }
     for (const auto &ball : stage.ironBalls) {
         int radius = ball.large ? 32 : 16;
         int x = ball.body.x - int(view.x) * Body::unit;
@@ -2473,10 +2560,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto at = room.dunes[i];
             int x = at.x - int(view.x), y = at.y - int(view.y);
             int lift = stage.dunes[i].fraction * 96;
-            if (x + 146 <= 0 || x - 130 >= 256 || y + 128 <= 0 || y * Body::unit - lift >= 192 * Body::unit) {
+            if (x + 146 <= 0 || x - 130 >= 256 || y + 128 <= 0 ||
+                y * Body::unit - (stage.dunes[i].trough ? 0 : lift) >= 192 * Body::unit) {
                 continue;
             }
-            auto &mesh = visible.emplace_back(sewer->dune[lift != 0]);
+            auto &mesh = visible.emplace_back(sewer->dune[2 * stage.dunes[i].trough + (lift != 0)]);
             mesh.anchor = {float(x), float(y), 1, 0.7f};
             if (lift) {
                 mesh.scaleY = lift / float(Body::unit);

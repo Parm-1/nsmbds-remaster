@@ -999,7 +999,28 @@ Both runs reach area 2 with 470 seconds remaining, one door and no deaths. The p
 
 The CPU updates the collision probes and carries the rider using the previous segment lengths and the new angles. The two sizes of iron ball share the cartridge texture and palette. Vulkan rotates their meshes, maps the reflected texture and bends a resident strip into the three curved rope spans. Each visible span needs one instance and no vertex upload during play.
 
-Coverage stops at the checkpoint. The optional Star Coin route, switch behavior, backtracking, further rooms and boss fight still need work. The player uses sampled poses and the rope texture follows the lengths of the control segments. Visual details can differ from the DS.
+### World 2 castle cannons and sand
+
+After the checkpoint, run right and jump over the first cannon. Drop under the next one and jump across the lower cannon to the stairs. Stomp the shot coming from the right, then run under the overhang. Jump onto the last cannon and drop onto the switch. Turn left and jump back over the cannon to enter the lowered sand.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route barrage --headless
+build/linux/course/g3_course --rom "$rom" --play --route barrage-run --headless
+build/linux/course/g3_course_tests --verify-barrage "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-barrage-run "$rom" --scale 1
+build/linux/course/g3_course_core_tests --benchmark-barrage "$rom"
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `barrage` | World 2 castle | 2,279 | 14 | 0 | 0 |
+| `barrage-run` | World 1-1 | 54,181 | 75 | 14 | 3 |
+
+Both stop at (954, 409) with one stomp, one door, no deaths and 455 seconds left. The first 1,601 castle ticks use the same input as `iron`. The player checksum for the full linked castle segment is `a95674e0`. The camera checksum is `95bc0520`. The tests also jump ten ticks early to check that a side hit kills the player.
+
+Cannon placements, the firing zone and switch events come from the course. Vulkan draws an idle cannon as one indexed mesh and scales its barrel separately during recoil. The inactive sand uses two quads. During motion, the GPU deforms the stored surface mesh using one height value. The CPU uses the same profile for player and ball contact. The Vulkan tests compare incremental renders against full native redraws. They do not measure visual agreement with DS frames.
+
+Verification ends at the first landing on the moving sand. Reversing on the slope can still diverge from DS movement. Later shots use a local random sequence. Projectile rotation and smoke, optional Star Coins, the rest of the room, the boss and the exit still need work. The linked route still clears 14 courses.
 
 ### Compare with the original game
 

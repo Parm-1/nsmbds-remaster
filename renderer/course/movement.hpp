@@ -810,6 +810,22 @@ struct Controls {
     static Controls ironRun(unsigned tick) {
         return tick < driftRunTicks ? driftRun(tick) : iron(tick - driftRunTicks);
     }
+    // Continue past the checkpoint. Stomp the shot above the stairs,
+    // lower the sand and jump back over the last cannon into the trough.
+    static constexpr unsigned barrageTicks = 2279, barrageRunTicks = driftRunTicks + barrageTicks;
+    static Controls barrage(unsigned tick) {
+        if (tick < ironTicks) {
+            return iron(tick);
+        }
+        static constexpr Run inputs[] = {{54, 1},       {26, 1, true},  {104, 1},      {26, 1, true}, {43, 1},
+                                         {26, 1, true}, {35, 1},        {26, 1, true}, {71, 1},       {26, 1, true},
+                                         {42, 1},       {26, 1, true},  {34, 1},       {26, 1, true}, {29, 1},
+                                         {19, -1},      {26, -1, true}, {38, -1},      {1, 1}};
+        return sprint<inputs>(tick - ironTicks);
+    }
+    static Controls barrageRun(unsigned tick) {
+        return tick < driftRunTicks ? driftRun(tick) : barrage(tick - driftRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1348,6 +1364,8 @@ class Stage {
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     void advanceIronBalls(int viewX);
+    int touchBatteries(const Body &before);
+    void advanceBatteries(int viewX, bool diving);
     void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
@@ -1460,8 +1478,18 @@ public:
         bool large, decay = false;
         std::uint16_t angle = 0x2000;
         int drawHeight = 12 * Body::unit;
+        int incline = 0;
     };
     std::vector<IronBall> ironBalls;
+    struct Battery {
+        int timer = -1, pulse = 0;
+    };
+    struct Bullet {
+        int x, y, direction, fall = 0;
+    };
+    std::vector<Battery> batteries;
+    std::vector<Bullet> bullets;
+    unsigned barrageDelay = 0, barrageRandom = 0;
     unsigned nextBall = 0;
     struct Pendulum {
         static constexpr int total = 112 * Body::unit;
@@ -1541,10 +1569,11 @@ public:
         struct Point {
             int x, rise;
         };
-        static std::array<Point, 12> profile();
-        static int bottom();
-        int fraction = 0;
-        int line(int localX, int *angle = nullptr) const;
+        static std::array<Point, 12> profile(bool trough);
+        static int bottom(bool trough);
+        bool trough = false;
+        int fraction = 0, previous = 0;
+        int line(int localX, int *angle = nullptr, bool carried = false) const;
     };
     std::vector<Dune> dunes;
     struct Button {

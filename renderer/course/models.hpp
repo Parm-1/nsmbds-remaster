@@ -35,7 +35,7 @@ class Models {
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
         g3::Actor surface{}, submerged{};
-        std::array<g3::Actor, 2> dune{};
+        std::array<g3::Actor, 4> dune{};
         std::array<g3::Actor, 3> button{}, redButton{};
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
@@ -48,6 +48,12 @@ class Models {
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};
     std::array<g3::Actor, 2> ironBalls{};
     g3::Actor swingSpan{};
+    struct BatterySet {
+        // Each of the two castle heights has an idle and recoil pose.
+        std::array<g3::Actor, 2> idle{}, stand{};
+        g3::Actor barrel{}, bullet{};
+    };
+    std::unique_ptr<BatterySet> battery;
     g3::Actor ring{};
     struct Castle {
         g3::Actor surface{}, pin{};
