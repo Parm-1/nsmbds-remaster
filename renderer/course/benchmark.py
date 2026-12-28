@@ -222,8 +222,10 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             uploaded = int(fields['window_work_bytes'])
             if uploaded % 2 or not 0 <= uploaded <= min(206 * compared, 16 * compared + 2 * groups):
                 raise SystemExit('Inconsistent window comparison upload size')
-        if not 0 <= int(fields.get('fine_windows', 0)) <= int(fields['compared_windows']):
-            raise SystemExit('Inconsistent fine window count')
+        half = int(fields.get('half_windows', 0))
+        fine = int(fields.get('fine_windows', 0))
+        if min(half, fine) < 0 or half + fine > compared:
+            raise SystemExit('Inconsistent window grouping counts')
     if 'late_ticks' in fields:
         late = int(fields['late_ticks'])
         worst = int(fields['worst_late_us'])
@@ -250,8 +252,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             raise SystemExit('No eligible window frames. Try --window-height 1080 --route run.')
         if args.compare_window_runs or args.compare_window_splits:
             expected = 0 if window_tiles == 'joined' else compared
-            if int(fields.get('fine_windows', -1)) != expected:
-                raise SystemExit('Run comparison needs a supported player and an aligned 1080p or larger game view.')
+            grouped = int(fields.get('fine_windows', 0))
+            if args.compare_window_runs:
+                grouped += int(fields.get('half_windows', 0))
+            if grouped != expected:
+                minimum = 720 if args.compare_window_runs else 1080
+                raise SystemExit(f'Comparison needs a supported player and an aligned {minimum}p or larger game view.')
     if args.timestamps and 'window_pixels' in fields:
         if 'device_to_window_us_per_tick' in fields:
             scene = float(fields['device_us_per_tick'])
@@ -556,7 +562,7 @@ def compare(args, route):
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
-                'window_pixels', 'compared_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
+                'window_pixels', 'compared_windows', 'half_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
                 'reused_window_plans',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_splits', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',
@@ -610,7 +616,7 @@ def main():
     comparison.add_argument('--compare-window-splits', action='store_true',
                             help='alternate single and split background rectangles at 1080p or above')
     comparison.add_argument('--compare-window-runs', action='store_true',
-                            help='alternate joined and fine background rectangles at 1080p or above')
+                            help='alternate joined and tighter background rectangles at 720p or above')
     comparison.add_argument('--compare-actor-batches', action='store_true',
                             help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-instancing', action='store_true',
@@ -649,8 +655,8 @@ def main():
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')
     if args.compare_window_splits and not (args.fullscreen or (args.window_height or 0) >= 1080):
         parser.error('--compare-window-splits requires --window-height 1080 or larger, or --fullscreen')
-    if args.compare_window_runs and not (args.fullscreen or (args.window_height or 0) >= 1080):
-        parser.error('--compare-window-runs requires --window-height 1080 or larger, or --fullscreen')
+    if args.compare_window_runs and not (args.fullscreen or args.window_height):
+        parser.error('--compare-window-runs requires --window-height or --fullscreen')
     if args.runs < 1:
         parser.error('--runs must be positive')
     start = STARTS.get(args.route, '1-1')

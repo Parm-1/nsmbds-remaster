@@ -669,6 +669,7 @@ int main(int argc, char **argv) try {
                       << " present_region_pixels=" << stats.presentRegionPixels - warmup.presentRegionPixels
                       << " window_pixels=" << stats.windowPixels - warmup.windowPixels
                       << " compared_windows=" << stats.comparedWindows - warmup.comparedWindows
+                      << " half_windows=" << stats.halfWindows - warmup.halfWindows
                       << " fine_windows=" << stats.fineWindows - warmup.fineWindows
                       << " window_groups=" << stats.windowGroups - warmup.windowGroups
                       << " window_work_bytes=" << stats.windowWorkBytes - warmup.windowWorkBytes

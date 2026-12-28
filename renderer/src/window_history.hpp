@@ -88,7 +88,8 @@ public:
     }
 
     void select(vk::CommandBuffer cmd, vk::DescriptorSet frame, unsigned index, bool reset, bool layered,
-                vk::Buffer upload, vk::DeviceSize workOffset, vk::DeviceSize at, unsigned pitch, bool fine) {
+                vk::Buffer upload, vk::DeviceSize workOffset, vk::DeviceSize at, unsigned pitch,
+                WindowGrouping grouping) {
         using Stage = vk::PipelineStageFlagBits;
         using Access = vk::AccessFlagBits;
         using Point = vk::PipelineBindPoint;
@@ -110,7 +111,7 @@ public:
         cmd.bindPipeline(Point::eCompute, *pipeline);
         vk::DescriptorSet sets[] = {frame, set};
         cmd.bindDescriptorSets(Point::eCompute, *layout, 0, sets, offset);
-        uint32_t mode[] = {reset, layered, pitch, fine};
+        uint32_t mode[] = {reset, layered, pitch, uint32_t(grouping)};
         cmd.pushConstants(*layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(mode), mode);
         if (reset) {
             cmd.dispatch(WindowWork::capacity, 1, 1);

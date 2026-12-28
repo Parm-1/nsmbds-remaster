@@ -433,7 +433,17 @@ At higher actor scales a second indirect draw samples the detailed actors and th
 
 The [overlay fragment shader](../shaders/present.frag) uses a fixed actor scale for the lifetime of the pipeline. Set unsigned specialization constant 0 on this Vulkan stage, or function constant 0 on the translated Metal function `g3_tileFragment`, to the actor attachment width divided by 256. The shader clamps each sample to its run before mapping it back to native coordinates. This keeps fractional display ratios and internal scales such as 3× aligned at tile edges.
 
-At 1080p and above, each native tile covers at least 45 × 45 output pixels. Vulkan joins adjacent background tiles only when the changes touch the shared edge and have the same top and bottom bounds. The compute shader keeps the first and last set bits of each tile’s row mask. This lets tiles with different interior patterns share a rectangle when their bounds match. Smaller views keep contiguous tiles together. One indirect draw consumes all the background rectangles.
+The [game view height](../src/window_damage.hpp) determines how Vulkan groups neighboring background tiles. One indirect draw consumes all the rectangles. The rules affect which pixels are redrawn. They preserve the same 4:3 image and nearest-neighbor sampling.
+
+| Aligned game view | When two changed tiles share a rectangle |
+| --- | --- |
+| Below 720 pixels with comparison forced, or any height with `--window-tiles joined` | The tiles are adjacent in the same eight-tile group. |
+| 720–1079 pixels | Each tile has changes in the four columns nearest the shared edge. Both have changes in the same row bands, either the top four rows, the bottom four or both. |
+| 1080 pixels and above | Both changes reach the shared edge and have identical first and last changed rows. The interior rows can differ. |
+
+At 720p a single 8 × 8 tile covers 900 output pixels. If one tile changes near the top and its neighbor changes near the bottom, the shader can draw two short rectangles and leave the space between them alone. It still trims each rectangle to the exact changed pixels at the outside edges. The test uses the row and column masks already in GPU shared memory. It adds no CPU scan, buffer allocation or GPU readback.
+
+The fourth 32-bit push constant in [the comparison shader](../shaders/changes.comp) carries the grouping rule. Both Vulkan and the translated Metal functions use `0` for joined runs, `1` for halves and `2` for exact edges. Only the exact rule permits a second rectangle in split mode.
 
 By default the two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. The actor list needs at most 384 runs because it always joins neighboring occupied tiles within each group. An actor run packs the starting tile, width minus one, screen transition flag and water blending flag into bits 0–9, 10–12, 13 and 14 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
 
@@ -445,13 +455,26 @@ python3 renderer/course/benchmark.py --rom "$rom" --route relay --window-height 
 
 Use `--route run` for a shorter 450-tick test. For detailed 3D characters add `--scale 4`. The script checks the final game state and offscreen capture. It rejects a tile comparison when the window never used it. Check the reported drawable size, particularly with desktop scaling or fullscreen. For power tests, repeat without timestamps and measure energy at the same frame rate and brightness. The timing report separates the scene and the window pass.
 
-To isolate background grouping, run the following command on an aligned display. The benchmark alternates `--window-tiles joined` and `--window-tiles on` in the same executable. It checks that both runs used GPU tile comparison and that the second mode used fine rectangles. Each run must reach the same final state and offscreen pixels.
+To isolate background grouping, run the following command on an aligned display. The benchmark alternates `--window-tiles joined` and `--window-tiles on` in the same executable. It checks that both runs used GPU tile comparison and that the second mode used the tighter grouping rule for the actual game view. Each run must reach the same final state and offscreen pixels.
 
 ```sh
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route run --scale 4 --window-height 720 --compare-window-runs --runs 4 --timestamps
 python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" --route run --scale 4 --window-height 2160 --compare-window-runs --runs 4 --timestamps
 ```
 
 Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fragment work but can generate more vertices. Use `device_to_window_us_per_tick` to see the combined device cost. Then repeat without `--timestamps` to measure CPU time and pacing under normal playback.
+
+These 720p results cover the first 450 ticks of each route at 4× actor resolution on Linux with Xvfb and Mesa software Vulkan. The counts include snapshot initialization. The actor draw is separate. The previous build used the `joined` rule at 720p.
+
+| Route | Background pixels with `joined` | Background pixels with `auto` | Reduction | Quads with `joined` | Quads with `auto` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| World 1-1 (`run`) | 125,888,414 | 113,387,185 | 9.93% | 29,550 | 50,175 |
+| World 2-3 (`drain`) | 14,080,770 | 13,510,390 | 4.05% | 6,106 | 8,146 |
+| World 3-1 (`coast`) | 31,036,428 | 29,323,186 | 5.52% | 8,286 | 11,047 |
+
+On `run`, the new rule saves about 27,842 background pixels per rendered frame at the cost of 46 extra quads in the same draw. The 1080p and 2160p runs kept their previous counts.
+
+In four alternating pairs on this shared host, the median paired window time changed by −2.5% and scene plus window time by +3.4%. With timestamps off, paired process CPU time fell by 2.2% and main thread CPU time by 4.3%. Both CPU numbers were lower in three of four pairs. Comparing the two groups of runs by their separate medians instead gives +3.0% and +8.9%. The pixel counts were repeatable. Measure time and energy on the target GPU before drawing conclusions about speed or battery use.
 
 #### Test split background rectangles
 
@@ -472,7 +495,7 @@ At both sizes, 17,389 of 158,103 background tiles split. The draw grew from 83,9
 
 #### Test the displayed window without a ROM
 
-The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six background images per resolution in both default and split modes, with 12 presentations of each to exercise swapchain reuse. At 1080p and above the split tests add six images covering both cuts, adjacent runs and all 1,536 background rectangles. The generated pattern covers repeated, varying and sparse row masks. Thirteen additional images per resolution check the separate 4× actor overlay. At 1080p the test repeats at 3× and checks the 4× actor list in split mode. The cases cover overlapping squares, translucent water, adjacent and disjoint actor runs in one group and a background tile edited behind a stationary actor. Removing the actor must reveal the new color at 720p, 1080p, 1440p and 2160p. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) enables the Khronos validation layer with synchronization checks for this window test. It also runs the existing actor and swapchain tests with presentation timestamps enabled.
+The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six background images per resolution in both default and split modes, with 12 presentations of each to exercise swapchain reuse. At 720p each mode adds six images to check the threshold between columns three and four on both sides of a seam. The test repeats the first six with `joined` as a reference. At 1080p and above the split tests add six images covering both cuts, adjacent runs and all 1,536 background rectangles. The generated pattern covers repeated, varying and sparse row masks. Thirteen additional images per resolution check the separate 4× actor overlay. At 1080p the test repeats at 3× and checks the 4× actor list in split mode. The cases cover overlapping squares, translucent water, adjacent and disjoint actor runs in one group and a background tile edited behind a stationary actor. Removing the actor must reveal the new color at 720p, 1080p, 1440p and 2160p. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) enables the Khronos validation layer with synchronization checks for this window test. It also runs the existing actor and swapchain tests with presentation timestamps enabled.
 
 With X11 development headers, Xvfb and xauth installed, run the following from the repository root.
 
@@ -483,11 +506,11 @@ G3_TEST_WSI=x11 G3_TEST_TIMESTAMPS=1 xvfb-run -a -s "-screen 0 1920x1080x24 -nol
 SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" build/linux/g3_window_pixels
 ```
 
-In the first transition two adjacent columns change on different interior rows in every pair of tiles. The test verifies the background area against GPU counters for each changed image, excluding snapshot initialization. At 1080p and above the tighter bounds replace 384 background rectangles with 768 in the same indirect draw. The earlier comparison checked only whether the first and last scanlines changed.
+In the first transition two adjacent columns change on different interior rows in every pair of tiles. The test verifies the background area against GPU counters for each changed image, excluding snapshot initialization. At 720p, separating the two row bands replaces 96 wide rectangles with 768 small ones. At 1080p and above the tighter bounds replace 384 background rectangles with 768 in the same indirect draw. The earlier comparison checked only whether the first and last scanlines changed.
 
 | Window | [Previous area](https://github.com/Parm-1/nsmbds-remaster/commit/feab3486cdf879add3801d44ce8584cfece45e94) | Current area | Reduction |
 | --- | ---: | ---: | ---: |
-| 1280 × 720 | 397,056 | 397,056 | 0% |
+| 1280 × 720 | 397,056 | 10,752 | 97.3% |
 | 1920 × 1080 | 152,064 | 23,040 | 84.8% |
 | 2560 × 1440 | 259,200 | 43,392 | 83.3% |
 | 3840 × 2160 | 574,464 | 97,152 | 83.1% |
@@ -1346,7 +1369,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `present_region_pixels` | Sum of those rectangle areas in display pixels. Excludes initial window clears. Actual compositor traffic depends on the driver |
 | `window_pixels` | Potential background pixels before tile comparison. Counts the whole 4:3 view for a tiled draw, scissor rectangles for a direct draw and the entire window for initialization |
 | `compared_windows` | Window submissions running the native image comparison, including snapshot initialization |
-| `fine_windows` | Comparisons using the fine background rule. A subset of `compared_windows` |
+| `half_windows` | Comparisons using the two four-row bands and facing columns at 720–1079 pixels |
+| `fine_windows` | Comparisons using exact background edges at 1080 pixels and above. Together with `half_windows`, at most `compared_windows` |
 | `window_groups` | Eight-tile workgroups dispatched for presentation, including 96 for each new snapshot. The number avoided is `96 × compared_windows − window_groups` |
 | `actor_only_groups` | With `--timestamps`, groups that emitted only actor runs and skipped both barriers. These groups are included in `window_groups` |
 | `window_work_bytes` | Bytes the CPU writes for comparison headers and group masks. Snapshot initialization and a slot that already holds the current list contribute zero. Excludes other camera data and driver traffic |

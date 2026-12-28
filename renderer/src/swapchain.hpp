@@ -83,7 +83,7 @@ template <unsigned Slots> class Swapchain {
     WindowTileMode tileMode;
     bool tiled = false;
     uint64_t groups = 0, actorOnly = 0, skipped = 0, tiles = 0, splits = 0, runs = 0, actorTiles = 0, actorRuns = 0;
-    uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0, workBytes = 0;
+    uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0, halfWindows = 0, workBytes = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
     bool partialFrame = false;
@@ -338,6 +338,7 @@ public:
         stats.presentRegions = presentRegions;
         stats.presentRegionPixels = presentRegionPixels;
         stats.fineWindows = fineWindows;
+        stats.halfWindows = halfWindows;
         stats.windowGroups = groups;
         stats.actorOnlyGroups = actorOnly;
         stats.windowWorkBytes = workBytes;
@@ -408,8 +409,9 @@ public:
             history.prepare(device, gpu, *descriptors, *setLayout, images.size());
         }
         tiled = eligible && image.terrainReady;
-        bool fine = tiled && fineWindowRuns(r, tileMode);
-        fineWindows += fine;
+        auto grouping = tiled ? windowGrouping(r, tileMode) : WindowGrouping::Joined;
+        halfWindows += grouping == WindowGrouping::Halves;
+        fineWindows += grouping == WindowGrouping::Exact;
         bool newPlan = false;
         if (tiled) {
             // The GPU selects the quads. Keep the recorded command
@@ -477,7 +479,7 @@ public:
             }
             if (tiled) {
                 history.select(cmd, f.set, index, !image.cached, source == Scanout::Layers, f.upload, f.workOffset,
-                               f.counterOffset, f.counter ? unsigned(r.w / 32) : 0u, fine);
+                               f.counterOffset, f.counter ? unsigned(r.w / 32) : 0u, grouping);
             }
             vk::ClearValue black(vk::ClearColorValue(std::array{0.f, 0.f, 0.f, 1.f}));
             cmd.beginRenderPass({draws == 2 || tiled ? *split

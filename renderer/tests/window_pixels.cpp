@@ -35,6 +35,13 @@ unsigned indexAt(unsigned x, unsigned y, unsigned frame) {
         // Index zero is transparent and cannot represent the test color.
         index = index == 128 ? 1 : index ^ 128;
     }
+    // At 720p test both sides of the cut between columns 3 and 4.
+    // Only frame nine has both changes in the facing halves.
+    if ((frame == 9 && ((x == 4 && v == 1) || (x == 11 && v == 3))) ||
+        (frame == 10 && ((x == 3 && v == 1) || (x == 11 && v == 3))) ||
+        (frame == 11 && ((x == 4 && v == 1) || (x == 12 && v == 3)))) {
+        index ^= 128;
+    }
     return index;
 }
 
@@ -137,7 +144,10 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
     auto before = show(0);
     auto after = show(1);
     auto comparisons = after.comparedWindows - before.comparedWindows;
-    CHECK(comparisons && after.fineWindows - before.fineWindows == (height >= 1080 ? comparisons : 0));
+    bool joined = mode == g3::WindowTileMode::Joined;
+    bool halves = !joined && height < 1080;
+    CHECK(comparisons && after.fineWindows - before.fineWindows == (!joined && !halves ? comparisons : 0));
+    CHECK(after.halfWindows - before.halfWindows == (halves ? comparisons : 0));
     auto uploads = after.windowWorkBytes - before.windowWorkBytes;
     CHECK(after.reusedWindowPlans > before.reusedWindowPlans);
     CHECK(uploads % 16 == 0 && uploads < 16 * comparisons);
@@ -148,20 +158,25 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
     auto pitch = uint64_t(height / 24);
     auto edge = [pitch](unsigned i) { return (i * pitch + 3) / 8; };
     uint64_t area = 96 * (edge(57) - edge(7)) * (edge(7) - edge(1));
-    if (height >= 1080) {
-        // A late first acquisition seeds the entire view in 96 rectangles.
-        // Separate vertical extents need one rectangle per tile.
-        constexpr unsigned rectangles = 768;
-        auto frames = tiles / 768;
-        CHECK(runs <= frames * rectangles);
-        auto seeds = (frames * rectangles - runs) / (rectangles - 96);
-        CHECK(frames > seeds && runs == seeds * 96 + (frames - seeds) * rectangles);
-        area = 384 * ((edge(8) - edge(7)) * (edge(2) - edge(1)) +
-                      (edge(9) - edge(8)) * (edge(7) - edge(6)));
-        auto saved = after.skippedWindowPixels - before.skippedWindowPixels;
-        CHECK(saved == (comparisons - seeds) * 768 * pitch * pitch - (frames - seeds) * area);
+    // A late first acquisition seeds the entire view in 96 rectangles.
+    auto checkBounds = [&](const auto &initial, const auto &final, unsigned rectangles, uint64_t pixels) {
+        auto compared = final.comparedWindows - initial.comparedWindows;
+        auto changed = final.backgroundTiles - initial.backgroundTiles;
+        auto draws = final.backgroundRuns - initial.backgroundRuns;
+        auto frames = changed / 768;
+        CHECK(changed % 768 == 0 && draws <= frames * rectangles);
+        auto seeds = (frames * rectangles - draws) / (rectangles - 96);
+        CHECK(frames > seeds && draws == seeds * 96 + (frames - seeds) * rectangles);
+        CHECK(final.backgroundSplits == initial.backgroundSplits);
+        auto saved = final.skippedWindowPixels - initial.skippedWindowPixels;
+        CHECK(saved == (compared - seeds) * 768 * pitch * pitch - (frames - seeds) * pixels);
+    };
+    if (!joined) {
+        // The changes touch the seam, but lie in opposite vertical halves.
+        area = 384 * ((edge(8) - edge(7)) * (edge(2) - edge(1)) + (edge(9) - edge(8)) * (edge(7) - edge(6)));
+        checkBounds(before, after, 768, area);
     } else {
-        // Wider runs on small screens form 96 groups of eight tiles.
+        // Forced wide runs form 96 groups of eight tiles.
         CHECK(runs == tiles / 8);
         auto saved = after.skippedWindowPixels - before.skippedWindowPixels;
         auto extra = comparisons * 768 * pitch * pitch - saved - (tiles / 768) * area;
@@ -189,6 +204,22 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
     count = end.comparedWindows - bands.comparedWindows;
     bytes = end.windowWorkBytes - bands.windowWorkBytes;
     CHECK(bytes > 0 && bytes < 112 * count);
+    if (halves) {
+        terrain = pattern(8);
+        gpu.loadTerrain(*terrain);
+        auto pair = [&](unsigned frame, unsigned left, unsigned right) {
+            auto initial = show(8);
+            auto final = show(frame);
+            bool merge = frame == 9;
+            auto pixels = merge ? (edge(right + 1) - edge(left)) * (edge(4) - edge(1))
+                                : (edge(left + 1) - edge(left)) * (edge(2) - edge(1)) +
+                                      (edge(right + 1) - edge(right)) * (edge(4) - edge(3));
+            checkBounds(initial, final, merge ? 384 : 768, 384 * pixels);
+        };
+        pair(9, 4, 11);
+        pair(10, 3, 11);
+        pair(11, 4, 12);
+    }
     bool splitting = height >= 1080 && mode == g3::WindowTileMode::Split;
     if (splitting) {
         terrain = pattern(4);
@@ -213,7 +244,7 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
         split(7, pitch * (edge(3) - edge(2) + edge(6) - edge(5)), 192);
     }
     std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height,
-                width * height * (splitting ? 12 : 6), static_cast<unsigned long long>(area));
+                width * height * (splitting || halves ? 12 : 6), static_cast<unsigned long long>(area));
 }
 
 // Exercise the separate actor attachment through the swapchain.
@@ -324,6 +355,7 @@ int main() {
         checkWindow(height, g3::WindowTileMode::Split);
         checkActors(height, 4, g3::WindowTileMode::Auto);
     }
+    checkWindow(720, g3::WindowTileMode::Joined);
     // Non-power-of-two internal scale at a fractional presentation ratio.
     checkActors(1080, 3, g3::WindowTileMode::Auto);
     // The longer background list changes the offset of the actor list.

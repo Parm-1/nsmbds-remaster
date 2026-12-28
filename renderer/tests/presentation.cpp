@@ -222,21 +222,24 @@ void checkDamage() {
     CHECK(g3::compareWindowTiles(small, Mode::On));
     CHECK(!g3::compareWindowTiles(g3::firstLCD(960, 720, 2), Mode::Auto));
     CHECK(!g3::compareWindowTiles(g3::firstLCD(800, 720, 1), Mode::Auto));
-    for (int h : {720, 1080, 1440, 2160}) {
+    using Grouping = g3::WindowGrouping;
+    CHECK(g3::windowGrouping(small, Mode::On) == Grouping::Joined);
+    for (int h : {720, 960, 1056, 1080, 1440, 2160}) {
         auto lcd = g3::firstLCD(h * 16 / 9, h, 1);
         CHECK(g3::compareWindowTiles(lcd, Mode::Auto));
         CHECK(g3::compareWindowTiles(lcd, Mode::On));
         CHECK(g3::compareWindowTiles(lcd, Mode::Joined));
         CHECK(g3::compareWindowTiles(lcd, Mode::Split));
         CHECK(!g3::compareWindowTiles(lcd, Mode::Off));
-        CHECK(g3::fineWindowRuns(lcd, Mode::Auto) == (h >= 1080));
-        CHECK(g3::fineWindowRuns(lcd, Mode::On) == (h >= 1080));
-        CHECK(g3::fineWindowRuns(lcd, Mode::Split) == (h >= 1080));
-        CHECK(!g3::fineWindowRuns(lcd, Mode::Off));
-        CHECK(!g3::fineWindowRuns(lcd, Mode::Joined));
+        auto grouping = h >= 1080 ? Grouping::Exact : Grouping::Halves;
+        CHECK(g3::windowGrouping(lcd, Mode::Auto) == grouping);
+        CHECK(g3::windowGrouping(lcd, Mode::On) == grouping);
+        CHECK(g3::windowGrouping(lcd, Mode::Split) == grouping);
+        CHECK(g3::windowGrouping(lcd, Mode::Off) == Grouping::Joined);
+        CHECK(g3::windowGrouping(lcd, Mode::Joined) == Grouping::Joined);
     }
     CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::On));
-    CHECK(!g3::fineWindowRuns(g3::firstLCD(1920, 1093, 1), Mode::On));
+    CHECK(g3::windowGrouping(g3::firstLCD(1920, 1093, 1), Mode::On) == Grouping::Joined);
     CHECK(!g3::compareWindowTiles({}, Mode::On));
     CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::Split));
 
@@ -541,7 +544,7 @@ void checkSwapchain() {
     SDL_PumpEvents();
     auto lcd = window.drawable();
     auto rect = g3::firstLCD(lcd.width, lcd.height, 1);
-    if (g3::fineWindowRuns(rect, g3::WindowTileMode::On)) {
+    if (g3::windowGrouping(rect, g3::WindowTileMode::On) == g3::WindowGrouping::Exact) {
         terrain->characters[3] = 1;
         terrain->palette[8193] = 31;
         gpu.loadTerrain(*terrain);

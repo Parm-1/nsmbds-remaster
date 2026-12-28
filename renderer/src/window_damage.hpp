@@ -15,10 +15,16 @@ inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
             (mode == WindowTileMode::Auto && rect.h >= 720));
 }
 
-// On eligible views at 1080p and above each native tile covers at
-// least 45 x 45 pixels. Keep the wider runs on smaller views.
-inline bool fineWindowRuns(LCDRect rect, WindowTileMode mode) {
-    return rect.h >= 1080 && mode != WindowTileMode::Joined && compareWindowTiles(rect, mode);
+// Match the grouping push constant in changes.comp. At 720p an 8x8
+// tile covers 30x30 pixels. Test its halves before joining. At 1080p
+// the tile already covers 45x45 pixels, so use exact edges.
+enum class WindowGrouping : uint32_t { Joined, Halves, Exact };
+
+inline WindowGrouping windowGrouping(LCDRect rect, WindowTileMode mode) {
+    if (mode == WindowTileMode::Joined || rect.h < 720 || !compareWindowTiles(rect, mode)) {
+        return WindowGrouping::Joined;
+    }
+    return rect.h < 1080 ? WindowGrouping::Halves : WindowGrouping::Exact;
 }
 
 // The first three words also drive the indirect dispatch. A full

@@ -24,7 +24,9 @@ layout(std430,set=1,binding=0) buffer History {
     uint pixels[49152];
 } prev;
 // When measuring, pitch is the on-screen size of an 8x8 tile in pixels.
-layout(push_constant) uniform Mode { uint reset, layered, pitch, fine; } mode;
+layout(push_constant) uniform Mode { uint reset, layered, pitch, grouping; } mode;
+// Keep these values in sync with WindowGrouping.
+const uint joinedRuns=0u, halfRuns=1u, exactRuns=2u;
 shared uint former;
 shared uint changes[64];
 #ifdef SPLIT_SCENERY
@@ -60,7 +62,7 @@ uvec2 rectangles(uint left,uint right) {
     uint both=left|right;
     uint top=both&65535u, bottom=both>>16;
     uint whole=top|bottom;
-    if (mode.fine==0u || whole==0u) return uvec2(whole,0u);
+    if (mode.grouping!=exactRuns || whole==0u) return uvec2(whole,0u);
     uint a=(left&65535u)|(left>>16), b=(right&65535u)|(right>>16);
     uint horizontal=area(top)+area(bottom), vertical=area(a)+area(b);
     if (min(horizontal,vertical)+16u<=area(whole)) {
@@ -70,11 +72,18 @@ uvec2 rectangles(uint left,uint right) {
 }
 #endif
 
-// At large output sizes avoid filling the gap between two changes.
-// Join only if both touch the shared edge and have matching vertical
-// bounds. Empty tiles never meet these tests.
+// The column masks occupy the high byte, the row masks the low one.
+// At 720p require changes in the two facing halves and in matching
+// vertical bands. Only the join test is coarse. The emitted rectangle
+// still uses the first and last changed native pixels.
 bool joined(uint a,uint b) {
-    if (mode.fine==0u) return a!=0u && b!=0u;
+    if (mode.grouping==joinedRuns) return a!=0u && b!=0u;
+    if (mode.grouping==halfRuns) {
+        return (a&0xf000u)!=0u && (b&0x0f00u)!=0u &&
+               ((a&15u)==0u)==((b&15u)==0u) && ((a&240u)==0u)==((b&240u)==0u);
+    }
+    // At 1080p and above both changes must reach the shared edge
+    // and have identical top and bottom bounds.
     return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&255u)==0u;
 }
 
@@ -171,7 +180,7 @@ void main() {
 #else
                 uint box=0u;
                 for (uint i=0u;i<8u;i++) box|=changes[8u*lane+i];
-                boxes.x=mode.fine!=0u ? edges(box) : box;
+                boxes.x=mode.grouping==exactRuns ? edges(box) : box;
 #endif
             }
         }
