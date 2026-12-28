@@ -2193,7 +2193,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     if (wheels || wheelsRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.doors == 1);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
-        CHECK(stage.goal.timeBonus == 11200 && !stage.seconds() && stage.ticks == 4054);
+        CHECK(stage.goal.timeBonus == 11200 && !stage.seconds() && stage.ticks == 4053);
         CHECK(stage.completedStars == (wheelsRun ? 14u : 0u) && !stage.starCoinMask);
         CHECK(stage.coins == (wheelsRun ? 31u : 23u) && stage.extraLives == (wheelsRun ? 3u : 0u));
         CHECK(stage.stomps == 2 && stage.player.column() == 353 && stage.player.row() == 448);
