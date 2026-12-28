@@ -261,6 +261,19 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 `cloud-run` measures all 27,637 gameplay ticks in nine segments. It excludes 9,407 DS frames between courses as well as the boot sequence. The native run finishes with 87 coins, fourteen Star Coins, two bonus lives and no deaths. Both routes check the checkpoint, Lakitu stomp, 100 flagpole points and 18,400 time bonus points. The DS runtime also runs the second screen and systems that the standalone port still lacks.
 
+#### World 2-3 main exit
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route drain --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route drain-run --runs 2
+```
+
+`drain` measures 5,305 gameplay ticks from DS frame 42,142 through 47,446. It covers both switches, the lower loop, the return to the surface and the goal. The standalone replay finishes with 19 coins, 800 flagpole points, 20,200 time bonus points and zero deaths.
+
+`drain-run` measures 32,942 ticks across ten main-path clears, excluding 4,200 boot frames and 10,305 map and transition frames. It carries 87 coins into World 2-3 and finishes with six coins, fourteen Star Coins and three bonus lives. Both modes use the same DS movie. The standalone player renders one gameplay view and retains the full frame during the victory pose. The DS core also runs audio and the second screen.
+
 #### World 2-3 through the flooded passage
 
 ```sh
@@ -272,7 +285,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `flood` measures 3,424 gameplay ticks from DS frame 42,142 through 45,565. The player passes the checkpoint, presses the switch and swims through the right passage. The native run ends in World 2-3 area 2, view 2 at (1817, 1744) with nine coins, 432 seconds left, one pipe, two side exits and no deaths.
 
-`flood-run` measures the same inputs across all ten gameplay segments, totaling 31,061 ticks. It excludes 4,200 boot frames and 10,305 intervening frames. The combined run carries in 87 coins, fourteen Star Coins and two bonus lives. It finishes with 96 coins. World 2-3 remains a partial course.
+`flood-run` measures the same inputs across all ten gameplay segments, totaling 31,061 ticks. It excludes 4,200 boot frames and 10,305 intervening frames. The combined run carries in 87 coins, fourteen Star Coins and two bonus lives. It finishes with 96 coins. Use `drain-run` to continue to the main exit.
 
 #### World 2-3 through the checkpoint
 

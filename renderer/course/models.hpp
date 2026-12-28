@@ -32,7 +32,7 @@ class Models {
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
         g3::Actor surface{}, submerged{};
-        std::array<g3::Actor, 3> button{};
+        std::array<g3::Actor, 3> button{}, redButton{};
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
         std::array<g3::Actor, 30> plant{};

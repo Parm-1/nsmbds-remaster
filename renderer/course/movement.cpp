@@ -226,6 +226,9 @@ void Stage::restart() {
 }
 
 void Stage::respawn(Form initial) {
+    if (redTicks) {
+        setRedTiles(false);
+    }
     // A bump can write the same cell twice. Undo writes in reverse,
     // including changes in rooms visited earlier in this attempt.
     Course *start = retryRoom ? retryRoom : home;
@@ -288,7 +291,9 @@ void Stage::place(const Course::Entrance *entry) {
     groundPlants.clear();
     groundPlants.reserve(course->groundPlants.size());
     for (auto at : course->groundPlants) {
-        groundPlants.emplace_back().base = {at.x * unit, at.y * unit};
+        auto &plant = groundPlants.emplace_back();
+        plant.base = {at.x * unit, at.y * unit};
+        plant.giant = at.giant;
     }
     slideSide = 0;
     wallGrace = wallCooldown = doorFall = 0;
@@ -300,7 +305,7 @@ void Stage::place(const Course::Entrance *entry) {
     facing = 1;
     held = runHeld = startFall = jumping = false;
     jumpStage = jumpChain = turnTicks = turned = 0;
-    waterTicks = switchContacts = submergedTicks = strokeTicks = 0;
+    waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = false;
     waterRise = 0;
     skidding = false;
@@ -762,6 +767,9 @@ void Stage::transfer() {
     }
     bool changeRoom = course != transit.destination;
     if (changeRoom) {
+        if (redTicks) {
+            setRedTiles(false);
+        }
         for (auto cell : outlines) {
             replace(cell.x, cell.y, 0x22);
         }
@@ -803,8 +811,14 @@ g3::Camera Stage::camera(bool collision) const {
         return view;
     }
     if (transit.sideExit && transit.wait) {
-        unsigned phase = transit.destination ? Transit::sideClose - transit.wait : transit.wait;
+        unsigned phase = transit.destination ? transit.sideDelay() - transit.wait : transit.wait;
         if (phase) {
+            if (transit.swapScreens && transit.destination && transit.wait == 1) {
+                // The destination scroll registers latch a frame before
+                // the player changes rooms, with the screen fully dark.
+                auto at = transit.exit->position();
+                view = transit.destination->camera(at.x - 128, transit.exit->y - 144, ticks, collision);
+            }
             view.setIris(std::min(phase, g3::Camera::blackPhase));
             return view;
         }
@@ -3317,17 +3331,29 @@ void Stage::step(Controls input) {
     if (transit.sideExit) {
         // Freeze the clock during the iris. The scene takes one more
         // step before the old view stops, then settles on the exit floor.
-        if (transit.destination && transit.wait == Transit::sideClose) {
+        if (transit.destination && transit.wait == transit.sideDelay()) {
             ++ticks;
         }
         if (!--transit.wait) {
             if (transit.destination) {
                 transfer();
-                transit.sideExit = true;
-                transit.wait = Transit::sideOpen;
+                if (transit.mouth != Pipe::None) {
+                    transit.wait = Transit::surfaceOpen;
+                } else {
+                    transit.sideExit = true;
+                    transit.wait = Transit::sideOpen;
+                }
             } else {
                 transit.sideExit = false;
                 player.vy = player.grounded ? 2 * unit : 0;
+                // Nearby plants start turning on the last reveal step.
+                // The giant's wider activation range spans the entrance.
+                for (auto &plant : groundPlants) {
+                    if (plant.giant && std::abs(plant.base.column() - player.column()) <= 384) {
+                        plant.age = 0;
+                        plant.advance(player.column(), -((height() / 2 - player.y) >> 12));
+                    }
+                }
             }
         }
         held = input.jump;
@@ -3575,7 +3601,10 @@ void Stage::step(Controls input) {
                 } else {
                     // AdvanceSquat starts turning on the release step.
                     turned = 0;
-                    turnTicks = downHeld && !p.vx ? 2 : 3;
+                    // Releasing a wall on a landing allows immediate acceleration.
+                    bool atWall = !p.vx && course->sewerRoom() && (flags(p.x, p.y) & 0x80000000u) &&
+                                  (flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid);
+                    turnTicks = atWall ? 0 : downHeld && !p.vx ? 2 : 3;
                 }
             }
             facing = input.direction;
@@ -3689,8 +3718,9 @@ void Stage::step(Controls input) {
             pipeSide = touchCannon(before.x, before.y, input);
         }
     }
+    bool gateContact = false;
     if (course->sewerRoom()) {
-        advanceChute(before, diving);
+        gateContact = advanceChute(before, diving);
         if (course->water) {
             advanceWater(before);
         }
@@ -3713,8 +3743,12 @@ void Stage::step(Controls input) {
         // An established slide under a low overhang lasts until the
         // foot sensor is within one tile of the floor.
         bool towardWall = !wallCooldown && input.direction;
-        bool atFloor = (towardWall || (wallGrace && course->water)) && (flags(p.x, p.y + tileSize) & solid);
-        if (wallGrace && (!--wallGrace || (course->water && atFloor))) {
+        // The one-way landings in the vertical sewer shafts break a
+        // wall slide within one tile, just as the solid floor does.
+        bool landingBelow = course->sewerRoom() && (flags(p.x, p.y + tileSize) & 0x80000000u);
+        bool atFloor =
+            landingBelow || ((towardWall || (wallGrace && course->water)) && (flags(p.x, p.y + tileSize) & solid));
+        if (wallGrace && (!--wallGrace || landingBelow || (course->water && atFloor))) {
             slideSide = 0;
         }
         // A pipe side is a live collider. It slows the fall only
@@ -3733,7 +3767,8 @@ void Stage::step(Controls input) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact = before.vx * input.direction > 0 && before.x + before.vx != p.x;
-            if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - height()) & solid)) {
+            int upperProbe = course->sewerRoom() ? (form == Form::Small ? 11 : 19) * unit : height();
+            if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
                 wallGrace = shortDrop && !(course->water && slideSide == input.direction)
                                 ? 1
@@ -3868,6 +3903,12 @@ void Stage::step(Controls input) {
         auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
         bool touch = hit((contactX + unit) >> 16, (p.y - height() - 1) >> 16) ||
                      hit((contactX - 2 * unit) >> 16, (p.y - height() - 1) >> 16);
+        // A sprite's right boundary is inclusive. At a shared seam
+        // the mirrored side probe can collect the coin on its left too.
+        if (!touch && contactX - 9 * unit == (at.column + 1) * tileSize) {
+            touch = hit(at.column, (p.y - 4 * unit) >> 16) ||
+                    hit(at.column, (p.y - (form == Form::Small ? 11 : 19) * unit) >> 16);
+        }
         for (auto cells = contacts[pixel]; !touch && cells; cells >>= 4) {
             touch = hit((contactX >> 16) + int(cells & 3) - 2, (p.y >> 16) - int((cells >> 2) & 3));
         }
@@ -3900,7 +3941,7 @@ void Stage::step(Controls input) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
     if (course->sewerRoom()) {
-        followChute(old.y, before);
+        followChute(old.y, before, gateContact);
         if (!course->sideExits.empty()) {
             crossSideExit(before);
         }

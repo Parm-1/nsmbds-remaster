@@ -442,6 +442,22 @@ struct Controls {
     static Controls floodRun(unsigned tick) {
         return tick < cloudRunTicks ? cloudRun(tick) : flood(tick - cloudRunTicks);
     }
+    static constexpr unsigned drainTicks = 5305, drainRunTicks = cloudRunTicks + drainTicks;
+    static Controls drain(unsigned tick) {
+        if (tick < floodTicks) {
+            return flood(tick);
+        }
+        // Clear the giant plant, climb to the switch, then take the
+        // lower loop back to the one-way gate and cross the red blocks.
+        static constexpr unsigned edges[] = {3538, 3600, 3655, 3690, 3724, 3757, 3812, 3844, 3863, 3895, 3914,
+                                             3946, 3986, 4020, 4068, 4100, 4309, 4342, 4359, 4391, 4829, 4874};
+        auto first = std::begin(edges);
+        return {tick >= 4100 && tick < 4355 ? -1 : 1, true,
+                bool((std::upper_bound(first, std::end(edges), tick) - first) & 1)};
+    }
+    static Controls drainRun(unsigned tick) {
+        return tick < cloudRunTicks ? cloudRun(tick) : drain(tick - cloudRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -518,7 +534,8 @@ struct GroundPlant {
     Body base;
     int age = -1;
     std::int16_t yaw = 0;
-    bool defeated = false;
+    bool defeated = false, giant = false;
+    unsigned hits = 0;
     void advance(int column, int centerRow);
 };
 
@@ -762,7 +779,12 @@ class Stage {
         bool swapScreens = false, fromBottom = false, sceneStep = false;
         unsigned wait = 0;
         bool sideExit = false;
-        static constexpr unsigned sideClose = 44, sideOpen = 34;
+        // The cross-screen return loads the surface during the closed
+        // iris. The pipe exit then advances at its usual speed.
+        static constexpr unsigned sideClose = 44, sideOpen = 34, surfaceClose = 90, surfaceOpen = 73;
+        unsigned sideDelay() const {
+            return swapScreens ? surfaceClose : sideClose;
+        }
         struct Timing {
             unsigned close, open;
         };
@@ -840,9 +862,11 @@ class Stage {
     bool slideFall = false, slideBoost = false;
     void swim(Controls input, bool pressed);
     void advanceWater(const Body &before);
-    void advanceChute(const Body &before, bool diving);
-    void followChute(int oldY, const Body &before);
+    bool advanceChute(const Body &before, bool diving);
+    void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);
+    void advanceRedSwitch(const Body &before);
+    void setRedTiles(bool solid);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceLifts(int viewX, int oldY);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
@@ -987,6 +1011,7 @@ public:
     unsigned transfers = 0, sideExits = 0;
     unsigned placedCoinMask = 0;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
+    unsigned redTicks = 0;
     bool swimming = false;
     unsigned strokeTicks = 0;
     bool stroking() const {

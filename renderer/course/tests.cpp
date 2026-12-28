@@ -2002,12 +2002,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool drain = mode == "--verify-drain";
+    bool drainRun = mode == "--verify-drain-run";
     bool flood = mode == "--verify-flood";
     bool floodRun = mode == "--verify-flood-run";
     bool sewer = mode == "--verify-sewer";
     bool sewerRun = mode == "--verify-sewer-run";
-    bool chute = mode == "--verify-chute" || sewer || flood;
-    bool chuteRun = mode == "--verify-chute-run" || sewerRun || floodRun;
+    bool chute = mode == "--verify-chute" || sewer || flood || drain;
+    bool chuteRun = mode == "--verify-chute-run" || sewerRun || floodRun || drainRun;
     bool clear = mode == "--verify-castle-clear";
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
@@ -2053,7 +2055,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = floodRun   ? Controls::floodRunTicks
+    auto ticks = drainRun   ? Controls::drainRunTicks
+                 : drain    ? Controls::drainTicks
+                 : floodRun ? Controls::floodRunTicks
                  : flood    ? Controls::floodTicks
                  : sewerRun ? Controls::sewerRunTicks
                  : sewer    ? Controls::sewerTicks
@@ -2079,7 +2083,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit   ? Controls::summitTicks
                  : third    ? Controls::canopyTicks
                             : Controls::relayTicks;
-    auto controls = floodRun   ? Controls::floodRun
+    auto controls = drainRun   ? Controls::drainRun
+                    : drain    ? Controls::drain
+                    : floodRun ? Controls::floodRun
                     : flood    ? Controls::flood
                     : sewerRun ? Controls::sewerRun
                     : sewer    ? Controls::sewer
@@ -2150,7 +2156,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (flood || floodRun) {
+    if (drain || drainRun) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.sideExits == 3);
+        CHECK(stage.room().sewerCourse() && stage.room().address.area == 1 && stage.room().viewId == 1);
+        CHECK(stage.goal.points == 800 && stage.goal.timeBonus == 20200 && !stage.seconds() && stage.ticks == 4736);
+        CHECK(stage.completedStars == (drainRun ? 14u : 0u) && !stage.starCoinMask);
+        CHECK(stage.coins == (drainRun ? 6u : 19u) && stage.extraLives == (drainRun ? 3u : 0u));
+        CHECK(stage.slideHits == 5 && !stage.stomps && !stage.deaths);
+    } else if (flood || floodRun) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && stage.sideExits == 2 &&
               !stage.starCoinMask);
         CHECK(stage.room().viewId == 2 && stage.room().address.area == 2 && stage.seconds() == 432);
@@ -2250,7 +2263,8 @@ int main(int argc, char **argv) {
          mode == "--verify-desert" || mode == "--verify-dunes" || mode == "--verify-cloud" ||
          mode == "--verify-cloud-run" || mode == "--verify-chute" || mode == "--verify-chute-run" ||
          mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-flood" ||
-         mode == "--verify-flood-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-flood-run" || mode == "--verify-drain" || mode == "--verify-drain-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2267,7 +2281,7 @@ int main(int argc, char **argv) {
         throw std::invalid_argument("Expected [ROM] or "
                                     "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
                                     "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run} ROM "
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run} ROM "
                                     "[--scale N]");
     }
     parser();

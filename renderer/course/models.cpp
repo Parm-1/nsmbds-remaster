@@ -729,7 +729,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
-    const Course *hall = nullptr, *pool = nullptr;
+    const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false;
     unsigned liftWidths = 0, platformWidths = 0;
     size_t capacity = 0;
@@ -738,6 +738,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
             chute |= room->sewerRoom();
+            if (room->redSwitch) {
+                redRoom = room.get();
+            }
             if (room->water) {
                 pool = room.get();
             }
@@ -777,7 +780,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
-                    room->placedCoins.size() + bool(room->water) + bool(room->waterSwitch));
+                    room->placedCoins.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -1078,14 +1081,24 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         if (pool) {
             sewer->surface = cache.wave(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), waterWave, pool->water->alpha,
                                         &sewer->submerged);
-            Cache::switchColors(gpu, unpack(cart.file(pool->enemyPalette)), Cache::sewerPalette);
+        }
+        if (pool || redRoom) {
+            Cache::switchColors(gpu, unpack(cart.file((pool ? pool : redRoom)->enemyPalette)), Cache::sewerPalette);
             // Block::DrawObject uses entries 6..8. The last state occupies
             // only the upper half of its 16x16 source tile.
             auto buttons = unpack(cart.file(0x6b9));
             constexpr auto palette = (Cache::sewerPalette - Cache::paletteBase) / 1024;
-            sewer->button = {cache.quad(cache.sprite(gpu, buttons, 14 * 128, 32), palette, 32),
-                             cache.quad(cache.sprite(gpu, buttons, 18 * 128), palette),
-                             cache.quad(cache.sprite(gpu, buttons, 20 * 128), palette, 8, -8, false, 8)};
+            auto bake = [&](auto &frames, unsigned first) {
+                frames = {cache.quad(cache.sprite(gpu, buttons, first * 128, 32), palette, 32),
+                          cache.quad(cache.sprite(gpu, buttons, (first + 4) * 128), palette),
+                          cache.quad(cache.sprite(gpu, buttons, (first + 6) * 128), palette, 8, -8, false, 8)};
+            };
+            if (pool) {
+                bake(sewer->button, 14);
+            }
+            if (redRoom) {
+                bake(sewer->redButton, 7);
+            }
         }
         Model perch(gpu, cart.file(FILE_ENEMY_BASABASA_WAIT_NSBMD), 0, 0x5e800, 0x15400);
         Model flight(gpu, cart.file(FILE_ENEMY_BASABASA_NSBMD), 0, 0x5e900, 0x15500);
@@ -1979,16 +1992,27 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             add(mesh, bat.body, 1, 0.42f, 24);
         }
         for (const auto &plant : stage.groundPlants) {
-            if (plant.age >= 0 && !plant.defeated &&
-                !outside(Course::Spawn{plant.base.column(), plant.base.row()}, 32, 48)) {
-                auto mesh = sewer->plant[plant.age / 6];
+            if (plant.age < 0 || plant.defeated) {
+                continue;
+            }
+            // Both sizes share the same resident poses. Scale and turn
+            // are instance attributes, including the enlarged bite.
+            int scale = plant.giant ? 2 : 1;
+            float x = float(plant.base.x) / Body::unit - view.x;
+            float y = float(plant.base.y) / Body::unit - view.y;
+            if (x >= -32 * scale && x <= 256 + 32 * scale && y >= -16 && y <= 192 + 48 * scale) {
+                auto &mesh = visible.emplace_back(sewer->plant[plant.age / 6]);
                 mesh.turn = fixedTurn(plant.yaw);
-                add(mesh, plant.base, 1, 0.43f, 32);
+                mesh.scaleY = float(scale);
+                mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
-        if (auto button = room.waterSwitch) {
+        if (room.redSwitch || room.waterSwitch) {
             unsigned state = stage.switchContacts < 3 ? 0 : stage.switchContacts < 5 ? 1 : 2;
-            add(sewer->button[state], {(button->x + 8) * Body::unit, (button->y + 16) * Body::unit}, 1, 0.43f);
+            auto &buttons = room.redSwitch ? sewer->redButton : sewer->button;
+            int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;
+            int y = room.redSwitch ? room.redSwitch->y : room.waterSwitch->y;
+            add(buttons[state], {(x + 8) * Body::unit, (y + 16) * Body::unit}, 1, 0.43f);
         }
         for (auto at : room.placedCoins) {
             if (!(stage.placedCoinMask & at.bit)) {

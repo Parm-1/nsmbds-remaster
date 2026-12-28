@@ -308,7 +308,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.sideExits.clear();
     c.upperStop.reset();
     c.chuteCorner.reset();
-    c.mazeCorner.reset();
+    c.scrollLimits.clear();
+    c.redSwitch.reset();
+    c.redTiles.clear();
     c.lifts.clear();
     c.spiked.clear();
     c.ropes.clear();
@@ -387,13 +389,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             continue;
         }
         // Side exits are placed one tile outside the view. Read these
-        // before filtering ordinary in-view actors. A low nibble names
-        // the standing entrance for a two-tile high same-area link.
-        if (c.sewerRoom() && word(entry, 0) == 0x9b && !word(entry, 6) && (dword(entry, 8) >> 4) == 1 &&
-            (x + 16 == c.left || x == c.left + c.width) && y >= c.top && y + 32 <= c.top + c.height) {
-            auto exit = c.find(entry[8] & 15);
-            if (exit && exit->type == 0 && exit->view != c.viewId) {
-                c.sideExits.push_back({y, exit->id, x < c.left});
+        // before filtering ordinary in-view actors. The upper field
+        // selects the destination area for a return through a pipe.
+        if (c.sewerRoom() && word(entry, 0) == 0x9b && !word(entry, 6) && (x + 16 == c.left || x == c.left + c.width) &&
+            y >= c.top && y + 32 <= c.top + c.height) {
+            unsigned param = dword(entry, 8), id = param & 15;
+            auto exit = c.find(id);
+            if ((param >> 4) == 1 && exit && exit->type == 0 && exit->view != c.viewId) {
+                c.sideExits.push_back({y, id, x < c.left});
+            } else if ((param >> 4) == 0x10002) {
+                c.sideExits.push_back({y, id, x < c.left, param >> 20});
             }
         }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
@@ -416,8 +421,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.cameraFence = {x, y};
             } else if (kind == 0x5e && !settings) {
                 c.swoopers.push_back({x + 8, y + 16});
-            } else if (kind == 0x78 && !settings) {
-                c.groundPlants.push_back({x + 16, y + 32});
+            } else if ((kind == 0x78 || kind == 0x7a) && !settings) {
+                bool giant = kind == 0x7a;
+                c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant});
+            } else if (kind == 0x6c && settings == 0x100) {
+                c.redSwitch = {x, y};
             } else if (kind == 0x92 && !settings) {
                 c.manholes.push_back({x + 16, y + 1});
             } else if (kind == 0x115 && (settings & 0xf8ffffffu) == 0x10000000u) {
@@ -427,8 +435,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 constexpr int dx[] = {8, 7, 8, 8, 8, 8, 7, 8};
                 constexpr int dy[] = {8, 8, 7, 7, 8, 7, 8, 6};
                 c.gates.push_back({x + dx[settings], y + dy[settings], settings});
-            } else if (kind == 0xc6 && settings == 0x10001000u) {
-                c.mazeCorner = {x, y};
+            } else if (kind == 0xc6 && (settings == 0x10001000u || settings == 0x1000)) {
+                // Pair the start marker with the next matching end on
+                // its row. A gap between pairs lets the camera climb.
+                int right = c.left + c.width;
+                for (size_t j = 0; j < c.objects; ++j) {
+                    auto end = actors.subspan(j * 12, 12);
+                    if (word(end, 0) == 0xc7 && 16 * word(end, 4) == y && !word(end, 6) && dword(end, 8) == settings) {
+                        int edge = 16 * word(end, 2);
+                        if (edge > x) {
+                            right = std::min(right, edge + 16);
+                        }
+                    }
+                }
+                bool floor = settings == 0x1000;
+                c.scrollLimits.push_back({x, right, floor ? y + 16 - 192 : y, floor});
             } else if (kind == 0xc6 && settings == 0x10000000u && (!c.chuteCorner || y > c.chuteCorner->y)) {
                 c.chuteCorner = {x, y};
             } else if (kind == 0xc7 && settings == 0x10000000u && (!c.upperStop || y < c.upperStop->y)) {
@@ -740,6 +761,27 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             writer.WriteRectFromRowEntries(&w);
         }
     }
+    if (c.redSwitch) {
+        // RefreshAlternatePair copies the four characters at 0x1e80.
+        // Keep both images resident and only invalidate changed cells.
+        require(c.left + c.width <= 16 * int(std::size(t.cells[0])) && c.top + c.height <= 16 * int(std::size(t.cells)),
+                "Red switch view outside tile map");
+        constexpr auto panel = Course::redPanel;
+        require(!writer.used[panel], "No free panel for red switch");
+        writer.used.set(panel);
+        t.flags[panel] = 0x80000;
+        for (unsigned i = 0; i < 4; ++i) {
+            t.panels[panel][i] = 0x7a + i;
+        }
+        for (int y = c.top / 16; y < (c.top + c.height) / 16; ++y) {
+            for (int x = c.left / 16; x < (c.left + c.width) / 16; ++x) {
+                auto cell = t.cells[y][x];
+                if (cell == 0x1d || cell == 0x1e) {
+                    c.redTiles.push_back({x, y, cell});
+                }
+            }
+        }
+    }
     bakePipes(t, file(0x6f9), writer.used);
 }
 
@@ -783,9 +825,15 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
         for (auto &link : room.sideExits) {
-            if (!destination(room.address.area, link.entry, true)) {
+            auto outgoing = room.address;
+            if (link.pipeArea) {
+                outgoing.area = link.pipeArea;
+            }
+            if (!destination(outgoing.area, link.entry, !link.pipeArea)) {
                 auto target = std::make_unique<Course>();
-                cart.load(room.address, *target, link.entry);
+                cart.load(outgoing, *target, link.entry);
+                auto exit = target->find(link.entry);
+                require(exit && exit->acceptsPassage(!link.pipeArea), "Invalid side exit");
                 rooms.push_back(std::move(target));
             }
         }

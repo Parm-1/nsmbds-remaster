@@ -180,7 +180,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks World 2-3 through the checkpoint and back, both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks World 2-3 through the main exit, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -763,6 +763,8 @@ Jump past the diving bat. Jump left again and stop above the stack of three cove
 
 In the next room, run right for the two coins against the wall. Turn left into the shaft and head right under the overhang. Double back and jump through the ledge. Tap Jump to step on the orange switch. Turn right and keep running as the water rises. Tap Jump repeatedly to swim up the shaft and right through the line of seven coins. The second side passage takes you to area 2, view 2.
 
+Jump across the giant plant as the tunnel opens. Jump up the diagonal passage, then climb the platforms at the right wall. Before the gate, jump up the next shaft. Leap over the trapdoor and turn left to land on the red switch. It makes five red blocks solid for 540 ticks. Hold Left, drop through the flaps and loop back along the bottom. Climb two ledges, then run right through the gate and over the blocks. Keep moving right to exit through the wall. Jump from the surface to grab the flagpole.
+
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 2-3 --window-height 1080 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route chute --headless
@@ -777,6 +779,10 @@ build/linux/course/g3_course --rom "$rom" --play --route flood --headless
 build/linux/course/g3_course --rom "$rom" --play --route flood-run --headless
 build/linux/course/g3_course_tests --verify-flood "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-flood-run "$rom" --scale 1
+build/linux/course/g3_course --rom "$rom" --play --route drain --headless
+build/linux/course/g3_course --rom "$rom" --play --route drain-run --headless
+build/linux/course/g3_course_tests --verify-drain "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-drain-run "$rom" --scale 1
 ```
 
 | Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
@@ -787,12 +793,16 @@ build/linux/course/g3_course_tests --verify-flood-run "$rom" --scale 1
 | `sewer-run` | 1-1 | 29,747 | 87 | 14 | 2 |
 | `flood` | 2-3 | 3,424 | 9 | 0 | 0 |
 | `flood-run` | 1-1 | 31,061 | 96 | 14 | 2 |
+| `drain` | 2-3 | 5,305 | 19 | 0 | 0 |
+| `drain-run` | 1-1 | 32,942 | 6 | 14 | 3 |
 
-The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The `flood` routes finish through the second side exit at (1817, 1744) with 432 seconds left. All six replays use one pipe and have zero deaths.
+The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The `flood` routes finish through the second side exit at (1817, 1744) with 432 seconds left. The `drain` routes cross a third side exit and emerge from a horizontal pipe in area 1, view 1. They end at (936, 240) with 800 flagpole points and a 20,200-point time bonus. The combined route earns an extra life when its coin count reaches 100. All eight replays have zero deaths.
 
-The combined replay verifies nine clears across 86 main-world course slots. The loader can read all 176 main-world areas. World 2-3 is still partial. The first rising-water passage works on the tested path. The upper switch, alternate routes, remaining collectibles and course exits need gameplay work. Missing effects include sliding dust and score popups. The replay does not cover every gate approach, enemy response or animation.
+The combined replay verifies ten main-path clears across 86 main-world course slots. The loader can read all 176 main-world areas. The standalone sequence ends at World 2-3. Alternate routes, the secret exit and remaining collectibles still need verification. Sliding dust, score popups and some enemy animations are incomplete.
 
-The [sewer simulation](sewer.cpp) reads the cover positions, all eight gate orientations, camera stops and same-area side passages from the course. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around each gate hinge and draws signs from the ROM's sprite sheet. Each gate needs one byte of mutable state. The loader bakes bat and plant poses into the actor buffers. The port builds `ComputeAngleFromComponents`, its angle table and `ApproachTargetAngleByDivisorNoMin` from the decompiled source. The plant uses a single ratio lookup per turn. Its 454 sampled angles from activation to the room exit match the DS replay (checksum `641769e1`). The vertex shader handles their facing angles. Collision uses a 90-frame table of jaw offsets derived from the original joint animation so the CPU can test the bite without rebuilding the model or reading GPU memory.
+The [sewer simulation](sewer.cpp) reads the cover positions, all eight gate orientations, paired camera stops and side passages from the course. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around each gate hinge and draws signs from the ROM's sprite sheet. Each gate needs one byte of mutable state. The loader bakes bat and plant poses into the actor buffers. The port builds `ComputeAngleFromComponents`, its angle table and `ApproachTargetAngleByDivisorNoMin` from the decompiled source. The plant uses a single ratio lookup per turn. Its 454 sampled angles from activation to the room exit match the DS replay (checksum `641769e1`). The vertex shader handles their facing angles. Collision uses a 90-frame table of jaw offsets derived from the original joint animation so the CPU can test the bite without rebuilding the model or reading GPU memory.
+
+The giant and ordinary plants share their pose buffers. Vulkan applies the size and facing angle per instance. The giant has separate jaw and stalk hitboxes and takes three fireballs. The red switch uses the cartridge's alternate tile graphics. Changing the timer updates just the five affected cells on activation and expiry. The renderer reuses the resident terrain atlas between those events.
 
 The floor switch and water surface share an event in the room data. The simulation handles two contacts, the lowered button, the event delay and a 224-pixel rise. Submerging the player's centre changes the speed limit and gravity. The swimming pose lowers the centre sensor. The faster test cadence breaks the surface, strikes the ceiling and falls back into the water.
 
@@ -807,10 +817,16 @@ The cartridge test compares the combined replay with the USA game from a fresh s
 | Backtrack from the checkpoint | 44,411 | `7c4b8c61` | `629c465f` |
 | Flooded passage, strokes every 26 ticks | 45,565 | `26fd2e1d` | `2dac988f` |
 | Alternate swim, strokes every 18 ticks | 45,501 | `fae916db` | `115a4a73` |
+| Main exit before the victory close-up | 47,189 | `f098c299` | `edb472fb` |
+| Main exit through the final castle step | 47,446 | `7b276923` | `d5a3f9a7` (native) |
+
+Player state matches the reference through the final step. Both scroll axes match through frame 47,189. The port retains the full field of view while the DS zooms in during the victory pose for 184 ticks. Camera positions agree again from frame 47,374 through the finish. The last row records the native camera checksum for regression testing. Two additional runs check a fatal collision with the giant plant and waiting for the red bridge to disappear.
 
 Two alternate inputs test the bat collision at tick 1,317 and plant collision at tick 1,664, including the start of the death animation. Tick numbers start at zero. On Mesa llvmpipe, `--verify-sewer` at 1× and 4× reused 152 frames and dispatched 787,859 of 1,620,480 terrain workgroups. Every frame matched a full Vulkan redraw of the native scene. This checks rendering consistency. Visual differences from the original game remain. The `flood` checks at 1× and 4× matched every full redraw, reused 173 frames and dispatched 1,509,756 of 2,629,632 terrain workgroups. The 1× `flood-run` check matched all 31,061 frames and dispatched 9,448,899 of 23,854,848 terrain workgroups. These counts measure how much terrain work the incremental renderer skipped. Hardware timings and energy use need separate measurements. The comparison against the DS covers simulation and camera state. Water ripples, bubbles, switch particles and animation timing still differ visually.
 
-For a [paired gameplay benchmark](../play/README.md#world-2-3-through-the-flooded-passage), use `--native-route flood`.
+The 1× and 4× `--verify-drain` runs on Mesa llvmpipe matched a full Vulkan redraw on all 5,305 frames. Each run reused 435 frames and dispatched 2,154,974 of 4,074,240 terrain workgroups. Those counts measure rendering work. A hardware energy comparison is still needed.
+
+For a [paired gameplay benchmark](../play/README.md#world-2-3-main-exit), use `--native-route drain` or `--native-route drain-run`.
 
 #### Reusing solid terrain during a pan
 

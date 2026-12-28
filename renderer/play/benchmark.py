@@ -14,11 +14,13 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
-                'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061}
+                'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
+                'drain': 5305, 'drain-run': 32942}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
             'chute': ('chute-run', 'cloud-run', '2-3'),
+            'drain': ('drain-run', 'cloud-run', '2-3'),
             'flood': ('flood-run', 'cloud-run', '2-3'),
             'sewer': ('sewer-run', 'cloud-run', '2-3'),
             'cloud': ('cloud-run', 'dunes', '2-2'),
@@ -241,6 +243,8 @@ def compare_course(args, player, movie):
               'hall': 'First castle hall to the boss door',
               'desert': 'World 2-1 through the flagpole exit',
               'dunes': 'World 1-1 through World 2-1',
+              'drain': 'World 2-3 through the flagpole exit',
+              'drain-run': 'World 1-1 through World 2-3',
               'flood': 'World 2-3 through the flooded passage',
               'sewer': 'World 2-3 through the checkpoint',
               'flood-run': 'World 1-1 through the flooded passage in World 2-3',
@@ -335,6 +339,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'drain': ('936,240', '19', '0', 'small', '0', '0', '1'),
+                    'drain-run': ('936,240', '6', '0', 'small', '0', '0', '1'),
                     'flood': ('1817,1744', '9', '0', 'small', '0', '0', '1'),
                     'sewer': ('1858,304', '0', '0', 'small', '0', '0', '1'),
                     'flood-run': ('1817,1744', '96', '0', 'small', '0', '0', '1'),
@@ -372,6 +378,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'drain': ('1', '2-3', '1', '0', '0', '20200', '800', '0', '0'),
+                        'drain-run': ('1', '2-3', '1', '14', '3', '20200', '800', '0', '0'),
                         'flood': ('0', '2-3', '2', '0', '0', '0', '0', '0', '432'),
                         'sewer': ('0', '2-3', '2', '0', '0', '0', '0', '0', '460'),
                         'flood-run': ('0', '2-3', '2', '14', '2', '0', '0', '0', '432'),
@@ -394,10 +402,11 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('1', '0', '2', '2') if route.startswith('flood') else
+                    expected_room = (('1', '0', '1', '3') if route.startswith('drain') else
+                                     ('1', '0', '2', '2') if route.startswith('flood') else
                                      ('1', '0', '1', '1') if route.startswith('sewer') else ('0', '0', '0', '0'))
                     if room != expected_room:
                         raise SystemExit('Unexpected World 2-3 checkpoint, door, exit or view')

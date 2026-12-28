@@ -31,7 +31,7 @@ struct Course {
         return address.world == 2 && address.course == 3;
     }
     bool desertLead() const {
-        return firstDesertCourse() || cloudCourse();
+        return firstDesertCourse() || cloudCourse() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -41,6 +41,7 @@ struct Course {
         int top;
         unsigned entry;
         bool left;
+        unsigned pipeArea = 0; // zero for a standing entrance in this area
     };
     std::vector<SideExit> sideExits;
     unsigned viewId = 0, spawnId = 0;
@@ -134,7 +135,20 @@ struct Course {
         unsigned event;
     };
     std::optional<Switch> waterSwitch;
-    std::vector<Spawn> manholes, swoopers, groundPlants;
+    std::vector<Spawn> manholes, swoopers;
+    struct PlantSpawn {
+        int x, y;
+        bool giant = false;
+    };
+    std::vector<PlantSpawn> groundPlants;
+    // A red switch swaps the two outline variants for the same solid panel.
+    static constexpr unsigned redPanel = 0x5ff;
+    std::optional<Spawn> redSwitch;
+    struct RedTile {
+        int column, row;
+        std::uint16_t outline;
+    };
+    std::vector<RedTile> redTiles;
     // Attack clip, one local head position per integral animation frame.
     struct HeadPosition {
         int x, y, z;
@@ -151,7 +165,12 @@ struct Course {
         }
     };
     std::vector<Gate> gates;
-    std::optional<Spawn> upperStop, chuteCorner, mazeCorner;
+    std::optional<Spawn> upperStop, chuteCorner;
+    struct ScrollLimit {
+        int left, right, y;
+        bool floor; // lower limit on the camera's top edge
+    };
+    std::vector<ScrollLimit> scrollLimits;
     struct Lift {
         enum Axis { Vertical, Horizontal, Stream } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels

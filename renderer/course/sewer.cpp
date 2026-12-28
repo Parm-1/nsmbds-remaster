@@ -52,9 +52,9 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
     auto overlap = [&](int x, int y, int radius) {
         return std::abs(p.x - x) < halfWidth + radius && std::abs(p.y - halfHeight - y) < halfHeight + radius;
     };
-    auto projectile = [&](int x, int y) {
+    auto projectile = [&](int x, int y, int radius = 8) {
         auto shot = std::ranges::find_if(shots, [&](const Body &b) {
-            return std::abs(b.x - x) < 11 * unit && std::abs(b.y - 4 * unit - y) < 11 * unit;
+            return std::abs(b.x - x) < (radius + 3) * unit && std::abs(b.y - 4 * unit - y) < (radius + 3) * unit;
         });
         if (shot == shots.end()) {
             return false;
@@ -87,24 +87,28 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
     }
     for (auto &plant : groundPlants) {
         auto &b = plant.base;
-        if (plant.defeated || b.column() < view.x - 96 || b.column() > view.x + 352 || b.row() < view.y - 96 ||
-            b.row() > view.y + 288) {
+        int reach = plant.giant ? 128 : 96;
+        if (plant.defeated || b.column() < view.x - reach || b.column() > view.x + 256 + reach ||
+            b.row() < view.y - reach || b.row() > view.y + 192 + reach) {
             continue;
         }
         // FindNearest rounds the upward-positive world position down
         // before subtracting the two centres.
         plant.advance(p.column(), -((height() / 2 - p.y) >> 12));
-        if (std::abs(b.x - p.x) > 40 * unit && shots.empty()) {
+        int scale = plant.giant ? 2 : 1;
+        if (std::abs(b.x - p.x) > 40 * scale * unit && shots.empty()) {
             continue;
         }
         // The moving jaw and the narrow stalk have separate colliders.
         auto [c, s] = fixedTurn(plant.yaw);
         auto head = course->plantHeads[plant.age / 2];
-        int x = b.x + ((head.x * c + head.z * s + 2048) >> 12), y = b.y - head.y;
-        if (!shots.empty() && (projectile(x, y) || projectile(b.x, b.y - 8 * unit))) {
-            plant.defeated = true;
-        } else if (overlap(x, y, 8 * unit) || (std::abs(p.x - b.x) < halfWidth + 4 * unit && p.y > b.y - 16 * unit &&
-                                               p.y - 2 * halfHeight < b.y)) {
+        auto offset = std::int64_t(head.x) * c + std::int64_t(head.z) * s;
+        int x = b.x + int((scale * offset + 2048) >> 12), y = b.y - head.y * scale;
+        int jaw = plant.giant ? 13 : 8, stalk = plant.giant ? 6 : 4;
+        if (!shots.empty() && (projectile(x, y, jaw) || projectile(b.x, b.y - scale * 8 * unit))) {
+            plant.defeated = !plant.giant || ++plant.hits >= 3;
+        } else if (overlap(x, y, jaw * unit) || (std::abs(p.x - b.x) < halfWidth + stalk * unit &&
+                                                 p.y > b.y - scale * 16 * unit && p.y - 2 * halfHeight < b.y)) {
             if (star || slipping) {
                 plant.defeated = true;
             } else if (hitHazard()) {
@@ -157,11 +161,55 @@ void Stage::advanceWater(const Body &before) {
     }
 }
 
+void Stage::setRedTiles(bool active) {
+    // The outline is immutable course data. Restoring it directly
+    // keeps repeated presses out of the permanent tile undo list.
+    for (auto cell : course->redTiles) {
+        course->terrain.cells[cell.row][cell.column] = active ? Course::redPanel : cell.outline;
+        dirty.push_back({cell.column, cell.row});
+    }
+}
+
+// Block::AdvanceUntilTimerEnds uses the shared 54 x 10 tick timer.
+// Only the two edges of the timer change collision or dirty the terrain.
+void Stage::advanceRedSwitch(const Body &before) {
+    if (redTicks) {
+        if (!--redTicks) {
+            setRedTiles(false);
+            switchContacts = 0;
+        }
+        return;
+    }
+    if (switchContacts >= 2) {
+        if (++switchContacts == 5) {
+            setRedTiles(true);
+            redTicks = 540;
+        }
+        return;
+    }
+    auto at = *course->redSwitch;
+    auto &p = player;
+    int top = (at.y + 1) * unit;
+    if (p.vy >= 0 && before.y <= top && p.y >= top && p.x >= (at.x - 5) * unit && p.x < (at.x + 21) * unit) {
+        p.y = top;
+        p.vy = 2 * unit;
+        p.grounded = true;
+        groundTimer = 4;
+        ++switchContacts;
+    } else {
+        switchContacts = 0;
+    }
+}
+
 // Covers, gate hinges and scroll limits are loaded with the view. Only
 // the broken bits and hinge timer change during play.
-void Stage::advanceChute(const Body &before, bool diving) {
+bool Stage::advanceChute(const Body &before, bool diving) {
+    bool gateContact = false;
     auto &p = player;
-    if (p.vy >= 0) {
+    if (course->redSwitch) {
+        advanceRedSwitch(before);
+    }
+    if (p.vy >= 0 && !p.grounded) {
         for (size_t i = 0; i < course->manholes.size(); ++i) {
             auto cover = course->manholes[i];
             int y = cover.y * unit;
@@ -188,6 +236,19 @@ void Stage::advanceChute(const Body &before, bool diving) {
         // Inactive gates only need a point test outside the swing radius.
         if (!age && (std::abs(p.x - x) > 56 * unit || std::abs(p.y - y) > 80 * unit)) {
             continue;
+        }
+        // Sliding down the back of an upright gate can catch the
+        // side probe even if the step started one pixel inside it.
+        // The same face becomes solid on a downward gate's sixth step.
+        bool back = (!gate.facing && !age && p.y > y - 40 * unit && p.y < y - 4 * unit + height()) ||
+                    (gate.facing == 5 && age >= 10 && age <= gateOpen && p.y > y && p.y < y + 50 * unit);
+        if (back && before.vx < 0 && before.x >= x + 16 * unit && p.x <= x + 17 * unit) {
+            p.x = x + 17 * unit;
+            p.vx = 0;
+            if (p.vy > 0 && !p.grounded) {
+                slideSide = -1;
+                wallGrace = 4;
+            }
         }
         if (age > gateOpen) {
             if (++age == gateOpen + 13) {
@@ -222,7 +283,7 @@ void Stage::advanceChute(const Body &before, bool diving) {
         }
         if (!gate.horizontal()) {
             int top = gate.facing < 2 ? y - 42 * unit : y;
-            int bottom = gate.facing < 2 ? y : y + 40 * unit;
+            int bottom = gate.facing < 2 ? y - 4 * unit : y + 40 * unit;
             if (p.y <= top || p.y - height() >= bottom) {
                 continue;
             }
@@ -233,6 +294,7 @@ void Stage::advanceChute(const Body &before, bool diving) {
                 p.vx = 0;
                 if (!age && fromRight == bool(gate.facing & 1)) {
                     age = 1;
+                    gateContact = true;
                 }
             }
             continue;
@@ -262,6 +324,7 @@ void Stage::advanceChute(const Body &before, bool diving) {
             }
         }
     }
+    return gateContact;
 }
 
 // WBen angles use a full turn of 65536. Mirror the same textured mesh
@@ -289,29 +352,33 @@ void Stage::crossSideExit(const Body &before) {
     for (const auto &exit : course->sideExits) {
         // The swimming pose reaches one pixel farther into the exit.
         // Preserve the fractional position before the edge clamp.
-        int reach = swimming ? 3 : 2;
+        int reach = exit.pipeArea ? 1 : swimming ? 3 : 2;
         bool reached = exit.left ? player.x < (course->left + reach) * unit
                                  : player.x >= (course->left + course->width - reach) * unit;
         if (!reached || exit.left != (before.vx < 0) || player.y <= exit.top * unit ||
             player.y > (exit.top + 32) * unit) {
             continue;
         }
-        if (auto target = level->destination(course->address.area, exit.entry, true)) {
+        unsigned area = exit.pipeArea ? exit.pipeArea : course->address.area;
+        if (auto target = level->destination(area, exit.entry, !exit.pipeArea)) {
             transit.destination = target;
             transit.exit = target->find(exit.entry);
             transit.sideExit = true;
-            transit.wait = Transit::sideClose;
+            transit.swapScreens = exit.pipeArea != 0;
+            transit.fromBottom = transit.swapScreens;
+            transit.wait = transit.sideDelay();
             player.vx = player.vy = 0;
         }
         return;
     }
 }
 
-void Stage::followChute(int oldY, const Body &before) {
+void Stage::followChute(int oldY, const Body &before, bool gateContact) {
     auto &p = player;
     // Side contact can cancel the next velocity after the full step.
     auto &button = course->waterSwitch;
-    bool blocked = slideSide || (button && (p.x == (button->x - 8) * unit || p.x == (button->x + 25) * unit));
+    bool blocked =
+        slideSide || gateContact || (button && (p.x == (button->x - 8) * unit || p.x == (button->x + 25) * unit));
     int vx = !p.vx && (p.x == before.x + before.vx || (blocked && p.x != before.x)) ? before.vx : p.vx;
     followHall(p.x, before.x, vx);
     if (auto fence = course->cameraFence; fence && oldY <= fence->y && cameraX >= fence->x - 128) {
@@ -326,8 +393,18 @@ void Stage::followChute(int oldY, const Body &before) {
         cameraLead = std::clamp((cameraX + 128) * unit - p.x, 0, 32 * unit);
     }
     cameraY = std::clamp(oldY, p.row() - course->walking.lower, p.row() - course->walking.upper);
-    if (auto maze = course->mazeCorner; maze && p.x >= maze->x * unit && oldY >= maze->y) {
-        cameraY = std::max(cameraY, maze->y);
+    for (auto limit : course->scrollLimits) {
+        if (p.x < limit.left * unit || p.x >= limit.right * unit) {
+            continue;
+        }
+        if (limit.floor && oldY <= limit.y) {
+            cameraY = std::min(cameraY, limit.y);
+        } else if (!limit.floor && oldY >= limit.y) {
+            cameraY = std::max(cameraY, limit.y);
+            if (limit.right - limit.left <= 256) {
+                cameraX = std::min(cameraX, limit.right - 256);
+            }
+        }
     }
     if (auto corner = course->chuteCorner; corner && oldY >= corner->y) {
         cameraY = std::max(cameraY, corner->y);

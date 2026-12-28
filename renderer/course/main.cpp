@@ -61,6 +61,8 @@ constexpr Route routes[] = {
     {"sewer-run", Controls::sewerRun, Controls::sewerRunTicks, "1-1", 9},
     {"flood", Controls::flood, Controls::floodTicks, "2-3"},
     {"flood-run", Controls::floodRun, Controls::floodRunTicks, "1-1", 9},
+    {"drain", Controls::drain, Controls::drainTicks, "2-3"},
+    {"drain-run", Controls::drainRun, Controls::drainRunTicks, "1-1", 9},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -110,7 +112,7 @@ struct Options {
                                                 "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
                                                 "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
                                                 "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
-                                                "sewer, sewer-run, flood or flood-run");
+                                                "sewer, sewer-run, flood, flood-run, drain or drain-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -234,7 +236,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
-                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run]"
+                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"

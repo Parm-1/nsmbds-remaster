@@ -589,6 +589,45 @@ static void chuteContacts() {
     s.star = 120;
     s.step({});
     CHECK(!s.dying() && s.groundPlants[0].defeated);
+
+    room->groundPlants[0].giant = true;
+    s.restart();
+    for (unsigned hit = 1; hit <= 3; ++hit) {
+        // Only the giant's moving jaw reaches this elevation.
+        s.shots.push_back({180 * u, 76 * u});
+        s.step({});
+        CHECK(s.shots.empty() && s.groundPlants[0].hits == hit);
+        CHECK(s.groundPlants[0].defeated == (hit == 3));
+    }
+    room->groundPlants.clear();
+    room->swoopers.clear();
+    room->manholes.clear();
+    room->redSwitch = {80, 112};
+    room->redTiles = {{9, 9, 0x1d}, {10, 9, 0x1e}};
+    auto &cells = room->terrain.cells;
+    cells[9][9] = 0x1d;
+    cells[9][10] = 0x1e;
+    room->terrain.flags[Course::redPanel] = 0x80000;
+    for (int i = 0; i < 2; ++i) {
+        s.restart();
+        CHECK(cells[9][9] == 0x1d && cells[9][10] == 0x1e && !s.redTicks);
+        s.dirty.clear();
+        s.player = {88 * u, 112 * u, 0, 2 * u};
+        for (int k = 0; k < 5; ++k) {
+            s.step({});
+        }
+        CHECK(s.redTicks == 540 && s.dirty.size() == 2 && cells[9][9] == Course::redPanel);
+        s.dirty.clear();
+        s.player = {168 * u, 143 * u, 0, 2 * u};
+        s.step({});
+        CHECK(s.player.grounded && s.player.row() == 144 && s.dirty.empty());
+    }
+    for (unsigned i = 0; i < 539; ++i) {
+        s.step({});
+    }
+    CHECK(!s.redTicks && s.dirty.size() == 2 && cells[9][9] == 0x1d && cells[9][10] == 0x1e);
+    s.step({});
+    CHECK(!s.player.grounded && s.player.row() > 144);
 }
 
 static void cloudContacts() {
@@ -3363,6 +3402,72 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
+// Clean USA boot, frames 42142..47446 inclusive. Continue the same stage
+// and hashes after the flood so the coin rollover also checks life carry.
+static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint32_t hash, std::uint32_t scroll) {
+    auto &maze = s.room();
+    CHECK(maze.redSwitch && maze.redTiles.size() == 5 && maze.groundPlants.size() == 3);
+    CHECK(std::ranges::count(maze.groundPlants, true, &Course::PlantSpawn::giant) == 1);
+    unsigned lives = s.extraLives, deaths = s.deaths;
+    for (unsigned t = Controls::floodTicks; t < Controls::drainTicks; ++t) {
+        s.step(Controls::drainRun(Controls::cloudRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(s.deaths == deaths && s.cleared() == (t + 1 == Controls::drainTicks));
+        auto draws = models.draw(s, view);
+        for (auto &actor : draws) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (t == 3555) {
+            CHECK(std::ranges::any_of(draws, [](auto &a) { return a.yaw && a.scaleY == 2.f && a.anchor[2] == 2.f; }));
+        } else if (t == 4122 || t == 4123) {
+            CHECK(s.switchContacts == t - 4121 && s.player.row() == 1249 && s.player.grounded);
+        } else if (t == 4126 || t == 4510 || t == 4686) {
+            CHECK(bool(s.redTicks) == (t < 4686));
+            CHECK(s.dirty.size() == (t == 4126 ? 5u : 0u));
+            for (auto cell : maze.redTiles) {
+                CHECK(maze.terrain.cells[cell.row][cell.column] == (s.redTicks ? Course::redPanel : cell.outline));
+            }
+        } else if (t == 4213) {
+            CHECK(s.coins == 6 && s.extraLives == lives + 1 && std::popcount(s.placedCoinMask) == 5);
+        } else if (t == 4596 || t == 4685 || t == 4791) {
+            CHECK(s.remainingFixed() == 1659852 && s.ticks == (t == 4596 ? 4222u : 4223u));
+            CHECK(s.sideExits == (t == 4791 ? 3u : 2u));
+        } else if (t == 5047) {
+            // After this point the DS zooms for the pose. The native
+            // presentation retains the full field of view.
+            CHECK(hash == 0xf098c299u && scroll == 0xedb472fbu);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x7b276923u && scroll == 0xd5a3f9a7u);
+    CHECK(s.goal.points == 800 && s.goal.timeBonus == 20200 && s.ticks == 4736 && s.coins == 6);
+    CHECK(s.transfers == 1 && s.sideExits == 3 && s.room().address.area == 1 && s.atCheckpoint());
+    std::cout << "drain_run_frames=" << Controls::drainRunTicks << " drain_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << '\n';
+
+    // Walking straight into the giant's bite must fail. Replaying the
+    // jump and staying upstairs instead should let the timer expire.
+    for (bool jump : {false, true}) {
+        s.restart();
+        for (unsigned t = 0; t <= (jump ? 4666u : 3551u); ++t) {
+            s.step((!jump && t >= Controls::floodTicks) || t >= 4124 ? Controls{1, true} : Controls::drain(t));
+            if (jump && t == 4665) {
+                CHECK(s.redTicks == 1 && s.dirty.empty());
+            }
+            if (jump && t == 4666) {
+                CHECK(!s.redTicks && s.dirty.size() == maze.redTiles.size());
+                for (auto cell : maze.redTiles) {
+                    CHECK(maze.terrain.cells[cell.row][cell.column] == cell.outline);
+                }
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.dying() == !jump);
+    }
+}
+
 static void chuteRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 9);
@@ -3539,6 +3644,7 @@ static void chuteRun(const Cartridge &cart) {
             CHECK(!s.room().water && !s.swimming && !s.waterRise && !s.switchContacts);
             std::cout << "flood_run_frames=" << Controls::floodRunTicks << " flood_hash=" << std::hex << hash
                       << " scroll=" << scroll << std::dec << '\n';
+            drainExit(s, models, gpu, hash, scroll);
         } else if (cadence) {
             CHECK(hash == 0xfae916dbu && scroll == 0x115a4a73u);
         } else {
