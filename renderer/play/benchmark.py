@@ -16,7 +16,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
-                'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8755, 'drift-run': 51901}
+                'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),

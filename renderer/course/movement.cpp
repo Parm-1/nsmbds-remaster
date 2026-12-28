@@ -1050,10 +1050,14 @@ g3::Camera Stage::camera(bool collision) const {
     } else if (transit.wait) {
         bool closing = transit.destination != nullptr;
         int phase = closing ? int(transit.timing(*transit.destination).close - transit.wait) : int(transit.wait) - 35;
-        if (closing && transit.wait == 1 && transit.destination->blockCourse()) {
-            auto at = transit.exit->position();
-            view = transit.destination->camera(at.x - 128, transit.exit->y - transit.destination->walking.upper, ticks,
-                                               collision);
+        if (closing && transit.wait == 1) {
+            // The destination view latches before the player moves through
+            // the last pipe in 2-5 and the bellows exit in 2-6.
+            const auto &target = *transit.destination;
+            if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
+                int offset = target.blockCourse() ? target.walking.upper : 32;
+                view = target.camera(transit.exit->position().x - 128, transit.exit->y - offset, ticks, collision);
+            }
         }
         if (phase >= 2) {
             view.setWipe(closing || !transit.swapScreens ? transit.fromBottom : !transit.fromBottom,

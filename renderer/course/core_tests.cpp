@@ -3739,7 +3739,11 @@ static void driftRun(const Cartridge &cart) {
             CHECK(s.pump().flight == 1 && s.pump().pressure == 0xca00 && s.lifts.empty());
         } else if (t == 7544) {
             CHECK(s.pump().dropping);
-        } else if (t == 8131) {
+        } else if (t == 8027) {
+            CHECK(s.transfers == 1 && s.player.column() == 6212 && view.x == 1024 && view.y == 320);
+        } else if (t == 8028) {
+            CHECK(s.transfers == 2 && s.player.column() == 1120 && s.player.row() == 414);
+        } else if (t == 8132) {
             CHECK(s.transfers == 2 && s.room().goal && !s.pump().flight && s.plantShots.empty());
         }
         for (auto &a : models.draw(s, view)) {
@@ -3747,7 +3751,7 @@ static void driftRun(const Cartridge &cart) {
         }
         s.dirty.clear();
     }
-    CHECK(peak == 6 && hash == 0xd0651febu && scroll == 0x355dd2e7u);
+    CHECK(peak == 6 && hash == 0x0d7465d8u && scroll == 0xec45c5bfu);
     CHECK(s.ticks == 8301 && s.goal.points == 200 && s.goal.timeBonus == 6200);
     CHECK(s.coins == 61 && s.completedStars == 14 && !s.starCoinMask && s.extraLives == 3);
     CHECK(!s.canAdvance() && gpu.textures.size() == textures && gpu.palettes.size() == palettes);

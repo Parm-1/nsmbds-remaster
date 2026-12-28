@@ -687,7 +687,7 @@ struct Controls {
     static Controls blocksRun(unsigned tick) {
         return tick < wheelsRunTicks ? wheelsRun(tick) : blocks(tick - wheelsRunTicks);
     }
-    static constexpr unsigned driftTicks = 8755, driftRunTicks = blocksRunTicks + driftTicks;
+    static constexpr unsigned driftTicks = 8756, driftRunTicks = blocksRunTicks + driftTicks;
     static Controls drift(unsigned tick) {
         // Ride the first platform, step onto the descending lifts,
         // work the bellows and jump from the return pipe to the pole.
@@ -744,7 +744,7 @@ struct Controls {
             {29, 1, true},
             {7, 1},
             {168, 0, false, 1, false},
-            {150, 1},
+            {151, 1},
             {27, 1, true},
             {29, 1},
             {27, 1, true},
@@ -1216,7 +1216,7 @@ class Stage {
                 return {60, 73};
             }
             if (target.skyLiftCourse() && target.goal) {
-                return {82, 73};
+                return {83, 73};
             }
             if (!target.scrollPath.empty()) {
                 return {83, 74};

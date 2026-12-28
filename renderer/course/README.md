@@ -949,12 +949,14 @@ build/linux/course/g3_course_core_tests --benchmark-drift "$rom"
 
 | Replay | Start | Gameplay ticks | Coins | Star Coins | Extra lives |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `drift` | 2-6 | 8,755 | 13 | 0 | 0 |
-| `drift-run` | 1-1 | 51,901 | 61 | 14 | 3 |
+| `drift` | 2-6 | 8,756 | 13 | 0 | 0 |
+| `drift-run` | 1-1 | 51,902 | 61 | 14 | 3 |
 
-Both routes finish as Small with two pipe transfers, 200 points on the pole and a 6,200-point time bonus. The linked test checks the player and clock checksum `d0651feb` and the camera checksum `355dd2e7` for 2-6. A separate replay jumps early into the second fireball and checks the location and timing of the hit.
+Both routes finish as Small with two pipe transfers, 200 points on the pole and a 6,200-point time bonus. The linked test checks the player and clock checksum `0d7465d8` and the camera checksum `ec45c5bf` for 2-6. A separate replay jumps early into the second fireball and checks the location and timing of the hit.
 
-The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,901 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,803,629 terrain workgroups against 39,859,968 for a full redraw.
+For timing comparisons use the fresh-save movie. At the bellows exit the camera switches to the destination room one frame before the player arrives. The player starts moving again at tick 8,132 of the zero-based `drift` replay. Resuming melonDS from an intermediate save state can change the duration of these transfers.
+
+The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,902 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,804,397 terrain workgroups against 39,860,736 for a full redraw.
 
 The tested route takes the main exit. Alternate paths, collectibles and all possible lift transfers still need testing. The pipe stretches as pressure rises, the airborne cork rotates in the screen plane and the camera stays wide during the victory zoom. The single gameplay view and simplified HUD still differ from the DS presentation.
 

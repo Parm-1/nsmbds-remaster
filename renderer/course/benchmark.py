@@ -19,7 +19,7 @@ ROUTE_TICKS = {
     'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
     'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
     'wheels': 4575, 'wheels-run': 40899,
-    'blocks': 2247, 'blocks-run': 43146, 'drift': 8755, 'drift-run': 51901,
+    'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
     'walls': 4540,
 }
 STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6'}

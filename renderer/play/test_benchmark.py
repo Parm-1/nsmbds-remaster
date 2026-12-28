@@ -34,8 +34,8 @@ class CourseBenchmark(unittest.TestCase):
             'oasis-run': 36324,
             'blocks': 2247,
             'blocks-run': 43146,
-            'drift': 8755,
-            'drift-run': 51901,
+            'drift': 8756,
+            'drift-run': 51902,
             'wheels': 4575,
             'wheels-run': 40899,
             'flood': 3424,
@@ -123,7 +123,7 @@ class CourseBenchmark(unittest.TestCase):
                         if route in ('blocks-run', 'drift-run'):
                             segments.append((58754, 2247))
                         if route == 'drift-run':
-                            segments.append((62140, 8755))
+                            segments.append((62140, 8756))
                 elif route in ('castle', 'castle-clear'):
                     segments.append((30229, ticks - 19161))
             elif tower:
@@ -423,7 +423,7 @@ class CourseBenchmark(unittest.TestCase):
         for fault in ('doors', 'checkpoint', 'goal', 'state', 'view'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'drift')
-        keys = [2031] * 8755
+        keys = [2031] * 8756
         full = [4095] * 43146 + keys
         with patch.object(benchmark, 'course_inputs', side_effect=[keys, full]):
             movie = benchmark.course_movie('course', 'drift')
