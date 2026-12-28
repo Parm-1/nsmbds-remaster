@@ -517,6 +517,78 @@ static void pulleys() {
     CHECK(lift.fall == 0x200);
 }
 
+static void desertContacts() {
+    constexpr int u = Body::unit;
+    using L = Course::Lift;
+    MovingLift lift{{L::Horizontal, 64, 120, 48, 80, 1, u}};
+    CHECK(lift.advance() == 0x200 && lift.left() == 64 * u + 0x200);
+    while (!lift.returning) {
+        int previous = lift.left();
+        int carried = lift.advance();
+        CHECK(lift.left() > previous && lift.left() <= 144 * u);
+        CHECK(carried == (lift.returning ? 0 : lift.left() - previous));
+    }
+    CHECK(lift.left() == 144 * u && lift.advance() == -0x200);
+    MovingLift stream{{L::Stream, 240, 176, 64, 128, -1, u}};
+    CHECK(stream.top() == 192 * u && stream.top(1) == 64 * u);
+    for (int i = 0; i < 128; ++i) {
+        stream.advance();
+    }
+    CHECK(stream.top(1) == 64 * u);
+
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 72;
+    room->spawnY = 104;
+    room->lifts = {lift.origin};
+    Stage s(*room);
+    s.step({});
+    CHECK(s.onBoard() && s.player.y == 120 * u);
+    s.step({});
+    CHECK(s.player.x == 80 * u + 0x200 && s.onBoard());
+    s.step({0, false, true});
+    CHECK(s.player.vy < 0 && !s.onBoard());
+    s.player = {80 * u, 122 * u, 0, -3 * u};
+    s.step({});
+    CHECK(s.player.y < 120 * u && !s.onBoard());
+
+    // The sand preserves the depth of the first falling step. Its
+    // surface drift is separate from the player's vertical velocity.
+    room->lifts.clear();
+    room->terrain.flags[1] = 0x80003000;
+    room->terrain.cells[8][5] = 1;
+    s.restart();
+    s.player = {80 * u, 127 * u, 0, 3 * u};
+    s.step({});
+    int y = s.player.y;
+    CHECK(y > 128 * u && s.player.grounded && !s.player.vy);
+    s.step({});
+    CHECK(s.player.y == y + 0x360 && !s.player.vy);
+    s.step({0, false, true});
+    CHECK(s.player.vy == -0x3800 && !s.player.grounded);
+
+    // Check the separate head and body boxes and a full sway period.
+    room->terrain.cells[8][5] = 0;
+    room->terrain.flags[2] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 2);
+    room->spiked = {{120, 160, 5}};
+    s.restart();
+    s.step({});
+    CHECK(s.spiked[0].active && s.spiked[0].segmentY(0) == 88 * u);
+    for (int i = 0; i < 32; ++i) {
+        s.step({});
+    }
+    auto &enemy = s.spiked[0];
+    CHECK(enemy.segmentX(0) == enemy.body.x && enemy.segmentX(4) == enemy.body.x && !s.dying());
+    s.player = {enemy.body.x + 10 * u, enemy.segmentY(0)};
+    s.step({});
+    CHECK(!s.dying());
+    s.player = {enemy.body.x + 10 * u, enemy.segmentY(2)};
+    s.step({});
+    CHECK(s.dying() && !s.stomps);
+}
+
 static void springWindowAndRing() {
     auto room = std::make_unique<Course>();
     room->width = 1024;
@@ -3116,6 +3188,87 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
+static void desert(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 7);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned exits = 0;
+    for (unsigned i = 0; i < Controls::castleClearTicks; ++i) {
+        if (s.cleared() && Controls::startsNextCourse(i)) {
+            CHECK(s.advance());
+            ++exits;
+        }
+        s.step(Controls::dunes(i));
+        s.dirty.clear();
+    }
+    CHECK(exits == 6 && s.cleared() && s.canAdvance() && s.advance());
+    CHECK(s.room().address.world == 2 && s.room().address.course == 1 && s.room().address.area == 1);
+    CHECK(s.coins == 57 && s.extraLives == 2 && s.completedStars == 13 && !s.starCoinMask);
+    CHECK(s.lifts.size() == 12 && s.spiked.size() == 13 && s.starCoins.size() == 3);
+    CHECK(std::count_if(s.spiked.begin(), s.spiked.end(), [](auto &e) { return e.origin.segments == 1; }) == 1);
+
+    // USA clean-boot replay, DS frames 36111..38467 inclusive. Include
+    // the pipe and flag sequence in the fixed-point player state hash.
+    std::uint32_t hash = 2166136261u, scroll = 2166136261u;
+    for (unsigned i = 0; i < Controls::desertTicks; ++i) {
+        CHECK(!s.cleared());
+        s.step(Controls::dunes(Controls::castleClearTicks + i));
+        CHECK(!s.deaths);
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        // The DS moves the camera one tick before the room change
+        // under black and zooms during the salute. Keep 4:3 throughout.
+        if (i == 1593) {
+            CHECK(view.wipePhase() == g3::Camera::blackPhase);
+        } else if (i >= 2100 && i < 2284) {
+            CHECK(view.x == 772 && view.y == 320);
+        } else {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if (i == 447) {
+            CHECK(s.onBoard() && s.player.y == 1447685);
+        } else if (i == 957) {
+            CHECK(s.onBoard() && s.player.x == 12164943);
+        } else if (i == 1382) {
+            CHECK(s.onBoard() && s.player.row() == 243);
+        } else if (i == 1594) {
+            CHECK(s.transfers == 1 && s.room().address.area == 2 && s.lifts.empty() && s.spiked.size() == 1);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xf5580ab1u && scroll == 0x46ca4708u && s.ticks == 2159);
+    CHECK(s.cleared() && !s.canAdvance() && s.atCheckpoint() && s.goal.timeBonus == 13100 && s.goal.points == 800);
+    CHECK(s.coins == 81 && s.starCoinMask == 1 && s.completedStars == 13 && s.extraLives == 2);
+    std::cout << "dunes_frames=" << Controls::dunesTicks << " desert_hash=" << std::hex << hash << std::dec << '\n';
+
+    // Miss the first jump. The head and body must move independently.
+    s.restart();
+    for (unsigned t = 0; t < 129; ++t) {
+        s.step({1, true});
+        CHECK(s.dying() == (t == 128));
+    }
+    CHECK(s.deaths == 1 && s.player.x == 2537538 && s.player.y == 1642624);
+
+    // A later takeoff misses the far edge. Jump while submerged,
+    // then press into the wall as the sand pulls the player down.
+    s.restart();
+    hash = 2166136261u;
+    for (unsigned t = 0; t < 825; ++t) {
+        auto input = Controls::desert(t);
+        if (t >= 637) {
+            input.jump = t < 666 || (t >= 712 && t < 749);
+        }
+        s.step(input);
+        hash = towerSample(hash, s);
+    }
+    CHECK(hash == 0x76a0743bu && s.deaths == 1 && s.player.row() == 443);
+}
+
 static void tower(const Cartridge &cart) {
     stairContacts(cart);
     Level level(cart, {1, 1, 1});
@@ -3417,6 +3570,7 @@ int main(int argc, char **argv) {
     curvedCoverage();
     mushrooms();
     pulleys();
+    desertContacts();
     springWindowAndRing();
     launchers();
     movingStones();
@@ -3463,6 +3617,7 @@ int main(int argc, char **argv) {
         thirdCourse(cart, false);
         thirdCourse(cart, true);
         tower(cart);
+        desert(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, false);

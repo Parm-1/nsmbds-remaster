@@ -235,6 +235,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.launchers.clear();
     c.springs.clear();
     c.pulleys.clear();
+    c.lifts.clear();
+    c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
     c.bubbles.clear();
@@ -303,6 +305,24 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        // World 2-1 uses the free-running variants of these actors.
+        // The same IDs can be event-controlled in other courses.
+        if (c.firstDesertCourse() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            using L = Course::Lift;
+            if (kind == 0x88 || (kind == 0x25 && !param)) {
+                c.spiked.push_back({x + 8, y + 16, kind == 0x25 ? 1 : int(param & 7) + 2});
+            } else if (kind == 0x44 || kind == 0x45) {
+                bool horizontal = kind == 0x45;
+                int width = std::max(2, int(param & 15) + 1) * 16;
+                int travel = int((param >> 8) & 15) * 16;
+                int sign = (param & 0x10000) ? -1 : 1;
+                c.lifts.push_back({horizontal ? L::Horizontal : L::Vertical, x, y, width, travel,
+                                   horizontal ? sign : -sign, param & 0x1000000 ? 0x800 : 0x1000});
+            } else if (kind == 0x50) {
+                c.lifts.push_back({L::Stream, x, y, 64, 128, param & 0x10000 ? 1 : -1, 0x1000});
+            }
+        }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
         if (address.world == 1 && address.course == 8 && !word(entry, 6)) {
@@ -570,13 +590,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
     // Towers and castles have separate slots in the cartridge's course table.
-    constexpr unsigned exits[]{0, 2, 3, 7, 5, 8, 0, 4};
+    constexpr unsigned exits[]{0, 2, 3, 7, 5, 8, 0, 4, 1};
     if (!count || address.world != 1 || address.course >= std::size(exits) || !exits[address.course]) {
         return;
     }
     if (!following) {
         unsigned next = exits[address.course];
-        following = std::make_unique<Level>(cart, Address{1, next, 1});
+        following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, next, 1});
     }
     following->preloadNext(cart, count - 1);
 }

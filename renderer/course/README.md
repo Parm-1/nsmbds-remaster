@@ -36,11 +36,15 @@ To practice just the fight, use `--play --course 1-7-2`. A direct start has a fr
 
 **World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. Stand still at the red door and press Up to enter the fight.
 
-**Bridge fight** — Use `--play --course 1-8-3` to practice without the hall checkpoint. Run right and jump onto the bridge. Wait for the boss to land and roar. Sprint right, jump over him, release Jump, then jump again to land on top of the red switch. Hitting the side leaves the bridge intact. The switch clears the bridge one tile at a time, the boss falls into the lava and the remaining time converts to points. A death after entering from the hall sends you back to its checkpoint. The standalone campaign currently ends at this exit.
+**Bridge fight** — Use `--play --course 1-8-3` to practice without the hall checkpoint. Run right and jump onto the bridge. Wait for the boss to land and roar. Sprint right, jump over him, release Jump, then jump again to land on top of the red switch. Hitting the side leaves the bridge intact. The switch clears the bridge one tile at a time, the boss falls into the lava and the remaining time converts to points. A death after entering from the hall sends you back to its checkpoint. Press Enter after the clear to start World 2-1 with your current form, coins, bonus lives and Star Coin total.
 
 The [native encounter](bridge.cpp) uses the room's actors, the switch event link and the original models from your ROM. The verified route uses Small form. Patrol and attack timing away from that route, the camera, the opening scene and the victory sequence are approximate. Some platforms, effects and alternate combat outcomes are missing.
 
 **All three castle Star Coins** — The `castle-stars` replay starts at the hall entrance. For the first coin, wait for the moving stones to separate, jump into the gap and hold Right against the smooth side of the right stone. Press Jump again to kick left. The checkpoint banks this coin. Cross the moving platforms to the second coin. Let the last rope sag, jump and hold Up under the hanging pipe. Collect the third coin on the right side of the bonus room. Return to the pipe on the left and hold Down to rejoin the hall.
+
+**World 2-1** — Start with `--play --course 2-1` or continue from the first castle. Jump over Pokeys and the Spiny, ride the moving platforms and wall kick onto the ledge beyond the checkpoint. If you land in quicksand, jump promptly. Once your centre sinks below the surface, the jump is shorter. Take the horizontal pipe on the right to the flagpole area. The native route currently ends at this castle.
+
+The [desert simulation](desert.cpp) reads the enemies and platform paths from the cartridge. The player and enemies use the same moving surfaces. Each Pokey has a separate collision box for each swaying segment. All sizes share two resident meshes. The Vulkan vertex shader rotates each segment, and the platforms share the pulley lift textures. The tested route uses Small form, collects the first Star Coin and takes the normal exit. The Mini pipe, bonus room, some block rewards and attacks that break off individual segments are unfinished.
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
@@ -68,7 +72,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Down while gliding | Release horizontal input and press Down while descending for a spin dive. The dive continues until contact |
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
-| Enter | Continue after the normal exits of World 1-1, 1-2, 1-3, the tower or 1-4 |
+| Enter | Continue after each normal exit in World 1, including the tower and castle |
 | Home | Restart the current course at its entrance |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
@@ -710,6 +714,22 @@ The 3,189-tick route reaches the boss door at (4278, 432) with 20 coins, all thr
 The optional `g3_course_core_tests "$rom"` run carries 41 regular coins from World 1-5. It checks the player’s fixed-point position, velocity, form, coin counts and clock against the USA game for all 3,189 ticks (checksum `246c73ca`). The camera check covers the 3,103 visible ticks (`d062abbb`). The two cameras switch rooms one tick apart during the first blackout. Timing comes from a clean save. Resuming from an emulator snapshot can change pipe loading times. The checks cover this input sequence only.
 
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
+
+### World 2-1
+
+Use `desert` for the 2,357 ticks from the desert entrance to the clear. Use `dunes` for the 25,741 gameplay ticks from World 1-1. These routes use the same desert inputs. Starting directly earns 24 coins and one Star Coin. The full run finishes with 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both take one pipe and earn 800 flagpole points and a time bonus of 13,100.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-1 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route dunes --headless --scale 1
+build/linux/course/g3_course_tests --verify-desert "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-dunes "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route desert --compare-actor-clears bounds,retained --runs 2
+```
+
+The optional cartridge test compares the player position, velocity, form, coins, Star Coin count and remaining time with a clean USA replay across all 2,357 ticks. It checks the integer camera position outside the room switch under black and the final close-up. The native view keeps its full 4:3 framing during the salute. Separate checks cover a missed opening jump and a fall into quicksand.
+
+The Vulkan tests compare every pixel of the incremental renderer with a full native redraw at the selected scale. The [paired benchmark](../play/README.md#world-2-1) times the original game and the native port on the same controller sequence.
 
 ### Compare with the original game
 

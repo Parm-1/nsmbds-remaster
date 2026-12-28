@@ -24,6 +24,8 @@ class CourseBenchmark(unittest.TestCase):
             'hall': 1988,
             'castle-stars': 3189,
             'bridge': 4223,
+            'desert': 2357,
+            'dunes': 25741,
             'walls': 4540,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
@@ -39,6 +41,8 @@ class CourseBenchmark(unittest.TestCase):
             'hall': (456, 1, 0, 0),
             'castle-stars': (438, 3, 0, 0),
             'bridge': (0, 1, 0, 1),
+            'desert': (0, 1, 0, 0),
+            'dunes': (0, 14, 2, 0),
             'spire': (406, 10, 2, 2),
             'walls': (406, 3, 0, 2),
         }
@@ -46,17 +50,21 @@ class CourseBenchmark(unittest.TestCase):
         segments = [(4200, ticks)]
         if route in ('hall', 'castle-stars', 'bridge'):
             segments = [(30229, ticks)]
+        elif route == 'desert':
+            segments = [(36111, ticks)]
         elif route == 'walls':
             segments = [(15657, 4540)]
         elif tower or route in ('relay', 'canopy', 'summit'):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
-            if route in ('ridge', 'sky', 'castle', 'castle-clear'):
+            if route in ('ridge', 'sky', 'castle', 'castle-clear', 'dunes'):
                 segments.extend([(15657, 6072), (23255, 2036)])
-                if route in ('sky', 'castle', 'castle-clear'):
+                if route in ('sky', 'castle', 'castle-clear', 'dunes'):
                     segments.append((26397, 2608))
-                if route in ('castle', 'castle-clear'):
+                if route == 'dunes':
+                    segments.extend([(30229, 4223), (36111, 2357)])
+                elif route in ('castle', 'castle-clear'):
                     segments.append((30229, ticks - 19161))
             elif tower:
                 segments.append((15657, ticks - 8445))
@@ -90,7 +98,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -100,7 +108,9 @@ class CourseBenchmark(unittest.TestCase):
                     metrics += f' batched_presents={rendered - int(fault == "missed")}'
                 metrics += f' rendered_frames={rendered}'
                 if clears and fault != 'missing_clears':
-                    rows = rendered if clears != 'bounds' else 0
+                    rows = rendered if clears in ('rows', 'spans') else 0
+                    if fault != 'missing_retention':
+                        metrics += f' actor_retention={int((clears == "retained") != (fault == "wrong_retention"))}'
                     metrics += f' actor_passes={rendered} row_clears={rows + int(fault == "wrong_clears")}'
                     if clears == 'spans' and fault != 'missing_spans':
                         metrics += ' clear_spans_per_row=' + ('1' if fault == 'wrong_spans' else '4')
@@ -125,6 +135,8 @@ class CourseBenchmark(unittest.TestCase):
                         'hall': ('4280,432', 16, 'small', 2, 2, 0, 0),
                         'castle-stars': ('4278,432', 20, 'small', 2, 7, 2, 0),
                         'castle-clear': ('1288,464', 57, 'small', 2, 2, 0, 22350),
+                        'desert': ('1016,496', 24, 'small', 0, 1, 1, 13100),
+                        'dunes': ('1016,496', 81, 'small', 0, 1, 1, 13100),
                         'bridge': ('1288,464', 16, 'small', 2, 2, 0, 22350),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'walls': ('327,224', 39, 'small', 1, 7, 0, 0),
@@ -143,7 +155,8 @@ class CourseBenchmark(unittest.TestCase):
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=1-8 final_area=3 goal_points=0' if route in ('bridge', 'castle-clear') else
+                    end = ('final_course=2-1 final_area=2 goal_points=800' if route in ('desert', 'dunes') else
+                           'final_course=1-8 final_area=3 goal_points=0' if route in ('bridge', 'castle-clear') else
                            'final_course=1-8 final_area=1 goal_points=0' if route in ('castle', 'hall', 'castle-stars') else
                            'final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
                            'final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
@@ -154,7 +167,7 @@ class CourseBenchmark(unittest.TestCase):
                            'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
+                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear", "desert", "dunes"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
                             f'seconds={seconds} time_bonus={bonus} '
                             f'{end} total_star_coins={stars} bonus_lives={lives} '
                             f'final_view={int(fault == "view")} doors={doors}\n')
@@ -241,11 +254,13 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='triple', gpu='performance')
 
     def test_actor_clears(self):
-        for clears in ('bounds', 'rows', 'spans'):
+        for clears in ('bounds', 'rows', 'spans', 'retained'):
             self.compare(route='hall', clears=clears, gpu='low-power', window=720)
-            for fault in ('missing_clears', 'wrong_clears'):
+            for fault in ('missing_clears', 'wrong_clears', 'wrong_retention'):
                 with self.subTest(fault=fault, clears=clears), self.assertRaisesRegex(SystemExit, 'actor clears'):
                     self.compare(fault, clears=clears)
+        with self.assertRaisesRegex(SystemExit, 'actor clears'):
+            self.compare('missing_retention', route='desert', clears='retained')
         for fault in ('missing_spans', 'wrong_spans'):
             with self.subTest(fault=fault), self.assertRaisesRegex(SystemExit, 'actor clears'):
                 self.compare(fault, clears='spans')
@@ -312,6 +327,24 @@ class CourseBenchmark(unittest.TestCase):
             inputs.assert_called_with('course', 'sky')
         self.assertEqual(movie, benchmark.relay_movie(sky + stars))
         self.assertEqual(movie[30229 - 4200:], stars)
+
+    def test_desert_handoff(self):
+        self.compare(route='desert')
+        self.compare(route='dunes')
+        self.compare(route='desert', window=720)
+        for fault in ('state', 'goal', 'view', 'checkpoint', 'star'):
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'desert')
+        desert = [2031] * 2357
+        full = [4095] * 23384 + desert
+        with patch.object(benchmark, 'course_inputs', side_effect=[desert, full]):
+            movie = benchmark.course_movie('course', 'desert')
+        self.assertEqual(movie, benchmark.relay_movie(full))
+        self.assertEqual(movie[36111 - 4200:], desert)
+        self.assertEqual(len(benchmark.relay_movie(full[:23384])), 34452 - 4200)
+        with patch.object(benchmark, 'course_inputs', side_effect=[desert, full[:-1] + [0]]):
+            with self.assertRaises(SystemExit):
+                benchmark.course_movie('course', 'desert')
 
     def test_castle_bridge(self):
         self.compare(route='castle-clear')

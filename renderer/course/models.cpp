@@ -676,6 +676,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr;
+    bool desertActors = false;
+    unsigned liftWidths = 0;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -692,6 +694,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             pulleys |= !room->pulleys.empty();
+            desertActors |= !room->spiked.empty();
+            for (auto &lift : room->lifts) {
+                liftWidths |= 1u << (lift.width / 16);
+            }
             rings |= room->ring.has_value();
             if (room->lava && (!hall || !room->ropes.empty())) {
                 hall = room.get();
@@ -705,7 +711,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                                               room->launchers.size() + room->springs.size() + room->seesaws.size() +
                                               room->stones.size() + room->dryBones.size() + room->cannons.size() +
                                               7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                                              4 * room->bubbles.size() + bool(room->lava));
+                                              4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                                              3 * room->lifts.size());
         }
     }
     visible.reserve(capacity + 16);
@@ -1013,6 +1020,67 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         ring = cache.append(p, 2.f);
         ring.yaw = true;
     }
+    if (desertActors || liftWidths) {
+        desert = std::make_unique<Desert>();
+    }
+    if (desertActors) {
+        // Store just two meshes for every size and sway phase. Instance
+        // yaw is applied by the actor vertex shader.
+        Model head(gpu, cart.file(FILE_ENEMY_SANBO_HEAD_NSBMD), 0, 0x5a800, 0x14000);
+        Model body(gpu, cart.file(FILE_ENEMY_SANBO_BODY_NSBMD), 0, 0x5aa00, 0x14200);
+        for (bool top : {false, true}) {
+            Pose p(Pose::View::Front);
+            p.send(0x13, 0);
+            p.send(0x13, 1);
+            if (top) {
+                head.shape(p, 0, 1, 0);
+                head.shape(p, 0, 0, 1);
+                head.shape(p, 1, 2, 1);
+            } else {
+                body.shape(p, 0, 0, 1);
+                body.shape(p, 1, 1, 0);
+            }
+            auto &part = top ? desert->head : desert->body;
+            part = cache.append(p, 0x1200 / 4096.f);
+            part.yaw = true;
+        }
+        auto data = unpack(cart.file(0x5eb).subspan(4));
+        auto motionData = unpack(cart.file(0x5ea).subspan(4));
+        Model spiny(gpu, data, 0, 0x5ac00, 0x14500);
+        auto clip = Resource{motionData}.at(20).item(0);
+        constexpr unsigned parent[] = {0, 0, 0, 0, 0};
+        for (unsigned i = 0; i < desert->spiny.size(); ++i) {
+            Pose p(Pose::View::Walker);
+            p.animate(clip, 29 * i / desert->spiny.size(), parent);
+            spiny.shape(p, 0, 0, 0);
+            desert->spiny[i] = cache.append(p, 1.f);
+        }
+    }
+    if (pulleys || liftWidths) {
+        // The pulley and moving platforms use the same three materials.
+        Resource root{cart.file(0x596)};
+        TextureBank lift(gpu, root.at(root.word(16)), 0x5c080, 0x6400);
+        auto platform = [&](int tiles) {
+            unsigned base = cache.vertices.size();
+            unsigned first = cache.indices.size();
+            for (int i = 0; i < tiles; ++i) {
+                int x = 16 * i - tiles * 8;
+                int material = !i ? 0 : i == tiles - 1 ? 2 : 1;
+                cache.rectangle(base, lift.material(material, 0), x, -8, x + 16, 8);
+            }
+            return cache.finish({first, 0, {}}, base);
+        };
+        if (pulleys) {
+            pulleyLift = platform(3);
+            pulleyLift.rotateZ = true;
+        }
+        while (liftWidths) {
+            int tiles = std::countr_zero(liftWidths);
+            desert->lifts[tiles] = tiles == 3 && pulleys ? pulleyLift : platform(tiles);
+            desert->lifts[tiles].rotateZ = false;
+            liftWidths &= liftWidths - 1;
+        }
+    }
     if (pulleys) {
         // Share the 0x6400 palette page with the lifts. The tower's
         // spring pad occupies 0x7200..0x74ff on a linked playthrough.
@@ -1023,25 +1091,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         wheel.shape(p, 0, 0, 0, 0xf0000);
         pulleyWheel = cache.append(p, 1.f);
         pulleyWheel.rotateZ = true;
-        auto texture = [&](unsigned file, unsigned base, unsigned palette) {
-            Resource root{cart.file(file)};
-            return TextureBank(gpu, root.at(root.word(16)), base, palette);
-        };
-        // The 48-pixel WavePlatform uses three different material and
-        // palette pairs. All six lifts share the same indexed mesh.
-        auto lift = texture(0x596, 0x5c080, 0x6400);
-        unsigned base = cache.vertices.size();
-        unsigned first = cache.indices.size();
-        for (int i = 0; i < 3; ++i) {
-            cache.rectangle(base, lift.material(i, 0), 16 * i - 24, -8, 16 * i - 8, 8);
-        }
-        pulleyLift = cache.finish({first, 0, {}}, base);
-        pulleyLift.rotateZ = true;
-        auto line = texture(FILE_ENEMY_N_LIFT_LINE_NSBTX, 0x5c180, 0x6560).material(0, 0);
+        Resource root{cart.file(FILE_ENEMY_N_LIFT_LINE_NSBTX)};
+        auto line = TextureBank(gpu, root.at(root.word(16)), 0x5c180, 0x6560).material(0, 0);
         // Keep the 2x16 source UVs fixed as the instance length varies.
         for (bool horizontal : {false, true}) {
-            first = cache.indices.size();
-            base = cache.vertices.size();
+            unsigned first = cache.indices.size();
+            unsigned base = cache.vertices.size();
             cache.rectangle(base, line, -1, 0, 1, 16);
             if (horizontal) {
                 for (auto &v : std::span(cache.vertices).subspan(base)) {
@@ -1464,6 +1519,32 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.turn = fixedTurn(pad.angle);
         draw.scaleY = -pad.depression / 4096.f;
         visible.push_back(draw);
+    }
+    if (desert) {
+        for (const auto &lift : stage.lifts) {
+            if (!lift.active) {
+                continue;
+            }
+            int half = lift.origin.width / 2;
+            int x = lift.left() + half * Body::unit;
+            for (int j = 0; j < lift.count(); ++j) {
+                add(desert->lifts[lift.origin.width / 16], {x, lift.top(j) + 8 * Body::unit}, 1, 0.45f, half);
+            }
+        }
+        for (const auto &enemy : stage.spiked) {
+            if (!enemy.active || enemy.body.column() < int(view.x) - 16 || enemy.body.column() > int(view.x) + 272) {
+                continue;
+            }
+            if (enemy.origin.segments == 1) {
+                add(desert->spiny[enemy.age / 5 % desert->spiny.size()], enemy.body, enemy.body.vx < 0 ? -1 : 1, 0.42f);
+                continue;
+            }
+            for (int i = 0; i < enemy.origin.segments; ++i) {
+                auto part = i ? desert->body : desert->head;
+                part.turn = fixedTurn(enemy.turn(i));
+                add(part, {enemy.segmentX(i), enemy.segmentY(i)}, 1, 0.42f);
+            }
+        }
     }
     for (auto &lift : stage.pulleys) {
         int left = lift.origin.x - int(view.x), y = lift.origin.y - int(view.y);

@@ -34,6 +34,13 @@ class Models {
         std::vector<std::array<g3::Actor, 2>> ropes;
     };
     std::unique_ptr<Castle> castle;
+    struct Desert {
+        g3::Actor head{}, body{};
+        std::array<g3::Actor, 6> spiny{};
+        // Width in 16-pixel quads, including the two end caps.
+        std::array<g3::Actor, 17> lifts{};
+    };
+    std::unique_ptr<Desert> desert;
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
     struct Arena {
         std::array<g3::Actor, Stage::Door::opening> open{}, close{};

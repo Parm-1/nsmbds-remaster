@@ -213,7 +213,7 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
   --native-course build/linux/course/g3_course --native-route hall --native-gpu low-power --runs 2
 ```
 
-Use `--native-actor-clears bounds` for the default attachment clear, `rows` for one strip per tile row, or `spans` for four shorter strips per row. The harness verifies the requested clear mode and leaves the DS run unchanged. To compare the Vulkan modes directly, use [the course benchmark](../course/README.md#compare-actor-clears).
+Use `--native-actor-clears bounds` for the default attachment clear, `rows` for one strip per tile row, `spans` for four shorter strips per row or `retained` to reuse unchanged actors. The harness verifies the requested clear mode and leaves the DS run unchanged. To compare the Vulkan modes directly, use [the course benchmark](../course/README.md#compare-actor-clears).
 
 The DS player starts from a temporary clean save and replays the earlier courses on each run. Allow time for the first 30,229 frames before measurement starts. The benchmark measures DS frames 30,229 through 32,216 inclusive and checks that all 1,988 button masks match the standalone hall route. The standalone player starts directly in World 1-8 with fresh counters. It must reach the same door with 16 coins, one Star Coin and no bonus lives. Both tests finish before the boss fight. To include display and pacing costs, add `--window-height 1080`.
 
@@ -234,6 +234,21 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route castle-clear --runs 2
 ```
+
+#### World 2-1
+
+The `desert` benchmark starts a clean DS save, plays the seven World 1 courses and allows 1,659 more frames for the castle exit, world map and desert entrance. It times DS frames 36,111 through 38,467 inclusive. The native run starts directly in 2-1 with fresh counters. The benchmark checks that its 2,357 controller masks match the end of `dunes`.
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route desert --runs 2
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route dunes --runs 2
+```
+
+The `dunes` benchmark times all eight segments, excluding 8,527 frames between courses. The native clear requires 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both native routes finish in area 2 at the end of the flagpole sequence. The original game still runs both DS screens and additional systems. Compare the reported timings as different workloads.
+
+#### Earlier courses
 
 To stop at World 1-5, run
 

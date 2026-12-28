@@ -21,6 +21,9 @@ struct Course {
     unsigned objects;
     std::uint16_t startTime = 0;
     Address address{};
+    bool firstDesertCourse() const {
+        return address.world == 2 && address.course == 1;
+    }
     unsigned viewId = 0, spawnId = 0;
     unsigned paletteIndex = 0, enemyPalette = 0;
     struct Spawn {
@@ -74,6 +77,17 @@ struct Course {
         int x, y, spacing, left, right; // wheel origin and hanging lengths in pixels
     };
     std::vector<Pulley> pulleys;
+    struct Lift {
+        enum Axis { Vertical, Horizontal, Stream } axis;
+        int x, y, width, range; // left edge, line height, width and travel in pixels
+        int direction, speed; // course-space sign and fixed12 speed
+    };
+    std::vector<Lift> lifts;
+    struct SpikedSpawn {
+        int x, y;
+        int segments; // one for a Spiny, two to nine for a Pokey
+    };
+    std::vector<SpikedSpawn> spiked;
     struct Rope {
         int x, y, length, rise; // left pin and signed rise to the right pin, in pixels
     };

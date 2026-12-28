@@ -334,6 +334,27 @@ struct Controls {
     static Controls castleClear(unsigned tick) {
         return tick < skyTicks ? sky(tick) : bridge(tick - skyTicks);
     }
+    // World 2-1. Run right, jump between the lift lines, wall kick
+    // onto the upper ledge, then take the horizontal exit to the pole.
+    static constexpr unsigned desertTicks = 2357;
+    static Controls desert(unsigned tick) {
+        static constexpr unsigned edges[] = {
+            59,   94,   105,  126,  180,  187,  214,  249,  326,  361,  392,  427,  448,  464,  498,  516,  549,
+            576,  642,  649,  682,  711,  741,  776,  859,  865,  891,  926,  964,  993,  1025, 1063, 1094, 1112,
+            1142, 1177, 1210, 1245, 1274, 1313, 1345, 1385, 1390, 1413, 1760, 1785, 1802, 1836, 1883, 1905};
+        auto first = std::begin(edges);
+        return {1, true, bool((std::upper_bound(first, std::end(edges), tick) - first) & 1)};
+    }
+    static constexpr unsigned dunesTicks = castleClearTicks + desertTicks;
+    static Controls dunes(unsigned tick) {
+        return tick < castleClearTicks ? castleClear(tick) : desert(tick - castleClearTicks);
+    }
+    // The first castle replay includes a final held frame after the
+    // clear. Keep that input in the castle, even when 2-1 is resident.
+    static constexpr bool startsNextCourse(unsigned tick) {
+        return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
+               tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks;
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -355,6 +376,30 @@ struct Body {
 
 enum class Form { Small, Super, Fire };
 enum class Reward { None, Mushroom, Flower, Star, Life, Coin };
+
+struct MovingLift {
+    Course::Lift origin;
+    bool active = false, returning = false;
+    int offset = 0, carry = 0;
+    // Stream emitters share one phase across all their platforms.
+    int left() const;
+    int top(int index = 0) const;
+    int count() const {
+        return origin.axis == Course::Lift::Stream ? 3 : 1;
+    }
+    int advance();
+};
+
+struct SpikedEnemy {
+    Course::SpikedSpawn origin;
+    Body body;
+    bool active = false, defeated = false;
+    unsigned age = 0;
+    int facing = 0;
+    int segmentX(int i) const;
+    int segmentY(int i) const;
+    int turn(int i) const;
+};
 
 struct Seesaw {
     // Pivot in pixels, signed DS angle units and fixed12 cosine/sine.
@@ -602,6 +647,9 @@ class Stage {
                     return {65, 75};
                 }
             }
+            if (target.firstDesertCourse() && address.area == 2) {
+                return {60, 73};
+            }
             return {80, 73};
         }
     } transit;
@@ -628,7 +676,7 @@ class Stage {
     void landPound();
     bool tryGoal();
     void stopAtGoalBlocker();
-    void advanceGoal();
+    void advanceGoal(Controls input);
     void addCoin();
     void die();
     bool checkpointSide() const;
@@ -650,6 +698,11 @@ class Stage {
     void selectSprings(int viewX);
     void advanceSprings(int oldY, bool pressed);
     void advancePulleys(int viewX);
+    bool entranceStep = false, sinking = false;
+    void advanceLifts(int viewX, int oldY);
+    void advanceSpiked(int viewX, int halfWidth, int halfHeight);
+    void walkPokey(Body &b);
+    bool landOnLift(Body &b, int oldY, bool controlled);
     unsigned ropeJump = 0;
     void advanceRopes();
     unsigned bubbleRandom = 0;
@@ -734,6 +787,8 @@ public:
     std::vector<Item> items;
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;
+    std::vector<MovingLift> lifts;
+    std::vector<SpikedEnemy> spiked;
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
     std::vector<LaunchPad> launchers;
