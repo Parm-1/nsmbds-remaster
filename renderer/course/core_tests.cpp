@@ -672,9 +672,9 @@ static void fishGenerators() {
     s.fishSchools.front().previousRow = 0;
     advance(31);
     CHECK(s.fish.size() == 2 && s.fish.back().body.y == 64 * u && s.fish.back().body.vx == -0x400);
-    const auto state = s.fishRandom.state;
+    const auto state = s.underwaterRandom.state;
     advance(31);
-    CHECK(s.fish.size() == 2 && s.fishRandom.state == state);
+    CHECK(s.fish.size() == 2 && s.underwaterRandom.state == state);
     // A projectile frees a slot. The replacement still waits for
     // the next attempt, even after leaving and re-entering the zone.
     auto target = s.fish.front().body;
@@ -692,7 +692,7 @@ static void fishGenerators() {
     // A leftward approach skips the speed draw and consumes only a row.
     CourseRandom replay{0xdec48d95};
     unsigned row = replay.choose(8);
-    CHECK(s.fishRandom.state == replay.state && s.fish.size() == 1);
+    CHECK(s.underwaterRandom.state == replay.state && s.fish.size() == 1);
     CHECK(s.fish.front().body.vx == -0x800 && s.fish.front().body.y == int(32 + row * 16) * u);
 }
 
@@ -4099,6 +4099,43 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.swimming && s.ticks == 1556 && s.fish.size() == 3 && s.seconds() == 266);
     std::cout << "shoal_run_frames=" << Controls::shoalRunTicks << " shoal_hash=" << std::hex << hash
               << " scroll=" << scroll << std::dec << " generated=" << created << '\n';
+
+    // Two angled coins are already moving at the checkpoint. Continue
+    // holding Right to collect one, then take a higher line to miss both.
+    CHECK(s.angledCoins.size() == 2 && s.angledCoins.capacity() >= s.room().angledCoins.size());
+    auto &first = s.angledCoins[0];
+    auto &second = s.angledCoins[1];
+    CHECK(first.age == 120 && first.body.x == 5560640 && first.body.y == 1615552 && !first.horizontalFirst);
+    CHECK(second.age == 63 && second.body.x == 5905320 && second.body.y == 1664088 && second.horizontalFirst);
+    auto checkpointDraws = models.draw(s, s.camera());
+    CHECK(std::ranges::any_of(checkpointDraws, [](auto &draw) {
+        return draw.anchor[0] == 5905320.f / Body::unit - 1224 && draw.anchor[1] == 1664088.f / Body::unit - 324 &&
+               draw.scaleY == 4192.f / Body::unit;
+    }));
+    for (bool high : {false, true}) {
+        if (high) {
+            s.restart();
+            hash = scroll = 2166136261u;
+        }
+        for (unsigned t = high ? 0 : Controls::shoalTicks; t < 2040; ++t) {
+            auto keys = Controls::shoal(t);
+            keys.jump |= high && ((1790 <= t && t < 1803) || (1811 <= t && t < 1823));
+            s.step(keys);
+            auto view = s.camera();
+            hash = towerSample(hash, s);
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+            if (t >= 1790) {
+                CHECK(s.coins == 79u + unsigned(!high && t >= 1814));
+            }
+            if (t == 1814) {
+                CHECK(s.angledCoins.size() == (high ? 2u : 1u));
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.deaths == deaths && s.atCheckpoint());
+        CHECK(hash == (high ? 0x2d281e65u : 0x996038fau));
+        CHECK(scroll == (high ? 0x1fc87325u : 0x4fa17f93u));
+    }
 
     // Hold against the ceiling. The swimming side probe releases one
     // pixel earlier than the standing probe when falling past a corner.

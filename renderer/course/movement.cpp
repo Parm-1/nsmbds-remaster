@@ -306,12 +306,15 @@ void Stage::place(const Course::Entrance *entry) {
     slideBoost = false;
     gateAges.assign(course->gates.size(), 0);
     openManholes.assign(course->manholes.size(), false);
+    angledCoins.clear();
+    angledCoins.reserve(course->angledCoins.size());
+    nextAngledCoin = 0;
     fish.clear();
     nextFish = 0;
     fish.reserve(course->fishCapacity());
     fishSchools.assign(course->fishZones.size(), {});
     // Local stream at underwater room entry on the clean USA route.
-    fishRandom.state = 0xdec48d95;
+    underwaterRandom.state = 0xdec48d95;
     swoopers.clear();
     swoopers.reserve(course->swoopers.size());
     for (auto at : course->swoopers) {
@@ -608,6 +611,9 @@ void Stage::place(const Course::Entrance *entry) {
                                           [](const auto &p, int edge) { return p.x < edge; }) -
                          walkers.begin();
     spawn();
+    if (!course->angledCoins.empty()) {
+        spawnAngledCoins(viewOrigin().x);
+    }
     if (roomRules.hasFish) {
         spawnFish(viewOrigin().x);
     }
@@ -1235,6 +1241,52 @@ void Fish::advance(unsigned ticks) {
     angle += std::clamp(target - angle, -0x40, 0x40);
 }
 
+void Stage::spawnAngledCoins(int left) {
+    const auto &records = course->angledCoins;
+    while (nextAngledCoin < records.size() && records[nextAngledCoin].x <= left + 312) {
+        auto at = records[nextAngledCoin++];
+        if (at.x >= left - 56) {
+            int vx = at.x * unit > player.x ? -at.speedX : at.speedX;
+            bool horizontal = underwaterRandom.choose(2);
+            angledCoins.push_back({{at.x * unit, at.y * unit, vx, at.speedY}, 0, horizontal});
+        }
+    }
+}
+
+void Stage::advanceAngledCoins(int left) {
+    // The player tests the coin's previous bounds before its movement.
+    // Use the same probes as coinContacts, translated into coin space
+    // so fractional positions survive all the way to the contact test.
+    auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
+    std::erase_if(angledCoins, [&](MovingCoin &coin) {
+        auto &b = coin.body;
+        if (b.x < (left - 128) * unit || b.x > (left + 384) * unit ||
+            b.y > (course->top + course->height + 64) * unit) {
+            return true;
+        }
+        int dx = player.x - b.x, dy = player.y - b.y;
+        if (std::abs(dx) <= 17 * unit && dy >= -tileSize && dy <= 27 * unit) {
+            auto hit = [&](int x, int y) {
+                return std::abs(dx + x) <= 8 * unit && unsigned(dy - y + tileSize) < tileSize;
+            };
+            auto probe = [&](const TileBoundsRecord &row) {
+                return hit(row.mFirst, row.mThirdValues[0]) || hit(row.mSecond, row.mThirdValues[0]);
+            };
+            auto side = [&](int x) { return hit(x, bounds[2].mFirst) || hit(x, bounds[2].mSecond); };
+            int reach = bounds[2].mThirdValues[0];
+            if (probe(bounds[0]) || probe(bounds[1]) || side(reach) || side(-unit - reach)) {
+                addCoin();
+                return true;
+            }
+        }
+        b.x += b.vx;
+        b.y += b.vy;
+        ++coin.age;
+        return false;
+    });
+    spawnAngledCoins(left);
+}
+
 void Stage::spawnFish(int left) {
     auto &records = course->fish;
     while (nextFish < records.size() && records[nextFish].x <= left + 312) {
@@ -1264,8 +1316,8 @@ void Stage::advanceSchools(int left, int top) {
         if (std::ranges::count(fish, id, &Fish::school) >= Course::fishPerZone) {
             continue;
         }
-        bool slow = player.vx > -0x800 && fishRandom.choose(2);
-        unsigned row = fishRandom.choose(8);
+        bool slow = player.vx > -0x800 && underwaterRandom.choose(2);
+        unsigned row = underwaterRandom.choose(8);
         if (row == school.previousRow) {
             row = (row + 2) & 7;
         }
@@ -5396,6 +5448,9 @@ void Stage::step(Controls input) {
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
     const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
+    if (!course->angledCoins.empty()) {
+        advanceAngledCoins(old.x);
+    }
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
     for (auto at : course->placedCoins) {

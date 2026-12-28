@@ -1068,6 +1068,12 @@ struct CourseRandom {
     }
 };
 
+struct MovingCoin {
+    Body body;
+    unsigned age = 0;
+    bool horizontalFirst = false;
+};
+
 struct FishSchool {
     unsigned timer = 8, previousRow = 0xff;
 };
@@ -1509,6 +1515,8 @@ class Stage {
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
+    void spawnAngledCoins(int left);
+    void advanceAngledCoins(int left);
     void spawnFish(int left);
     void advanceFish(int left, int top);
     void advanceSchools(int left, int top);
@@ -1676,9 +1684,11 @@ public:
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
+    std::vector<MovingCoin> angledCoins;
+    size_t nextAngledCoin = 0;
     std::vector<Fish> fish;
     std::vector<FishSchool> fishSchools;
-    CourseRandom fishRandom{};
+    CourseRandom underwaterRandom{};
     size_t nextFish = 0;
     std::vector<GroundPlant> groundPlants;
     static constexpr unsigned maxPlantShots = 12;

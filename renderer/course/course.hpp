@@ -234,6 +234,10 @@ struct Course {
         int x, y;
         bool large;
     };
+    struct AngledCoin {
+        int x, y, speedX, speedY;
+    };
+    std::vector<AngledCoin> angledCoins;
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     static constexpr unsigned fishPerZone = 2;

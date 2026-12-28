@@ -329,6 +329,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.arrows.clear();
     c.manholes.clear();
     c.swoopers.clear();
+    c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
     c.rightSign.reset();
@@ -807,6 +808,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             unsigned side = (param >> 4) & 3;
             c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
+        // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
+        // individual coins (1) or a trail creator (2). Decode only
+        // the two individual angles used in the underwater passage.
+        if (c.coastCourse() && address.area == 2 && kind == 0x39 && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            if (param == 0x101 || param == 0x201) {
+                // Half a pixel per update at 22.5 or 45 degrees, rounded
+                // from the original fixed12 sine and cosine tables.
+                bool steep = param == 0x201;
+                c.angledCoins.push_back({x + 8, y + 16, steep ? 1448 : 1892, steep ? 1448 : 784});
+            }
+        }
         // Plain, grid-aligned placed coins can share the animated
         // panel and the tile pickup/restore path. A later terrain
         // rectangle takes precedence over the seeded cell.
@@ -871,6 +884,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
     std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
+    std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });

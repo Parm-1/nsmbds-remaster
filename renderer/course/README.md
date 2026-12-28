@@ -1122,7 +1122,9 @@ The [portable checks](core_tests.cpp) compare fixed-point player state and camer
 
 On room entry, the simulation selects the camera rules and collision probes for that view. It skips fish updates entirely in rooms without fish spawns. The beach has its own waterline and opacity. It shares a Vulkan wave mesh with the earlier pools. A texture offset selects the precomputed opacity and frame. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
 
-Each [rectangular generator](../../src/ov025/pukupuku_creator.cpp) counts eight updates inside its zone, then checks for a free slot every 31 updates. The native runtime reserves space for two children per generator on room entry. A child reuses the small fish poses. Leaving the active area or taking a hit frees its slot. Missing zone references are ignored. The generator uses a local random stream initialized from the clean USA replay at room entry. Other playthroughs can diverge because the port does not yet model every consumer of the shared DS random stream.
+Each [rectangular generator](../../src/ov025/pukupuku_creator.cpp) counts eight updates inside its zone, then checks for a free slot every 31 updates. The native runtime reserves space for two children per generator on room entry. A child reuses the small fish poses. Leaving the active area or taking a hit frees its slot. Missing zone references are ignored. Generators and moving coins share a local random stream initialized from the clean USA replay at room entry. Other playthroughs can diverge because the port does not yet model every consumer of the shared DS random stream.
+
+The two [moving coins](../../src/ov010/coin.cpp) near the checkpoint travel diagonally. Collision checks use the previous position of each coin and the player's current swim probes. The port retains fractional coordinates until the pickup test. Vulkan draws the spinning coin and its alternating shimmer from resident sprite textures. The two extra textures occupy 2 KiB in the existing texture bank.
 
 The incremental Vulkan tests compare every pixel with a full redraw of the same native scene. These counts include the pipe transition. The 1× and 4× opening tests produced the same workgroup counts.
 
@@ -1130,12 +1132,12 @@ The incremental Vulkan tests compare every pixel with a full redraw of the same 
 | --- | ---: | ---: | ---: |
 | `shore` | 110 | 124,397 | 460,800 |
 | `shore-run` at 1× | 5,224 | 16,277,885 | 44,367,360 |
-| `shoal` | 110 | 554,588 | 1,382,400 |
-| `shoal-run` at 1× | 5,224 | 16,708,076 | 45,288,960 |
+| `shoal` | 110 | 556,973 | 1,382,400 |
+| `shoal-run` at 1× | 5,224 | 16,710,461 | 45,288,960 |
 
 Headless timing submits every frame. The window can skip unchanged frames while still running the simulation. The counts measure shading work and do not establish a speedup or energy saving on hardware.
 
-The route ends just past the checkpoint. Continuing along the same line, the DS player collects an additional coin on update 1,815. The native player misses it. The return to the beach and the flagpole remain unverified. The underwater light patterns, plants, bubbles and some enemy behaviors are still missing.
+The timed route ends just past the checkpoint. Two simulation tests continue through update 2,040. Holding Right collects a moving coin on update 1,815. Two extra strokes pass above it. The return to the beach and the flagpole remain unverified. The underwater light patterns, plants, bubbles and some enemy behaviors are still missing.
 
 ### Compare with the original game
 

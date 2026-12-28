@@ -409,7 +409,9 @@ struct Cache {
 
     // OBJ characters use 8x8 tiles. Convert each source region to a
     // row-major indexed texture once. Palette index zero is transparent.
-    unsigned spriteBase = 0x18000;
+    // The seesaw occupies [0x17000, 0x17400). Use the gap before the
+    // old sprite start for the checkpoint route's two 32x32 glints.
+    unsigned spriteBase = 0x17800;
     static constexpr unsigned paletteBase = 0x8000;
     static constexpr unsigned paletteStride = 4 * 256 * sizeof(Word);
     static constexpr unsigned switchPalette = 0x12000, sewerPalette = 0x15800;
@@ -950,7 +952,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool paragoombas = false, batteries = false;
     bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
-    bool swimming = false, hasRightSign = false;
+    bool swimming = false, hasRightSign = false, hasAngledCoins = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, 2> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -976,6 +978,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 redRoom = room.get();
             }
             hasRightSign |= room->rightSign.has_value();
+            hasAngledCoins |= !room->angledCoins.empty();
             fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
@@ -1041,8 +1044,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
-                    bool(room->waterSwitch || room->redSwitch));
+                    room->placedCoins.size() + 2 * room->angledCoins.size() + room->dunes.size() +
+                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -2046,6 +2049,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         coin[i] = cache.quad(cache.sprite(gpu, blocks, (21 + i) * 256), 0);
         shot[i] = cache.quad(cache.sprite(gpu, fire, i * 256), 2);
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
+    }
+    // Slot 9 entries 21 and 22. Centre the glint on the coin so
+    // non-uniform scaling never moves its pivot.
+    if (hasAngledCoins) {
+        for (unsigned i = 0; i < coinGlint.size(); ++i) {
+            coinGlint[i] = cache.quad(cache.sprite(gpu, blocks, (27 + i * 4) * 256, 32, 32), 1, 32, -16, false, 16);
+        }
     }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
     if (squares) {
@@ -3056,6 +3066,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (auto sign = stage.room().rightSign) {
         add(rightSign, {sign->x * Body::unit, sign->y * Body::unit}, 1, 0.72f, 32);
+    }
+    for (const auto &c : stage.angledCoins) {
+        float x = float(c.body.x) / Body::unit - view.x;
+        float y = float(c.body.y) / Body::unit - view.y - 8;
+        if (x <= -18 || x >= 274 || y <= -18 || y >= 210) {
+            continue;
+        }
+        sprite(coin[((c.age + 7) >> 3) & 3], c.body, 1, 0.7f);
+        // AdvanceExtraScale ramps by 16, 32, 48, then 64 fixed12
+        // units. Each axis takes ten updates out and ten back.
+        static constexpr int ramp[]{0, 16, 48, 96, 160, 224, 288, 352, 416, 480};
+        unsigned phase = (c.age + (c.horizontalFirst ? 20 : 0)) % 40;
+        int delta = ramp[phase % 10];
+        float scale = 1.f + float(phase % 20 < 10 ? delta : 544 - delta) / Body::unit;
+        unsigned frame = c.age & 1;
+        auto &glint = visible.emplace_back(coinGlint[frame]);
+        glint.anchor = {x, y, phase >= 20 ? scale : 1.f, frame ? 0.69f : 0.71f};
+        glint.scaleY = phase < 20 ? scale : 1.f;
+        glint.paletteShift += shift;
     }
     for (const auto &f : stage.fish) {
         float x = float(f.body.x) / Body::unit - view.x;
