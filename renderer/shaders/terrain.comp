@@ -158,7 +158,7 @@ uint counterPixel(uvec2 p) {
     uint entry=((column>>4)&0xf0u)+idx;
     return rgba555(halfAt(counterPalette[entry>>1],entry));
 }
-uint scroll(uint layer, uvec2 p) {
+uint rowOrigin(uint layer, uvec2 p) {
     // A shared offset is valid only for eight complete scanlines in
     // one band. A split row still uses the DS horizontal-blank timing.
     uint row = p.y >> 3;
@@ -166,7 +166,7 @@ uint scroll(uint layer, uvec2 p) {
     uint projected = halfAt(word,row);
     if (projected!=0u) {
         uint line = (p.y+view.bandEnds[2u+layer])&511u;
-        return line*512u+((p.x+projected-1u)&511u);
+        return line*512u+projected-1u;
     }
     ivec4 a = layers[layer].params;
     int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
@@ -175,7 +175,7 @@ uint scroll(uint layer, uvec2 p) {
     ivec2 rate = layers[layer].rates[(line-uint(p.y!=0u))&511u];
     uint tick = view.frame+uint(p.y!=0u);
     uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
-    return line*512u+((p.x+(dx>>12))&511u);
+    return line*512u+((dx>>12)&511u);
 }
 // The DS moves the edge by eight pixels a tick and mirrors the texture
 // every 36 pixels. Only the narrow leading band needs a texture fetch.
@@ -202,7 +202,13 @@ uint transmission(uvec2 p) {
     return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
 }
 
-void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
+// Wrap X independently so a pair crossing column 511 stays on the same row.
+uint sampleBackdrop(uint layer, uvec2 p, uint origin) {
+    if (gl_WorkGroupSize.x!=4u) origin=rowOrigin(layer,p);
+    return backdrop[layer][(origin&~511u)|((origin+p.x)&511u)];
+}
+
+void shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool covered) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -229,8 +235,8 @@ void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
         if((color&0xff000000u)==animated)
             color=sampleAnimated(color);
     }
-    if(color==0 && nearLayer) color=backdrop[1][scroll(1,p)];
-    if(color==0) color=backdrop[0][scroll(0,p)];
+    if(color==0 && nearLayer) color=sampleBackdrop(1u,p,origins.y);
+    if(color==0) color=sampleBackdrop(0u,p,origins.x);
     if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
 
@@ -245,7 +251,7 @@ void shadePixel(uvec2 tile, uvec2 p, bool foreground, bool nearLayer) {
 #ifdef ACTORS
     // A workgroup shares one occupancy bit, even at high output scales.
     // Unmarked groups never sample the uncleared part of the attachment.
-    if ((view.rows[tile.y>>2][tile.y&3u] & (1u<<tile.x)) != 0u) {
+    if (covered) {
         for(uint dy=0;dy<scale;++dy)
             for(uint dx=0;dx<scale;++dx) {
                 vec4 actor = imageLoad(actors,ivec2(p*scale+uvec2(dx,dy)));
@@ -280,9 +286,18 @@ void main() {
     uint bit=1u<<tile.x;
     bool foreground=(view.emptyForeground[tile.y>>2][tile.y&3u] & bit)==0u;
     bool nearLayer=!useNearMask || (view.emptyNear[tile.y>>2][tile.y&3u] & bit)==0u;
-    // Keep neighboring lanes on consecutive texels. Both halves reuse
-    // the decoded tile, but have independent counters, wipes and actors.
-    shadePixel(tile,p,foreground,nearLayer);
-    if (gl_WorkGroupSize.x==4u) shadePixel(tile,p+uvec2(4,0),foreground,nearLayer);
+    bool covered=false;
+#ifdef ACTORS
+    covered=(view.rows[tile.y>>2][tile.y&3u]&bit)!=0u;
+#endif
+    // The two pixels in a 32-lane invocation share scanline offsets.
+    // Leave the 64-lane path lazy when the foreground covers a layer.
+    uvec2 origins=uvec2(0);
+    if (gl_WorkGroupSize.x==4u) {
+        origins.x=rowOrigin(0u,p);
+        if (nearLayer) origins.y=rowOrigin(1u,p);
+    }
+    shadePixel(p,foreground,nearLayer,origins,covered);
+    if (gl_WorkGroupSize.x==4u) shadePixel(p+uvec2(4,0),foreground,nearLayer,origins,covered);
 }
 #endif
