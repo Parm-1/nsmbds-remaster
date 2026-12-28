@@ -1,6 +1,6 @@
 # Linux Vulkan graphics runtime
 
-The Linux x86-64 executable supports a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its original 4:3 aspect ratio. Vulkan composites the DS 3D layer with tiled backgrounds and sprites. The host can read the other DS surface independently for the remaster's overlay. This repository defines no overlay artwork, placement or controls.
+The [native ports and remaster](../README.md#native-ports-and-remaster-options) share a Vulkan renderer on Linux. Vulkan composites DS 3D graphics with tiled backgrounds and sprites. The ROM player and graphics samples support a dual-screen native layout and a full-screen remaster layout. Each LCD keeps its 4:3 aspect ratio. The renderer exposes the second surface for the planned remaster overlay. The standalone course player currently presents one 4:3 view.
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. For a single view that follows the 3D scene across screen changes, use `--mode main`. The complete campaign has yet to be tested.
 

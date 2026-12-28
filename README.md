@@ -1,10 +1,17 @@
-# New Super Mario Bros. DS — native C++ port and Vulkan renderer
+# New Super Mario Bros. DS — Native ports and remaster
 
-**NSMBDS Remaster** is a native Linux port of the Nintendo DS game *New Super Mario Bros.* (NSMBDS). The standalone C++ player runs on x86-64 and ARM64 without an emulator. It reads levels and artwork from your cartridge dump and renders one 4:3 view with Vulkan. The port is playable through parts of Worlds 1 and 2.
+**NSMBDS** brings *New Super Mario Bros.* for Nintendo DS to modern hardware. The native ports and the remaster are one project. The goal is to let players choose the original presentation or turn on remastered visuals in the same game.
 
-This repository, formerly `nsmbds-GPU`, also contains a matching Nintendo DS decompilation and a separate melonDS player for the original game. The project aims to preserve the full image and gameplay timing while reducing CPU work, GPU work and power consumption.
+The first target is a **native Linux port in C++ with Vulkan** on x86-64 and ARM64. It runs without an emulator and reads levels and artwork from your cartridge dump. The repository also includes a matching Nintendo DS decompilation and a melonDS player for the original game and performance comparisons.
 
-[Choose a player](#playing-on-linux) · [Build the port](#build-the-native-linux-port) · [Check coverage](#standalone-port-coverage) · [Benchmark](#benchmark-the-port-against-melonds) · [Find code](#repository-map-for-developers-and-coding-agents) · [DS decompilation](#nintendo-ds-decompilation)
+[Play options](#native-ports-and-remaster-options) · [Linux players](#playing-on-linux) · [Build the port](#build-the-native-linux-port) · [Check coverage](#standalone-port-coverage) · [Benchmark](#benchmark-the-port-against-melonds) · [Find code](#repository-map-for-developers-and-coding-agents) · [DS decompilation](#nintendo-ds-decompilation)
+
+## Native ports and remaster options
+
+- **Native ports** aim to preserve the original 4:3 image, level data and gameplay timing. The standalone Linux build currently shows one gameplay view. The original dual-screen layout is available in the ROM player and planned for standalone play.
+- **Remaster** uses a full-screen 4:3 view as its starting point. The planned overlay will bring information from the second screen into that view. The ROM player can preview the layout today. The custom overlay and remastered artwork are planned features.
+
+Both options share the goal of keeping every part of the original image visible from 720p to 4K while minimizing CPU, GPU and battery use. The current builds expose different parts of that design.
 
 ## Playing on Linux
 
@@ -78,7 +85,14 @@ ctest --test-dir build/play --output-on-failure
 build/play/g3_play --rom "$rom" --mode native
 ```
 
-In `g3_play`, **native** names the stacked dual-screen layout. The melonDS core runs the game in every [display mode](renderer/play/README.md#play). Use `--mode main` to follow the 3D scene across screen changes or `--mode remaster` to show the physical top screen. Hold **Tab** in either single-screen mode to see the other screen. The custom remaster overlay is a separate project.
+In `g3_play`, **native** names the stacked dual-screen layout. The melonDS core runs the game in every [display mode](renderer/play/README.md#play). To follow the 3D scene across screen changes or preview the remaster layout, choose one of these commands.
+
+```sh
+build/play/g3_play --rom "$rom" --mode main
+build/play/g3_play --rom "$rom" --mode remaster
+```
+
+Both single-screen modes keep the full 4:3 image. The remaster layout shows the physical top screen. Hold **Tab** to see the other screen.
 
 Normal play stores a `.g3.sav` file beside the ROM. Use `--fresh-save` for a temporary save. Input recordings can contain save data, so keep them private.
 

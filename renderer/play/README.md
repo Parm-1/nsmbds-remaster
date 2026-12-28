@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. The paired benchmark covers the main route from World 1-1 through the first tower, World 1-4, World 1-5 and the World 1 castle boss. The rest of the campaign remains unverified. The separate [native playtest](../course/README.md) has a smaller gameplay scope.
+Use this player for the original menus, campaign, sound and saves. It also previews the project's native dual-screen and full-screen remaster layouts. The [standalone Linux port](../course/README.md) runs selected courses directly in C++. The [paired benchmark](#world-2-castle-boss-corridor) compares both implementations through the World 2 castle corridor. Full campaign compatibility remains unverified.
 
 ## Build
 
@@ -37,7 +37,7 @@ The player defaults to `--present auto`. It uses the Vulkan swapchain on hardwar
 | --- | --- | --- |
 | `--mode native` | Both LCDs, stacked in physical order | Window |
 | `--mode main` | The LCD assigned to engine A. The view follows the 3D scene when the game switches screens, including underground rooms | Full-screen |
-| `--mode remaster` | Physical top LCD. The separate remaster project handles the overlay | Full-screen |
+| `--mode remaster` | Physical top LCD. The [remaster option](../../README.md#native-ports-and-remaster-options) will add an overlay for second-screen information | Full-screen |
 
 In either single-screen mode, hold Tab to show the other LCD. The bottom LCD accepts stylus input whenever visible. The DS continues to render both displays. Use `--window` or `--fullscreen` to override the default. Use `--window-height 720`, `1080`, `1440` or `2160` for a 16:9 window. Each mode fits the [entire 4:3 image](../README.md#display-modes) with nearest-neighbor sampling and black bars. Full-screen follows the desktop. The default `--scale 1` retains the original 256 × 192 grid and keeps the workload low. `--scale 2` through `16` raise internal resolution and memory use independently of the window size. Vulkan rasterizes 3D geometry at that resolution. The software path enlarges the completed LCDs. Pausing or minimizing the player suspends audio and waits for window events.
 
