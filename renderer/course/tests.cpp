@@ -1477,6 +1477,8 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
     }
     auto bytes = gpu.terrainStats().terrainIdBytes;
+    auto projection = gpu.terrainStats().terrainProjectionBytes;
+    auto retained = gpu.terrainStats().reusedProjectionBytes;
     ground.tiles[0] = 3;
     for (int i = 0; i < 6; ++i) {
         hud.setCounters(i % 2 ? 27 : 28, 400);
@@ -1484,6 +1486,8 @@ static void pixels() {
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 2);
+    CHECK(gpu.terrainStats().terrainProjectionBytes == projection);
+    CHECK(gpu.terrainStats().reusedProjectionBytes - retained >= 6 * 200);
     // A geometry submission overwrites the same upload range. Returning
     // to terrain must restore all three lists and their band boundaries.
     std::array<g3::Vertex, 24> unrelated{};
@@ -1498,6 +1502,7 @@ static void pixels() {
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (36 + sizeof(g3::TerrainDamage::BandEnds)));
+    CHECK(gpu.terrainStats().terrainProjectionBytes - projection >= 3 * 200);
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.
     for (int i = 0; i < 3; ++i) {
@@ -2073,9 +2078,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
-    bool iron = mode == "--verify-iron" || mode == "--verify-barrage";
-    bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run";
+    bool iron = mode == "--verify-iron" || mode == "--verify-barrage" || mode == "--verify-tomb";
+    bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run" || mode == "--verify-tomb-run";
     bool drift = mode == "--verify-drift";
     bool driftRun = mode == "--verify-drift-run";
     bool blocks = mode == "--verify-blocks";
@@ -2154,7 +2160,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = barrage     ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
+    auto ticks = tomb        ? (ironRun ? Controls::tombRunTicks : Controls::tombTicks)
+                 : barrage   ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
                  : ironRun   ? Controls::ironRunTicks
                  : iron      ? Controls::ironTicks
                  : driftRun  ? Controls::driftRunTicks
@@ -2193,7 +2200,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = barrage     ? (ironRun ? Controls::barrageRun : Controls::barrage)
+    auto controls = tomb        ? (ironRun ? Controls::tombRun : Controls::tomb)
+                    : barrage   ? (ironRun ? Controls::barrageRun : Controls::barrage)
                     : ironRun   ? Controls::ironRun
                     : iron      ? Controls::iron
                     : driftRun  ? Controls::driftRun
@@ -2281,7 +2289,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (iron || ironRun) {
+    if (tomb) {
+        CHECK(!stage.cleared() && stage.atCheckpoint() && !stage.transfers && stage.doors == 2);
+        CHECK(stage.room().mummyRoom() && stage.ticks == 3137 && stage.seconds() == 430);
+        CHECK(stage.completedStars == (ironRun ? 14u : 0u) && !stage.starCoinMask);
+        CHECK(stage.coins == (ironRun ? 78u : 17u) && stage.extraLives == (ironRun ? 3u : 0u));
+        CHECK(stage.stomps == 1 && stage.player.x == 2457424 && stage.player.y == 1900544);
+    } else if (iron || ironRun) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && !stage.transfers && stage.doors == 1);
         CHECK(stage.room().batteryHall() && stage.ticks == (barrage ? 2044u : 1366u));
         CHECK(stage.completedStars == (ironRun ? 14u : 0u) && !stage.starCoinMask);
@@ -2431,7 +2445,7 @@ int main(int argc, char **argv) {
          mode == "--verify-wheels-run" || mode == "--verify-blocks" || mode == "--verify-blocks-run" ||
          mode == "--verify-drift" || mode == "--verify-drift-run" || mode == "--verify-iron" ||
          mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
-         mode == "--verify-castle-stars")) {
+         mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2445,13 +2459,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument(
-            "Expected [ROM] or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-            "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,barrage-run} ROM "
-            "[--scale N]");
+        throw std::invalid_argument("Expected [ROM] or "
+                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
+                                    "barrage-run,tomb,tomb-run} ROM "
+                                    "[--scale N]");
     }
     parser();
     movement();

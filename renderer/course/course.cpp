@@ -466,9 +466,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
             }
         }
-        // A single rider-driven chain, three extra length units.
-        if (c.ironHall() && kind == 0xad && !word(entry, 6) && dword(entry, 8) == 0x01000003) {
-            c.pendulum = Course::Spawn{x, y};
+        if ((c.ironHall() || c.batteryHall()) && kind == 0xad && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if ((settings & ~0xfu) == 0x01000000) {
+                c.pendulum = Course::Pendulum{x, y, 4 + std::min(4, int(settings & 15))};
+            }
         }
         if ((c.ironHall() || c.batteryHall()) && (kind == 0x66 || kind == 0x73)) {
             auto event = word(entry, 6);
@@ -476,7 +478,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             bool large = kind == 0x73;
             // These event-linked actors start enabled. The later
             // switches can retire them after they enter the view.
-            bool enabled = !event || (large ? event == 9 : event == 10 || event == 12);
+            bool enabled =
+                !event || (large ? event == 9
+                                 : event == 10 || event == 12 || (c.batteryHall() && event == 24 && settings == 0x101));
             if (enabled && ((settings & 3) || (c.batteryHall() && !settings)) && !(settings & ~0x113u)) {
                 c.ironBalls.push_back(
                     {x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large, bool(settings & 0x10)});
@@ -572,7 +576,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.dunes.push_back({x, y, event});
             } else if (kind == 0x6b && event && event < 256 &&
                        ((settings & ~1u) == 0x100 || (c.batteryHall() && settings == 0x100000))) {
-                c.sandSwitches.push_back({{x, y, event}, bool(settings & 1)});
+                c.sandSwitches.push_back({{x, y, event}, bool(settings & 1), false, settings == 0x100000});
             } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
@@ -1066,7 +1070,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3));
-            bool passage = room.ironHall() && e.door() && e.targetArea == 2;
+            bool passage =
+                e.door() && ((room.ironHall() && e.targetArea == 2) || (room.batteryHall() && e.targetArea == 3));
             bool door = e.door() && (arena || passage || e.targetArea == room.address.area);
             if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
                 destination(e.targetArea, e.targetId, door)) {

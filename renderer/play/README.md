@@ -339,6 +339,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `barrage-run` includes 54,181 gameplay ticks across the same 14 clears as `iron-run` and the longer castle segment. Both new workloads finish at (954, 409) in area 2 with 455 seconds left. Use the original `iron` and `iron-run` lengths when comparing against a build that predates these workloads.
 
+#### World 2 castle boss corridor
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route tomb --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route tomb-run --runs 2
+```
+
+`tomb` starts at DS frame 72,079. It covers the second chain, the rolling balls, both sand switches and the large door to area 3. The native replay ends at (599, 464) with 17 coins. `tomb-run` reaches the same position with 78 coins after 55,540 gameplay ticks from World 1-1. Neither route includes the boss fight.
+
+The clean DS replay covers frames 72,079–75,571 and 75,573–75,717 inclusive. Frame 75,572 repeats the previous gameplay state after the entrance drop. The recording holds the same button through that frame and the benchmark excludes it from timing. The two measured segments contain 3,493 and 145 frames. The earlier sand switch also repeats one display sample, but the following frame advances twice. Both frames count toward the total. The reference state for that intermediate tick was sampled between display frames.
+
 #### World 2-3 main exit
 
 ```sh

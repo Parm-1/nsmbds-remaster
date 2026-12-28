@@ -75,6 +75,8 @@ constexpr Route routes[] = {
     {"iron-run", Controls::ironRun, Controls::ironRunTicks, "1-1", 14},
     {"barrage", Controls::barrage, Controls::barrageTicks, "2-9"},
     {"barrage-run", Controls::barrageRun, Controls::barrageRunTicks, "1-1", 14},
+    {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
+    {"tomb-run", Controls::tombRun, Controls::tombRunTicks, "1-1", 14},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -126,7 +128,7 @@ struct Options {
                                                 "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                                                 "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                                                 "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
-                                                "iron, iron-run, barrage or barrage-run");
+                                                "iron, iron-run, barrage, barrage-run, tomb or tomb-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -251,7 +253,8 @@ struct Options {
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
-                       "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run]"
+                       "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
+                       "tomb-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -619,7 +622,10 @@ int main(int argc, char **argv) try {
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
                   << " terrain_threads=" << stats.terrainThreads << " near_mask=" << nearMask
-                  << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes << " atlas_builds=" << builds;
+                  << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
+                  << " projection_bytes=" << stats.terrainProjectionBytes - warmup.terrainProjectionBytes
+                  << " reused_projection_bytes=" << stats.reusedProjectionBytes - warmup.reusedProjectionBytes
+                  << " atlas_builds=" << builds;
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
                       << " partial_presents=" << stats.partialPresents - warmup.partialPresents

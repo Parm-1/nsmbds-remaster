@@ -97,7 +97,8 @@ struct TerrainDamage {
     }
 
 private:
-    // Expand eight bits at a time into raster-ordered IDs.
+    // Bake the horizontal group into each byte-mask lookup. All four
+    // groups then need only the same row value to form their tile IDs.
     template <class Id> unsigned packRow(std::array<Id, 32 * 24> &out, unsigned count, unsigned y) const {
         auto bits = tiles[y];
         if (!bits) {
@@ -106,12 +107,15 @@ private:
 
         static constexpr auto table = [] {
             struct Lookup {
-                std::array<Id, 8> offsets[256];
+                std::array<Id, 8> offsets[4][256];
                 std::uint8_t counts[256];
             } t{};
             for (unsigned mask = 0; mask < 256; ++mask) {
                 for (auto bits = mask; bits; bits &= bits - 1) {
-                    t.offsets[mask][t.counts[mask]++] = std::countr_zero(bits);
+                    for (unsigned group = 0; group < 4; ++group) {
+                        t.offsets[group][mask][t.counts[mask]] = group * 8 + std::countr_zero(bits);
+                    }
+                    ++t.counts[mask];
                 }
             }
             return t;
@@ -122,15 +126,14 @@ private:
             unsigned mask = (bits >> x) & 255;
             // A whole group fits even with all preceding rows full.
             // The next store overwrites any unused lanes.
-            auto ids = table.offsets[mask];
+            auto ids = table.offsets[x >> 3][mask];
             if constexpr (sizeof(Id) == 1) {
-                // Row, group and lookup occupy disjoint bits in each
-                // byte. Broadcast the row just once for all four groups.
-                auto packed = row | (repeat * x) | std::bit_cast<std::uint64_t>(ids);
+                // Each band restarts the row index after eight rows.
+                auto packed = row | std::bit_cast<std::uint64_t>(ids);
                 std::memcpy(out.data() + count, &packed, sizeof(packed));
             } else {
                 for (auto &id : ids) {
-                    id |= y * 32 + x;
+                    id |= y * 32;
                 }
                 std::memcpy(out.data() + count, ids.data(), sizeof(ids));
             }

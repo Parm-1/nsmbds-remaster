@@ -826,6 +826,43 @@ struct Controls {
     static Controls barrageRun(unsigned tick) {
         return tick < driftRunTicks ? driftRun(tick) : barrage(tick - driftRunTicks);
     }
+    // Wait for the ball to turn, clear the short chain and climb
+    // the stairs. Lower the second trough, then return to the big
+    // door. Stop at the end of the corridor before the boss intro.
+    static constexpr unsigned tombTicks = 3638, tombRunTicks = driftRunTicks + tombTicks;
+    static Controls tomb(unsigned tick) {
+        if (tick < barrageTicks) {
+            return barrage(tick);
+        }
+        static constexpr Run inputs[] = {{26, 1},
+                                         {130, 0},
+                                         {57, 1},
+                                         {26, 1, true},
+                                         {83, 1},
+                                         {11, 1, true},
+                                         {38, 1},
+                                         {26, 1, true},
+                                         {100, 1},
+                                         {26, 1, true},
+                                         {19, 1},
+                                         {26, 1, true},
+                                         {25, 1},
+                                         {11, 1, true},
+                                         {31, 1},
+                                         {26, 1, true},
+                                         {55, 1},
+                                         {12, 1, true},
+                                         {61, 1},
+                                         {31, -1},
+                                         {11, -1, true},
+                                         {33, -1},
+                                         {317, 0, false, -1},
+                                         {178, 1}};
+        return sprint<inputs>(tick - barrageTicks);
+    }
+    static Controls tombRun(unsigned tick) {
+        return tick < driftRunTicks ? driftRun(tick) : tomb(tick - driftRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1492,11 +1529,11 @@ public:
     unsigned barrageDelay = 0, barrageRandom = 0;
     unsigned nextBall = 0;
     struct Pendulum {
-        static constexpr int total = 112 * Body::unit;
+        int total = 0, step = 0, push = 0, opposedPush = 0, decay = 0;
         // Each segment uses its own angle and length. Points are in
         // course space and shared by the rider and the draw instances.
         std::array<Course::Spawn, 4> points{};
-        std::array<int, 3> lengths{32 * Body::unit, 40 * Body::unit, 40 * Body::unit};
+        std::array<int, 3> lengths{};
         std::array<std::int16_t, 3> angles{};
         std::array<std::int16_t, 32> history{};
         unsigned cursor = 0, cooldown = 0, heldTicks = 0;
@@ -1600,13 +1637,15 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false, bridge = false, passage = false;
+        bool entering = false, arena = false, bridge = false, passage = false, drop = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            return closing() + (bridge ? 142 : arena ? 120 : passage ? 115 : 66);
+            // The large door to the falling entrance has a longer
+            // black hold than the checkpoint door on a clean boot.
+            return closing() + (bridge ? 142 : arena ? 120 : drop ? 131 : passage ? 115 : 66);
         }
     } door;
     struct Cannon {

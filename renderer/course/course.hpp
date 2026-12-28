@@ -47,6 +47,9 @@ struct Course {
     bool batteryHall() const {
         return address.world == 2 && address.course == 9 && address.area == 2;
     }
+    bool mummyRoom() const {
+        return address.world == 2 && address.course == 9 && address.area == 3;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -61,14 +64,15 @@ struct Course {
     }
     bool desertLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || ironHall() || batteryHall() ||
+               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
-        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall();
+        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
+               mummyRoom();
     }
     bool insetProbes() const {
         return sewerRoom() || usesWalkingBounds();
@@ -197,7 +201,7 @@ struct Course {
     std::vector<Switch> dunes;
     struct SandSwitch : Switch {
         bool inverted;
-        bool hidden = false;
+        bool hidden = false, retracts = false;
     };
     std::vector<SandSwitch> sandSwitches;
     std::vector<Spawn> manholes, swoopers;
@@ -271,7 +275,10 @@ struct Course {
         }
     };
     std::vector<IronBall> ironBalls;
-    std::optional<Spawn> pendulum;
+    struct Pendulum {
+        int x, y, units;
+    };
+    std::optional<Pendulum> pendulum;
     struct LeadRamp {
         int start, width, offset;
     };

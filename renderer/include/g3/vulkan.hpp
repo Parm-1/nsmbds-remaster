@@ -58,6 +58,7 @@ struct TerrainStats {
     // Per-draw CPU work on actor image misses, including offscreen draws.
     std::uint64_t actorProjections = 0, reusedActorBounds = 0;
     std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
+    std::uint64_t terrainProjectionBytes = 0, reusedProjectionBytes = 0;
     // Timed runs only. Tiles that can skip each layer's lookups.
     std::uint64_t emptyForegroundGroups = 0, emptyNearGroups = 0;
     // Tile rows with a precomputed scroll offset, counted per dispatched tile.

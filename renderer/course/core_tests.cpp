@@ -3936,6 +3936,77 @@ static void ironRun(const Cartridge &cart) {
     std::cout << "barrage_run_frames=" << Controls::barrageRunTicks << " barrage_hash=" << std::hex << hash
               << " scroll=" << scroll << std::dec << " stomps=" << s.stomps << '\n';
 
+    // The ROM clock can repeat or advance twice between display
+    // samples. Hash the individual updates, including the switch press.
+    CHECK(s.room().ironBalls.size() == 6 && s.room().pendulum && s.room().pendulum->units == 5);
+    CHECK(s.room().sandSwitches[0].retracts && !s.room().sandSwitches[1].retracts);
+    for (unsigned t = Controls::barrageTicks; t < Controls::tombTicks; ++t) {
+        s.step(Controls::tombRun(Controls::driftRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(!s.deaths && !s.cleared() && s.atCheckpoint() && !s.transfers && s.stomps == 1);
+        CHECK(s.doors == 1 + unsigned(t >= 3360) && s.room().mummyRoom() == (t >= 3360));
+        CHECK(s.ironBalls.capacity() == capacity && s.bullets.capacity() == bulletCapacity);
+        CHECK(bool(s.pendulum.grip) == (t >= 2640 && t < 2650));
+        if (t == 2280) {
+            CHECK(s.player.vx == -8920 && s.player.x == 3897853 && s.player.y == 1664073);
+        } else if (t == 2469) {
+            CHECK(!s.player.grounded && s.player.vy == 1408 && s.player.vx == 15912);
+        } else if (t == 2640) {
+            auto &line = s.pendulum;
+            CHECK(line.total == 80 * Body::unit && line.grip == 347178 && line.phase == 63924);
+            CHECK(line.amplitude == 4351 && line.lengths[0] == 143360 && line.angles[2] == -949);
+        } else if (t == 2650) {
+            CHECK(s.player.vx == 12288 && s.player.vy == -8192);
+        } else if (t == 2790) {
+            CHECK(s.ironBalls.size() == 2 && s.ironBalls.back().body.x == 8257536 && s.coins == 77);
+        } else if (t == 3033) {
+            CHECK(s.sandButtons[1].remaining && s.ironBalls.size() == 1);
+            CHECK(s.ironBalls.front().drawHeight == 12 * Body::unit && !s.ironBalls.front().body.vx);
+        } else if (t == 3060) {
+            CHECK(s.player.y == 365 * Body::unit && s.dunes[1].fraction && s.ironBalls.front().body.vx == 1696);
+        } else if (t == 3165) {
+            CHECK(s.player.grounded && s.player.y == 480 * Body::unit);
+        } else if (t == 3167 || t == 3210) {
+            CHECK(s.door.entering && s.door.drop && s.ironBalls.front().angle == 47608);
+            CHECK(s.ironBalls.front().body.x == 9704900);
+            CHECK(t != 3210 || s.facing == 1);
+        } else if (t == 3359) {
+            CHECK(view.iris() && view.wipePhase() == g3::Camera::blackPhase && view.x == 128);
+        } else if (t == 3360) {
+            CHECK(s.ironBalls.empty() && s.dunes.empty() && s.batteries.empty() && !s.pendulum.active);
+            CHECK(s.player.y == 288 * Body::unit && s.player.vy == 1 && s.ticks == 2934);
+        } else if (t == 3434) {
+            CHECK(!s.player.grounded && s.player.vy == 1408 && s.ticks == 2934);
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xc73102bdu && scroll == 0xfd9a8242u);
+    CHECK(s.ticks == 3137 && s.seconds() == 430 && s.coins == 78 && !s.canAdvance());
+    CHECK(s.player.x == 2457424 && s.player.y == 1900544 && s.completedStars == 14);
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    std::cout << "tomb_run_frames=" << Controls::tombRunTicks << " tomb_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << " doors=" << s.doors << '\n';
+
+    // A short hop back from the second switch lands on the rolling ball.
+    s.restart();
+    for (unsigned t = 0; t <= 3147; ++t) {
+        auto key = Controls::tomb(t);
+        if (t >= 3101 && t < 3110) {
+            key.jump = false;
+        } else if (t >= 3141) {
+            key = {0, true, false, -1};
+        }
+        s.step(key);
+        CHECK(s.dying() == (t == 3147));
+        s.dirty.clear();
+    }
+    CHECK(s.player.x == 9600687 && s.player.y == 1879552 && s.remainingFixed() == 1780096);
+
     // Jump ten frames earlier and the shot hits the player from the side.
     s.restart();
     CHECK(s.batteries.empty() && s.bullets.empty() && s.dunes.empty());
@@ -4634,6 +4705,9 @@ struct CpuRoute {
     unsigned count;
     Controls (*input)(unsigned);
     unsigned end(unsigned part) const {
+        if (name == "tomb-run" && part == count) {
+            return Controls::tombRunTicks;
+        }
         if (name == "barrage-run" && part == count) {
             return Controls::barrageRunTicks;
         }
@@ -4647,6 +4721,7 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle};
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
+constexpr CpuRoute tombReplay{"tomb-run", std::size(sections), Controls::tombRun};
 constexpr CpuRoute barrageReplay{"barrage-run", std::size(sections), Controls::barrageRun};
 constexpr CpuRoute ironReplay{"iron-run", std::size(sections), Controls::ironRun};
 
@@ -4685,7 +4760,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "barrage-run") {
+    if (route.name == "tomb-run") {
+        CHECK(skipped == (prepare ? 4382u : 0u));
+        CHECK(!stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 1 &&
+              stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 3137 && stage.doors == 2 &&
+              stage.player.x == 2457424);
+    } else if (route.name == "barrage-run") {
         CHECK(skipped == (prepare ? 4250u : 0u));
         CHECK(!stage.cleared() && stage.room().batteryHall() && stage.atCheckpoint() && stage.stomps == 1 &&
               stage.completedStars == 14 && stage.coins == 75 && stage.ticks == 2044 && stage.player.x == 3911024);
@@ -4745,7 +4825,9 @@ static void benchmarkCore(const Cartridge &cart, CpuRoute route) {
         std::cout << "route=" << route.name;
         if (last == first + 1) {
             std::cout << " section="
-                      << (route.name == "barrage-run" && last == route.count ? "barrage" : sections[first]);
+                      << (route.name == "tomb-run" && last == route.count      ? "tomb"
+                          : route.name == "barrage-run" && last == route.count ? "barrage"
+                                                                               : sections[first]);
         }
         std::cout << " ticks=" << ticks << " runs=" << runs << " median_simulation_ns=" << median(simulation)
                   << " median_simulation_and_scene_ns=" << median(prepared) << '\n';
@@ -4866,22 +4948,23 @@ int main(int argc, char **argv) {
     }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-                     option == "--benchmark-barrage";
+                     option == "--benchmark-barrage" || option == "--benchmark-tomb";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-barrage"  ? barrageReplay
-                         : option == "--benchmark-iron"   ? ironReplay
-                         : option == "--benchmark-drift"  ? driftReplay
-                         : option == "--benchmark-blocks" ? blocksReplay
-                         : option == "--benchmark-wheels" ? wheelsReplay
-                         : option == "--benchmark-castle" ? castleReplay
-                                                          : duelReplay;
+        CpuRoute route = option == "--benchmark-tomb"      ? tombReplay
+                         : option == "--benchmark-barrage" ? barrageReplay
+                         : option == "--benchmark-iron"    ? ironReplay
+                         : option == "--benchmark-drift"   ? driftReplay
+                         : option == "--benchmark-blocks"  ? blocksReplay
+                         : option == "--benchmark-wheels"  ? wheelsReplay
+                         : option == "--benchmark-castle"  ? castleReplay
+                                                           : duelReplay;
         benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
     if (argc > 2 || benchmark || option == "--coverage") {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage] ROM]\n";
+                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb] ROM]\n";
         return 2;
     }
     pacing();

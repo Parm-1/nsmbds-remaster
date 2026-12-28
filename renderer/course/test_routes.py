@@ -63,6 +63,11 @@ barrage_report = ''.join(f'route=barrage-run section={name} ticks={n} {timings}\
 barrage_report += f'route=barrage-run ticks=54181 {timings}\n'
 barrage_samples = parse_replay(barrage_report, 'barrage-run')
 assert barrage_samples['barrage']['ticks'] == 2279 and barrage_samples['total']['ticks'] == 54181
+tomb_sections = drift_sections + [('tomb', 3638)]
+tomb_report = ''.join(f'route=tomb-run section={name} ticks={n} {timings}\n' for name, n in tomb_sections)
+tomb_report += f'route=tomb-run ticks=55540 {timings}\n'
+tomb_samples = parse_replay(tomb_report, 'tomb-run')
+assert tomb_samples['tomb']['ticks'] == 3638 and tomb_samples['total']['ticks'] == 55540
 iron_sections = drift_sections + [('iron', 1601)]
 iron_report = ''.join(f'route=iron-run section={name} ticks={n} {timings}\n' for name, n in iron_sections)
 iron_report += f'route=iron-run ticks=53503 {timings}\n'
@@ -188,6 +193,9 @@ assert iron_run == drift_run + iron and len(iron_run) == 53503
 barrage = route('barrage')
 barrage_run = route('barrage-run')
 assert barrage[:len(iron)] == iron and barrage_run == drift_run + barrage and len(barrage_run) == 54181
+tomb = route('tomb')
+tomb_run = route('tomb-run')
+assert tomb[:len(barrage)] == barrage and tomb_run == drift_run + tomb and len(tomb_run) == 55540
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -208,6 +216,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('drift', '2-6', 8756, drift),
                                     ('iron', '2-9', 1601, iron),
                                     ('barrage', '2-9', 2279, barrage),
+                                    ('tomb', '2-9', 3638, tomb),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -245,7 +254,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),
                        (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab),
                        (iron, 0x058a23ac), (iron_run, 0x7e2dcefa),
-                       (barrage, 0xc36673ea), (barrage_run, 0x3e18a408)):
+                       (barrage, 0xc36673ea), (barrage_run, 0x3e18a408),
+                       (tomb, 0x6a38037c), (tomb_run, 0x10632c32)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

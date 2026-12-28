@@ -824,7 +824,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasThrower = false, hasBellows = false, shootingPlants = false;
-    bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false;
+    bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -845,6 +845,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 pool = room.get();
             }
             fight |= room->towerBoss.has_value();
+            bossDoor |= room->batteryHall();
             if (room->bridge) {
                 bridgeFight = true;
                 Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
@@ -1085,7 +1086,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight) {
+    if (fight || bridgeFight || bossDoor) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -1107,6 +1108,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 frames[i] = cache.append(p, 1.f);
             }
         }
+    }
+    if (fight || bridgeFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         auto sample = [&](unsigned clip, unsigned key) {
@@ -2088,8 +2091,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         bool closing = door.age >= door.closing();
         unsigned frame = closing ? door.age - door.closing() : std::min(door.age, door.opening - 1);
         if (frame < door.opening) {
-            auto &panels = door.arena ? (closing ? arena->close : arena->open) : (closing ? doorClose : doorOpen);
+            auto &panels =
+                (door.arena || door.drop) ? (closing ? arena->close : arena->open) : (closing ? doorClose : doorOpen);
             add(panels[frame], origin, 1, 0.52f, 48);
+        }
+        if (door.drop && door.age > door.opening && !closing && p.x != stage.doorCenter() * Body::unit) {
+            pose = character.run[(door.age - door.opening) / 3 % character.run.size()];
         }
         hidden = closing;
     }

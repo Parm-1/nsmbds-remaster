@@ -399,6 +399,10 @@ struct Slot {
     vk::Extent2D lcdSize;
     bool lcdReady = false;
     TerrainDamage::TileCache tileCache;
+    // Host copies let us compare without reading write-combined Vulkan memory.
+    TerrainDamage foreground;
+    TerrainScroll scroll;
+    bool projectionValid = false;
     ActorUploads actorUploads;
     bool shading = false;
     Buffer upload, readback, screens;
@@ -1391,14 +1395,25 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     } else if (!prefix) {
         return false;
     }
-    // The tile list can be reused when the camera moves. Foreground
-    // coverage still belongs to the current view, even for a full grid.
-    std::memcpy(slot.upload.mapped + vramSize + emptyOffset, &emptyForeground, sizeof(emptyForeground));
-    std::memcpy(slot.upload.mapped + vramSize + topOffset, scroll.top.data(), sizeof(scroll.top));
-    std::memcpy(slot.upload.mapped + vramSize + scrollOffset, scroll.rows.data(), sizeof(scroll.rows));
+    // A pan can change the tile list while leaving whole projection
+    // tables intact. Compare each table with this slot's last dispatch,
+    // including on full grids. A skipped dispatch writes none of them.
+    auto update = [&](unsigned offset, auto &saved, const auto &next) {
+        if (slot.projectionValid && saved == next) {
+            stats.reusedProjectionBytes += sizeof(next);
+            return;
+        }
+        std::memcpy(slot.upload.mapped + vramSize + offset, &next, sizeof(next));
+        saved = next;
+        stats.terrainProjectionBytes += sizeof(next);
+    };
+    update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
+    update(topOffset, slot.scroll.top, scroll.top);
+    update(scrollOffset, slot.scroll.rows, scroll.rows);
     if (stats.nearMask) {
-        std::memcpy(slot.upload.mapped + vramSize + nearOffset, scroll.emptyNear.data(), sizeof(scroll.emptyNear));
+        update(nearOffset, slot.scroll.emptyNear, scroll.emptyNear);
     }
+    slot.projectionValid = true;
     if (queries) {
         for (unsigned y = 0; y < rows.size(); ++y) {
             stats.emptyForegroundGroups += std::popcount(rows[y] & emptyForeground.tiles[y]);
@@ -1661,6 +1676,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         slot.output3D->history.draws.clear();
         if (slot.terrain) {
             slot.tileCache = {};
+            slot.projectionValid = false;
         }
     }
     slot.terrain = camera != nullptr;

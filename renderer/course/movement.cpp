@@ -129,7 +129,8 @@ constexpr auto turnAt(int angle) {
 // UpdateAccelerationByInput uses the surface on the previous tick. On
 // takeoff the target and step switch to air values, while the incline
 // still affects acceleration and displacement for this one tick.
-int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAngle = 0, bool spinning = false) {
+int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAngle = 0, bool spinning = false,
+               bool reverseOnLine = false) {
     const auto &a = gAccelerationTable;
     int target = key.direction * (spinning ? 0x1800 : key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
     // Releasing run in midair retains existing speed until landing.
@@ -153,7 +154,9 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
         bool uphill = ((lineAngle ? lineAngle : slopeSteps[shape].sine) > 0) != left;
         if (key.direction) {
             delta = uphill ? gUphillInputSpeedPerCallTable[kind] : gNotUphillInputSpeedPerCallTable[kind];
-            target = speed * key.direction < 0 ? 0 : scaled(target, gSlopeRunScales[shape][(key.run ? 0 : 2) + left]);
+            target = !reverseOnLine && speed * key.direction < 0
+                         ? 0
+                         : scaled(target, gSlopeRunScales[shape][(key.run ? 0 : 2) + left]);
         } else {
             delta = uphill ? gUphillNoInputSpeedPerCallTable[kind] : gNotUphillNoInputSpeedPerCallTable[kind];
         }
@@ -513,7 +516,7 @@ void Stage::place(const Course::Entrance *entry) {
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
     }
-    if ((course->sewerRoom() || course->batteryHall()) && entry && !entry->slideEntry()) {
+    if ((course->sewerRoom() || course->batteryHall() || course->mummyRoom()) && entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
         cameraY = at.y - course->walking.upper;
@@ -634,7 +637,8 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
-        door.passage = course->ironHall() && destination->address.area == 2;
+        door.drop = course->batteryHall() && destination->mummyRoom();
+        door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
         door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
@@ -805,7 +809,7 @@ void Stage::advanceSand(const Body &before) {
         if (state.remaining && (!course->batteryHall() || state.remaining < duration)) {
             events.set(at.event);
         }
-        if (course->batteryHall() && state.remaining && state.remaining <= duration - 8) {
+        if (at.retracts && state.remaining && state.remaining <= duration - 8) {
             continue;
         }
         int top = (at.y + (!at.hidden && !at.inverted) + (pressed ? 12 : 0)) * unit;
@@ -910,6 +914,10 @@ void Stage::followTower(int previous, bool guided) {
 void Stage::advanceDoor() {
     if (door.exitWait) {
         if (!--door.exitWait) {
+            if (door.drop) {
+                player.vy = 0;
+                return;
+            }
             if (door.bridge) {
                 exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
                 return;
@@ -936,17 +944,24 @@ void Stage::advanceDoor() {
         bool passage = door.passage;
         transfer();
         door.passage = passage;
+        door.drop = passage && course->mummyRoom();
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
         door.exitWait = door.arena ? 77 : door.passage ? 74 : Door::reveal;
         cameraX = player.column() - 128;
-        if (door.bridge || door.passage) {
+        if (door.drop) {
+            player.vy = 1;
+        } else if (door.bridge || door.passage) {
             player.grounded = true;
             player.vy = 2 * unit;
         }
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
     } else if (door.age > Door::opening && door.age <= door.closing()) {
-        player.x += std::clamp(transit.targetX - player.x, -unit, unit);
+        int dx = std::clamp(transit.targetX - player.x, -unit, unit);
+        if (door.drop && dx) {
+            facing = dx < 0 ? -1 : 1;
+        }
+        player.x += dx;
     }
 }
 
@@ -1280,17 +1295,15 @@ bool Stage::Pendulum::attach(const Body &p, int centre) {
     return false;
 }
 
-// PendulumChain::AdvanceRiderDriven for the seven-unit castle chain.
 // Use the same signed gain rounding and 32-entry history as the game.
 void Stage::Pendulum::swing(int direction) {
     int target = std::clamp(grip + 4 * unit, 32 * unit, total);
     ApproachTargetValueByFraction(&lengths[0], target, 0x100, 0x8000, 16);
     lengths[1] = (total - lengths[0]) / 2;
     lengths[2] = total - lengths[0] - lengths[1];
-    constexpr int step = 0x200 - 3 * 32;
     phase += step;
     bool opposed = (std::int16_t(phase + 0x4000) ^ direction) < 0;
-    int gain = direction == 0 ? -74 : opposed ? -147 : 146;
+    int gain = direction == 0 ? decay : opposed ? opposedPush : push;
     amplitude += ((unit - turnAt(phase & 0x7fff)[1]) * gain) >> 12;
     if (amplitude < 0x400 && direction) {
         phase += step + step / 2;
@@ -1316,6 +1329,16 @@ void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
     }
     if (!line.active) {
         line.active = true;
+        // PendulumChain derives the period and fixed-point gains from
+        // the number of links. Negative gains round toward minus infinity.
+        int count = anchor.units;
+        line.total = count * tileSize;
+        line.step = 0x200 - (count - 4) * 32;
+        line.push = 1024 / count;
+        line.opposedPush = -(1024 + count - 1) / count;
+        line.decay = -(512 + count - 1) / count;
+        line.lengths[0] = 32 * unit;
+        line.lengths[1] = line.lengths[2] = (line.total - line.lengths[0]) / 2;
         line.points[0] = {anchor.x * unit, anchor.y * unit};
         for (unsigned i = 0; i < 3; ++i) {
             line.points[i + 1] = {line.points[i].x, line.points[i].y + line.lengths[i]};
@@ -1550,11 +1573,14 @@ void Stage::advanceIronBalls(int viewX) {
             ball.target = -ball.target;
         }
         ball.angle -= p.vx >> (ball.large ? 4 : 2);
-        ball.drawHeight = std::min(ball.drawHeight + 0x400, 14 * unit);
+        if (p.vx) {
+            ball.drawHeight = std::min(ball.drawHeight + 0x400, 14 * unit);
+        }
         int radius = (ball.large ? 26 : 12) * unit;
         int dx = p.x - player.x, dy = p.y - radius - player.y + box.y;
         int reach = radius + (box.halfWidth + box.halfHeight) / 2;
-        if (!star && !protection && std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(reach) * reach) {
+        if (!door.entering && !star && !protection &&
+            std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(reach) * reach) {
             pendulum.grip = 0;
             if (form == Form::Small) {
                 die();
@@ -1909,7 +1935,11 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
             int angle = 0;
             int top = at.y * unit - dunes[i].line(local, &angle);
-            if (b.y > top + 6 * unit || y < top - (grounded && b.vy >= 0 ? 6 * unit : 0)) {
+            // The trough's line catches a falling foot within half a
+            // pixel. A grounded runner can follow a two-pixel drop,
+            // but loses contact when the next span falls away faster.
+            int snap = dunes[i].trough ? (grounded ? 2 * unit : unit / 2) : (grounded ? 6 * unit : 0);
+            if (b.y > top + 6 * unit || y < top - (b.vy >= 0 ? snap : 0)) {
                 continue;
             }
             // During a rise the feet may brush an uphill segment.
@@ -4615,6 +4645,11 @@ void Stage::step(Controls input) {
         updateStarCoins();
     }
     if (cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None && enterPassage(input)) {
+        // On the large door's entry tick the player is already safe,
+        // but the ball still completes its last step before the freeze.
+        if (door.drop) {
+            advanceIronBalls(viewOrigin().x);
+        }
         return;
     }
     wasGrounded = p.grounded;
@@ -4851,6 +4886,9 @@ void Stage::step(Controls input) {
                    p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
+            if (riding && course->batteryHall() && floorShape != flat) {
+                brake = scaled(brake, gSlopeBrakeScales[floorShape][p.vx < 0]);
+            }
             p.vx -= std::clamp(p.vx, -brake, brake);
             // Releasing the pad mid-turn still brakes against facing.
             if (turnTicks) {
@@ -4874,7 +4912,7 @@ void Stage::step(Controls input) {
         } else {
             turnTicks = turned = 0;
             p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
-                              riding ? boardAngle : 0);
+                              riding ? boardAngle : 0, false, riding && course->batteryHall());
         }
         if (startFall) {
             p.vy = 0;
@@ -4926,6 +4964,11 @@ void Stage::step(Controls input) {
             --doorFall;
         } else {
             doorFall = 0;
+        }
+        // Landing on a moving slope while steering against the airborne
+        // velocity starts the same short turn as a grounded reversal.
+        if (course->batteryHall() && riding && !before.grounded && p.grounded && p.vx * input.direction < 0) {
+            turnTicks = 3;
         }
         if (!course->cannons.empty() && !guided) {
             pipeSide = touchCannon(before.x, before.y, input);

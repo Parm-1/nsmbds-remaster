@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The [World 2 castle](#world-2-castle-checkpoint) is playable through the checkpoint in area 2. It is one of the 72 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The [World 2 castle](#world-2-castle-boss-corridor) is playable through the second door and the approach to the boss in area 3. It is one of the 72 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1020,7 +1020,30 @@ Both stop at (954, 409) with one stomp, one door, no deaths and 455 seconds left
 
 Cannon placements, the firing zone and switch events come from the course. Vulkan draws an idle cannon as one indexed mesh and scales its barrel separately during recoil. The inactive sand uses two quads. During motion, the GPU deforms the stored surface mesh using one height value. The CPU uses the same profile for player and ball contact. The Vulkan tests compare incremental renders against full native redraws. They do not measure visual agreement with DS frames.
 
-Verification ends at the first landing on the moving sand. Reversing on the slope can still diverge from DS movement. Later shots use a local random sequence. Projectile rotation and smoke, optional Star Coins, the rest of the room, the boss and the exit still need work. The linked route still clears 14 courses.
+The `barrage` replay ends on the moving sand. Later shots use a local random sequence. Projectile rotation, smoke and optional Star Coins still need work.
+
+### World 2 castle boss corridor
+
+The `tomb` replay continues from `barrage`. Wait on the left slope until the ball rolls away, then run down and jump over it. Use a short jump to catch the second chain. Jump off to the right, pass the three balls on the stairs and press the far switch. Jump back to the left and hold Up at the bottom of the trough to enter the large door.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tomb --headless
+build/linux/course/g3_course --rom "$rom" --play --route tomb-run --headless
+build/linux/course/g3_course_tests --verify-tomb "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-tomb-run "$rom" --scale 1
+build/linux/course/g3_course_core_tests --benchmark-tomb "$rom"
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `tomb` | World 2 castle | 3,638 | 17 | 0 | 0 |
+| `tomb-run` | World 1-1 | 55,540 | 78 | 14 | 3 |
+
+Both stop at (599, 464) in area 3, with two doors, one stomp, no deaths and 430 seconds left. The next step starts the boss introduction on DS. Mummipokey and the castle clear remain outside this replay. The verified clear count stays at 14.
+
+Each chain takes its length, swing period and signed acceleration from the cartridge settings. Simulation and Vulkan share the resulting segment positions. The short chain uses the same three curved spans as the long chain. The large door uses the resident two-leaf model and animation. The far switch keeps its lowered collision surface while the first one retracts.
+
+The linked castle segment checks 3,638 updates against a clean USA ROM replay. Its state hash is `c73102bd` and its camera hash is `fd9a8242`. The state sample includes position, form, coins, Star Coin mask, velocity and remaining time. A shorter return jump also checks the lethal ball contact. See the [paired benchmark](../play/README.md#world-2-castle-boss-corridor) for the DS frame alignment. These checks cover one path and the standalone runtime still renders a single 4:3 view.
 
 ### Compare with the original game
 
@@ -1119,6 +1142,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
 | `terrain_id_bytes` | Bytes the CPU copied for Vulkan terrain tile IDs and their band boundaries. A retained list can issue workgroups with zero new bytes |
+| `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
+| `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | High-resolution actor frames and total occupied tiles before checking window damage. Includes frames without a comparison. At 1× both layers share one compute pass |
 | `drawn_overlay_tiles`, `overlay_runs` | With `--timestamps`, tiles and instanced quads in the GPU-selected actor draws. These counters cover only `compared_windows` and exclude direct presentation |
@@ -1406,6 +1431,8 @@ One invocation expands a 32-bit word holding four adjacent color indices. A hori
 For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × 224 groups of 8 × 8 threads. The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
 
 The 19,161-tick headless `sky` replay rebuilds the atlas nine times after warmup. The new shader reduces those dispatches from 8,257,536 to 2,064,384 invocations in total. The ordinary terrain pass still issues 5,330,455 workgroups at 1×. The savings apply to loading and room changes. Overall frame time and energy use depend on the device and the rest of the scene.
+
+The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. Updating one table leaves the other tables resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 
 The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 
