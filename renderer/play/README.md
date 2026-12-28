@@ -388,11 +388,11 @@ The DS boots from a fresh save. Its first movement update on the beach occurs at
 
 | Beach route | From World 1-1 | Last location | Beach and swim updates | Linked updates | DS frames from boot |
 | --- | --- | --- | ---: | ---: | ---: |
-| `shore` | `shore-run` | First swim | 600 | 57,770 | 79,896 |
-| `shoal` | `shoal-run` | Underwater checkpoint | 1,800 | 58,970 | 81,096 |
-| `jets` | `jets-run` | Beyond the pipe currents | 3,000 | 60,170 | 82,296 |
+| `shore` | `shore-run` | First swim | 600 | 57,770 | 79,898 |
+| `shoal` | `shoal-run` | Underwater checkpoint | 1,800 | 58,970 | 81,098 |
+| `jets` | `jets-run` | Beyond the pipe currents | 3,000 | 60,170 | 82,298 |
 
-The linked runs measure 17 gameplay intervals. Timing excludes 4,200 startup frames, 17,925 map and entry frames, and one repeated frame in the World 2 castle. The final map transition takes 1,948 frames, including the save prompt and the turn north at the junction. Keep the last neutral frame before starting the beach controls. Starting a frame early changes when the player enters the pipe.
+The linked runs measure 18 gameplay intervals. Timing excludes 4,200 startup frames, 17,925 map and entry frames, one repeated frame in the World 2 castle and two extra frames while loading the underwater room. The final map transition takes 1,948 frames, including the save prompt and the turn north at the junction. Keep the last neutral frame before starting the beach controls. Starting a frame early changes when the player enters the pipe. After 219 beach updates the replay holds Down for two extra DS frames and resumes timing at frame 79,517. Always compare from a fresh boot because restoring an emulator state can change the loading delay.
 
 #### World 2-3 main exit
 

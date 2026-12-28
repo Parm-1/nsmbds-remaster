@@ -166,31 +166,37 @@ def course_movie(course, route):
             raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
         inputs = full
     movie = relay_movie(inputs)
-    if len(inputs) > DROP_TICK:
-        # The DS repeats one display frame after the castle drop.
-        # Keep holding the same input through it without advancing
-        # the native simulation or counting a second gameplay tick.
-        index = DROP_TICK + sum(length for tick, length in HANDOFFS if tick <= DROP_TICK)
-        movie.insert(index, movie[index - 1])
+    # Keep holding the previous input during display-only frames.
+    # Use the same boundaries to select the timed intervals below.
+    for tick, count in DISPLAY_HOLDS:
+        if tick < len(inputs):
+            index = ds_start(tick) - 4200 - count
+            movie[index:index] = [movie[index - 1]] * count
     return movie
 
 
-TOMB_REPEAT = 3493
-DROP_TICK = COURSE_TICKS['drift-run'] + TOMB_REPEAT
+# Native tick following the hold and the number of extra DS frames.
+# A fresh boot repeats one frame after the castle drop and two while
+# loading the underwater room. Restoring a DS state can change the delay.
+DISPLAY_HOLDS = ((COURSE_TICKS['drift-run'] + 3493, 1),
+                 (COURSE_TICKS['mummy-run'] + 219, 2))
 
 
 def ds_start(tick):
-    # The repeated display frame also shifts starts after the castle.
-    return 4200 + tick + sum(n for at, n in HANDOFFS if at <= tick) + int(tick > DROP_TICK)
+    return (4200 + tick + sum(n for at, n in HANDOFFS if at <= tick)
+            + sum(n for at, n in DISPLAY_HOLDS if at <= tick))
 
 
 def gameplay_segments(route):
     for skip, length in course_segments(route):
-        if skip == ds_start(COURSE_TICKS['drift-run']) and length > TOMB_REPEAT:
-            yield skip, TOMB_REPEAT
-            yield skip + TOMB_REPEAT + 1, length - TOMB_REPEAT
-        else:
-            yield skip, length
+        for tick, count in DISPLAY_HOLDS:
+            resume = ds_start(tick)
+            before = resume - count - skip
+            if 0 < before < length:
+                yield skip, before
+                skip = resume
+                length -= before
+        yield skip, length
 
 
 def course_segments(route):
@@ -386,6 +392,8 @@ def compare_course(args, player, movie):
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run'):
         print('DS timings exclude the repeated display frame after the castle drop.')
+    if route.split('-')[0] in ('shore', 'shoal', 'jets'):
+        print('DS timings exclude two extra display frames during the beach pipe transition.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
     if window:

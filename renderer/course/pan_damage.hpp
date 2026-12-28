@@ -34,25 +34,33 @@ class PanDamage {
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
-    // A screen tile touches one, two or four map characters. Intersect
-    // their bits once per room. A rotation joins column 63 to column 0,
-    // and the repeated rows cover a view that crosses the vertical seam.
-    struct Footprints {
-        Map::Edges single, across, down, square;
+    // A tile can sample one, two or four characters. Foreground ink
+    // needs any occupied character. Uniform fill, opaque and blank
+    // coverage require every sampled character to qualify.
+    template <class Rows, bool all> struct Footprints {
+        Rows single, across, down, square;
         void prepare() {
-            std::copy_n(single.begin(), 24, single.begin() + 64);
-            for (unsigned i = 0; i < single.size(); ++i) {
-                across[i] = single[i] & std::rotr(single[i], 1);
+            if constexpr (std::is_same_v<Rows, Map::Edges>) {
+                // A background view can wrap across either map seam.
+                std::copy_n(single.begin(), 24, single.begin() + 64);
             }
-            // The last possible starting row is 63 + 23.
+            auto combine = [](auto a, auto b) { return all ? a & b : a | b; };
+            for (unsigned i = 0; i < single.size(); ++i) {
+                across[i] = combine(single[i], std::rotr(single[i], 1));
+            }
             for (unsigned i = 0; i + 1 < single.size(); ++i) {
-                down[i] = single[i] & single[i + 1];
-                square[i] = across[i] & across[i + 1];
+                down[i] = combine(single[i], single[i + 1]);
+                square[i] = combine(across[i], across[i + 1]);
             }
         }
+        const std::uint64_t *rows(unsigned x, unsigned y) const {
+            const auto &mask = (y & 7) ? ((x & 7) ? square : down) : ((x & 7) ? across : single);
+            return mask.data() + y / 8;
+        }
     };
+    using Background = Footprints<Map::Edges, true>;
     // Mixed characters belong to neither set.
-    Footprints opaque, blank;
+    Background opaque, blank;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
     // The low two bits of each byte are a pair of characters. Pack
@@ -61,7 +69,12 @@ class PanDamage {
     std::array<std::uint32_t, std::extent_v<decltype(terrain.panels)>> ink;
     unsigned cached = ~0u;
     bool hasFill = false;
-    std::array<std::uint64_t, 34> occupancy, fillTiles;
+    // The foreground window changes only when the camera crosses a
+    // 128x64 boundary or a cell is edited. Reduce neighbouring characters
+    // once per window so a pan needs only one shift per row and view.
+    using Window = std::array<std::uint64_t, 34>;
+    Footprints<Window, false> occupancy;
+    Footprints<Window, true> fillTiles;
 
     bool transparent(unsigned address) const {
         static constexpr std::uint8_t clear[64]{};
@@ -243,10 +256,7 @@ class PanDamage {
     struct Coverage {
         const std::uint64_t *row;
         unsigned shift;
-        Coverage(const Footprints &edges, unsigned x, unsigned y) : shift((x / 8) & 63) {
-            auto &mask = (y & 7) ? ((x & 7) ? edges.square : edges.down) : ((x & 7) ? edges.across : edges.single);
-            row = mask.data() + y / 8;
-        }
+        Coverage(const Background &edges, unsigned x, unsigned y) : row(edges.rows(x, y)), shift((x / 8) & 63) {}
         std::uint32_t operator()(unsigned r) const {
             return std::uint32_t(std::rotr(row[r], shift));
         }
@@ -493,11 +503,15 @@ class PanDamage {
                     bottomFill |= std::uint64_t(block >> 24) << (2 * x);
                 }
             }
-            occupancy[2 * y] = upper;
-            occupancy[2 * y + 1] = lower;
-            fillTiles[2 * y] = topFill;
-            fillTiles[2 * y + 1] = bottomFill;
+            occupancy.single[2 * y] = upper;
+            occupancy.single[2 * y + 1] = lower;
+            fillTiles.single[2 * y] = topFill;
+            fillTiles.single[2 * y + 1] = bottomFill;
             hasFill |= (topFill | bottomFill) != 0;
+        }
+        occupancy.prepare();
+        if (hasFill) {
+            fillTiles.prepare();
         }
     }
 
@@ -641,34 +655,25 @@ public:
             fill(x * 8, y * 4);
             cached = key;
         }
-        // Each view samples at most two characters on each axis. A
-        // diagonal step can skip corners of the bounding rectangle.
-        struct View {
-            unsigned x0, x1, y0, y1;
-            View(unsigned x, unsigned y) : x0(x / 8), x1((x + 7) / 8), y0(y / 8), y1((y + 7) / 8) {}
-            std::uint32_t ink(const std::uint64_t *rows) const {
-                auto bits = rows[y0] | rows[y1];
-                return std::uint32_t((bits >> x0) | (bits >> x1));
-            }
-            std::uint32_t solid(const std::uint64_t *rows) const {
-                auto bits = rows[y0] & rows[y1];
-                return std::uint32_t((bits >> x0) & (bits >> x1));
-            }
-        };
+        // A diagonal step can skip corners of the bounding rectangle.
+        // Sample the two views separately. Each stays within the first
+        // 49 columns of the window, so no horizontal wrap is needed.
         unsigned originX = left & ~127u, originY = top & ~63u;
-        View prior(before.x - originX, before.y - originY), current(after.x - originX, after.y - originY);
+        unsigned x0 = before.x - originX, y0 = before.y - originY;
+        unsigned x1 = after.x - originX, y1 = after.y - originY;
+        auto prior = occupancy.rows(x0, y0), current = occupancy.rows(x1, y1);
         for (unsigned i = 0; i < 24; ++i) {
-            auto row = occupancy.data() + i;
-            auto now = current.ink(row);
-            // Redraw tiles leaving the foreground, but skip the shader
-            // lookup whenever the new view alone proves them empty.
+            auto now = std::uint32_t(current[i] >> (x1 / 8));
+            // Restore the union, but read the foreground only where
+            // the new view has ink.
             empty.tiles[i] = ~now;
-            damage.tiles[i] = changed.tiles[i] | now | prior.ink(row);
+            damage.tiles[i] = changed.tiles[i] | now | std::uint32_t(prior[i] >> (x0 / 8));
         }
         if (hasFill) {
+            prior = fillTiles.rows(x0, y0);
+            current = fillTiles.rows(x1, y1);
             for (unsigned i = 0; i < 24; ++i) {
-                auto row = fillTiles.data() + i;
-                damage.tiles[i] &= ~(prior.solid(row) & current.solid(row));
+                damage.tiles[i] &= ~std::uint32_t((prior[i] >> (x0 / 8)) & (current[i] >> (x1 / 8)));
             }
         }
     }

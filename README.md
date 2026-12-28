@@ -118,7 +118,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`jets`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 beach through the pipe currents | 3,000 |
 | [`jets-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 pipe currents | 60,170 |
 
-The headless reference player boots once per run. Its timer excludes startup, map travel and a repeated display frame in the castle. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
+The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 

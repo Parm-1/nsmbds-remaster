@@ -151,6 +151,8 @@ class CourseBenchmark(unittest.TestCase):
             self.assertEqual(remaining, 0)
         if route in ('shore-run', 'shoal-run', 'jets-run'):
             segments[-2:-1] = [(72079, 3493), (75573, 1775)]
+        if segments[-1][0] == 79296:
+            segments[-1:] = [(79296, 219), (79517, segments[-1][1] - 219)]
         if route in ('mummy', 'mummy-run'):
             segments[-1:] = [(72079, 3493), (75573, 1775)]
         if route in ('tomb', 'tomb-run'):
@@ -501,11 +503,13 @@ class CourseBenchmark(unittest.TestCase):
             with patch.object(benchmark, 'course_inputs', side_effect=[full[-length:], full, full]):
                 movie = benchmark.course_movie('course', route)
                 self.assertEqual(movie, benchmark.course_movie('course', linked))
-            self.assertEqual(len(movie), 75096 + length)
+            self.assertEqual(len(movie), 75098 + length)
             self.assertEqual(movie[75095], 4095)
-            self.assertEqual(movie[75096:], full[-length:])
             self.assertEqual(movie[74700], 4095 ^ 64 ^ 1)
-            self.assertEqual(list(benchmark.gameplay_segments(route)), [(79296, length)])
+            beach = full[-length:]
+            self.assertEqual(movie[75096:], beach[:219] + [beach[218]] * 2 + beach[219:])
+            self.assertEqual(list(benchmark.gameplay_segments(route)), [(79296, 219), (79517, length - 219)])
+            self.assertEqual(len(list(benchmark.gameplay_segments(linked))), 18)
             replay = [k for start, count in benchmark.gameplay_segments(linked)
                       for k in movie[start - 4200:start - 4200 + count]]
             self.assertEqual(replay, full)
