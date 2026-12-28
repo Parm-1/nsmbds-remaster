@@ -401,9 +401,11 @@ struct Cache {
 
     // Flatten the wing, body and feet once. A pose is a single indexed
     // quad, with the same palette and horizontal mirror as a ground walker.
-    g3::Actor wingPose(g3::ActorUpload &gpu, Bytes source, unsigned frame) {
-        std::array<std::uint8_t, 32 * 32> pixels{};
-        for (auto &part : wingPieces[frame]) {
+    unsigned wingBase = 0x60000;
+    g3::Actor wingPose(g3::ActorUpload &gpu, Bytes source, const WingPiece (&pieces)[3], int origin = 16,
+                       unsigned width = 32) {
+        std::array<std::uint8_t, 64 * 32> pixels{};
+        for (auto &part : pieces) {
             if (!part.width) {
                 continue;
             }
@@ -413,20 +415,20 @@ struct Cache {
                     unsigned tile = (y / 8) * (part.width / 8) + x / 8;
                     auto color = tiles[tile * 64 + y % 8 * 8 + x % 8];
                     if (color) {
-                        int col = 16 + part.x + int(part.flip ? part.width - 1 - x : x);
+                        int col = origin + part.x + int(part.flip ? part.width - 1 - x : x);
                         int row = 31 + part.y + int(y);
-                        if (unsigned(col) >= 32 || unsigned(row) >= 32) {
-                            throw std::runtime_error("Winged Koopa pixel outside pose");
+                        if (unsigned(col) >= width || unsigned(row) >= 32) {
+                            throw std::runtime_error("Winged sprite pixel outside pose");
                         }
-                        pixels[row * 32 + col] = color;
+                        pixels[row * width + col] = color;
                     }
                 }
             }
         }
-        unsigned base = 0x60000 + frame * 1024;
-        gpu.writeTexture(base, std::as_bytes(std::span(pixels)));
-        auto texture = (base / 8) | (2u << 20) | (2u << 23) | (4u << 26) | (1u << 29);
-        return quad(texture, 2, 32, -16, false, 1);
+        gpu.writeTexture(wingBase, std::as_bytes(std::span(pixels).first(width * 32)));
+        auto texture = (wingBase / 8) | ((width == 32 ? 2u : 3u) << 20) | (2u << 23) | (4u << 26) | (1u << 29);
+        wingBase += width * 32;
+        return quad(texture, 2, 32, -origin, false, 1);
     }
 
     // Reuse the same material and geometry for all instances of a
@@ -527,6 +529,46 @@ struct Cache {
             }
         }
         return finish(a, base);
+    }
+
+    // SunaSurface draws two strips with shared endpoints. Store the
+    // normalized rise in position.w for the same vertex displacement
+    // as a spring. Only the height, in pixels, changes at runtime.
+    std::array<g3::Actor, 2> dune(g3::ActorUpload &gpu, Bytes data) {
+        Resource root{data};
+        TextureBank bank(gpu, root.at(root.word(16)), 0x78000, 0x15c00);
+        auto profile = Stage::Dune::profile();
+        float bottom = Stage::Dune::bottom() / float(Body::unit);
+        // Both meshes share resident textures. A dormant dune needs
+        // only two quads, with no per-vertex displacement.
+        auto bake = [&](bool deform) {
+            unsigned base = vertices.size();
+            g3::Actor draw{unsigned(indices.size()), 0, {}};
+            draw.spring = deform;
+            for (bool crest : {true, false}) {
+                auto m = bank.material(crest ? 1 : 0, crest ? 0x10000 : 0x30000, 0);
+                for (int i = -1; i <= int(profile.size()); i += deform ? 1 : int(profile.size()) + 1) {
+                    auto at = profile[std::clamp(i, 0, int(profile.size()) - 1)];
+                    float x = at.x / float(Body::unit) + (i < 0 ? -2 : i == int(profile.size()) ? 2 : 0);
+                    float weight = at.rise / float(96 * Body::unit);
+                    if (i >= 0) {
+                        for (int index : {-2, -1, 0, 0, -1, 1}) {
+                            indices.push_back(g3::Index(int(vertices.size() - base) + index));
+                        }
+                    }
+                    float top = crest ? 0.f : -16.f;
+                    vertices.push_back({{x, top, 0, weight}, x, 0, 0xffffffffu, m.texture, m.palette});
+                    vertices.push_back({{x, crest ? -16.f : -bottom, 0, crest ? weight : 0.f},
+                                        x,
+                                        crest ? 16.f : bottom - 16.f,
+                                        0xffffffffu,
+                                        m.texture,
+                                        m.palette});
+                }
+            }
+            return finish(draw, base);
+        };
+        return {bake(false), bake(true)};
     }
 
     // The unloaded rope follows a quadratic curve. With one rider
@@ -728,9 +770,10 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
+    bool paragoombas = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
-    bool desertActors = false, cloudActors = false, chute = false;
+    bool desertActors = false, cloudActors = false, chute = false, dunes = false;
     unsigned liftWidths = 0, platformWidths = 0;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -738,6 +781,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
             chute |= room->sewerRoom();
+            dunes |= !room->dunes.empty();
             if (room->redSwitch) {
                 redRoom = room.get();
             }
@@ -754,6 +798,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             });
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
+            paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
             desertActors |= !room->spiked.empty();
             cloudActors |= room->cloudZone.has_value() || !room->pipePlants.empty();
@@ -780,7 +825,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
-                    room->placedCoins.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
+                    room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -1075,9 +1121,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             v.position[0] = -v.position[0];
             v.position[1] -= 24;
         }
-        // The hanging and flying meshes use different skeletons. Bake a
-        // small set of poses once. Yaw stays in the instance for actor.vert.
+    }
+    if (chute || dunes) {
         sewer = std::make_unique<Sewer>();
+        if (dunes) {
+            sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX));
+        }
         if (pool) {
             sewer->surface = cache.wave(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), waterWave, pool->water->alpha,
                                         &sewer->submerged);
@@ -1100,6 +1149,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 bake(sewer->redButton, 7);
             }
         }
+    }
+    if (chute) {
+        // The hanging and flying meshes use different skeletons. Bake a
+        // small set of poses once. Yaw stays in the instance for actor.vert.
         Model perch(gpu, cart.file(FILE_ENEMY_BASABASA_WAIT_NSBMD), 0, 0x5e800, 0x15400);
         Model flight(gpu, cart.file(FILE_ENEMY_BASABASA_NSBMD), 0, 0x5e900, 0x15500);
         auto rest = Resource{cart.file(FILE_ENEMY_BASABASA2_NSBCA)}.at(20).item(0);
@@ -1144,6 +1197,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (unsigned i = 0; i < sewer->flight.size(); ++i) {
             sewer->flight[i] = bat(false, 0, i * 3);
         }
+    }
+    if (chute || dunes) {
         Model jaw(gpu, cart.file(FILE_ENEMY_PAKKUN_NSBMD), 0, 0x5ec00, 0x15600);
         auto attack = Resource{cart.file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20).item(0);
         for (unsigned i = 0; i < sewer->plant.size(); ++i) {
@@ -1177,6 +1232,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             sewer->plant[i] = cache.append(pose, 1.125f);
             sewer->plant[i].yaw = true;
         }
+    }
+    if (chute) {
         // The vertical, horizontal and diagonal signs share OBJ palette 3.
         auto signs = unpack(cart.file(0x69c));
         for (unsigned i = 0; i < arrows.size(); ++i) {
@@ -1467,7 +1524,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (winged) {
         wings = std::make_unique<std::array<g3::Actor, std::size(wingPieces)>>();
         for (unsigned i = 0; i < wings->size(); ++i) {
-            (*wings)[i] = cache.wingPose(gpu, tiles, i);
+            (*wings)[i] = cache.wingPose(gpu, tiles, wingPieces[i]);
+        }
+    }
+    if (paragoombas) {
+        auto sprites = unpack(cart.file(goombaFile));
+        flyingWalk = std::make_unique<std::array<g3::Actor, std::size(goombaPieces)>>();
+        for (unsigned i = 0; i < flyingWalk->size(); ++i) {
+            // The extra wing tip in the fifth pose extends beyond
+            // the normal 32-pixel image. Preserve every opaque pixel.
+            (*flyingWalk)[i] = cache.wingPose(gpu, sprites, goombaPieces[i], i == 4 ? 32 : 17, i == 4 ? 64 : 32);
         }
     }
     // Only load variants used in the selected rooms and normal exits.
@@ -1821,9 +1887,35 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 continue;
             }
             auto pose = extent == 32 ? sky->plant[(plant.cycle - 32) / 5 % sky->plant.size()] : sky->emerge[extent / 4];
-            pose.clip.bottom = std::clamp(plant.rim.y - int(view.y), 0, 192);
+            // The four orientations share the posed model, textures
+            // and yaw animation. Clip the retracting stem at the rim.
+            auto rim = plant.rim;
+            int x = rim.x - int(view.x), y = rim.y - int(view.y);
+            if (x <= -32 || x >= 288 || y <= -32 || y >= 224) {
+                continue;
+            }
+            int sign = 1;
+            if (rim.horizontal()) {
+                pose.swapAxes = true;
+                if (rim.direction == Pipe::Left) {
+                    pose.clip.right = std::clamp(x, 0, 256);
+                    sign = -1;
+                } else {
+                    pose.clip.left = std::clamp(x, 0, 256);
+                }
+                x -= sign * (32 - extent);
+                pose.scaleY = -1;
+            } else if (rim.direction == Pipe::Down) {
+                pose.clip.top = std::clamp(y, 0, 192);
+                pose.scaleY = -1;
+                y -= 32 - extent;
+            } else {
+                pose.clip.bottom = std::clamp(y, 0, 192);
+                y += 32 - extent;
+            }
             pose.turn = fixedTurn(plant.yaw);
-            add(pose, {plant.rim.x * Body::unit, (plant.rim.y + 32 - extent) * Body::unit}, 1, 0.44f);
+            pose.anchor = {float(x), float(y), float(sign), 0.44f};
+            visible.push_back(pose);
         }
         auto egg = [&](Body b) {
             b.y -= 6 * Body::unit;
@@ -1975,12 +2067,40 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
-    if (stage.room().sewerRoom()) {
+    if (stage.room().sewerRoom() || !stage.dunes.empty()) {
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
             return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||
                    at.y >= int(view.y) + 192 + y;
         };
+        for (size_t i = 0; i < stage.dunes.size(); ++i) {
+            auto at = room.dunes[i];
+            int x = at.x - int(view.x), y = at.y - int(view.y);
+            int lift = stage.dunes[i].fraction * 96;
+            if (x + 146 <= 0 || x - 130 >= 256 || y + 128 <= 0 || y * Body::unit - lift >= 192 * Body::unit) {
+                continue;
+            }
+            auto &mesh = visible.emplace_back(sewer->dune[lift != 0]);
+            mesh.anchor = {float(x), float(y), 1, 0.7f};
+            if (lift) {
+                mesh.scaleY = lift / float(Body::unit);
+            }
+        }
+        for (size_t i = 0; i < stage.sandButtons.size(); ++i) {
+            auto at = room.sandSwitches[i];
+            if (outside(at, 24, 32) || (at.hidden && !stage.sandButtons[i].revealed)) {
+                continue;
+            }
+            auto pressed = stage.sandButtons[i].contacts;
+            auto button = sewer->button[pressed < 3 ? 0 : pressed < 5 ? 1 : 2];
+            int y = at.y + 16;
+            if (at.inverted) {
+                button.rotateZ = true;
+                button.turn = {-4096, 0};
+                y = at.y;
+            }
+            add(button, {(at.x + 8) * Body::unit, y * Body::unit}, 1, 0.43f);
+        }
         for (const auto &bat : stage.swoopers) {
             if (bat.phase == Swooper::Gone || outside(Course::Spawn{bat.body.column(), bat.body.row()}, 24, 28)) {
                 continue;
@@ -2144,7 +2264,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
     }
     for (auto &e : stage.enemies) {
-        add(walk[stage.ticks / 5 % walk.size()], e, e.vx < 0 ? -1 : 1, 0.75f);
+        auto &pose = e.winged ? (*flyingWalk)[(e.wait ? 8 : 0) + e.animation / 4] : walk[stage.ticks / 5 % walk.size()];
+        add(pose, e, e.vx < 0 ? -1 : 1, 0.75f);
     }
     for (auto &k : stage.dryBones) {
         if (k.direction && !k.removed) {

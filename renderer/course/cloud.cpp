@@ -7,7 +7,7 @@ namespace native {
 namespace {
 constexpr int unit = Body::unit;
 using Shell = CloudRider::Shell;
-constexpr int rise = 32, exposed = 62, wait = 56;
+constexpr int rise = 32, wait = 56;
 } // namespace
 
 bool Stage::hitHazard() {
@@ -28,15 +28,34 @@ int PipePlant::extension() const {
     return std::clamp(std::min(cycle, 2 * rise + exposed - cycle), 0, rise);
 }
 
-void Stage::advancePlants(int viewX, int halfWidth, int halfHeight) {
+void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight) {
+    int viewX = view.x;
     for (auto &plant : plants) {
         int x = plant.rim.x;
-        if (plant.defeated || x > viewX + 320 || x < viewX - 64) {
+        auto rim = plant.rim;
+        bool side = rim.horizontal();
+        bool outside = x > viewX + 320;
+        if (course->duneCourse()) {
+            // Activation and retirement use different margins. A brief
+            // reversal at a ledge must not restart the emergence clip.
+            bool active = plant.cycle >= 0;
+            int left = x - (rim.direction == Pipe::Right ? 32 : 0);
+            int top = rim.y - (rim.direction == Pipe::Down ? 32 : 0);
+            outside = left > viewX + (active ? 384
+                                      : side ? 304
+                                             : 320) ||
+                      top > view.y + (active ? 288
+                                      : side ? 240
+                                             : 224) ||
+                      rim.y < view.y - 48;
+        }
+        if (plant.defeated || outside || x < viewX - 64) {
             plant.cycle = -2;
             continue;
         }
         int dx = player.x - x * unit;
-        int target = dx < 0 ? -0x4000 : 0x4000;
+        int dy = player.y - halfHeight - rim.y * unit;
+        int target = (side ? dy : dx) < 0 ? -0x4000 : 0x4000;
         if (plant.cycle < 0) {
             ++plant.cycle;
             plant.yaw = target;
@@ -45,12 +64,21 @@ void Stage::advancePlants(int viewX, int halfWidth, int halfHeight) {
         plant.yaw += std::clamp(target - plant.yaw, -0x600, 0x600);
         // A pipe stays closed under the player. Finish turning before
         // playing the retraction clip in reverse.
-        if ((plant.cycle || std::abs(dx) >= 28 * unit) && (plant.cycle != rise + exposed || plant.yaw == target)) {
-            plant.cycle = (plant.cycle + 1) % (2 * rise + exposed + wait);
+        if ((plant.cycle || rim.direction != Pipe::Up || std::abs(dx) >= 28 * unit) &&
+            (plant.cycle != rise + plant.exposed || plant.yaw == target)) {
+            ++plant.cycle;
+            if (plant.cycle == 2 * rise + plant.exposed + wait) {
+                plant.cycle = 0;
+            }
         }
-        int top = plant.rim.y - plant.extension();
-        if (top == plant.rim.y || player.y <= top * unit || player.y - 2 * halfHeight >= plant.rim.y * unit ||
-            std::abs(player.x - x * unit) >= halfWidth + 8 * unit) {
+        int out = side ? dx : dy;
+        if (rim.direction == Pipe::Left || rim.direction == Pipe::Up) {
+            out = -out;
+        }
+        int reach = plant.extension() * unit;
+        int half = side ? halfWidth : halfHeight;
+        if (!reach || out <= -half || out >= reach + half ||
+            std::abs(side ? dy : dx) >= (side ? halfHeight : halfWidth) + 8 * unit) {
             continue;
         }
         if (star) {

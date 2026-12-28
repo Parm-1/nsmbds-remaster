@@ -30,8 +30,11 @@ struct Course {
     bool sewerCourse() const {
         return address.world == 2 && address.course == 3;
     }
+    bool duneCourse() const {
+        return address.world == 2 && address.course == 4 && address.area == 1 && viewId == 0;
+    }
     bool desertLead() const {
-        return firstDesertCourse() || cloudCourse() || (sewerCourse() && address.area == 1 && goal);
+        return firstDesertCourse() || cloudCourse() || duneCourse() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -85,7 +88,12 @@ struct Course {
         int floor, trigger;
     };
     std::optional<Bridge> bridge;
-    std::vector<Spawn> walkers, seesaws, launchers, dryBones;
+    struct WalkerSpawn {
+        int x, y;
+        bool winged = false;
+    };
+    std::vector<WalkerSpawn> walkers;
+    std::vector<Spawn> seesaws, launchers, dryBones;
     std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
     struct Follow {
         int upper, lower; // distances from the top of the view, in pixels
@@ -111,7 +119,14 @@ struct Course {
         int left, top, right, bottom, altitude;
     };
     std::optional<CloudZone> cloudZone;
-    std::vector<Spawn> pipePlants;
+    struct PlantRim {
+        int x, y;
+        Pipe direction = Pipe::Up;
+        bool horizontal() const {
+            return direction == Pipe::Left || direction == Pipe::Right;
+        }
+    };
+    std::vector<PlantRim> pipePlants;
     struct Arrow {
         int x, y;
         unsigned direction;
@@ -135,6 +150,13 @@ struct Course {
         unsigned event;
     };
     std::optional<Switch> waterSwitch;
+    // SunaSurface and its controlling switch share a course event.
+    std::vector<Switch> dunes;
+    struct SandSwitch : Switch {
+        bool inverted;
+        bool hidden = false;
+    };
+    std::vector<SandSwitch> sandSwitches;
     std::vector<Spawn> manholes, swoopers;
     struct PlantSpawn {
         int x, y;

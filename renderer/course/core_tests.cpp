@@ -236,6 +236,13 @@ static void actorEdges() {
     draw.anchor = {16, 16, -1, .5f};
     draw.scaleY = -1;
     check({8, 8, 16, 16}, 1, 2, 2);
+    // The horizontal plant rotates before scaling and clipping.
+    draw.swapAxes = true;
+    check({16, 16, 24, 24}, 2, 3, 4);
+    draw.clip = {18, 16, 24, 22};
+    check({18, 16, 24, 22}, 2, 3, 4);
+    draw.clip = {};
+    draw.swapAxes = false;
     // Include the first and last possible sample centers at 16x.
     draw.anchor = {16 + 1.f / 32, 16 - 1.f / 32, -1, .5f};
     check({8, 7, 17, 16}, 0, 2, 6);
@@ -3468,6 +3475,90 @@ static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint3
     }
 }
 
+static void oasisRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 10);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned i = 0; i < Controls::drainRunTicks; ++i) {
+        if (Controls::startsNextCourse(i)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::oasisRun(i));
+        s.dirty.clear();
+    }
+    CHECK(Controls::startsNextCourse(Controls::drainRunTicks) && s.cleared() && s.advance());
+    auto &room = s.room();
+    CHECK(room.duneCourse() && room.dunes.size() == 4 && room.sandSwitches.size() == 3);
+    CHECK(room.pipePlants.size() == 10 && room.groundPlants.size() == 2);
+    for (unsigned id : {0x7c, 0x7d, 0x8c, 0x8d}) {
+        for (auto tile : room.terrain.panels[id]) {
+            CHECK((tile >> 12) == 13 && (tile & 1023));
+        }
+    }
+    CHECK(std::ranges::any_of(room.pipePlants,
+                              [](auto at) { return at.direction == Pipe::Right && at.x == 1248 && at.y == 416; }));
+    CHECK(std::ranges::any_of(room.pipePlants,
+                              [](auto at) { return at.direction == Pipe::Down && at.x == 1648 && at.y == 656; }));
+    CHECK(std::ranges::count(room.walkers, true, &Course::WalkerSpawn::winged) == 2);
+    CHECK(s.coins == 6 && s.extraLives == 3 && s.completedStars == 14 && !s.starCoinMask);
+    auto hidden = std::ranges::find(room.sandSwitches, true, &Course::SandSwitch::hidden);
+    CHECK(hidden != room.sandSwitches.end());
+    auto &brick = room.terrain.cells[hidden->y / 16 + 1][hidden->x / 16];
+    CHECK(brick == 0x50);
+    // USA clean boot frames 48354..51735. The original zooms in on
+    // the victory animation starting at tick 3125.
+    std::uint32_t hash = 2166136261u, scroll = hash;
+    bool sideways = false, flat = false, raised = false, winged = false;
+    auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
+    for (unsigned t = 0; t < Controls::oasisTicks; ++t) {
+        s.step(Controls::oasisRun(Controls::drainRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(!s.deaths && s.cleared() == (t + 1 == Controls::oasisTicks));
+        winged |= std::ranges::any_of(s.enemies, &Stage::Walker::winged);
+        for (auto &a : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(a));
+            sideways |= a.swapAxes;
+            flat |= !a.spring && a.count == 12 && a.anchor[3] == 0.7f;
+            raised |= a.spring && a.count == 156 && a.scaleY == 96.f;
+        }
+        if (t == 1929) {
+            CHECK(brick == 0x18 && s.dirty.size() == 1);
+        }
+        if (t == 1980) {
+            CHECK(s.player.vx == -0x2400 && s.player.vy == -0x3700);
+        }
+        if (t == 2296) {
+            for (const auto &plant : s.groundPlants) {
+                CHECK(plant.base.y == 384 * Body::unit);
+            }
+            CHECK(s.onBoard() && s.player.grounded && s.player.vy == 0);
+        }
+        if (t == 3124) {
+            CHECK(hash == 0xd284583cu && scroll == 0xe3de3505u);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x98232fd4u && scroll == 0xbc072539u);
+    CHECK(sideways && flat && raised && winged);
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    CHECK(s.stomps == 5 && s.coins == 8 && s.atCheckpoint() && !s.transfers && !s.sideExits);
+    CHECK(s.goal.points == 400 && s.goal.timeBonus == 16750 && s.completedStars == 14 && s.extraLives == 3);
+    std::cout << "oasis_run_frames=" << Controls::oasisRunTicks << " oasis_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << '\n';
+    s.restart();
+    CHECK(brick == 0x50 && !s.atCheckpoint() && !s.cleared());
+    for (auto &sw : s.sandButtons) {
+        CHECK(!sw.revealed && !sw.contacts && !sw.remaining);
+    }
+    for (auto &d : s.dunes) {
+        CHECK(!d.fraction);
+    }
+}
+
 static void chuteRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 9);
@@ -4183,6 +4274,7 @@ int main(int argc, char **argv) {
         desert(cart);
         cloudRun(cart);
         chuteRun(cart);
+        oasisRun(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, false);

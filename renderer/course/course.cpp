@@ -44,7 +44,8 @@ void copy(Bytes data, void *dest, size_t capacity) {
 // Static QuadGrid pipes have collision cells but no BG2 panels. Decode the
 // shared IDokan tiles into unused character slots once. They then participate
 // in the ordinary terrain bake, scroll and damage masks with no actor draws.
-void bakePipes(g3::Terrain &t, Bytes bank, const std::bitset<0x600> &panels) {
+void bakePipes(g3::Terrain &t, const auto &read, const std::bitset<0x600> &panels) {
+    auto bank = read(0x6f9);
     constexpr unsigned characters = 0xc000 / 64;
     std::bitset<characters> used;
     // Reserve every referenced panel and the shared replacement tiles
@@ -68,7 +69,7 @@ void bakePipes(g3::Terrain &t, Bytes bank, const std::bitset<0x600> &panels) {
     // The normal layer palettes occupy banks 0..5. BG2 banks 10..12
     // are free across all four shared palette sets.
     copy(colors, t.palette + 0x2a00, 3 * 512);
-    std::array<std::array<unsigned, 4>, 28> atlas{};
+    std::array<std::array<unsigned, 4>, 32> atlas{};
     unsigned next = 38; // skip animated characters, including blank phases
     for (unsigned i = 0; i < std::size(gQuadGridValuesTile70); ++i) {
         auto id = gQuadGridValuesTile70[i];
@@ -76,24 +77,43 @@ void bakePipes(g3::Terrain &t, Bytes bank, const std::bitset<0x600> &panels) {
             continue;
         }
         const auto &src = gTextureSourceTable[id - 1];
-        if ((src.file & 0xffff) != 0x6f9) {
+        auto file = src.file & 0xffff;
+        auto image = pixels;
+        unsigned slot = src.texture, palette = 10 + src.palette / 0x20, bias = 0;
+        if (file == 0x6f9) {
+            require(slot < 28 && src.palette <= 0x40, "Unknown static pipe tile");
+            image = pixels.subspan(slot * 256, 256);
+        } else if (file >= 0x6f5 && file <= 0x6f8) {
+            // Metal joints have collision cells too. Each quadrant
+            // owns a sixteen-color palette. Pack all four into BG2
+            // bank 13, preserving transparent index zero.
+            auto piece = read(file);
+            auto start = dword(piece, 16);
+            auto tex = slice(piece, start, piece.size() - start);
+            image = slice(tex, dword(tex, 20), 256);
+            slot = 28 + file - 0x6f5;
+            palette = 13;
+            bias = (file - 0x6f5) * 16;
+            copy(slice(tex, dword(tex, 56), 32), t.palette + 0x2d00 + bias, 32);
+        } else {
             continue;
         }
-        require(src.texture < atlas.size() && src.palette <= 0x40, "Unknown static pipe tile");
-        auto &tiles = atlas[src.texture];
+        auto &tiles = atlas[slot];
         for (unsigned q = 0; q < 4; ++q) {
             if (!tiles[q]) {
                 while (next < characters && used[next]) {
                     ++next;
                 }
                 require(next < characters, "Static pipe characters exceed BG2 capacity");
-                unsigned offset = src.texture * 256 + (q / 2) * 128 + (q % 2) * 8;
+                unsigned offset = (q / 2) * 128 + (q % 2) * 8;
                 for (unsigned y = 0; y < 8; ++y) {
-                    std::memcpy(t.characters + next * 64 + y * 8, pixels.data() + offset + 16 * y, 8);
+                    auto row = image.subspan(offset + 16 * y, 8);
+                    std::transform(row.begin(), row.end(), t.characters + next * 64 + y * 8,
+                                   [bias](auto index) { return index ? index + bias : 0; });
                 }
                 tiles[q] = next++;
             }
-            t.panels[0x70 + i][q] = u16(tiles[q] | ((10 + src.palette / 0x20) << 12));
+            t.panels[0x70 + i][q] = u16(tiles[q] | (palette << 12));
         }
     }
 }
@@ -366,6 +386,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.cameraFence.reset();
     c.water.reset();
     c.waterSwitch.reset();
+    c.dunes.clear();
+    c.sandSwitches.clear();
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
@@ -377,8 +399,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.stones.push_back(stone);
             }
         }
-        if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
-            c.walkers.push_back({x + 8, y + 16});
+        bool flying = c.duneCourse() && word(entry, 0) == 0xba;
+        if ((word(entry, 0) == 0x94 || flying) && !word(entry, 6) && !dword(entry, 8)) {
+            c.walkers.push_back({x + 8, y + 16, flying});
         }
         if (c.sewerRoom() && word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8)) {
             require(placed < 32, "Too many placed coins in sewer");
@@ -404,14 +427,51 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
-        // CheckpointFlag uses the sign of the distance to the player.
-        // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        if (kind == 0xc6 && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if ((c.duneCourse() && !settings) || (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000))) {
+                // Pair the start marker with the next matching end on
+                // its row. A gap between pairs lets the camera climb.
+                int right = c.left + c.width;
+                for (size_t j = 0; j < c.objects; ++j) {
+                    auto end = actors.subspan(j * 12, 12);
+                    if (word(end, 0) == 0xc7 && 16 * word(end, 4) == y && !word(end, 6) && dword(end, 8) == settings) {
+                        int edge = 16 * word(end, 2);
+                        if (edge > x) {
+                            right = std::min(right, edge + 16);
+                        }
+                    }
+                }
+                bool floor = settings == 0 || settings == 0x1000;
+                c.scrollLimits.push_back({x, right, floor ? y + 16 - 192 : y, floor});
+            }
+        }
+        if (c.duneCourse()) {
+            unsigned event = word(entry, 6), settings = dword(entry, 8);
+            if (kind == 0x8d && settings == 0x10000000 && event && event < 256) {
+                c.dunes.push_back({x, y, event});
+            } else if (kind == 0x6b && event && event < 256 && (settings & ~1u) == 0x100) {
+                c.sandSwitches.push_back({{x, y, event}, bool(settings & 1)});
+            } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
+                c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            } else if (!event && !settings && kind == 0x78) {
+                c.groundPlants.push_back({x + 16, y + 32});
+            } else if (!event && !settings && kind >= 0x17 && kind <= 0x1a) {
+                // VPakkun starts one pipe-width behind the rim. Store
+                // the opening itself in course coordinates.
+                constexpr Pipe directions[]{Pipe::Up, Pipe::Down, Pipe::Right, Pipe::Left};
+                auto direction = directions[kind - 0x17];
+                constexpr int dx[]{16, 16, 32, 0};
+                constexpr int dy[]{0, 32, 16, 16};
+                c.pipePlants.push_back({x + dx[kind - 0x17], y + dy[kind - 0x17], direction});
+            }
+        }
         // Upright, unshifted floor switch with no prerequisite flag.
         if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
             c.waterSwitch = {x, y, word(entry, 6)};
         }
-        if (c.sewerRoom() && kind == 0xe7) {
+        if ((c.sewerRoom() || c.duneCourse()) && kind == 0xe7) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
@@ -435,21 +495,6 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 constexpr int dx[] = {8, 7, 8, 8, 8, 8, 7, 8};
                 constexpr int dy[] = {8, 8, 7, 7, 8, 7, 8, 6};
                 c.gates.push_back({x + dx[settings], y + dy[settings], settings});
-            } else if (kind == 0xc6 && (settings == 0x10001000u || settings == 0x1000)) {
-                // Pair the start marker with the next matching end on
-                // its row. A gap between pairs lets the camera climb.
-                int right = c.left + c.width;
-                for (size_t j = 0; j < c.objects; ++j) {
-                    auto end = actors.subspan(j * 12, 12);
-                    if (word(end, 0) == 0xc7 && 16 * word(end, 4) == y && !word(end, 6) && dword(end, 8) == settings) {
-                        int edge = 16 * word(end, 2);
-                        if (edge > x) {
-                            right = std::min(right, edge + 16);
-                        }
-                    }
-                }
-                bool floor = settings == 0x1000;
-                c.scrollLimits.push_back({x, right, floor ? y + 16 - 192 : y, floor});
             } else if (kind == 0xc6 && settings == 0x10000000u && (!c.chuteCorner || y > c.chuteCorner->y)) {
                 c.chuteCorner = {x, y};
             } else if (kind == 0xc7 && settings == 0x10000000u && (!c.upperStop || y < c.upperStop->y)) {
@@ -534,6 +579,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xbd && !word(entry, 6) && dword(entry, 8) == 4) {
             c.cannons.push_back({x + 16, y - 48});
         }
+        // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
             auto retry = c.find(settings[1]);
             if (retry && retry->view == c.viewId && retry->type == 0) {
@@ -603,7 +649,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.cloudCourse() || c.sewerRoom() || !c.ropes.empty()) {
+    if (c.towerShaft() || c.cloudCourse() || c.duneCourse() || c.sewerRoom() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -712,9 +758,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         auto &dst = t.layers[i];
         dst.left = c.left;
-        dst.bottomCameraY = c.top + c.height - 192;
-        dst.verticalRate = gParallaxFactors[layer(b, 12) & 15];
-        dst.offset = 288 + 32 * int(s16(layer(b, 14)));
+        // Mode 5 follows the top of the view. The descent to the
+        // pool stays within the two map halves, so the GPU and pan
+        // damage tracker can use the same precomputed origin.
+        unsigned mode = layer(b, 12);
+        bool fromTop = (mode >> 4) == 5;
+        dst.bottomCameraY = fromTop ? c.top : c.top + c.height - 192;
+        dst.verticalRate = gParallaxFactors[mode & 15];
+        dst.offset = (fromTop ? 0 : 288) + 32 * int(s16(layer(b, 14)));
         int horizontal = gParallaxFactors[layer(b, 10) & 15];
         unsigned kind = (i ? gBg3LineScrollRowListIndices : gBg1LineScrollRowListIndices)[screen];
         auto row = kind ? (i ? gBg3LineScrollRowLists : gBg1LineScrollRowLists)[kind - 1] : nullptr;
@@ -761,6 +812,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             writer.WriteRectFromRowEntries(&w);
         }
     }
+    // Switch blocks are actor records. Their brick is absent from the
+    // tile layer until the actor is instantiated.
+    for (auto &button : c.sandSwitches) {
+        if (button.hidden) {
+            auto row = (button.y + 16) / 16, col = button.x / 16;
+            require(unsigned(row) < std::size(t.cells) && unsigned(col) < std::size(t.cells[0]),
+                    "Switch block outside tile map");
+            t.cells[row][col] = 0x50;
+            writer.used.set(0x50);
+        }
+    }
     if (c.redSwitch) {
         // RefreshAlternatePair copies the four characters at 0x1e80.
         // Keep both images resident and only invalidate changed cells.
@@ -782,7 +844,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
-    bakePipes(t, file(0x6f9), writer.used);
+    bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 }
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
@@ -793,7 +855,7 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
         return;
     }
     if (!following) {
-        if (start().firstDesertCourse() || start().cloudCourse()) {
+        if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
         } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
             following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});

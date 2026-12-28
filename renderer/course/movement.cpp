@@ -2,6 +2,7 @@
 #include "types.h"
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstdlib>
 
@@ -68,6 +69,9 @@ constexpr int scaled(int value, int scale) {
 constexpr int pixelRatio(int minor, int major) {
     return ((minor << 12) + major / 2) / major;
 }
+struct PointRecord {
+    int mX, mY, mTargetY;
+};
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -305,6 +309,8 @@ void Stage::place(const Course::Entrance *entry) {
     facing = 1;
     held = runHeld = startFall = jumping = false;
     jumpStage = jumpChain = turnTicks = turned = 0;
+    dunes.assign(course->dunes.size(), {});
+    sandButtons.assign(course->sandSwitches.size(), {});
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = false;
     waterRise = 0;
@@ -345,7 +351,12 @@ void Stage::place(const Course::Entrance *entry) {
     plants.clear();
     plants.reserve(course->pipePlants.size());
     for (auto rim : course->pipePlants) {
-        plants.push_back({rim});
+        auto &plant = plants.emplace_back(PipePlant{rim});
+        // Horizontal and vertical mouths in the sand course use
+        // different waits between emergence and retraction.
+        if (course->duneCourse()) {
+            plant.exposed = rim.horizontal() ? 66 : 58;
+        }
     }
     spiked.clear();
     spiked.reserve(course->spiked.size());
@@ -644,6 +655,128 @@ void Stage::advanceCannon() {
     }
 }
 
+std::array<Stage::Dune::Point, 12> Stage::Dune::profile() {
+    std::array<Point, 12> points{};
+    for (size_t i = 0; i < points.size(); ++i) {
+        const auto &p = gPointsPositiveY[i];
+        points[i] = {p.mX - 128 * unit, p.mTargetY - p.mY};
+    }
+    return points;
+}
+
+int Stage::Dune::bottom() {
+    return sandBottom;
+}
+
+int Stage::Dune::line(int localX, int *angle) const {
+    if (!fraction) {
+        return 0;
+    }
+    int x = localX + 128 * unit;
+    for (size_t i = 1; i < std::size(gPointsPositiveY); ++i) {
+        const auto &a = gPointsPositiveY[i - 1], &b = gPointsPositiveY[i];
+        if (x <= b.mX) {
+            int y0 = scaled(a.mTargetY, fraction), y1 = scaled(b.mTargetY, fraction);
+            if (angle) {
+                *angle = ComputeAngleFromComponents(y1 - y0, b.mX - a.mX);
+            }
+            // Every horizontal span in the cartridge profile is a
+            // power of two. Round to the nearest fixed-point unit.
+            int span = b.mX - a.mX;
+            return y0 + int((std::int64_t(y1 - y0) * (x - a.mX) + span / 2) >> std::countr_zero(unsigned(span)));
+        }
+    }
+    return 0;
+}
+
+void Stage::advanceSand(const Body &before) {
+    auto &p = player;
+    std::bitset<256> events;
+    for (size_t i = 0; i < sandButtons.size(); ++i) {
+        auto &state = sandButtons[i];
+        auto at = course->sandSwitches[i];
+        if (state.remaining) {
+            if (!--state.remaining) {
+                state.contacts = 0;
+            }
+        }
+        if (at.hidden && !state.revealed) {
+            continue;
+        }
+        bool pressed = state.contacts >= 2;
+        if (pressed && state.contacts < 5 && ++state.contacts == 5) {
+            state.remaining = 0x36 * 10;
+        }
+        if (state.remaining) {
+            events.set(at.event);
+        }
+        int top = (at.y + (!at.hidden && !at.inverted) + (pressed ? 12 : 0)) * unit;
+        int x = at.x * unit;
+        bool overlap = p.x >= x - 4 * unit && p.x < x + 21 * unit;
+        if (!at.inverted && overlap && p.vy >= 0 && before.y < top + 4 * unit && p.y >= top) {
+            p.y = top;
+            p.vy = 2 * unit;
+            p.grounded = true;
+            groundTimer = 4;
+            startFall = false;
+            if (!pressed) {
+                ++state.contacts;
+            }
+        } else if (at.inverted && overlap && p.vy < 0 && before.y - height() >= (at.y + 16) * unit &&
+                   p.y - height() <= (at.y + 16) * unit) {
+            p.y = (at.y + 16) * unit + height();
+            p.vy = 0;
+            if (!pressed) {
+                state.contacts = 2;
+            }
+        } else {
+            if (!pressed) {
+                state.contacts = 0;
+            }
+            // The extended switch has a moving collider, including its
+            // sides. Wall jumps may start here before the brick below.
+            if (!at.inverted && p.y > top + 3 * unit && p.y - height() < top + tileSize && (!p.grounded || pressed)) {
+                int side = p.vx > 0 ? 1 : -1;
+                int edge = x + (side > 0 ? -8 : 24) * unit;
+                if (pressed && before.x >= x + 17 * unit && before.x <= x + 25 * unit && p.y >= top + 4 * unit &&
+                    p.vx > 0) {
+                    p.x = std::max(p.x, x + 25 * unit);
+                } else if ((before.x - edge) * side <= 0 && (p.x - edge) * side >= 0 && p.vx) {
+                    p.x = edge;
+                    p.vx = 0;
+                    if (p.vy > 0 && !wallCooldown) {
+                        slideSide = side;
+                        wallGrace = 2;
+                    }
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < dunes.size(); ++i) {
+        auto &dune = dunes[i];
+        auto at = course->dunes[i];
+        bool active = events[at.event];
+        if (dune.fraction != (active ? unit : 0)) {
+            int local = p.x - at.x * unit;
+            bool carry =
+                p.grounded && local >= -128 * unit && local <= 144 * unit && p.y == at.y * unit - dune.line(local);
+            ApproachTargetValueByFraction(&dune.fraction, active ? unit : 0, 0x80, 0x100, 16);
+            if (carry) {
+                p.y = at.y * unit - dune.line(local);
+            }
+            // The root follows the same surface as a rider. Update
+            // its mesh and jaw collider together only during motion.
+            for (size_t j = 0; j < groundPlants.size(); ++j) {
+                auto root = course->groundPlants[j];
+                int offset = root.x - at.x;
+                if (root.y == at.y && offset >= -128 && offset <= 144) {
+                    groundPlants[j].base.y = at.y * unit - dune.line(offset * unit);
+                }
+            }
+        }
+    }
+}
+
 void Stage::followTower(int previous, bool guided) {
     // SegmentChain switches follow records after the 16 carry steps
     // and one angle step. Keep the launch limits on the zero-speed
@@ -834,6 +967,42 @@ g3::Camera Stage::camera(bool collision) const {
     view.setCounters(coins, seconds());
     return view;
 }
+// Goomba::AdvanceFacingMove integrates the previous vertical speed
+// before gravity. Four short hops alternate with a walking interval.
+void Stage::advanceWinged(Walker &e) {
+    if (e.wait) {
+        --e.wait;
+    }
+    if (e.turn) {
+        e.vy = std::min(e.vy + 0x300, 4 * unit);
+        move(e, false);
+        if (!--e.turn) {
+            e.facingFrames = e.wait = e.hops = 0;
+        }
+        return;
+    }
+    auto speed = e.vx;
+    move(e, false);
+    ++e.facingFrames;
+    if (e.grounded) {
+        if (speed != e.vx || (!(e.facingFrames & 63) && (player.x < e.x) != (speed < 0))) {
+            e.vx = -speed;
+            e.turn = 12;
+            return;
+        }
+        if (!e.wait) {
+            e.vy = -unit;
+            if (++e.hops == 4) {
+                e.hops = 0;
+                e.wait = 0x50;
+            }
+        }
+    } else {
+        e.vy = std::min(e.vy + 0x300, 4 * unit);
+    }
+    e.animation = (e.animation + (e.wait ? 1 : 2)) % 32;
+}
+
 void Stage::spawn() {
     if (!firstWalker && next == course->walkers.size() && nextKoopa == course->koopas.size()) {
         return;
@@ -842,7 +1011,9 @@ void Stage::spawn() {
     auto walker = [&](const auto &p) {
         if (p.x >= course->left && p.x < course->left + course->width && p.y >= course->top &&
             p.y <= course->top + course->height) {
-            enemies.push_back({p.x * unit, p.y * unit, gVelocityXByDirection[player.x < p.x * unit]});
+            auto &enemy = enemies.emplace_back(p.x * unit, p.y * unit, gVelocityXByDirection[player.x < p.x * unit]);
+            enemy.origin = unsigned(&p - course->walkers.data());
+            enemy.winged = p.winged;
         }
     };
     // The camera trails the player on a reversal. Allow the same
@@ -850,14 +1021,23 @@ void Stage::spawn() {
     while (firstWalker && course->walkers[firstWalker - 1].x >= player.column() - 208) {
         walker(course->walkers[--firstWalker]);
     }
-    while (next < course->walkers.size() && course->walkers[next].x < view.x + 256 + 64) {
-        walker(course->walkers[next++]);
+    int walkerEdge = view.x + 256 + (course->duneCourse() ? 56 : 64);
+    while (next < course->walkers.size()) {
+        auto &at = course->walkers[next];
+        if (at.x >= walkerEdge - (at.winged ? 2 : 0)) {
+            break;
+        }
+        walker(at);
+        ++next;
     }
     // Activate when the inner edge of the spawn reaches the view margin.
     while (nextKoopa < course->koopas.size()) {
         const auto &p = course->koopas[nextKoopa];
+        // In the dunes the red ledge patrols enter the active list
+        // one tile closer to the viewport than the flying patrols.
+        int margin = (course->duneCourse() && p.red && !p.winged) ? 48 : 64;
         if (course->slideChute ? p.y >= view.y + 192 + 62
-                               : p.x - (p.winged ? wingWidth / unit : 4) > view.x + 256 + 64) {
+                               : p.x - (p.winged ? wingWidth / unit : 4) > view.x + 256 + margin) {
             break;
         }
         ++nextKoopa;
@@ -974,18 +1154,20 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     }
     // Leaving a ledge during a rise can bring the trailing shoulder
     // into the opposite wall. Preserve the velocity away from the wall.
-    if (controlled && course->sewerRoom() && b.vy < 0 && b.vx < 0 && (flags(x + side, y - upper) & solid) &&
-        !(flags(x, y - upper) & solid)) {
+    if (controlled && (course->sewerRoom() || course->duneCourse()) && b.vy < 0 && b.vx < 0 &&
+        (flags(x + side, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
     }
     int edge = x + probe;
     bool lowerWall = flags(edge, y - 4 * unit) & solid;
     bool upperWall = flags(edge, y - upper) & solid;
-    // Within the first fractional pixel of a ledge the descending foot
-    // still owns the contact. Allow the landing before resolving the wall.
-    bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 && (b.y & (tileSize - 1)) < unit &&
-                  (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
+    // A slight overlap with a ledge belongs to the leading foot.
+    // Below one full pixel the landed-step animation is skipped.
+    int depth = b.y & (tileSize - 1);
+    bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 &&
+                  depth < (course->duneCourse() ? 2 : 1) * unit && (y & -tileSize) == (b.y & -tileSize) &&
+                  (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
     if (corner) {
         lowerWall = false;
     }
@@ -1052,6 +1234,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     b.x = x;
     bool grounded = b.grounded;
     b.grounded = false;
+    if (controlled && !dunes.empty()) {
+        riding = false;
+    }
     if (b.vy >= 0) {
         // Shape 10 fills the row below a slope. Where the surface
         // above ends, its own zero-depth profile is the flat landing.
@@ -1092,7 +1277,8 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
             // next grounded step snaps flush without interrupting the run.
-            if (controlled && !grounded && groundTimer && !(flags(x, y) & solid)) {
+            if (controlled && !grounded && groundTimer && !(flags(x, y) & solid) &&
+                (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid)) {
                 y += unit;
             }
             b.vy = controlled ? 0x2000 : 0;
@@ -1137,7 +1323,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 continue;
             }
             int stop = (top & -tileSize) + tileSize + height;
-            y = controlled && course->sewerRoom() && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
+            y = controlled && (course->sewerRoom() || course->duneCourse()) && !(info & (block | brick))
+                    ? std::max(y, stop - unit)
+                    : stop;
             b.vy = 0;
             if (controlled && cannon.phase == Cannon::Launch) {
                 // The cannon stops on the last pixel inside the head sensor.
@@ -1159,6 +1347,33 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                         }
                     }
                 }
+            }
+            break;
+        }
+    }
+    if (!b.grounded && !dunes.empty()) {
+        for (size_t i = 0; i < dunes.size(); ++i) {
+            auto at = course->dunes[i];
+            int local = x - at.x * unit;
+            if (local < -128 * unit || local > 144 * unit) {
+                continue;
+            }
+            int angle = 0;
+            int top = at.y * unit - dunes[i].line(local, &angle);
+            if (b.y > top + 6 * unit || y < top - (grounded && b.vy >= 0 ? 6 * unit : 0)) {
+                continue;
+            }
+            // During a rise the feet may brush an uphill segment.
+            // Correct the overlap but retain takeoff velocity.
+            y = top;
+            if (b.vy >= 0) {
+                b.grounded = true;
+                if (controlled) {
+                    boardAngle = angle;
+                    floorShape = boardShape(angle);
+                    riding = true;
+                }
+                b.vy = controlled && !GetSlopeClassForAngle(angle) ? 2 * unit : 0;
             }
             break;
         }
@@ -1185,7 +1400,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
         }
     }
-    return corner;
+    return corner && depth < unit;
 }
 
 Course::Stone::Stone(int x, int y, unsigned settings) : x(x), y(y) {
@@ -2207,6 +2422,16 @@ void Stage::addCoin() {
 void Stage::strike(int x, int y, unsigned info) {
     int column = x & -tileSize, row = y & -tileSize;
     bool isBrick = info & brick;
+    if (isBrick) {
+        for (size_t i = 0; i < sandButtons.size(); ++i) {
+            auto at = course->sandSwitches[i];
+            if (at.hidden && at.x * unit == column && (at.y + 16) * unit == row) {
+                replace(x, y, 0x18);
+                sandButtons[i].revealed = true;
+                return;
+            }
+        }
+    }
     unsigned index = info & 63;
     auto table =
         isBrick ? std::span<const int>(gStrikeObjectCodesKind1) : std::span<const int>(gStrikeObjectCodesKind0);
@@ -3313,9 +3538,10 @@ void Stage::swim(Controls input, bool pressed) {
     }
     // AdvanceSwim applies buoyancy after a plunge until downward speed
     // falls below 0x400. Gravity tests the previous target on entry.
-    enteringWater = entering || (enteringWater && p.vy > 0x400);
+    bool braking = enteringWater;
+    enteringWater = entering || (braking && p.vy > 0x400);
     int fall = enteringWater ? -unit : input.jump ? 0x800 : 0x1800;
-    int previousTarget = entering ? -gVerticalTargetTables[0][0] : fall;
+    int previousTarget = entering ? -gVerticalTargetTables[0][0] : braking ? -unit : fall;
     int acceleration = -gVerticalAccelerationTables[0][p.vy <= 0 ? 4 : p.vy > previousTarget ? 6 : 5];
     p.vy += std::clamp(fall - p.vy, -acceleration, acceleration);
 }
@@ -3648,11 +3874,15 @@ void Stage::step(Controls input) {
                 turnTicks = 8;
                 turned = 7;
             }
-        } else if (turnTicks && p.grounded && p.vy >= 0) {
+        } else if ((turnTicks || (course->duneCourse() && !input.direction && facing * p.vx < 0)) && p.grounded &&
+                   p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
             p.vx -= std::clamp(p.vx, -brake, brake);
-            --turnTicks;
+            // Releasing the pad mid-turn still brakes against facing.
+            if (turnTicks) {
+                --turnTicks;
+            }
         } else if (turned && p.grounded && p.vy >= 0 && input.direction == facing) {
             // UpdateAccelerationDuringFacingReversal uses 0x400 while
             // PLAYER_ANIMATION_TRNED plays after the eight-tick pause.
@@ -3721,10 +3951,19 @@ void Stage::step(Controls input) {
     bool gateContact = false;
     if (course->sewerRoom()) {
         gateContact = advanceChute(before, diving);
-        if (course->water) {
-            advanceWater(before);
-        }
         diving = pound.phase == GroundPound::Phase::Dive;
+    }
+    if (course->water) {
+        advanceWater(before);
+    }
+    if (!dunes.empty()) {
+        advanceSand(before);
+    }
+    // The entry probe runs after motion. The plunge brake is already
+    // visible on this tick, before AdvanceSwim starts on the next one.
+    if (course->duneCourse() && course->water && !submerged && !p.grounded && p.vy > 0x3000 &&
+        p.y - centre >= course->water->level * unit - waterRise) {
+        p.vy = unit;
     }
     if (dropping && p.grounded) {
         slideDrop = 0;
@@ -3763,11 +4002,12 @@ void Stage::step(Controls input) {
         // enough. Brake only if the wall stopped the horizontal step.
         if (towardWall && !atFloor &&
             (p.vy >= -gVerticalTargetTables[0][2] ||
-             (course->sewerRoom() && before.vx * input.direction > 0 && !p.vx))) {
+             ((course->sewerRoom() || course->duneCourse()) && before.vx * input.direction > 0 && !p.vx))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact = before.vx * input.direction > 0 && before.x + before.vx != p.x;
-            int upperProbe = course->sewerRoom() ? (form == Form::Small ? 11 : 19) * unit : height();
+            int upperProbe =
+                (course->sewerRoom() || course->duneCourse()) ? (form == Form::Small ? 11 : 19) * unit : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
                 wallGrace = shortDrop && !(course->water && slideSide == input.direction)
@@ -3950,7 +4190,17 @@ void Stage::step(Controls input) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
             cameraX = old.x + std::clamp(target - old.x, -1, 1);
         } else if (!firstStep) {
-            followHall(p.x, before.x, p.vx);
+            // Camera lead uses the horizontal step before the side
+            // contact resets speed, including the switch collider.
+            followHall(p.x, before.x, course->duneCourse() ? before.vx : p.vx);
+        }
+        if (course->duneCourse()) {
+            cameraY = std::clamp(old.y, p.row() - course->walking.lower, p.row() - course->walking.upper);
+            for (auto limit : course->scrollLimits) {
+                if (p.x >= limit.left * unit && p.x < limit.right * unit && old.y <= limit.y) {
+                    cameraY = std::min(cameraY, limit.y);
+                }
+            }
         }
         // A ground-level jump leaves the horizon fixed. Track the launch
         // to the high pipe and follow the descent until the view bottoms out.
@@ -4006,7 +4256,7 @@ void Stage::step(Controls input) {
             advanceCloud(cloudView, box.halfWidth, box.halfHeight, diving);
         }
         if (!plants.empty()) {
-            advancePlants(old.x, box.halfWidth, box.halfHeight);
+            advancePlants(old, box.halfWidth, box.halfHeight);
         }
         if (!spiked.empty()) {
             advanceSpiked(old.x, box.halfWidth, box.halfHeight);
@@ -4016,9 +4266,48 @@ void Stage::step(Controls input) {
         }
     }
     bool died = false;
-    std::erase_if(enemies, [&](Body &e) {
-        e.vy = std::min(e.vy + 0x300, 4 * unit);
-        move(e, false);
+    std::erase_if(enemies, [&](Walker &e) {
+        bool dunes = course->duneCourse();
+        // Backtracking past the active margin can release the newest
+        // spawn. Re-arm its cursor so a second approach starts afresh.
+        if (dunes && e.origin < course->walkers.size() && next == e.origin + 1 && e.column() > old.x + 346 &&
+            course->walkers[e.origin].x >= old.x + 312) {
+            --next;
+            return true;
+        }
+        if (e.winged) {
+            advanceWinged(e);
+        } else {
+            int speed = e.vx;
+            e.vy = std::min(e.vy + 0x300, 4 * unit);
+            if (e.turn) {
+                e.vx = 0;
+            }
+            move(e, false);
+            if (e.turn) {
+                --e.turn;
+                e.vx = speed;
+            } else if (dunes) {
+                // Goomba::AdvanceStopFlipSequence pauses for the turn.
+                if (speed != e.vx) {
+                    e.turn = 5;
+                }
+                if (speed > 0) {
+                    for (const auto &plant : plants) {
+                        if (plant.rim.direction != Pipe::Left || plant.extension() != 32 || plant.defeated) {
+                            continue;
+                        }
+                        int dx = plant.rim.x * unit - e.x;
+                        if (dx > 0 && dx <= 32 * unit && std::abs(plant.rim.y * unit - e.y) <= 16 * unit) {
+                            e.x -= speed;
+                            e.vx = -speed;
+                            e.turn = 6;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         if (e.y > bottom || (e.column() < old.x - 64 && e.column() < p.column() - 208)) {
             return true;
         }
@@ -4042,6 +4331,12 @@ void Stage::step(Controls input) {
         if (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0]) {
             ++stomps;
             bounceFromEnemy();
+            if (e.winged) {
+                e.winged = false;
+                e.turn = 0;
+                e.vy = 0;
+                return false;
+            }
             return true;
         }
         if (protection) {

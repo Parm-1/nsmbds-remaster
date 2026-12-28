@@ -261,6 +261,19 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 `cloud-run` measures all 27,637 gameplay ticks in nine segments. It excludes 9,407 DS frames between courses as well as the boot sequence. The native run finishes with 87 coins, fourteen Star Coins, two bonus lives and no deaths. Both routes check the checkpoint, Lakitu stomp, 100 flagpole points and 18,400 time bonus points. The DS runtime also runs the second screen and systems that the standalone port still lacks.
 
+#### World 2-4 main exit
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route oasis --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route oasis-run --runs 2
+```
+
+`oasis` measures 3,382 ticks on the World 2-4 main path from DS frame 48,354 through 51,735. The native practice start has zero coins and finishes with two. The clean DS run carries six into the course and finishes with eight.
+
+`oasis-run` measures 36,324 ticks across eleven clears. It excludes 4,200 boot frames and 11,212 map and transition frames, including 907 ticks after the World 2-3 exit. The linked native run finishes with eight coins, fourteen Star Coins and three extra lives. The last course includes the underwater passage, the switch wall jump, the raised sand and the flagpole. See [native coverage and limits](../course/README.md#world-2-4) when interpreting timing differences.
+
 #### World 2-3 main exit
 
 ```sh

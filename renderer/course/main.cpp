@@ -63,6 +63,8 @@ constexpr Route routes[] = {
     {"flood-run", Controls::floodRun, Controls::floodRunTicks, "1-1", 9},
     {"drain", Controls::drain, Controls::drainTicks, "2-3"},
     {"drain-run", Controls::drainRun, Controls::drainRunTicks, "1-1", 9},
+    {"oasis", Controls::oasis, Controls::oasisTicks, "2-4"},
+    {"oasis-run", Controls::oasisRun, Controls::oasisRunTicks, "1-1", 10},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -108,11 +110,12 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
-                                                "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
-                                                "sewer, sewer-run, flood, flood-run, drain or drain-run");
+                    throw std::invalid_argument(
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
+                        "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
+                        "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis or oasis-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -236,7 +239,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
-                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run]"
+                       "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -350,7 +353,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 9);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 10);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

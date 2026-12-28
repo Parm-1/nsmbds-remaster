@@ -37,6 +37,8 @@ struct Actor {
     // Models spinning on Y retain their material coordinates. Spring
     // caps use position.w as the weight of the vertical displacement.
     bool yaw : 1 = false, spring : 1 = false;
+    // Apply after yaw and before signed scale for a horizontal pipe.
+    bool swapAxes : 1 = false;
     // The castle reuses the two signed turn components for a rope's
     // bend in 1/128 pixels or the phases of the two surface waves.
     // Water uses the same wave strip as lava and finishes the list.
@@ -285,8 +287,12 @@ public:
                 x0 = std::min(box.left * c, box.right * c) - extent;
                 x1 = std::max(box.left * c, box.right * c) + extent;
             }
-            float bend = a.spring ? std::abs(a.scaleY) : 0.f;
-            cover(a, x0, x1, box.top - bend, box.bottom + bend);
+            if (a.swapAxes) {
+                cover(a, box.top, box.bottom, x0, x1);
+            } else {
+                float bend = a.spring ? std::abs(a.scaleY) : 0.f;
+                cover(a, x0, x1, box.top - bend, box.bottom + bend);
+            }
             finish(a);
         }
         if (left >= right) {

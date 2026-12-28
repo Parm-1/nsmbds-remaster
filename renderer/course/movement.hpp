@@ -354,7 +354,7 @@ struct Controls {
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
-               tick == cloudRunTicks;
+               tick == cloudRunTicks || tick == drainRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -458,6 +458,25 @@ struct Controls {
     static Controls drainRun(unsigned tick) {
         return tick < cloudRunTicks ? cloudRun(tick) : drain(tick - cloudRunTicks);
     }
+    static constexpr unsigned oasisTicks = 3382, oasisRunTicks = drainRunTicks + oasisTicks;
+    static Controls oasis(unsigned tick) {
+        // World 2-4. Swim through the canyon, hit the hidden switch
+        // block, wall jump back to the ledge and cross both raised dunes.
+        static constexpr unsigned edges[] = {
+            132,  177,  213,  258,  266,  311,  318,  349,  381,  415,  458,  497,  502,  520,  925,  934,  955,  964,
+            985,  994,  1015, 1024, 1045, 1054, 1075, 1084, 1105, 1114, 1135, 1144, 1177, 1186, 1207, 1216, 1236, 1270,
+            1292, 1326, 1354, 1389, 1413, 1448, 1476, 1511, 1534, 1569, 1590, 1616, 1637, 1648, 1685, 1715, 1772, 1805,
+            1920, 1930, 1951, 1977, 1979, 2011, 2042, 2051, 2253, 2286, 2300, 2313, 2373, 2391, 2407, 2443, 2476, 2508,
+            2541, 2573, 2606, 2638, 2664, 2696, 2719, 2751, 2780, 2812, 2838, 2870, 2914, 2944};
+        bool left = (tick >= 415 && tick < 457) || (tick >= 560 && tick < 590) || (tick >= 1856 && tick < 1937) ||
+                    (tick >= 2080 && tick < 2109);
+        bool wait = (tick >= 725 && tick < 795) || (tick >= 2109 && tick < 2233);
+        auto first = std::begin(edges);
+        return {left ? -1 : wait ? 0 : 1, true, bool((std::upper_bound(first, std::end(edges), tick) - first) & 1)};
+    }
+    static Controls oasisRun(unsigned tick) {
+        return tick < drainRunTicks ? drainRun(tick) : oasis(tick - drainRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -494,8 +513,9 @@ struct MovingLift {
 };
 
 struct PipePlant {
-    Course::Spawn rim;
+    Course::PlantRim rim;
     int cycle = -2, yaw = -0x4000;
+    std::uint8_t exposed = 62;
     bool defeated = false;
     int extension() const;
 };
@@ -862,6 +882,7 @@ class Stage {
     bool slideFall = false, slideBoost = false;
     void swim(Controls input, bool pressed);
     void advanceWater(const Body &before);
+    void advanceSand(const Body &before);
     bool advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);
@@ -872,7 +893,7 @@ class Stage {
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
-    void advancePlants(int viewX, int halfWidth, int halfHeight);
+    void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void bounceFromEnemy();
     void walkPokey(Body &b);
     bool landOnLift(Body &b, int oldY, bool controlled);
@@ -956,7 +977,16 @@ public:
     bool cleared() const {
         return goal.phase == Finish::Clear;
     }
-    std::vector<Body> enemies, shots;
+    struct Walker : Body {
+        Walker(Body b) : Body(b) {}
+        Walker(int x, int y, int vx = 0) : Body{x, y, vx} {}
+        unsigned origin = 0;
+        bool winged = false;
+        std::uint8_t turn = 0, facingFrames = 0, hops = 0, wait = 0, animation = 0;
+    };
+    void advanceWinged(Walker &e);
+    std::vector<Walker> enemies;
+    std::vector<Body> shots;
     std::vector<Koopa> koopas;
     std::vector<Item> items;
     std::vector<Bump> bumps;
@@ -1010,6 +1040,21 @@ public:
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0, sideExits = 0;
     unsigned placedCoinMask = 0;
+    struct Dune {
+        struct Point {
+            int x, rise;
+        };
+        static std::array<Point, 12> profile();
+        static int bottom();
+        int fraction = 0;
+        int line(int localX, int *angle = nullptr) const;
+    };
+    std::vector<Dune> dunes;
+    struct Button {
+        unsigned contacts = 0, remaining = 0;
+        bool revealed = false;
+    };
+    std::vector<Button> sandButtons;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     unsigned redTicks = 0;
     bool swimming = false;

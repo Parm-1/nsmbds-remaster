@@ -6,6 +6,8 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
+**Current coverage** — The [continuous replay](#world-2-4) clears 11 of the 86 main-world course slots, ending at World 2-4. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
 The active 4:3 view shows the coin count and time remaining. Every 100 regular coins earns a 1-Up. The clock runs through power changes and pauses during pipe and door transfers. Running out of time costs an attempt even when powered up. Regular coins and earned 1-Ups survive a death. Home restores the form and counters from the start of the current course. Timed levels start with the time specified by the starting area.
@@ -180,7 +182,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks World 2-3 through the main exit, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the main exits through World 2-4, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -798,7 +800,7 @@ build/linux/course/g3_course_tests --verify-drain-run "$rom" --scale 1
 
 The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The `flood` routes finish through the second side exit at (1817, 1744) with 432 seconds left. The `drain` routes cross a third side exit and emerge from a horizontal pipe in area 1, view 1. They end at (936, 240) with 800 flagpole points and a 20,200-point time bonus. The combined route earns an extra life when its coin count reaches 100. All eight replays have zero deaths.
 
-The combined replay verifies ten main-path clears across 86 main-world course slots. The loader can read all 176 main-world areas. The standalone sequence ends at World 2-3. Alternate routes, the secret exit and remaining collectibles still need verification. Sliding dust, score popups and some enemy animations are incomplete.
+The combined replay verifies the first ten main-path clears. Press Enter on the World 2-3 clear screen to continue into [World 2-4](#world-2-4). Alternate routes, the secret exit and remaining collectibles still need verification. Sliding dust, score popups and some enemy animations are incomplete.
 
 The [sewer simulation](sewer.cpp) reads the cover positions, all eight gate orientations, paired camera stops and side passages from the course. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around each gate hinge and draws signs from the ROM's sprite sheet. Each gate needs one byte of mutable state. The loader bakes bat and plant poses into the actor buffers. The port builds `ComputeAngleFromComponents`, its angle table and `ApproachTargetAngleByDivisorNoMin` from the decompiled source. The plant uses a single ratio lookup per turn. Its 454 sampled angles from activation to the room exit match the DS replay (checksum `641769e1`). The vertex shader handles their facing angles. Collision uses a 90-frame table of jaw offsets derived from the original joint animation so the CPU can test the bite without rebuilding the model or reading GPU memory.
 
@@ -842,6 +844,34 @@ python3 renderer/course/benchmark.py --rom "$rom" --route chute --scale 1 \
 ```
 
 At 1× the sparser dispatches increased tile ID uploads from 13,831 to 249,580 bytes over the route. Two batches of nine alternating pairs on Linux x86-64 with llvmpipe and retained actors reduced median process CPU time from 705 to 597 µs per tick and from 790 to 688 µs per tick. This includes the software GPU workers. Main-thread time went from 15.55 to 15.42 µs and from 20.64 to 21.12 µs, so these runs do not establish a main-thread speedup. The second batch shared the VM with a DS replay. Physical GPU timing and energy use remain unmeasured.
+
+### World 2-4
+
+Start at the entrance or press Enter after the World 2-3 clear. Swim through the passage with repeated jump presses. After the checkpoint, turn back and hit the brick next to the question block from below. Wall jump off the exposed switch, return from the left and land on it. Both sand hills rise together. Use the crests to clear the plants and reach the high ledge.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-4 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route oasis --headless
+build/linux/course/g3_course --rom "$rom" --play --route oasis-run --headless
+build/linux/course/g3_course_tests --verify-oasis "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-oasis-run "$rom" --scale 1
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `oasis` | 2-4 | 3,382 | 2 | 0 | 0 |
+| `oasis-run` | 1-1 | 36,324 | 8 | 14 | 3 |
+
+Both finish at (4696, 480) with five stomps, zero deaths, 400 flag points and a 16,750 time bonus. The [paired benchmark](../play/README.md#world-2-4-main-exit) reuses the same controls from a clean save. The linked run covers 11 main paths out of 86 main-world course slots. The loader reads all 176 areas. Alternate exits, collectibles and other enemy interactions still need work. In particular, the two Hammer Bros. near the exit and their projectiles are absent from this simulation.
+
+The cartridge test checks the linked route against USA frames 48,354–51,735 inclusive. The state hash covers fixed-point position, velocity, form, coin counts and timer. The camera follows the original through frame 51,478. During the victory zoom, the port keeps the full playfield in view.
+
+| End frame | Player state | Camera |
+| ---: | --- | --- |
+| 51,478 | `d284583c` | `e3de3505` |
+| 51,735 | `98232fd4` | `bc072539` (native), `05d8b794` (DS) |
+
+Vulkan draws a flat sand surface and its fill with two quads. Once a switch moves the surface, the same textures feed a resident strip mesh. The vertex shader scales the rise at each point using one height parameter per hill. The simulation uses the same [surface profile](../../src/ov097/suna_surface.cpp) for the player's feet. All four pipe orientations share the same plant meshes. Winged sprites are assembled from the cartridge once at load time.
 
 ### Compare with the original game
 

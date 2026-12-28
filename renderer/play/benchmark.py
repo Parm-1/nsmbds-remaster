@@ -15,12 +15,13 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
-                'drain': 5305, 'drain-run': 32942}
+                'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
             'chute': ('chute-run', 'cloud-run', '2-3'),
             'drain': ('drain-run', 'cloud-run', '2-3'),
+            'oasis': ('oasis-run', 'drain-run', '2-4'),
             'flood': ('flood-run', 'cloud-run', '2-3'),
             'sewer': ('sewer-run', 'cloud-run', '2-3'),
             'cloud': ('cloud-run', 'dunes', '2-2'),
@@ -30,7 +31,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
             (COURSE_TICKS['sky'], 1224), (COURSE_TICKS['castle-clear'], 1659), (COURSE_TICKS['dunes'], 880),
-            (COURSE_TICKS['cloud-run'], 898))
+            (COURSE_TICKS['cloud-run'], 898), (COURSE_TICKS['drain-run'], 907))
 
 
 def course_inputs(course, route):
@@ -52,7 +53,15 @@ def relay_movie(inputs):
         if len(inputs) <= tick:
             continue
         bridge = [4095] * length
-        if tick == COURSE_TICKS['cloud-run']:
+        if tick == COURSE_TICKS['drain-run']:
+            # Walk right after 2-3, enter 2-4 and hold Right + Y as
+            # control returns on DS frame 48354.
+            bridge[395:640] = [4095 ^ 16] * 245
+            for start in range(570, 870, 48):
+                for i in range(start, start + 6):
+                    bridge[i] ^= 1
+            bridge[-1] = 2031
+        elif tick == COURSE_TICKS['cloud-run']:
             # The first playable tick after the walk to 2-3 is DS frame 42142.
             bridge[410:650] = [4095 ^ 16] * 240
             bridge[-1] = 4095 ^ 16 ^ 2048  # Right + Run during the last locked frame
@@ -245,6 +254,8 @@ def compare_course(args, player, movie):
               'dunes': 'World 1-1 through World 2-1',
               'drain': 'World 2-3 through the flagpole exit',
               'drain-run': 'World 1-1 through World 2-3',
+              'oasis': 'World 2-4 through the flagpole exit',
+              'oasis-run': 'World 1-1 through World 2-4',
               'flood': 'World 2-3 through the flooded passage',
               'sewer': 'World 2-3 through the checkpoint',
               'flood-run': 'World 1-1 through the flooded passage in World 2-3',
@@ -339,6 +350,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'oasis': ('4696,480', '2', '0', 'small', '5', '0', '0'),
+                    'oasis-run': ('4696,480', '8', '0', 'small', '5', '0', '0'),
                     'drain': ('936,240', '19', '0', 'small', '0', '0', '1'),
                     'drain-run': ('936,240', '6', '0', 'small', '0', '0', '1'),
                     'flood': ('1817,1744', '9', '0', 'small', '0', '0', '1'),
@@ -378,6 +391,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'oasis': ('1', '2-4', '1', '0', '0', '16750', '400', '0', '0'),
+                        'oasis-run': ('1', '2-4', '1', '14', '3', '16750', '400', '0', '0'),
                         'drain': ('1', '2-3', '1', '0', '0', '20200', '800', '0', '0'),
                         'drain-run': ('1', '2-3', '1', '14', '3', '20200', '800', '0', '0'),
                         'flood': ('0', '2-3', '2', '0', '0', '0', '0', '0', '432'),
@@ -402,14 +417,15 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('1', '0', '1', '3') if route.startswith('drain') else
+                    expected_room = (('1', '0', '0', '0') if route.startswith('oasis') else
+                                     ('1', '0', '1', '3') if route.startswith('drain') else
                                      ('1', '0', '2', '2') if route.startswith('flood') else
                                      ('1', '0', '1', '1') if route.startswith('sewer') else ('0', '0', '0', '0'))
                     if room != expected_room:
-                        raise SystemExit('Unexpected World 2-3 checkpoint, door, exit or view')
+                        raise SystemExit('Unexpected checkpoint, door, exit or view')
                 if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
                 if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run'):

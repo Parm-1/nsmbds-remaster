@@ -310,6 +310,9 @@ tables(approach, ['gAngleByRatioTable'])
 parts.append(select(approach, r'^s16 ComputeAngleFromComponents\(.*?^\}').replace('FX_Div', 'pixelRatio'))
 parts.append(select(approach, r'^void ApproachTargetAngleByDivisorNoMin\(.*?^\}'))
 parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').replace('ScaleFixed12Rounded', 'scaled'))
+sand = (root / 'src/ov097/suna_surface.cpp').read_text()
+parts.append('constexpr ' + select(sand, r'^const (PointRecord gPointsPositiveY\[12\] = .*?;)'))
+parts.append('constexpr int sandBottom = -(' + select(sand, r'^s32 gFillBottomYs\[2\] = \{([^,]+),') + ');')
 rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
 for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
     parts.append('constexpr ' + select(rebound, rf'^const (\w+ {name}\[.*?;)'))
@@ -331,23 +334,37 @@ for i in range(23):
 parts.append('};')
 # Unlike the walking poses, each winged pose uses two or three overlapping
 # OBJs. Keep the priority and placement from the cartridge's OAM records.
-parts.append('constexpr struct { unsigned offset, width, height; int x, y; bool flip; } wingPieces[][3] = {')
-sizes = {0: (8, 8), 1: (16, 8), 2: (8, 16), 4: (16, 16), 5: (32, 8), 9: (32, 16), 10: (16, 32)}
-for i in range(29, 41):
-    count, row = select(oam, rf'^OamSourceEntry gFileTableSlot17Tables0Entry{i}\[(\d+)\] = \{{(.*?)\}};')
+parts.append('struct WingPiece { unsigned offset, width, height; int x, y; bool flip; };')
+sizes = {0: (8, 8), 1: (16, 8), 2: (8, 16), 4: (16, 16), 5: (32, 8), 8: (32, 32),
+         9: (32, 16), 10: (16, 32)}
+
+
+def wing_entry(name):
+    count, row = select(oam, rf'^OamSourceEntry {name}(?:\[(\d+)\])? = (.*?);')
     records = re.findall(r'\{(0x\w+), (0x\w+)\}', row)
-    if len(records) != int(count) or len(records) not in (2, 3):
-        raise SystemExit('Unexpected winged Koopa OBJ count')
+    if len(records) != int(count or 1) or len(records) not in (1, 2, 3):
+        raise SystemExit(f'Unexpected {name} OBJ count')
     parts.append('    {')
     for a, b in reversed(records):
         attr, tile = int(a, 16), int(b, 16)
         shape = (attr >> 30) * 4 + ((attr >> 14) & 3)
         if shape not in sizes or not attr & 0x2000 or attr & 0x20000000:
-            raise SystemExit('Unexpected winged Koopa OBJ format')
+            raise SystemExit(f'Unexpected {name} OBJ format')
         width, height = sizes[shape]
         left, top = ((attr >> 16) & 511) - 512, (attr & 255) - 256
         parts.append(f'        {{{(tile & 1023) * 128}, {width}, {height}, {left}, {top}, {(attr >> 28) & 1}}},')
     parts.append('    },')
+
+
+parts.append('constexpr WingPiece wingPieces[][3] = {')
+for i in range(29, 41):
+    wing_entry(f'gFileTableSlot17Tables0Entry{i}')
+parts.append('};')
+file_id = select(oam, r'^FileTableEntry gFileTableSlot16Table\[2\] = \{\{(0x\w+),')
+parts.append(f'constexpr unsigned goombaFile = {int(file_id, 16) & 0xffff};')
+parts.append('constexpr WingPiece goombaPieces[][3] = {')
+for i in (*range(14, 22), *range(26, 34)):
+    wing_entry(f'gGoombaDrawEntry{i}')
 parts.append('};')
 for i, name in [(0, 'koopaWalk'), (1, 'koopaSpin'), (2, 'koopaTurn'), (4, 'koopaHop'), (5, 'koopaReverse')]:
     count, rows = select(oam, rf'^EntryTableRow gKoopaEntryTables{i}Rows\[(\d+)\] = \{{(.*?)\}};')

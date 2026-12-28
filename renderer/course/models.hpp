@@ -32,6 +32,7 @@ class Models {
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
         g3::Actor surface{}, submerged{};
+        std::array<g3::Actor, 2> dune{};
         std::array<g3::Actor, 3> button{}, redButton{};
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
@@ -97,6 +98,7 @@ class Models {
     std::array<g3::Actor, 4> boneFall{};
     std::array<g3::Actor, 23> koopa{};
     std::unique_ptr<std::array<g3::Actor, 12>> wings;
+    std::unique_ptr<std::array<g3::Actor, 16>> flyingWalk;
     std::vector<g3::Actor> visible;
 
 public:
