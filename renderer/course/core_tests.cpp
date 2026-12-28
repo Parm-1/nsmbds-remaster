@@ -3547,14 +3547,14 @@ static void wheelsRun(const Cartridge &cart) {
     auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
     std::uint32_t hash = 2166136261u, scroll = hash, positions = hash;
     unsigned hands = 0;
-    // USA clean boot, frames 52682..57256. The boss becomes visible
-    // to the actor list two steps after the arena transfer.
+    // USA clean boot, frames 52682..57256. The first independent
+    // sample of the boss position is six ticks after the room change.
     for (unsigned t = 0; t < Controls::wheelsTicks; ++t) {
         s.step(Controls::wheelsRun(Controls::oasisRunTicks + t));
         auto view = s.camera();
         hash = towerSample(hash, s);
         scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
-        if (t >= 3465) {
+        if (t >= 3471) {
             positions = ((positions ^ s.boss.body.x) * 16777619u ^ s.boss.body.y) * 16777619u;
         }
         CHECK(!s.deaths && s.cleared() == (t + 1 == Controls::wheelsTicks));
@@ -3569,6 +3569,9 @@ static void wheelsRun(const Cartridge &cart) {
             CHECK(view.x == 1792 && view.y == 800);
         } else if (t == 2496 || t == 2953) {
             CHECK(s.liftFlags == (t == 2496 ? 1u : 3u));
+        } else if (t == 3464 || t == 3465) {
+            CHECK(view.x == 256 && view.y == 320);
+            CHECK(s.room().address.area == (t == 3464 ? 1u : 3u));
         } else if (t == 3813 || t == 4030) {
             CHECK(s.boss.damage == (t == 3813 ? 0x30u : 0x90u));
             CHECK(s.player.vy == (t == 3813 ? -0x4000 : 0x6000));
@@ -3578,9 +3581,9 @@ static void wheelsRun(const Cartridge &cart) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0x48797188u && scroll == 0x453ff455u && positions == 0x5b1362f5u);
+    CHECK(hash == 0x7417456du && scroll == 0xdb2dae55u && positions == 0x3e493e45u);
     CHECK(hands && s.transfers == 2 && s.doors == 1 && s.room().address.area == 3);
-    CHECK(s.boss.phase == TowerBoss::Gone && s.stomps == 2 && s.ticks == 4054);
+    CHECK(s.boss.phase == TowerBoss::Gone && s.stomps == 2 && s.ticks == 4053);
     CHECK(s.goal.timeBonus == 11200 && !s.seconds() && s.coins == 31 && !s.starCoinMask);
     CHECK(s.completedStars == 14 && s.extraLives == 3 && !s.canAdvance());
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
@@ -4210,7 +4213,7 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
     if (route.name == "wheels-run") {
-        CHECK(skipped == (prepare ? 3374u : 0u));
+        CHECK(skipped == (prepare ? 3375u : 0u));
         CHECK(stage.cleared() && stage.room().secondTower() && stage.completedStars == 14 && stage.coins == 31 &&
               stage.doors == 1 && stage.transfers == 2 && stage.goal.timeBonus == 11200);
     } else if (route.name == "castle") {

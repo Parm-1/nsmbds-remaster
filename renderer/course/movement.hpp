@@ -1258,15 +1258,13 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false, bridge = false, secondTower = false;
+        bool entering = false, arena = false, bridge = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            // The World 2 tower transfers two ticks earlier. The reveal
-            // in the destination takes one additional tick.
-            return closing() + (bridge ? 142 : secondTower ? 118 : arena ? 120 : 66);
+            return closing() + (bridge ? 142 : arena ? 120 : 66);
         }
     } door;
     struct Cannon {

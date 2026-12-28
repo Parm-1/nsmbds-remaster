@@ -129,7 +129,7 @@ Each of nine pairs alternates which path runs first, warms both paths and measur
 
 Use `--benchmark` for the first tower fight (`duel`), `--benchmark-castle` for the seven sections through the castle hall or `--benchmark-wheels` for all twelve clears. Each benchmark reports individual sections and the full replay using the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
-The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625 and `wheels-run` reuses 3,374. A change to these counts now fails the ROM test before timing a release build.
+The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625 and `wheels-run` reuses 3,375. A change to these counts now fails the ROM test before timing a release build.
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
@@ -894,7 +894,15 @@ build/linux/course/g3_course_core_tests --benchmark-wheels "$rom"
 
 Both end in area 3 with two hits, zero deaths and an 11,200 time bonus. The [paired benchmark](../play/README.md#world-2-tower) plays through the preceding courses on the DS to preserve the original progression. The cartridge test also checks a low springboard bounce, spike damage and a checkpoint restart with the switches reset.
 
-The wheels and square platforms use a fixed-point turn shared by the collision checks and Vulkan draw list. The renderer loads the springboard mesh once and changes its height in the vertex shader. On Linux with Mesa software Vulkan, all 4,575 frames matched a full native redraw at both 1× and 4×. Reusing 680 unchanged images and updating only affected tiles reduced terrain compute workgroups from 3,513,600 to 1,471,645 at each scale, a 58.1% reduction. This counts dispatched workgroups. It does not measure power use or establish pixel parity with the DS.
+During a clean boot of the USA game, the tower spans DS frames 52,682–57,256 inclusive. The camera moves to the arena on tick 3,464 of the tower and the player follows on tick 3,465, counting from zero. The linked cartridge test checks both sides of that transition.
+
+| Compared state | Samples | Native and DS checksum |
+| --- | ---: | --- |
+| Player position, velocity, form, coins, Star Coins and timer | 4,575 | `7417456d` |
+| Camera coordinates | 4,575 | `db2dae55` |
+| Boss position from tick 3,471 | 1,104 | `3e493e45` |
+
+The wheels and square platforms use a fixed-point turn shared by the collision checks and Vulkan draw list. The renderer loads the springboard mesh once and changes its height in the vertex shader. On Linux with Mesa software Vulkan, all 4,575 frames matched a full native redraw at both 1× and 4×. Reusing unchanged images and updating only affected tiles reduced terrain compute workgroups from 3,513,600 to 1,472,393 at each scale, a 58.1% reduction. This counts dispatched workgroups. It does not measure power use or establish pixel parity with the DS.
 
 Coverage is limited to this path. The springboard cannot be carried. The bonus room, some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
 

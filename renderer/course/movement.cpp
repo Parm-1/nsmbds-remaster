@@ -599,7 +599,6 @@ bool Stage::enterPassage(Controls input) {
         door.entering = true;
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
-        door.secondTower = door.arena && destination->secondTower();
         door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
     }
     transit.sceneStep = !contact.door;
@@ -865,7 +864,7 @@ void Stage::advanceDoor() {
         transfer();
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
-        door.exitWait = door.arena ? (course->secondTower() ? 78 : 77) : Door::reveal;
+        door.exitWait = door.arena ? 77 : Door::reveal;
         cameraX = player.column() - 128;
         if (door.bridge) {
             player.grounded = true;
@@ -971,6 +970,12 @@ void Stage::transfer() {
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
     if (door.arena && door.entering && door.age >= door.closing() + 43) {
+        // The World 2 arena latches its camera one tick before the
+        // player changes rooms, while the iris is completely closed.
+        if (door.age + 1 == door.transferAt() && transit.destination->secondTower()) {
+            auto at = transit.exit->position();
+            view = transit.destination->camera(at.x - 128, at.y - 128, ticks, collision);
+        }
         view.setIris(std::min(door.age - door.closing() - 37, g3::Camera::blackPhase));
         return view;
     }
