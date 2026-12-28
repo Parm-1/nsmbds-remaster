@@ -1300,6 +1300,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `projected_distant_groups`, `projected_near_groups` | With `--timestamps`, dispatched tiles with a shared horizontal offset for each background. Divide each count by `terrain_groups` when nonzero. A tile can count for both layers |
 | `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
+| `vram_upload_bytes` | Bytes staged and copied to device VRAM after trimming unchanged ends of dirty page runs |
+| `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
 | `terrain_id_bytes` | Bytes the CPU copied for Vulkan terrain tile IDs and their band boundaries. A retained list can issue workgroups with zero new bytes |
 | `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
@@ -1371,6 +1373,14 @@ python3 renderer/course/benchmark.py --rom "$rom" --route ridge --gpu low-power 
 ```
 
 Record joules per completed route and check whether each run sustains 60 Hz. Compare `process_cpu_us` alongside `main_cpu_us` to include driver workers. A software Vulkan device such as llvmpipe runs the graphics work on the CPU. Use a physical GPU for power measurements representative of hardware rendering.
+
+### Terrain edits and VRAM transfers
+
+The renderer keeps a CPU copy of VRAM. When a tile changes, it records the edited byte range on its page. Adjacent dirty pages still share one Vulkan copy region. The renderer rounds the two outer edges to whole 32-bit words, using the CPU copy to preserve neighboring values. An isolated two-byte cell edit transfers four bytes. The first submission still initializes the entire buffer.
+
+The `--verify-coast-run` pixel check recorded 7,364,064 transferred bytes across 61,998 updates, including initialization and room changes. Whole dirty pages for those same writes would total 8,728,576 bytes. The 15.6% reduction applies to these buffer transfers only. Actor instances, terrain tile IDs, atlas writes and presentation use separate counters. The player benchmark subtracts warmup traffic.
+
+When entering a room, the portable renderer also skips empty panel references if character zero is transparent and the panel has no animation. A completely transparent background character gets a known visibility profile. The renderer still checks all 64 pixels before classifying it as blank.
 
 ### Compare terrain workgroup sizes
 

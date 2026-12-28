@@ -500,6 +500,12 @@ struct Vulkan::Impl {
     template <class T> void drawFixedBatches(Slot &, std::span<const T>);
     void makeReadable(Slot &);
     std::array<std::byte, vramSize> shadow{};
+    // The first submission initializes all VRAM. On later submissions
+    // the first write to each clean page replaces its previous bounds.
+    struct PageRange {
+        std::uint16_t first = 0, end = pageSize;
+    };
+    std::array<PageRange, vramSize / pageSize> pageRanges;
     std::bitset<vramSize / pageSize> dirty;
     unsigned firstPage = 0, endPage = vramSize / pageSize;
     // Small foreground edits share the page upload with ordinary VRAM
@@ -1028,7 +1034,16 @@ bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, uns
         if (std::memcmp(shadow.data() + offset, bytes.data(), n)) {
             std::memcpy(shadow.data() + offset, bytes.data(), n);
             unsigned page = offset / pageSize;
-            dirty.set(page);
+            auto &range = pageRanges[page];
+            auto first = std::uint16_t(offset % pageSize);
+            auto end = std::uint16_t(first + n);
+            if (dirty[page]) {
+                range.first = std::min(range.first, first);
+                range.end = std::max(range.end, end);
+            } else {
+                range = {first, end};
+                dirty.set(page);
+            }
             firstPage = std::min(firstPage, page);
             endPage = std::max(endPage, page + 1);
             resetTerrain |= !cell;
@@ -1057,11 +1072,18 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
             ++i;
             continue;
         }
-        unsigned offset = i * pageSize;
+        // Keep a single region for consecutive pages. Trim only its
+        // outer edges and include the adjacent bytes in each 32-bit
+        // word from the CPU shadow, including for odd halfword edits.
+        unsigned first = i;
         while (i < endPage && dirty[i]) {
             ++i;
         }
-        unsigned bytes = i * pageSize - offset;
+        unsigned offset = first * pageSize + (pageRanges[first].first & ~3u);
+        unsigned end = (i - 1) * pageSize + ((pageRanges[i - 1].end + 3u) & ~3u);
+        unsigned bytes = end - offset;
+        stats.vramPageBytes += (i - first) * pageSize;
+        stats.vramUploadBytes += bytes;
         std::memcpy(slot.upload.mapped + offset, shadow.data() + offset, bytes);
         copies[count++] = vk::BufferCopy(offset, offset, bytes);
     }

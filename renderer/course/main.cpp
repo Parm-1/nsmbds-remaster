@@ -646,6 +646,8 @@ int main(int argc, char **argv) try {
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
                   << " terrain_threads=" << stats.terrainThreads << " near_mask=" << nearMask
+                  << " vram_upload_bytes=" << stats.vramUploadBytes - warmup.vramUploadBytes
+                  << " vram_page_bytes=" << stats.vramPageBytes - warmup.vramPageBytes
                   << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
                   << " projection_bytes=" << stats.terrainProjectionBytes - warmup.terrainProjectionBytes
                   << " reused_projection_bytes=" << stats.reusedProjectionBytes - warmup.reusedProjectionBytes

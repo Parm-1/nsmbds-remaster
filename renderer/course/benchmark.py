@@ -552,7 +552,7 @@ def compare(args, route):
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'clear_instances', 'clear_upload_bytes', 'reused_clear_lists',
                 'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
-                'terrain_groups', 'terrain_threads', 'terrain_invocations',
+                'terrain_groups', 'terrain_threads', 'terrain_invocations', 'vram_upload_bytes', 'vram_page_bytes',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',

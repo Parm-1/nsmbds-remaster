@@ -1965,6 +1965,27 @@ static void cameraOrigin() {
     check(100, 200, 48, 64);
 }
 
+static void zeroCharacterPan() {
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    // A blank panel zero enables pan culling even if the tileset uses
+    // character zero for artwork. An all-zero reference can still have ink.
+    std::fill_n(t.panels[0], 4, 40);
+    t.cells[1][1] = 1;
+    t.characters[63] = 7;
+    FrameChanges changes(t);
+    CHECK(changes.updateScene({}, {}, false));
+    CHECK(changes.updateScene({1, 0}, {}, false));
+    CHECK(changes.sceneryDamage().tiles[2] == 0xeu);
+    CHECK(changes.emptyForeground().tiles[2] == ~0xeu);
+
+    t.characters[63] = 0;
+    FrameChanges blank(t);
+    CHECK(blank.updateScene({}, {}, false));
+    blank.updateScene({1, 0}, {}, false);
+    CHECK(!blank.sceneryDamage().tiles[2] && blank.emptyForeground().tiles[2] == ~0u);
+}
+
 static void opaquePan() {
     auto map = std::make_unique<g3::Terrain>();
     auto &t = *map;
@@ -5795,6 +5816,7 @@ int main(int argc, char **argv) {
     panelDamage();
     cameraOrigin();
     cameraSteps();
+    zeroCharacterPan();
     opaquePan();
     hiddenBackground();
     parallaxSteps();

@@ -452,6 +452,14 @@ class PanDamage {
         unsigned common = 0;
         auto entry = [&](unsigned tile) { return ((tile >> 12) << 8) | flat[tile & 1023]; };
         for (unsigned id = 0; id < ink.size(); ++id) {
+            // Many unused panels contain four references to character
+            // zero. That character can have ink in a custom tileset.
+            std::uint64_t packed;
+            std::memcpy(&packed, terrain.panels[id], sizeof(packed));
+            if (!packed && !visible[0] && !animations[id]) {
+                ink[id] = 0;
+                continue;
+            }
             unsigned mask = 0;
             for (unsigned i = 0; i < 4; ++i) {
                 unsigned tile = terrain.panels[id][i];
@@ -473,6 +481,9 @@ class PanDamage {
         }
         if (common) {
             for (unsigned id = 0; id < ink.size(); ++id) {
+                if (!ink[id]) {
+                    continue;
+                }
                 for (unsigned i = 0; i < 4; ++i) {
                     if (!((animations[id] >> (2 * i)) & 3) && entry(terrain.panels[id][i]) == common) {
                         ink[id] |= quadrant[i] << 16;
@@ -536,7 +547,13 @@ public:
         std::array<TileProfile, 1024> profiles;
         for (unsigned id = 0; id < profiles.size(); ++id) {
             auto p = terrain.characters + 32768 + 64 * id;
-            profiles[id] = classify(p);
+            // A transparent character is uniform along both axes and
+            // has two full-width strips with no opaque pixels.
+            if (!*p && transparent(32768 + 64 * id)) {
+                profiles[id] = {{0, 0}, {8, 8}, true, false, true};
+            } else {
+                profiles[id] = classify(p);
+            }
         }
         if (enabled) {
             prepareInk(animations);

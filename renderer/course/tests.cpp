@@ -1685,7 +1685,8 @@ static void pixels() {
             gpu.submitTerrain(camera, true, {}, i ? none : g3::TerrainDamage::full());
             CHECK(rgb(sample) == 0);
         }
-        auto before = gpu.terrainStats().terrainGroups;
+        auto start = gpu.terrainStats();
+        auto before = start.terrainGroups;
         gpu.updateCell(1, 1, 2);
         gpu.updateCell(1, 1, 2);
         gpu.updateCell(250, 130, 2);
@@ -1701,6 +1702,10 @@ static void pixels() {
             CHECK(rgb(sample) == 0);
         }
         CHECK(gpu.terrainStats().terrainGroups - before == count * 2);
+        // Two disjoint pages, one aligned word per edit, twice. The
+        // duplicate write and unchanged submissions transfer nothing.
+        CHECK(gpu.terrainStats().vramPageBytes - start.vramPageBytes == 4 * g3::tilePageSize);
+        CHECK(gpu.terrainStats().vramUploadBytes - start.vramUploadBytes == 16);
     };
     checkCell({16, 16}, 0, 4);
     checkCell({8191, 4095}, (17 * 512 + 17) * 2, 9);
@@ -1803,6 +1808,22 @@ static void pixels() {
     for (int i = 0; i < 6; ++i) {
         gpu.submitTerrain({}, true, draws);
         CHECK(rgb(30) == 0xff00);
+    }
+    // An unaligned write crosses two pages. Two other writes extend a
+    // third range in reverse order. Preserve the untouched actor texel.
+    auto transfers = gpu.terrainStats();
+    constexpr std::array marker{std::byte{0x5a}, std::byte{0xa5}};
+    auto edits = [&] {
+        gpu.writeTexture(2 * g3::tilePageSize - 1, marker);
+        gpu.writeTexture(5 * g3::tilePageSize + 13, marker);
+        gpu.writeTexture(5 * g3::tilePageSize + 5, marker);
+    };
+    for (int i = 0; i < 2; ++i) {
+        edits();
+        gpu.submitTerrain({}, true, draws);
+        CHECK(rgb(30) == 0xff00);
+        CHECK(gpu.terrainStats().vramUploadBytes - transfers.vramUploadBytes == 8 + 12);
+        CHECK(gpu.terrainStats().vramPageBytes - transfers.vramPageBytes == 3 * g3::tilePageSize);
     }
     // A 16-pixel camera step crosses a cell. Animate the coin atlas entry
     // using only the camera uniform, without uploading another map.
@@ -2592,7 +2613,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     std::cout << "verified_frames=" << ticks << " skipped=" << skipped << " terrain_groups=" << groups
               << " atlas_groups=" << stats.atlasGroups << " full_atlas_groups=" << full.terrainStats().atlasGroups
               << " full_groups=" << full.terrainStats().terrainGroups << " retained_actors=" << stats.retainedActors
-              << " partial_actor_passes=" << stats.partialActorPasses << '\n';
+              << " partial_actor_passes=" << stats.partialActorPasses << " vram_upload_bytes=" << stats.vramUploadBytes
+              << " vram_page_bytes=" << stats.vramPageBytes << '\n';
 }
 
 // Exercise resource changes outside the playable routes, including

@@ -66,6 +66,8 @@ struct TerrainStats {
     std::uint64_t actorProjections = 0, reusedActorBounds = 0;
     // One atlas update can dispatch several disjoint eight-pixel bands.
     std::uint64_t atlasBuilds = 0, atlasDispatches = 0, atlasGroups = 0;
+    // Staged VRAM transfers and the same edits rounded out to whole pages.
+    std::uint64_t vramUploadBytes = 0, vramPageBytes = 0;
     std::uint64_t terrainGroups = 0, terrainIdBytes = 0;
     std::uint64_t terrainProjectionBytes = 0, reusedProjectionBytes = 0;
     // Timed runs only. Tiles that can skip each layer's lookups.
