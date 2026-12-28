@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The 72 remaining slots have no verified clear on this route. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The [World 2 castle](#world-2-castle-checkpoint) is playable through the checkpoint in area 2. It is one of the 72 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -976,6 +976,30 @@ For timing comparisons use the fresh-save movie. At the bellows exit the camera 
 The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,902 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,603,720 terrain workgroups against 39,860,736 for a full redraw.
 
 The tested route takes the main exit. Alternate paths, collectibles and all possible lift transfers still need testing. The pipe stretches as pressure rises, the airborne cork rotates in the screen plane and the camera stays wide during the victory zoom. The single gameplay view and simplified HUD still differ from the DS presentation.
+
+### World 2 castle checkpoint
+
+Press Enter after clearing 2-6 or start at `--course 2-9`. Jump past the falling blocks. In the first open gap, release Jump to catch the swinging rope, then press Jump again as the rope swings right. Brake before each low ceiling so you can jump over the small iron balls where the ceiling rises. At the final gap, make a short jump onto the middle step and a longer one over the last ball. Press Up in the doorway. The checkpoint is just inside the second room.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-9 --gpu low-power --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route iron --headless
+build/linux/course/g3_course --rom "$rom" --play --route iron-run --headless
+build/linux/course/g3_course_tests --verify-iron "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-iron-run "$rom" --scale 1
+build/linux/course/g3_course_core_tests --benchmark-iron "$rom"
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `iron` | World 2 castle | 1,601 | 14 | 0 | 0 |
+| `iron-run` | World 1-1 | 53,503 | 75 | 14 | 3 |
+
+Both runs reach area 2 with 470 seconds remaining, one door and no deaths. The portable tests compare the linked castle segment against the USA replay using a rolling checksum of player position, power, coins, Star Coin count, velocity and clock, plus a separate camera checksum. On a fresh save the camera enters area 2 on zero-based castle tick 1,497, one tick before the player. The reference checksums are `aa06ac16` for the player and `37d144ad` for the camera. Restoring a DS save state during the sequence can change loading time by a tick. A second input sequence misses the rope and checks the damage tick. The Vulkan comparisons check every pixel against a full redraw of the native scene.
+
+The CPU updates the collision probes and carries the rider using the previous segment lengths and the new angles. The two sizes of iron ball share the cartridge texture and palette. Vulkan rotates their meshes, maps the reflected texture and bends a resident strip into the three curved rope spans. Each visible span needs one instance and no vertex upload during play.
+
+Coverage stops at the checkpoint. The optional Star Coin route, switch behavior, backtracking, further rooms and boss fight still need work. The player uses sampled poses and the rope texture follows the lengths of the control segments. Visual details can differ from the DS.
 
 ### Compare with the original game
 

@@ -575,6 +575,26 @@ struct Cache {
         return {bake(false), bake(true)};
     }
 
+    // The curve shader expands a single resident strip. Each visible
+    // span needs only its two endpoint offsets and texture interval.
+    g3::Actor swing(Material m) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        a.effect = g3::Actor::Effect::Rope;
+        a.rotateZ = true;
+        for (int i = 0; i <= 8; ++i) {
+            if (i) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(i * 2 + offset));
+                }
+            }
+            for (float v : {0.f, 8.f}) {
+                vertices.push_back({{i / 8.f, 4 - v, 0, 1}, 0, v, 0xffffffffu, m.texture, m.palette});
+            }
+        }
+        return finish(a, base);
+    }
+
     // The unloaded rope follows a quadratic curve. With one rider
     // the segment on each side runs toward the same moving bend.
     g3::Actor rope(Material m, Course::Rope r, bool loaded) {
@@ -795,7 +815,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool desertActors = false, cloudActors = false, chute = false, dunes = false, groundPlants = false;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasThrower = false, hasBellows = false, shootingPlants = false;
-    bool wheels = false, boardPresent = false, squares = false;
+    bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -818,12 +838,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
             }
             doors |= std::ranges::any_of(room->entrances, [&](auto &e) {
-                return e.door() && e.view == room->viewId && e.targetArea == room->address.area;
+                return e.door() && e.view == room->viewId && (e.targetArea == room->address.area || room->ironHall());
             });
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
+            balls |= !room->ironBalls.empty();
+            pendulum |= room->pendulum.has_value();
             wheels |= !room->wheels.empty();
             boardPresent |= room->jumpBoard.has_value();
             squares |= !room->squares.empty();
@@ -852,12 +874,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 capacity,
                 room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    3 * room->pendulum.has_value() + room->ironBalls.size() + 5 * room->wheels.size() +
+                    room->jumpBoard.has_value() + room->squares.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
@@ -891,6 +914,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
+        if (pendulum) {
+            // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
+            for (unsigned i = 0; i < character.swing.size(); ++i) {
+                character.swing[i] = player(finishing, 26, 16 * i);
+            }
+        }
         if (wheels) {
             character.grip = player(finishing, 10, 0);
             for (unsigned i = 0; i < character.traverse.size(); ++i) {
@@ -1550,6 +1579,32 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         jumpBoard = cache.finish({first, 0, {}}, base);
         jumpBoard.spring = true;
     }
+    if (pendulum) {
+        Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
+        TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
+        swingSpan = cache.swing(rope.material(0, 0x10000));
+    }
+    if (balls) {
+        // The two models have identical TEX0 blocks on the USA cartridge.
+        // Use one resident texture, selector and palette bank. The spikes
+        // and core have different geometry and UV rules on each mesh.
+        Model ball(gpu, cart.file(FILE_ENEMY_IRON_BALL_NSBMD), 0, 0x12800, 0x16400);
+        for (unsigned large = 0; large < ironBalls.size(); ++large) {
+            if (large) {
+                Resource data{cart.file(FILE_ENEMY_BIG_IRON_BALL_NSBMD)};
+                ball.mdl = data.at(data.word(16)).item(0);
+            }
+            Pose pose(Pose::View::Front);
+            pose.send(0x13, 0);
+            ball.shape(pose, 0, 0, 1, 0xf0000);
+            // Reset the spike UV before Geometry::normal writes the
+            // sphere's environment coordinates with the identity matrix.
+            pose.send(0x22, 0);
+            ball.shape(pose, 0, 1, 0, 0x80030000);
+            ironBalls[large] = cache.append(pose, 1.f);
+            ironBalls[large].rotateZ = true;
+        }
+    }
     if (squares) {
         Model lift(gpu, cart.file(FILE_ENEMY_SQUARE_LIFT_NSBMD), 0, 0x5f000, 0x16000);
         Pose pose(Pose::View::Front);
@@ -1862,6 +1917,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
+    if (auto &line = stage.pendulum; line.grip && !stage.dying()) {
+        // The initial grab shares the flagpole animation at half speed.
+        // Once settled, the swing phase selects the pose.
+        auto phase = std::uint16_t(stage.facing * line.phase);
+        pose = line.heldTicks <= 36 ? character.grab[(line.heldTicks - 1) / 12] : character.swing[phase >> 13];
+        pose.rotateZ = true;
+        pose.turn = fixedTurn(stage.facing * line.riderAngle);
+    }
     if (stage.hanging && !stage.dying()) {
         pose = stage.handFrame ? character.traverse[(stage.handFrame - 1) / 10] : character.grip;
     }
@@ -2068,6 +2131,46 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.scaleY = lift.scale / float(Body::unit);
             draw.anchor = {float(x), float(y), draw.scaleY, 0.65f};
             draw.turn = lift.turn;
+        }
+    }
+    if (auto &line = stage.pendulum; line.active) {
+        // ExtendedCurveBand duplicates the anchor and extrapolates
+        // the last point so the final span ends at the chain tip.
+        int distance = 0;
+        for (int i = 0; i < 3; ++i) {
+            auto centre = line.points[i], prev = line.points[std::max(0, i - 1)], next = line.points[i + 1];
+            int divisor = i == 2 ? 1 : 2;
+            int start = distance;
+            distance += (i ? line.lengths[i - 1] / 2 : 0) + line.lengths[i] / divisor;
+            if (distance - start < 0x100) {
+                continue;
+            }
+            float x = centre.x / float(Body::unit) + .5f - view.x;
+            float y = centre.y / float(Body::unit) - view.y;
+            float ax = (prev.x - centre.x) / (2.f * Body::unit);
+            float ay = (centre.y - prev.y) / (2.f * Body::unit);
+            float bx = (next.x - centre.x) / float(divisor * Body::unit);
+            float by = (centre.y - next.y) / float(divisor * Body::unit);
+            if (x + std::max({ax, bx, 0.f}) < -4 || x + std::min({ax, bx, 0.f}) > 260 ||
+                y - std::max({ay, by, 0.f}) > 196 || y - std::min({ay, by, 0.f}) < -4) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(swingSpan);
+            draw.anchor = {x, y, ax, .72f};
+            draw.scaleY = ay;
+            draw.turn = {std::int16_t(std::lround(bx * 128)), std::int16_t(std::lround(by * 128))};
+            draw.paletteShift = (start >> 8) | ((distance >> 8) << 12);
+        }
+    }
+    for (const auto &ball : stage.ironBalls) {
+        int radius = ball.large ? 32 : 16;
+        int x = ball.body.x - int(view.x) * Body::unit;
+        int y = ball.body.y - int(view.y) * Body::unit - (ball.large ? 26 * Body::unit : ball.drawHeight);
+        if (x > -radius * Body::unit && x < (256 + radius) * Body::unit && y > -radius * Body::unit &&
+            y < (192 + radius) * Body::unit) {
+            auto &draw = visible.emplace_back(ironBalls[ball.large]);
+            draw.anchor = {x / float(Body::unit), y / float(Body::unit), 1, 0.62f};
+            draw.turn = fixedTurn(ball.angle);
         }
     }
     for (const auto &w : stage.wheels) {

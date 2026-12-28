@@ -58,6 +58,11 @@ drift_report = ''.join(f'route=drift-run section={name} ticks={n} {timings}\n' f
 drift_report += f'route=drift-run ticks=51902 {timings}\n'
 drift_samples = parse_replay(drift_report, 'drift-run')
 assert drift_samples['drift']['ticks'] == 8756 and drift_samples['total']['ticks'] == 51902
+iron_sections = drift_sections + [('iron', 1601)]
+iron_report = ''.join(f'route=iron-run section={name} ticks={n} {timings}\n' for name, n in iron_sections)
+iron_report += f'route=iron-run ticks=53503 {timings}\n'
+iron_samples = parse_replay(iron_report, 'iron-run')
+assert iron_samples['iron']['ticks'] == 1601 and iron_samples['total']['ticks'] == 53503
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -172,6 +177,9 @@ assert blocks_run == wheels_run + blocks and len(blocks_run) == 43146
 drift = route('drift')
 drift_run = route('drift-run')
 assert drift_run == blocks_run + drift and len(drift_run) == 51902
+iron = route('iron')
+iron_run = route('iron-run')
+assert iron_run == drift_run + iron and len(iron_run) == 53503
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -190,6 +198,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('wheels', '2-8', 4575, wheels),
                                     ('blocks', '2-5', 2247, blocks),
                                     ('drift', '2-6', 8756, drift),
+                                    ('iron', '2-9', 1601, iron),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -225,7 +234,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
                        (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
                        (blocks, 0x54002e02), (blocks_run, 0x6484ec4c),
-                       (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab)):
+                       (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab),
+                       (iron, 0x058a23ac), (iron_run, 0x7e2dcefa)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

@@ -41,6 +41,9 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool ironHall() const {
+        return address.world == 2 && address.course == 9 && address.area == 1;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -55,13 +58,13 @@ struct Course {
     }
     bool desertLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || (sewerCourse() && address.area == 1 && goal);
+               wheelRoom() || squareRoom() || ironHall() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
-        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower();
+        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall();
     }
     bool insetProbes() const {
         return sewerRoom() || usesWalkingBounds();
@@ -248,6 +251,20 @@ struct Course {
         unsigned area, entry;
     };
     std::optional<BellowsPipe> bellows;
+    struct IronBall {
+        int x, y;
+        unsigned speed;
+        bool large, right;
+        int activationX() const {
+            return x - (large ? 344 : 320);
+        }
+    };
+    std::vector<IronBall> ironBalls;
+    std::optional<Spawn> pendulum;
+    struct LeadRamp {
+        int start, width, offset;
+    };
+    std::optional<LeadRamp> leadRamp;
     struct Wheel {
         int x, y, step;
     };

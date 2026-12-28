@@ -340,6 +340,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.lifts.clear();
     c.scrollPath.clear();
     c.bellows.reset();
+    c.ironBalls.clear();
+    c.pendulum.reset();
+    c.leadRamp.reset();
     c.wheels.clear();
     c.squares.clear();
     c.toggles.clear();
@@ -452,6 +455,28 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (x < c.left || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
+        if (c.ironHall() && kind == 0x118 && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if (settings == 0x00c0c006) {
+                c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
+            }
+        }
+        // A single rider-driven chain, three extra length units.
+        if (c.ironHall() && kind == 0xad && !word(entry, 6) && dword(entry, 8) == 0x01000003) {
+            c.pendulum = Course::Spawn{x, y};
+        }
+        if (c.ironHall() && (kind == 0x66 || kind == 0x73)) {
+            auto event = word(entry, 6);
+            auto settings = dword(entry, 8);
+            bool large = kind == 0x73;
+            // These event-linked actors start enabled. The later
+            // switches can retire them after they enter the view.
+            bool enabled = !event || (large ? event == 9 : event == 10 || event == 12);
+            if (enabled && (settings & 3) && !(settings & ~0x113u)) {
+                c.ironBalls.push_back(
+                    {x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large, bool(settings & 0x10)});
+            }
+        }
         if (c.squareRoom() && kind == 0x98 && word(entry, 6) >= 1 && word(entry, 6) <= 3 && !dword(entry, 8)) {
             c.toggles.push_back({x + 8, y + 16, 1u << (word(entry, 6) - 1)});
         }
@@ -478,17 +503,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto settings = dword(entry, 8);
             if ((c.duneCourse() && !settings) || (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
+                (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
                 (c.squareRoom() && (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
                 // its row. A gap between pairs lets the camera climb.
                 int right = c.left + c.width;
+                int stop = y;
                 for (size_t j = 0; j < c.objects; ++j) {
                     auto end = actors.subspan(j * 12, 12);
-                    if (word(end, 0) == 0xc7 && 16 * word(end, 4) == y && !word(end, 6) && dword(end, 8) == settings) {
-                        int edge = 16 * word(end, 2);
-                        if (edge > x) {
-                            right = std::min(right, edge + 16);
+                    if (word(end, 0) == 0xc7 && !word(end, 6) && dword(end, 8) == settings) {
+                        int edge = 16 * word(end, 2), row = 16 * word(end, 4);
+                        // The staircase starts above its partner marker.
+                        if (edge > x && edge < right && (row == y || c.ironHall())) {
+                            right = edge + 16;
+                            stop = row;
                         }
                     }
                 }
@@ -496,7 +525,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 // The second desert exit uses stepped markers. The lower
                 // edge of the view sits one or two tiles below the marker.
                 int bottom = y + (settings == 0x1010 ? 32 : 16);
-                int line = floor ? bottom - 192 : y - int(settings & 15);
+                int line = floor ? bottom - 192 : stop - int(settings & 15);
                 c.scrollLimits.push_back({x, right, line, floor});
             }
         }
@@ -746,13 +775,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
     }
+    std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
     if (!c.groundPlants.empty()) {
         readPlantHeads(c);
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
-        c.skyLiftCourse() || c.sewerRoom() || !c.ropes.empty()) {
+        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -960,6 +990,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().skyLiftCourse()) {
+            following = std::make_unique<Level>(cart, Address{2, 9, 1});
         } else if (start().duneCourse()) {
             following = std::make_unique<Level>(cart, Address{2, 8, 1});
         } else if (start().secondTower()) {
@@ -1020,12 +1052,13 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3));
-            bool door = e.door() && (arena || e.targetArea == room.address.area);
+            bool passage = room.ironHall() && e.door() && e.targetArea == 2;
+            bool door = e.door() && (arena || passage || e.targetArea == room.address.area);
             if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
                 destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door && !arena) {
+            if (door && !arena && !passage) {
                 auto exit = room.find(e.targetId);
                 if (!exit || exit->type != 0) {
                     continue;

@@ -313,6 +313,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `drift-run` measures 51,902 gameplay ticks across 14 clears. Its DS run excludes the initial 4,200 frames and 14,794 intervening map and entry frames. The linked native run ends with 61 coins, 14 Star Coins and three extra lives. Both benchmark modes check the final position, view, transfers, 200-point flag grab and 6,200-point time bonus.
 
+#### World 2 castle checkpoint
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route iron --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route iron-run --runs 2
+```
+
+`iron` measures 1,601 ticks from DS frame 72,079 through 73,679 inclusive. The movie crosses the map after 2-6 in 1,183 frames. Both paths pass the first castle door, reach the checkpoint in area 2 and finish with 470 seconds left. The isolated native player enters with an empty coin counter and collects 14 coins. The DS run carries 61 coins into the castle.
+
+`iron-run` measures 53,503 gameplay ticks, including 14 complete courses and the same castle segment. It skips the first 4,200 frames and excludes 15,977 frames of map travel and level entry. The castle door transition is part of the measured gameplay. The checkpoint adds no course clear.
+
 #### World 2-3 main exit
 
 ```sh

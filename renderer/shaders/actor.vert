@@ -14,6 +14,7 @@ layout(location=6) in uint appearance;
 layout(location=7) in ivec2 turn;
 void main() {
     vec3 local = position.xyz;
+    float horizontal = anchor.z;
     float vertical = scaleY;
     uv = coord;
     color = rgba;
@@ -21,7 +22,24 @@ void main() {
     if ((appearance & 0x80000000u) != 0u) {
         vec2 cs = vec2(turn) / 4096.0;
         mat2 rotation = mat2(cs.x,cs.y,-cs.y,cs.x);
-        if ((appearance & 0x40000000u) != 0u) {
+        if ((appearance & 0x04000000u) != 0u) {
+            // ExtendedCurveBand. The shared mesh holds eight steps of
+            // the quadratic between adjacent segment midpoints.
+            vec2 a = vec2(anchor.z, scaleY);
+            vec2 b = vec2(turn) / 128.0;
+            float t = position.x, u = 1.0 - t;
+            vec2 tangent = t*b - u*a;
+            if (dot(tangent,tangent) == 0.0) tangent = b-a;
+            vec2 normal = normalize(vec2(-tangent.y, tangent.x));
+            local.xy = u*u*a + t*t*b + position.y*normal;
+            horizontal = vertical = 1.0;
+            // Interpolate by distance along the two legs. A collapsed
+            // leading leg at the ceiling must not stretch the texture.
+            float start = float(appearance & 4095u) / 16.0;
+            float end = float((appearance >> 12) & 4095u) / 16.0;
+            float weight = length(a) / (length(a) + length(b));
+            uv.x = mix(start, end, weight*(1.0-u*u) + (1.0-weight)*t*t);
+        } else if ((appearance & 0x40000000u) != 0u) {
             // The cap and its flexible stem share one instance. Bend
             // the resident ribbon using the three StalkBand points.
             vertical = 1.0;
@@ -39,6 +57,12 @@ void main() {
             }
         } else {
             local.xy = rotation * local.xy;
+            if ((params.x >> 30) == 2u) {
+                // The rolling core reflects a 32x32 environment map.
+                // Geometry::normal stores its local XY normal divided by 16.
+                vec2 normal = rotation * (coord * 16.0);
+                uv = vec2(16.0) + normal * vec2(16.0,-16.0);
+            }
         }
     } else if ((appearance & 0x08000000u) != 0u) {
         // A fully submerged constant-color quad needs no wave evaluation.
@@ -65,7 +89,7 @@ void main() {
         mat2 rotation = mat2(cs.x,-cs.y,cs.y,cs.x);
         local.xz = rotation * local.xz;
         if ((appearance & 0x20000000u) == 0u) {
-            // Only the Star Coin uses a normal-based environment map.
+            // The Star Coin spins about Y with its own environment map.
             vec3 normal = vec3(coord,position.w);
             normal.xz = rotation * normal.xz;
             uv = vec2(8.0) + normal.xy * vec2(8.0,-8.0);
@@ -81,7 +105,7 @@ void main() {
         vertical = 1.0;
     }
     if ((appearance & 0x02000000u) != 0u) local.xy = local.yx;
-    vec2 p = anchor.xy + local.xy * vec2(anchor.z,-vertical);
+    vec2 p = anchor.xy + local.xy * vec2(horizontal,-vertical);
     gl_Position = vec4(p / vec2(128,96) - 1.0, anchor.w - local.z/128.0, 1);
     // The eyes have their own compressed texture. Only 8-bit indexed
     // materials switch palette for power changes and enemy variants.

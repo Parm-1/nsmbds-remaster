@@ -16,12 +16,14 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
-                'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902}
+                'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
+                'iron': 1601, 'iron-run': 53503}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
             'chute': ('chute-run', 'cloud-run', '2-3'),
             'drain': ('drain-run', 'cloud-run', '2-3'),
+            'iron': ('iron-run', 'drift-run', '2-9'),
             'drift': ('drift-run', 'blocks-run', '2-6'),
             'blocks': ('blocks-run', 'wheels-run', '2-5'),
             'wheels': ('wheels-run', 'oasis-run', '2-8'),
@@ -36,7 +38,8 @@ HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
             (COURSE_TICKS['sky'], 1224), (COURSE_TICKS['castle-clear'], 1659), (COURSE_TICKS['dunes'], 880),
             (COURSE_TICKS['cloud-run'], 898), (COURSE_TICKS['drain-run'], 907), (COURSE_TICKS['oasis-run'], 946),
-            (COURSE_TICKS['wheels-run'], 1497), (COURSE_TICKS['blocks-run'], 1139))
+            (COURSE_TICKS['wheels-run'], 1497), (COURSE_TICKS['blocks-run'], 1139),
+            (COURSE_TICKS['drift-run'], 1183))
 
 
 def course_inputs(course, route):
@@ -58,7 +61,13 @@ def relay_movie(inputs):
         if len(inputs) <= tick:
             continue
         bridge = [4095] * length
-        if tick == COURSE_TICKS['blocks-run']:
+        if tick == COURSE_TICKS['drift-run']:
+            # The first castle input takes effect at frame 72079.
+            bridge[560:800] = [4079] * 240
+            for start in range(812, 981, 42):
+                bridge[start:start + 6] = [4094] * 6
+            bridge[-1] = 2031
+        elif tick == COURSE_TICKS['blocks-run']:
             # Cross the map to 2-6, confirm entry and release Right before control returns.
             bridge[509:947] = [4079] * 438
             for start in range(815, 935, 42):
@@ -273,6 +282,8 @@ def compare_course(args, player, movie):
               'dunes': 'World 1-1 through World 2-1',
               'drain': 'World 2-3 through the flagpole exit',
               'drain-run': 'World 1-1 through World 2-3',
+              'iron': 'World 2 castle to the checkpoint in the second room',
+              'iron-run': 'World 1-1 to the World 2 castle checkpoint',
               'drift': 'World 2-6 through the moving lifts and bellows pipe',
               'drift-run': 'World 1-1 through World 2-6',
               'blocks': 'World 2-5 through the upper pipe and flag',
@@ -375,6 +386,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'iron': ('64,384', '14', '0', 'small', '0', '0', '0'),
+                    'iron-run': ('64,384', '75', '0', 'small', '0', '0', '0'),
                     'drift': ('1768,496', '13', '0', 'small', '0', '0', '2'),
                     'drift-run': ('1768,496', '61', '0', 'small', '0', '0', '2'),
                     'blocks': ('1256,480', '17', '0', 'small', '0', '0', '1'),
@@ -422,6 +435,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'iron': ('0', '2-9', '2', '0', '0', '0', '0', '0', '470'),
+                        'iron-run': ('0', '2-9', '2', '14', '3', '0', '0', '0', '470'),
                         'drift': ('1', '2-6', '1', '0', '0', '6200', '200', '0', '0'),
                         'drift-run': ('1', '2-6', '1', '14', '3', '6200', '200', '0', '0'),
                         'blocks': ('1', '2-5', '2', '0', '0', '18200', '100', '0', '0'),
@@ -454,10 +469,11 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('0', '0', '2', '0') if route.startswith('drift') else
+                    expected_room = (('1', '1', '0', '0') if route.startswith('iron') else
+                                     ('0', '0', '2', '0') if route.startswith('drift') else
                                      ('1', '1', '0', '0') if route.startswith('wheels') else
                                      ('1', '0', '1', '0') if route.startswith('blocks') else
                                      ('1', '0', '0', '0') if route.startswith('oasis') else

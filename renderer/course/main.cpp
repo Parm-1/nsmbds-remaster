@@ -71,6 +71,8 @@ constexpr Route routes[] = {
     {"blocks-run", Controls::blocksRun, Controls::blocksRunTicks, "1-1", 12},
     {"drift", Controls::drift, Controls::driftTicks, "2-6"},
     {"drift-run", Controls::driftRun, Controls::driftRunTicks, "1-1", 13},
+    {"iron", Controls::iron, Controls::ironTicks, "2-9"},
+    {"iron-run", Controls::ironRun, Controls::ironRunTicks, "1-1", 14},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -122,7 +124,7 @@ struct Options {
                         "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
                         "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
-                        "oasis-run, wheels, wheels-run, blocks, blocks-run, drift or drift-run");
+                        "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, iron or iron-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -247,7 +249,7 @@ struct Options {
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
-                       "wheels|wheels-run|blocks|blocks-run|drift|drift-run]"
+                       "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -361,7 +363,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 13);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 14);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

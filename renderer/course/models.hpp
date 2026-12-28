@@ -15,6 +15,7 @@ class Models {
         std::array<g3::Actor, 12> run{};
         std::array<g3::Actor, 8> swim{}, traverse{};
         g3::Actor grip{};
+        std::array<g3::Actor, 8> swing{};
         std::array<g3::Actor, 9> paddle{};
         g3::Actor floatPose{};
         std::array<g3::Actor, 10> flip{};
@@ -45,6 +46,8 @@ class Models {
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     std::array<g3::Actor, 2> toggle{};
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};
+    std::array<g3::Actor, 2> ironBalls{};
+    g3::Actor swingSpan{};
     g3::Actor ring{};
     struct Castle {
         g3::Actor surface{}, pin{};

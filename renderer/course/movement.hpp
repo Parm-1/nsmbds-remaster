@@ -372,7 +372,7 @@ struct Controls {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
-               tick == blocksRunTicks;
+               tick == blocksRunTicks || tick == driftRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -754,6 +754,61 @@ struct Controls {
     }
     static Controls driftRun(unsigned tick) {
         return tick < blocksRunTicks ? blocksRun(tick) : drift(tick - blocksRunTicks);
+    }
+    // World 2 castle. Cross the staircase, swing over the large
+    // ball, brake at the low passages and enter the checkpoint room.
+    static constexpr unsigned ironTicks = 1601, ironRunTicks = driftRunTicks + ironTicks;
+    static Controls iron(unsigned tick) {
+        static constexpr Run inputs[] = {{80, 1},
+                                         {26, 1, true},
+                                         {33, 1},
+                                         {26, 1, true},
+                                         {38, 1},
+                                         {26, 1, true},
+                                         {44, 1},
+                                         {26, 1, true},
+                                         {37, 1},
+                                         {26, 1, true},
+                                         {80, 1},
+                                         {26, 1, true},
+                                         {25, 1},
+                                         {9, 1, true},
+                                         {50, 1},
+                                         {26, 1, true},
+                                         {30, 1},
+                                         {26, 1, true},
+                                         {60, 1},
+                                         {6, 1, true},
+                                         {27, 1},
+                                         {16, -1},
+                                         {58, 0},
+                                         {27, 1},
+                                         {26, 1, true},
+                                         {12, 1},
+                                         {16, -1},
+                                         {46, 0},
+                                         {31, 1},
+                                         {26, 1, true},
+                                         {21, 1},
+                                         {8, -1},
+                                         {14, 0},
+                                         {9, 1},
+                                         {26, 1, true},
+                                         {161, 1},
+                                         {12, -1},
+                                         {14, 0},
+                                         {11, 1},
+                                         {5, 1, true},
+                                         {16, 1},
+                                         {26, 1, true},
+                                         {29, 1},
+                                         {20, 0, false, -1},
+                                         {205, 0, false, 0, false},
+                                         {39, 1}};
+        return sprint<inputs>(tick);
+    }
+    static Controls ironRun(unsigned tick) {
+        return tick < driftRunTicks ? driftRun(tick) : iron(tick - driftRunTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -1292,6 +1347,8 @@ class Stage {
     void advanceHoppers(int viewX, const Body &before);
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
+    void advanceIronBalls(int viewX);
+    void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
     void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
@@ -1397,6 +1454,31 @@ public:
     std::vector<MovingLift> lifts;
     std::size_t nextLift = 0;
     int liftSpeed = 0; // Horizontal speed inherited by a jumping rider.
+    struct IronBall {
+        Body body;
+        int target;
+        bool large, decay = false;
+        std::uint16_t angle = 0x2000;
+        int drawHeight = 12 * Body::unit;
+    };
+    std::vector<IronBall> ironBalls;
+    unsigned nextBall = 0;
+    struct Pendulum {
+        static constexpr int total = 112 * Body::unit;
+        // Each segment uses its own angle and length. Points are in
+        // course space and shared by the rider and the draw instances.
+        std::array<Course::Spawn, 4> points{};
+        std::array<int, 3> lengths{32 * Body::unit, 40 * Body::unit, 40 * Body::unit};
+        std::array<std::int16_t, 3> angles{};
+        std::array<std::int16_t, 32> history{};
+        unsigned cursor = 0, cooldown = 0, heldTicks = 0;
+        std::int16_t riderAngle = 0;
+        std::uint16_t phase = 0;
+        int amplitude = 0, grip = 0, dx = 0, viewX = 0, viewY = 0;
+        bool active = false, following = false;
+        bool attach(const Body &p, int centre);
+        void swing(int direction);
+    } pendulum;
     std::vector<WheelLift> wheels;
     std::vector<SquareLift> squares;
     std::vector<ToggleBlock> toggles;
@@ -1489,13 +1571,13 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false, bridge = false;
+        bool entering = false, arena = false, bridge = false, passage = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            return closing() + (bridge ? 142 : arena ? 120 : 66);
+            return closing() + (bridge ? 142 : arena ? 120 : passage ? 115 : 66);
         }
     } door;
     struct Cannon {

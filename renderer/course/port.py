@@ -128,7 +128,7 @@ parts.append('using TopSlopeProfile = UndersideSlopeProfile;')
 player_header = (root / 'include/ov010/slot_player.h').read_text()
 jump_scale = select(player, r'void SlotPlayer::RefreshJumpVelocityY\(\) \{.*?MUL_FIXED12_ROUNDED\(jumpSpeed, (0x[0-9a-f]+)\);')
 parts.append(f'constexpr int tripleJumpScale = {jump_scale};')
-for name in ['SLOT_PLAYER_JUMP_CHAIN_FRAMES', 'SLOT_PLAYER_JUMP_STAGE_THIRD', 'SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
+for name in ['SLOT_PLAYER_NO_GRAVITY_FRAMES', 'SLOT_PLAYER_JUMP_CHAIN_FRAMES', 'SLOT_PLAYER_JUMP_STAGE_THIRD', 'SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
              'SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT', 'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
              'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER', 'SLOT_PLAYER_POWER_LOSS_INVULNERABLE']:
     parts.append(select(player_header, rf'^#define {name} \w+$'))
@@ -315,12 +315,20 @@ tables(approach, ['gAngleByRatioTable'])
 parts.append(select(approach, r'^s16 ComputeAngleFromComponents\(.*?^\}').replace('FX_Div', 'pixelRatio'))
 parts.append(select(approach, r'^void ApproachTargetAngleByDivisorNoMin\(.*?^\}'))
 parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').replace('ScaleFixed12Rounded', 'scaled'))
+curve = (root / 'src/ov010/curve_weight.cpp').read_text()
+parts.append(select(curve, r'^s32 ComputeAngleFromSineRatio\(.*?^\}').replace(
+    'FX_SinCosTable_[(boundsSum >> 5) * 2]', 'lineTurns[boundsSum >> 5][1]'))
 sand = (root / 'src/ov097/suna_surface.cpp').read_text()
 parts.append('constexpr ' + select(sand, r'^const (PointRecord gPointsPositiveY\[12\] = .*?;)'))
 parts.append('constexpr int sandBottom = -(' + select(sand, r'^s32 gFillBottomYs\[2\] = \{([^,]+),') + ');')
 rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
 for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
     parts.append('constexpr ' + select(rebound, rf'^const (\w+ {name}\[.*?;)'))
+for file, kind, velocity in [('iron_ball', 'IronBall', 'gVelocityXByIndexAndSide'),
+                             ('big_iron_ball', 'BigIronBall', 'gBigIronBallVelocityXByRow')]:
+    ball = (root / f'src/ov121/{file}.cpp').read_text()
+    for name in [velocity, f'g{kind}SpeedPerCallTable', f'g{kind}TopBounds', f'g{kind}SideBounds']:
+        parts.append('constexpr ' + select(ball, rf'^const (\w+ {name}\b.*?;)'))
 projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
 for name in ('Xs', 'XPerCall', 'YPerCall'):
     parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))

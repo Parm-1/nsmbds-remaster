@@ -49,6 +49,12 @@ struct Actor {
     // Its presence selects premultiplied color for this actor pass.
     enum class Effect : std::uint8_t { None, Rope, Lava, Water };
     Effect effect = Effect::None;
+    // A swinging rope uses three quadratic spans. Each instance
+    // anchors the control point, with local endpoints in the two
+    // scales and turn (1/128 px). UV endpoints occupy paletteShift.
+    bool swingSpan() const {
+        return rotateZ && effect == Effect::Rope;
+    }
     unsigned pose = 0;
     bool operator==(const Actor &) const = default;
 };
@@ -246,6 +252,23 @@ public:
             }
             const auto &box = poses[a.pose].bounds;
             float x0 = box.left, x1 = box.right;
+            if (a.swingSpan()) {
+                // The curve lies in its control triangle. Subdivide at
+                // t=1/2 to keep the rotated strip's tile mask tight.
+                auto span = a;
+                float ax = a.anchor[2], ay = a.scaleY;
+                float bx = a.turn[0] / 128.f, by = a.turn[1] / 128.f;
+                float mx = (ax + bx) * .25f, my = (ay + by) * .25f;
+                span.anchor[2] = span.scaleY = 1;
+                auto half = [&](float x, float y) {
+                    cover(span, std::min({x, x * .5f, mx}) - 4, std::max({x, x * .5f, mx}) + 4,
+                          std::min({y, y * .5f, my}) - 4, std::max({y, y * .5f, my}) + 4);
+                };
+                half(ax, ay);
+                half(bx, by);
+                finish(a);
+                continue;
+            }
             if (a.rotateZ) {
                 // A single bounding box for a long diagonal platform
                 // would cause hundreds of empty tiles to be shaded.

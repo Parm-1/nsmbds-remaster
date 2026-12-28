@@ -3826,10 +3826,85 @@ static std::vector<Address> driftRun(const Cartridge &cart) {
     return clears;
 }
 
+// The first door of the World 2 castle leads to a checkpoint, not a
+// course exit. Keep this replay separate from the list of verified clears.
+static void ironRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 14);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
+    Stage s(level);
+    for (unsigned t = 0; t < Controls::driftRunTicks; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.advance());
+        }
+        s.step(Controls::ironRun(t));
+        s.dirty.clear();
+    }
+    CHECK(Controls::startsNextCourse(Controls::driftRunTicks) && s.advance());
+    CHECK(s.room().ironHall() && s.coins == 61 && s.extraLives == 3 && s.completedStars == 14);
+    CHECK(s.room().ironBalls.size() == 11 && s.room().pendulum && s.room().leadRamp);
+    auto capacity = s.ironBalls.capacity();
+    std::uint32_t hash = 2166136261u, scroll = hash;
+    unsigned strips = 0;
+    for (unsigned t = 0; t < Controls::ironTicks; ++t) {
+        s.step(Controls::ironRun(Controls::driftRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(!s.deaths && !s.cleared() && !s.transfers && s.doors == unsigned(t >= 1498));
+        CHECK(s.atCheckpoint() == (t >= 1587));
+        CHECK(s.ironBalls.capacity() == capacity);
+        auto &line = s.pendulum;
+        CHECK(bool(line.grip) == (t >= 517 && t < 552));
+        if (t == 78) {
+            auto &ball = s.ironBalls.front();
+            CHECK(ball.large && ball.body.x == 552960 && ball.body.y == 1471744 && ball.angle == 53504);
+        } else if (t == 401) {
+            CHECK(s.ironBalls.size() == 2 && s.ironBalls.front().body.vx == 3552);
+        } else if (t == 517) {
+            CHECK(line.grip == 487584 && line.phase == 3052 && line.amplitude == 3947);
+            CHECK(line.lengths[0] == 151552 && line.angles[0] == 1134 && line.angles[2] == 339);
+        } else if (t == 552) {
+            CHECK(s.player.vx == 7928 && s.player.vy == -8192);
+        } else if (t == 1260) {
+            CHECK(s.ironBalls.size() == 2 && s.ironBalls.back().body.x == 11075584);
+        } else if (t == 1497) {
+            CHECK(s.room().ironHall() && view.x == 0 && view.y == 304);
+        } else if (t == 1498) {
+            CHECK(!s.room().ironHall() && s.ironBalls.empty() && !line.active);
+        }
+        for (auto &a : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(a));
+            strips += a.swingSpan();
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xaa06ac16u && scroll == 0x37d144adu && strips > 0);
+    CHECK(s.room().address.area == 2 && s.ticks == 1366 && s.coins == 75 && s.seconds() == 470);
+    CHECK(s.completedStars == 14 && !s.starCoinMask && !s.canAdvance());
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    std::cout << "iron_run_frames=" << Controls::ironRunTicks << " iron_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << " checkpoint=1" << '\n';
+
+    // A late jump misses the chain entirely. Restart must also restore
+    // the staircase cells that the first large ball broke on the way in.
+    s.restart();
+    CHECK(s.room().ironHall() && !s.atCheckpoint() && s.coins == 61);
+    for (unsigned t = 0; t <= 533; ++t) {
+        s.step(t < 493 ? Controls::iron(t) : Controls{1, true, t >= 506 && t < 532});
+        CHECK(!s.pendulum.grip && s.dying() == (t == 533));
+        s.dirty.clear();
+    }
+    CHECK(s.player.x == 4714383 && s.player.y == 2023424 && s.remainingFixed() == 1998964);
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
+    ironRun(cart);
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -4489,9 +4564,10 @@ constexpr unsigned boundaries[]{0,
                                 Controls::oasisRunTicks,
                                 Controls::wheelsRunTicks,
                                 Controls::blocksRunTicks,
-                                Controls::driftRunTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower", "1-4",    "1-5",    "castle",
-                                      "2-1", "2-2", "2-3", "2-4",   "wheels", "blocks", "drift"};
+                                Controls::driftRunTicks,
+                                Controls::ironRunTicks};
+constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower",  "1-4",    "1-5",   "castle", "2-1",
+                                      "2-2", "2-3", "2-4", "wheels", "blocks", "drift", "iron"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -4509,7 +4585,8 @@ constexpr CpuRoute duelReplay{"duel", 4, Controls::duel};
 constexpr CpuRoute castleReplay{"castle", 7, Controls::castle};
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
-constexpr CpuRoute driftReplay{"drift-run", std::size(sections), Controls::driftRun};
+constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
+constexpr CpuRoute ironReplay{"iron-run", std::size(sections), Controls::ironRun};
 
 template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
     Level level(cart, {1, 1, 1});
@@ -4546,7 +4623,11 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "drift-run") {
+    if (route.name == "iron-run") {
+        CHECK(skipped == (prepare ? 4239u : 0u));
+        CHECK(!stage.cleared() && stage.room().address.area == 2 && stage.atCheckpoint() &&
+              stage.completedStars == 14 && stage.coins == 75 && stage.doors == 1 && stage.ticks == 1366);
+    } else if (route.name == "drift-run") {
         CHECK(skipped == (prepare ? 4122u : 0u));
         CHECK(stage.cleared() && stage.room().skyLiftCourse() && stage.completedStars == 14 && stage.coins == 61 &&
               !stage.doors && stage.transfers == 2 && stage.goal.timeBonus == 6200);
@@ -4717,9 +4798,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
-                     option == "--benchmark-blocks" || option == "--benchmark-drift";
+                     option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-drift"    ? driftReplay
+        CpuRoute route = option == "--benchmark-iron"     ? ironReplay
+                         : option == "--benchmark-drift"  ? driftReplay
                          : option == "--benchmark-blocks" ? blocksReplay
                          : option == "--benchmark-wheels" ? wheelsReplay
                          : option == "--benchmark-castle" ? castleReplay
@@ -4729,7 +4811,8 @@ int main(int argc, char **argv) {
     }
     if (argc > 2 || benchmark || option == "--coverage") {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
-                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift] ROM]\n";
+                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
+                     "benchmark-iron] ROM]\n";
         return 2;
     }
     pacing();
@@ -4802,12 +4885,13 @@ int main(int argc, char **argv) {
         wheelsRun(cart);
         blocksRun(cart);
         courseCoverage(cart);
-        // Exercise both benchmark replays once in the ROM suite. This
+        // Exercise the benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, duelReplay);
         cpuSample<true>(cart, castleReplay);
         cpuSample<true>(cart, wheelsReplay);
         cpuSample<true>(cart, blocksReplay);
         cpuSample<true>(cart, driftReplay);
+        cpuSample<true>(cart, ironReplay);
     }
 }

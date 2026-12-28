@@ -23,6 +23,8 @@ add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov028/koopa_jr.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
         "${root}/src/ov097/suna_surface.cpp" "${root}/src/ov088/a_jiku.cpp"
+        "${root}/src/ov010/curve_weight.cpp"
+        "${root}/src/ov121/big_iron_ball.cpp" "${root}/src/ov121/iron_ball.cpp"
         "${root}/src/ov100/lift.cpp" "${root}/src/ov069/gorem.cpp" "${root}/src/ov010/model_projectile.cpp"
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"

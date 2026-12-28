@@ -360,6 +360,9 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto hub : course->squares) {
         squares.push_back({hub});
     }
+    pendulum = {};
+    ironBalls.clear();
+    nextBall = 0;
     wheels.clear();
     jumpBoard = {};
     wheels.reserve(course->wheels.size());
@@ -461,6 +464,11 @@ void Stage::place(const Course::Entrance *entry) {
         cameraY = course->top + course->height - 192;
         upperFollow = course->walking.upper * unit;
         lowerFollow = course->walking.lower * unit;
+    }
+    if (course->ironHall()) {
+        cameraY = course->top + course->height - 192;
+        ironBalls.reserve(course->ironBalls.size());
+        advanceIronBalls(viewOrigin().x);
     }
     if (course->wheelRoom()) {
         cameraY = at.y - 128;
@@ -614,6 +622,7 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
+        door.passage = course->ironHall() && destination->address.area == 2;
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
         door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
@@ -878,12 +887,14 @@ void Stage::advanceDoor() {
         advanceStones(viewOrigin(), player);
     }
     if (++door.age == door.transferAt()) {
+        bool passage = door.passage;
         transfer();
+        door.passage = passage;
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
-        door.exitWait = door.arena ? 77 : Door::reveal;
+        door.exitWait = door.arena ? 77 : door.passage ? 74 : Door::reveal;
         cameraX = player.column() - 128;
-        if (door.bridge) {
+        if (door.bridge || door.passage) {
             player.grounded = true;
             player.vy = 2 * unit;
         }
@@ -1015,10 +1026,10 @@ void Stage::transfer() {
 }
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
-    if (door.arena && door.entering && door.age >= door.closing() + 43) {
-        // The World 2 arena latches its camera one tick before the
+    if ((door.arena || door.passage) && door.entering && door.age >= door.closing() + 43) {
+        // A World 2 area change latches its camera one tick before the
         // player changes rooms, while the iris is completely closed.
-        if (door.age + 1 == door.transferAt() && transit.destination->secondTower()) {
+        if (door.age + 1 == door.transferAt() && (door.passage || transit.destination->secondTower())) {
             auto at = transit.exit->position();
             view = transit.destination->camera(at.x - 128, at.y - 128, ticks, collision);
         }
@@ -1030,7 +1041,8 @@ g3::Camera Stage::camera(bool collision) const {
         view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
         return view;
     }
-    auto wait = door.arena ? (door.exitWait > 44 ? door.exitWait - 44 : 0) : door.exitWait;
+    unsigned hold = door.passage ? 41 : door.arena ? 44 : 0;
+    auto wait = door.exitWait > hold ? door.exitWait - hold : 0;
     if (wait) {
         view.setIris(std::min(wait, g3::Camera::blackPhase));
         return view;
@@ -1180,6 +1192,224 @@ void Stage::replace(int x, int y, std::uint16_t value) {
     dirty.push_back({x >> 16, y >> 16});
 }
 
+// LineRider tests the head and feet at eight-pixel intervals along
+// the old line. Project onto that segment before changing its length.
+bool Stage::Pendulum::attach(const Body &p, int centre) {
+    if (std::abs(p.x - points[0].x) > total + 4 * unit) {
+        return false;
+    }
+    unsigned segment = 0;
+    int passed = 0;
+    for (int distance = 4 * unit; distance <= total - 4 * unit; distance += 8 * unit) {
+        int angle = angles[segment];
+        while (segment < 2 && distance - passed >= lengths[segment]) {
+            passed += lengths[segment++];
+            angle += angles[segment];
+        }
+        auto [c, s] = turnAt(angle);
+        int x = points[segment].x - p.x, y = p.y - points[segment].y;
+        int gap = y - scaled(distance - passed, c);
+        if (std::abs(x + scaled(distance - passed, s)) > 4 * unit ||
+            (std::abs(gap) > 4 * unit && std::abs(gap - 2 * centre) > 4 * unit)) {
+            continue;
+        }
+        auto [rc, rs] = turnAt(-angle);
+        int depth = passed + scaled(x, rs) + scaled(y + centre, rc) - centre;
+        if (depth < 2 * centre || depth > total + centre) {
+            continue;
+        }
+        grip = depth;
+        heldTicks = 0;
+        if (amplitude <= 0x2000) {
+            int impulse = scaled(scaled(p.vx, turnAt(angles[0])[0]), 0x500);
+            int half = scaled(impulse, 0x2000 - amplitude) >> 1;
+            amplitude = std::abs(angles[0]) + std::abs(half);
+            phase = ComputeAngleFromSineRatio(angles[0], amplitude);
+            if (half < 0) {
+                phase = 0x8000 - phase;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// PendulumChain::AdvanceRiderDriven for the seven-unit castle chain.
+// Use the same signed gain rounding and 32-entry history as the game.
+void Stage::Pendulum::swing(int direction) {
+    int target = std::clamp(grip + 4 * unit, 32 * unit, total);
+    ApproachTargetValueByFraction(&lengths[0], target, 0x100, 0x8000, 16);
+    lengths[1] = (total - lengths[0]) / 2;
+    lengths[2] = total - lengths[0] - lengths[1];
+    constexpr int step = 0x200 - 3 * 32;
+    phase += step;
+    bool opposed = (std::int16_t(phase + 0x4000) ^ direction) < 0;
+    int gain = direction == 0 ? -74 : opposed ? -147 : 146;
+    amplitude += ((unit - turnAt(phase & 0x7fff)[1]) * gain) >> 12;
+    if (amplitude < 0x400 && direction) {
+        phase += step + step / 2;
+    }
+    amplitude = std::clamp(amplitude, 0x400, 0x3c00);
+    history[cursor] = (turnAt(phase)[1] * amplitude) >> 12;
+    angles = {history[cursor], history[(cursor - 11) & 31], history[(cursor - 23) & 31]};
+    cursor = (cursor + 1) & 31;
+    for (unsigned i = 0; i < 3; ++i) {
+        auto [c, s] = turnAt(angles[i]);
+        points[i + 1] = {points[i].x + scaled(lengths[i], s), points[i].y + scaled(lengths[i], c)};
+    }
+}
+
+void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
+    auto &line = pendulum;
+    auto anchor = *course->pendulum;
+    if (!line.grip && (viewX < anchor.x - 432 || viewX > anchor.x + 256)) {
+        if (line.active) {
+            line = {};
+        }
+        return;
+    }
+    if (!line.active) {
+        line.active = true;
+        line.points[0] = {anchor.x * unit, anchor.y * unit};
+        for (unsigned i = 0; i < 3; ++i) {
+            line.points[i + 1] = {line.points[i].x, line.points[i].y + line.lengths[i]};
+        }
+        return;
+    } else if (line.cooldown) {
+        --line.cooldown;
+    } else if (!line.grip && !player.grounded && pound.phase == GroundPound::Phase::None &&
+               line.attach(player, (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2)) {
+        line.viewX = before.x;
+        line.viewY = before.y;
+        line.following = true;
+        player.vx = player.vy = 0;
+        jumping = false;
+        forcedRise = jumpChain = groundTimer = 0;
+    }
+    // Select the grip on the old split, then carry it on the new line.
+    int distance = line.grip;
+    unsigned segment = 0;
+    while (segment < 2 && distance > line.lengths[segment]) {
+        distance -= line.lengths[segment++];
+    }
+    line.swing(line.grip ? input.direction : 0);
+    if (line.grip) {
+        while (segment && !line.lengths[segment]) {
+            --segment;
+            distance = line.grip;
+        }
+        ++line.heldTicks;
+        line.riderAngle = line.angles[segment];
+        auto [c, s] = turnAt(line.riderAngle);
+        player.x = line.points[segment].x + scaled(distance, s);
+        player.y = line.points[segment].y + scaled(distance, c);
+        line.dx = player.x - before.x;
+    }
+    if (line.following) {
+        int x = ApproachTargetValueByFraction(&line.viewX, player.x, 0x800, 0x8000, 0x2000);
+        int y = ApproachTargetValueByFraction(&line.viewY, player.y, 0x800, 0x8000, 0x2000);
+        line.following = x || y;
+    }
+}
+
+// IronBall and BigIronBall share the same flat-floor motion. Keep
+// velocity even while grounded. A fall or wall hit starts the original
+// series of half-speed bounces, stopping below 3/16 pixel per tick.
+void Stage::advanceIronBalls(int viewX) {
+    enum Contact : unsigned { Empty = 0, Stopped = 1, Broken = 2 };
+    auto terrain = [&](int x, int y, bool shatter) {
+        auto tile = flags(x, y);
+        if (shatter && (tile & brick)) {
+            replace(x, y, 0);
+            return Broken;
+        }
+        return (tile & solid) ? Stopped : Empty;
+    };
+    auto land = [&](IronBall &ball) {
+        auto &p = ball.body;
+        const auto &foot = ball.large ? gBigIronBallTopBounds : gIronBallTopBounds;
+        unsigned hit = 0;
+        for (int i = (p.x + foot.mFirst) >> 16; i <= (p.x + foot.mSecond) >> 16; ++i) {
+            hit |= terrain(i * tileSize, p.y, ball.large);
+        }
+        // Breaking through a block counts as a contact but does not
+        // move the ball back to the top of the destroyed tile.
+        if (hit & Stopped) {
+            p.y &= -tileSize;
+        }
+        return hit != 0;
+    };
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (auto &ball : ironBalls) {
+        auto &p = ball.body;
+        bool floor = p.grounded;
+        if (floor) {
+            int step = ball.large ? gBigIronBallSpeedPerCallTable[0] : gIronBallSpeedPerCallTable[0];
+            p.vx += std::clamp(ball.target - p.vx, -step, step);
+        }
+        p.vy = std::min(p.vy + 0x300, 4 * unit);
+        p.x += p.vx;
+        p.y += p.vy;
+        p.grounded = p.vy >= 0 && land(ball);
+        if (p.grounded) {
+            if (ball.decay) {
+                p.vy = -scaled(p.vy, 0x800);
+                if (p.vy > -0x300) {
+                    p.vy = 0;
+                    ball.decay = false;
+                }
+            }
+            p.vy = std::min(p.vy, 2 * unit);
+            if (!floor) {
+                ball.decay = true;
+            }
+        }
+        const auto &side = ball.large ? gBigIronBallSideBounds : gIronBallSideBounds;
+        int extent = side.mThirdValues[0];
+        // The left probe includes the pixel before the leading edge.
+        int edge = p.x + (p.vx > 0 ? extent : -extent - unit);
+        bool wall = false;
+        for (int i = (p.y - side.mSecond) >> 16; i <= (p.y - side.mFirst) >> 16; ++i) {
+            wall |= terrain(edge, i * tileSize, true) == Stopped;
+        }
+        if (wall) {
+            int face = edge & -tileSize;
+            p.x = p.vx > 0 ? face - extent : std::max(p.x, face + tileSize + extent);
+            ball.decay |= p.grounded;
+            p.vx = -p.vx >> 1;
+            ball.target = -ball.target;
+        }
+        ball.angle -= p.vx >> (ball.large ? 4 : 2);
+        ball.drawHeight = std::min(ball.drawHeight + 0x400, 14 * unit);
+        int radius = (ball.large ? 26 : 12) * unit;
+        int dx = p.x - player.x, dy = p.y - radius - player.y + box.y;
+        int reach = radius + (box.halfWidth + box.halfHeight) / 2;
+        if (!star && !protection && std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(reach) * reach) {
+            pendulum.grip = 0;
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                changeForm(Form::Small);
+                protection = 60;
+            }
+            return;
+        }
+    }
+    std::erase_if(ironBalls, [&](const IronBall &ball) {
+        // IsBoundsOutsideViewPadded adds 80 pixels to the half-width.
+        int pad = 80 + (ball.large ? 144 : 128);
+        return ball.body.x < (viewX - pad) * unit || ball.body.x > (viewX + 256 + pad) * unit;
+    });
+    while (nextBall < course->ironBalls.size() && course->ironBalls[nextBall].activationX() <= viewX) {
+        const auto &spawn = course->ironBalls[nextBall++];
+        int speed = (spawn.large ? gBigIronBallVelocityXByRow : gVelocityXByIndexAndSide)[spawn.speed][!spawn.right];
+        auto &ball = ironBalls.emplace_back(IronBall{{spawn.x * unit, spawn.y * unit, speed}, speed, spawn.large});
+        ball.body.grounded = land(ball);
+        ball.decay = !ball.body.grounded;
+    }
+}
+
 // A Pokey probes the wall at the midline of its bottom segment and
 // keeps its scalar walking speed on a slope.
 void Stage::walkPokey(Body &b) {
@@ -1260,12 +1490,12 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
     }
-    // While jumping out of quicksand, a trailing shoulder under
+    // When rising past a ledge, the trailing shoulder under
     // the ledge pushes right by at most two pixels. The leading
     // sensor still samples the position before that displacement.
     int pushed = 0;
-    if (controlled && sandJump && b.vy < 0 && b.vx > 0 && (flags(x - 8 * unit, y - upper) & solid) &&
-        !(flags(x, y - upper) & solid)) {
+    if (controlled && (sandJump || course->ironHall()) && b.vy < 0 && b.vx > 0 &&
+        (flags(x - 8 * unit, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
         pushed = std::min(left, (x & -unit) + 2 * unit) - x;
         x += pushed;
@@ -2382,6 +2612,13 @@ void Stage::followHall(int x, int oldX, int vx) {
         }
     }
     int left = x + cameraLead - 128 * unit;
+    if (course->leadRamp) {
+        // The low passage adds six pixels of look-ahead over 192
+        // whole columns. Keep the player's fractional position intact.
+        auto ramp = *course->leadRamp;
+        int progress = std::clamp((x >> 12) - ramp.start, 0, ramp.width - 1);
+        left += (progress * ramp.offset * unit) / ramp.width;
+    }
     int right = course->left + course->width;
     if (course->wheelRoom() && course->cameraFence && cameraX + 256 <= course->cameraFence->x &&
         cameraY + 192 > course->cameraFence->y) {
@@ -4089,7 +4326,7 @@ void Stage::step(Controls input) {
     }
     // A standing castle exit accepts input on the last reveal step,
     // one tick before the course timer resumes.
-    bool firstStep = (door.bridge && door.exitWait == 1) || entranceStep;
+    bool firstStep = ((door.bridge || door.passage) && door.exitWait == 1) || entranceStep;
     entranceStep = false;
     if (door.entering || door.exitWait) {
         held = input.jump;
@@ -4258,8 +4495,21 @@ void Stage::step(Controls input) {
         downHeld = input.vertical > 0;
         p.vy = 0;
     }
-    bool pounding =
-        !jumpBoard.timer && !hanging && !submerged && !guided && !spinning && !dropping && advancePound(input);
+    if (pendulum.grip && pressed) {
+        int speed = scaled(pendulum.dx, 0x1800) + input.direction * 0x1800;
+        if (!speed) {
+            speed = stats.mNoRunSpeed * facing;
+        }
+        facing = speed < 0 ? -1 : 1;
+        p.vx = facing * std::clamp(std::abs(speed), 0x800, 0x4000);
+        p.vy = -0x2000;
+        forcedRise = SLOT_PLAYER_NO_GRAVITY_FRAMES;
+        jumping = true;
+        pendulum.grip = 0;
+        pendulum.cooldown = 10;
+    }
+    bool pounding = !pendulum.grip && !jumpBoard.timer && !hanging && !submerged && !guided && !spinning && !dropping &&
+                    advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -4275,7 +4525,9 @@ void Stage::step(Controls input) {
     if (spinning || guided || pounding) {
         wallLaunch = wallRising = false;
     }
-    if (jumpBoard.timer) {
+    if (pendulum.grip) {
+        p.vx = p.vy = 0;
+    } else if (jumpBoard.timer) {
         // AdvancePlayerLaunch clears movement input during compression.
         // A fresh press, or releasing a jump held at contact, boosts it.
         if (pressed || (jumpBoard.held && !input.jump)) {
@@ -4789,6 +5041,9 @@ void Stage::step(Controls input) {
             }
         }
     }
+    if (course->pendulum) {
+        advancePendulum(old.x, before, input);
+    }
     // Preserve fractional camera motion for actors on moving platforms.
     // Rendering and activation use the integer viewport origin.
     int cloudView = old.x * unit;
@@ -4811,13 +5066,15 @@ void Stage::step(Controls input) {
         } else if (!firstStep) {
             // Camera lead uses the horizontal step before the side
             // contact resets speed, including the switch collider.
-            followHall(p.x, before.x, course->usesWalkingBounds() ? before.vx : p.vx);
+            followHall(pendulum.following ? pendulum.viewX : p.x, before.x,
+                       course->usesWalkingBounds() ? before.vx : p.vx);
         }
         if (!course->sideExits.empty()) {
             crossSideExit(before);
         }
         if (course->usesWalkingBounds()) {
-            cameraY = std::clamp(old.y, p.row() - course->walking.lower, p.row() - course->walking.upper);
+            int row = pendulum.following ? pendulum.viewY >> 12 : p.row();
+            cameraY = std::clamp(old.y, row - course->walking.lower, row - course->walking.upper);
             for (auto limit : course->scrollLimits) {
                 if (p.x >= limit.left * unit && p.x < limit.right * unit) {
                     if (limit.floor && old.y <= limit.y) {
@@ -4872,6 +5129,12 @@ void Stage::step(Controls input) {
     }
     if (!dryBones.empty()) {
         advanceBones(old.y, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (!course->ironBalls.empty()) {
+        advanceIronBalls(old.x);
         if (deathTicks || transform) {
             return;
         }
