@@ -831,10 +831,11 @@ struct Cache {
             if (fixedVertices) {
                 v.position[3] = remap.size() < fixedVertices ? 0.f : 1.f;
             }
-            Word hash = 2166136261u;
-            for (auto w : std::bit_cast<std::array<Word, 9>>(v)) {
-                hash = (hash ^ w) * 16777619u;
-            }
+            // Position selects a bucket. Compare the complete vertex
+            // below, including the normal, texels and material at a seam.
+            Word hash = std::bit_cast<Word>(v.position[0]) * 0x9e3779b1u ^
+                        std::bit_cast<Word>(v.position[1]) * 0x85ebca77u ^
+                        std::bit_cast<Word>(v.position[2]) * 0xc2b2ae3du;
             size_t mask = slots.size() - 1;
             size_t slot = (hash ^ (hash >> 16)) & mask;
             while (slots[slot] && std::memcmp(&v, &vertices[slots[slot] - 1], sizeof(v))) {

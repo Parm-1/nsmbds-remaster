@@ -494,7 +494,7 @@ struct Vulkan::Impl {
         }
     }
     void record(Slot &, const Frame &, bool capture, bool dual, bool terrain, std::span<const Actor> actors);
-    Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor>, bool &clipped,
+    Actor::Clip prepareActors(Slot &, TerrainView &, std::span<const Actor> &list, bool &clipped,
                               std::optional<TerrainDamage> &repaint, bool reuseMask);
     void drawActors(Slot &, std::span<const Actor>, vk::Rect2D);
     template <class T> void drawFixedBatches(Slot &, std::span<const T>);
@@ -536,7 +536,8 @@ struct Vulkan::Impl {
     void record3D(Slot &slot, const Frame &f);
     void compose(Slot &slot);
     void display(const Display &screen, const TilePages *tiles);
-    const bool sharedColor, instanced, predictArea;
+    const bool sharedColor, instanced;
+    const ActorBatching batching;
     std::array<RenderTarget, slots> targets;
     std::array<Slot, slots> ring;
     std::unique_ptr<Swapchain<slots>> swapchain;
@@ -607,8 +608,8 @@ struct Vulkan::Impl {
 Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePreference preference, WindowTileMode mode,
                    ColorBuffering color, ActorBatching batching, TerrainThreads threads, ActorClears clears,
                    NearMask mask)
-    : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced),
-      predictArea(batching != ActorBatching::Fixed), scale(factor), extent(256 * factor, 192 * factor) {
+    : sharedColor(color == ColorBuffering::Shared), instanced(batching == ActorBatching::Instanced), batching(batching),
+      scale(factor), extent(256 * factor, 192 * factor) {
     if (scale < 1 || scale > 16) {
         throw std::invalid_argument("scale must be 1..16");
     }
@@ -1561,6 +1562,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         vk::Rect2D area{};
         bool clipped = false;
         Actor::Clip region{0, 0, 0, 0};
+        // Culling or a partial repaint can shrink the submitted list.
+        // History and tile damage still refer to the original ordering.
+        auto list = actors;
         slot.partial = false;
         slot.keepActors = keep;
         if (keep) {
@@ -1574,9 +1578,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 ++stats.reusedActorMasks;
                 view.coverage = output.history.covered;
             }
-            region = prepareActors(slot, view, actors, clipped, repaint, reuseMask);
+            region = prepareActors(slot, view, list, clipped, repaint, reuseMask);
             if (region.left == region.right) {
-                actors = {};
+                actors = list = {};
             }
             std::memcpy(dst, &view, sizeof(view));
         }
@@ -1619,11 +1623,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Transfers, layout initialization and direct indexed draws depend
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
-        auto list = slot.partial ? std::span<const Actor>(repaintActors.draws) : actors;
         ActorClear clear = slot.keepActors ? ActorClear(vk::Rect2D{})
                            : slot.partial  ? ActorClear(slot.area)
-                           : rowPass       ? ActorClear(vk::Rect2D({}, extent))
-                                           : ActorClear(region, last.output3D->region, scale, predictArea);
+                           : rowPass
+                               ? ActorClear(vk::Rect2D({}, extent))
+                               : ActorClear(region, last.output3D->region, scale, batching != ActorBatching::Fixed);
         unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
         if (!endPage && !atlasDamage.pending() && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
@@ -1822,7 +1826,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     }
     ActorCoverage bounds(vertices, indices, poses);
     auto &v = *impl;
-    if (v.retainedPass) {
+    if (v.retainedPass || v.batching == ActorBatching::Auto) {
         v.repaintActors.draws.reserve(ActorUploads::capacity);
     }
     if (v.instanced) {
@@ -1873,8 +1877,9 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     v.bounds = std::move(bounds);
 }
 
-Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> actors, bool &clipped,
-                                       std::optional<TerrainDamage> &repaint, bool reuseMask) {
+Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span<const Actor> &list, bool &clipped,
+                                        std::optional<TerrainDamage> &repaint, bool reuseMask) {
+    auto actors = list;
     const auto &previous = ring[current].output3D->history.projection;
     auto reused = reuseMask ? unsigned(actors.size()) : edits.matches + edits.repaints;
     stats.reusedActorBounds += reused;
@@ -1913,7 +1918,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
                 ++stats.partialActorPasses;
                 scissor = repaintActors.box;
                 slot.area = renderArea(scissor, scale, 8);
-                actors = repaintActors.draws;
+                actors = list = repaintActors.draws;
             }
         }
         for (unsigned i = 0; i < actors.size(); ++i) {
@@ -1924,10 +1929,25 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
     auto &uploads = slot.actorUploads;
     unsigned bytes = 0;
     if (!instanced) {
-        auto region = project([](const Actor &, bool) {});
+        bool hidden = false;
+        auto region = project([&](const Actor &, bool visible) { hidden |= !visible; });
         if (region.left == region.right) {
             stats.culledActors += actors.size();
             return region;
+        }
+        // Partial redraws already contain only visible draws. For full
+        // passes, copy only when the projection actually removed a mesh.
+        if (hidden && batching == ActorBatching::Auto) {
+            const auto &next = reuseMask ? slot.output3D->history.projection : projected;
+            auto &visible = repaintActors.draws;
+            visible.clear();
+            for (unsigned i = 0; i < actors.size(); ++i) {
+                if (!next[i].empty()) {
+                    visible.push_back(actors[i]);
+                }
+            }
+            stats.culledActors += actors.size() - visible.size();
+            actors = list = visible;
         }
         for (unsigned i = 0; i < actors.size(); ++i) {
             const auto &a = actors[i];

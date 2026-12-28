@@ -5,7 +5,42 @@
 
 #include <algorithm>
 
+static void lighting() {
+    g3::Geometry g;
+    auto send = [&](unsigned op, unsigned word) { g.write(0x04000400 + op * 4, word); };
+    // Two non-adjacent enabled lights. Point both along -Z and
+    // change the material between vertices of the same triangle.
+    send(0x32, 512u << 20);
+    send(0x33, 31);
+    send(0x32, (3u << 30) | (512u << 20));
+    send(0x33, (3u << 30) | (31u << 10));
+    for (int i = 0; i < 32; ++i) {
+        send(0x34, 0x80808080u);
+    }
+    send(0x29, 0x1f00c9);
+    send(0x40, 0);
+    auto vertex = [&] {
+        send(0x21, 511u << 20);
+        send(0x25, 0);
+    };
+    send(0x30, 0x7fff);
+    vertex();
+    send(0x30, 31u << 16);
+    send(0x31, 0x03e00000);
+    vertex();
+    send(0x30, 0);
+    send(0x31, 0xfc00);
+    vertex();
+    send(0x41, 0);
+    auto f = g.frame();
+    CHECK(f.vertices.size() == 3);
+    CHECK(f.vertices[0].rgba == 0xffff00ff);
+    CHECK(f.vertices[1].rgba == 0xff00ffff);
+    CHECK(f.vertices[2].rgba == 0xff800000);
+}
+
 int main() {
+    lighting();
     g3::Geometry g;
     expectError<std::logic_error>([] { reg_G3_COLOR = 0; });
     g3::Capture scope(g);

@@ -515,18 +515,14 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     auto before = gpu.terrainStats();
     group(9);
     CHECK(rgb(80) == 0xff00 && rgb(144) == 0xff0000);
-    if (batching == g3::ActorBatching::Auto) {
-        CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 9);
-        CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 9);
-        return;
-    }
-    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 1);
+    bool compact = batching == g3::ActorBatching::Auto;
+    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + (compact ? 9 : 1));
     CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 9);
     draws[2].anchor[0] = -20;
     draws[3].clip.right = 10;
     group(9);
     CHECK(rgb(48) == 0 && rgb(64) == 0 && rgb(80) == 0xff00 && rgb(144) == 0xff0000);
-    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 2);
+    CHECK(gpu.terrainStats().actorDraws == before.actorDraws + (compact ? 16 : 2));
     CHECK(gpu.terrainStats().culledActors == before.culledActors + 2);
     CHECK(gpu.terrainStats().actorInstances == before.actorInstances + 16);
 
@@ -545,6 +541,15 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         if (i >= 3) {
             CHECK(end.actorUploadBytes - start.actorUploadBytes == 8);
         }
+    }
+
+    if (compact) {
+        // Restore both culled draws. The history kept all nine slots.
+        draws[2].anchor[0] = 48;
+        draws[3].clip.right = 256;
+        group(9);
+        CHECK(rgb(48) && rgb(64) && rgb(80) == 0xff00 && rgb(144) == 0xff0000);
+        return;
     }
 
     // A partial scissor splits both sides of the middle instance.

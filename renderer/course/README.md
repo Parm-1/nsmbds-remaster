@@ -1144,7 +1144,7 @@ The seven [pipe currents](../../src/ov087/water_current.cpp) in area 2 push the 
 
 The renderer skips plumes outside the view and computes each visible bubble's displacement from its age. Only the final draw position loses the fractional bits, following the [DS sprite placement code](../../src/main/main_oam_entries.cpp). The original 16×16 sprite has a transparent border. Vulkan reuses one 8×8 indexed texture for every bubble. Comparing the two sprite sizes across all 3,000 updates gave identical native frames at 1× and 4×.
 
-With the same integer positions and default headless settings, trimming the transparent border also avoids draws near the screen edges. These counts cover the whole `jets` replay at 1×, including all other actors. Terrain work falls because the smaller sprites leave fewer tiles to restore when they move.
+Trimming the transparent border also avoids draws near the screen edges. These historical counts cover the whole `jets` replay at 1×, including all other actors, before automatic batching began skipping individual offscreen meshes. Terrain work falls because the smaller sprites leave fewer tiles to restore when they move.
 
 | Bubble texture | Bubble draws | All actor draws | Actor upload bytes | Terrain workgroups |
 | --- | ---: | ---: | ---: | ---: |
@@ -1383,9 +1383,20 @@ For the translated Metal kernels `g3_terrainShader`, `g3_actorTerrain`, `g3_wind
 
 ### Compare actor batching
 
-The standalone player defaults to `--actor-batches auto`. This keeps individual mesh draws and lets Vulkan read the number of draws on supported devices. The `fixed` mode disables GPU draw counts. Try `--actor-batches instanced` to group consecutive meshes and cull individual instances. This remains opt-in because timing results varied on the software Vulkan driver.
+The standalone player defaults to `--actor-batches auto`. It skips meshes outside the screen or scissor, issues one draw per visible mesh and lets Vulkan read the draw count on supported devices. The `fixed` reference mode keeps individual meshes in mixed visible and hidden lists and disables GPU draw counts. Try `--actor-batches instanced` to group consecutive compatible meshes. Instancing remains opt-in because timing results varied on the software Vulkan driver.
 
-Use `--compare-instancing` to alternate the default and instanced paths in one executable. The benchmark checks the number of actor passes and candidate instances, the final state and the final image. Use `--compare-actor-batches` to compare fixed and automatic counts with individual draws.
+On Linux x86-64 with Mesa llvmpipe, the default headless player at 1× submitted the following work over each route. The two builds reached the same final gameplay state and produced identical final RGB images. Both used GPU draw counts. The baseline is [caadc96](https://github.com/Parm-1/nsmbds-remaster/commit/caadc9691fbd51796b1aa7c6da167a4c14c04cfe).
+
+| Route | Automatic batching | Actor draws | Actor upload bytes | Reused command buffers | Actor pixels cleared |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `jets` | Before filtering | 14,601 | 326,304 | 2,654 | 83,390,208 |
+| `jets` | With filtering | 14,305 | 320,072 | 2,654 | 83,388,160 |
+| `jets-run` | Before filtering | 211,217 | 2,910,468 | 54,040 | 1,265,188,928 |
+| `jets-run` | With filtering | 201,981 | 2,809,992 | 54,278 | 1,266,755,392 |
+
+The continuous run saved 9,236 draws, 100,476 upload bytes and 238 command recordings. Reusing cached clear rectangles raised the cleared area by 0.12%. Terrain work stayed at 17,200,547 workgroups. The net time and energy cost depend on the physical GPU.
+
+Use `--compare-instancing` to alternate the default and instanced paths in one executable. The benchmark checks the number of actor passes and candidate instances, the final state and the final image. Use `--compare-actor-batches` to measure the combined effect of visibility filtering and GPU draw counts against the fixed path.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route ridge --scale 1 --compare-actor-batches --runs 3
@@ -1648,7 +1659,9 @@ These historical counts isolate the change to byte IDs using the same 1× headle
 | `relay` | 1,567,921 | 2,713,084 | 1,396,006 | 48.5% |
 | `ridge` | 4,465,259 | 6,585,882 | 3,389,493 | 48.5% |
 
-Instanced mode uses the same bounds calculation for tile coverage and visibility. Even one visible strip of a rotating platform retains the whole mesh. The renderer skips fully clipped meshes, then groups consecutive instances with identical indices, base vertex and scissor. It preserves submission order. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale.
+Automatic and instanced modes use the same bounds calculation for tile coverage and visibility. Even one visible strip of a rotating platform retains the whole mesh. The renderer keeps every projection in the image history so a hidden actor can reappear in its original slot. Automatic mode only copies the draw list when it needs to remove hidden meshes. Instanced mode groups consecutive visible instances with identical indices, base vertex and scissor. It preserves submission order. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale.
+
+The portable model loader keeps lighting channels ready between material writes. It processes enabled lights in register order and skips the specular calculation for a zero coefficient. When compacting a pose, the loader chooses a lookup bucket from the vertex position. It still compares all 36 bytes before reusing a vertex so texture seams, normals, colors and materials stay distinct.
 
 The [vertex shader](../shaders/actor.vert) reads 28 bytes per instance for the transform, palette and animation flags. In automatic and fixed modes, a 20-byte indirect command precedes each instance in a 48-byte record. Instanced mode writes separate commands with the first instance and instance count. Both streams occupy the same upload allocation. Devices with multi-draw indirect and indirect first instances can issue adjacent draws that share a scissor in one call. Other Vulkan 1.1 devices use a single indirect draw or direct indexed draws with the same instance ranges.
 
@@ -1719,7 +1732,7 @@ The larger cache can retain up to 12 additional primary command buffers across a
 
 ### Actor instancing on the six-course replay
 
-These measurements predate the eight-entry cache and the new clear budgets.
+These measurements predate the eight-entry cache, the new clear budgets and visibility filtering in automatic mode.
 
 The `sky` route submits 19,161 ticks through World 1-5. In a 1× offscreen run on Mesa llvmpipe, both batching modes processed 64,308 candidate meshes on actor cache misses. Both dropped 141 meshes in wholly empty passes. Instanced mode skipped another 1,500 clipped meshes and saved 11,712 draws by instancing.
 

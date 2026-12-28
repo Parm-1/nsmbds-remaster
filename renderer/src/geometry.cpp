@@ -318,21 +318,24 @@ void Geometry::normal(Word w) {
         t = baseT + uv[1] / 16;
     }
     n = transform(n, model.direction);
-    auto d = channels(diffuseAmbient), a = channels(diffuseAmbient >> 16);
-    auto spec = channels(specularEmission), result = channels(specularEmission >> 16);
-    for (unsigned i = 0; i < 4; ++i) {
-        if (!(activeAttr & (1u << i))) {
-            continue;
-        }
+    // Decode material channels once per register write. Visit active
+    // lights in register order to preserve rounding across additions.
+    Vec result = emission;
+    for (Word mask = activeAttr & 15; mask; mask &= mask - 1) {
+        unsigned i = std::countr_zero(mask);
         auto &l = lights[i];
         float dot = n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
-        float halfDot = std::max(0.f, (n[2] - dot) * .5f);
-        float shine = std::clamp(2 * halfDot * halfDot - 1, 0.f, 1.f);
-        if (specularEmission & 0x8000) {
-            shine = shininess[unsigned(shine * 127)];
+        float strength = std::max(0.f, -dot);
+        float shine = 0;
+        if (specularEmission & 0x7fff) {
+            float halfDot = std::max(0.f, (n[2] - dot) * .5f);
+            shine = std::clamp(2 * halfDot * halfDot - 1, 0.f, 1.f);
+            if (specularEmission & 0x8000) {
+                shine = shininess[unsigned(shine * 127)];
+            }
         }
         for (int j = 0; j < 3; ++j) {
-            result[j] += lightColors[i][j] * (a[j] + d[j] * std::max(0.f, -dot) + spec[j] * shine);
+            result[j] += lightColors[i][j] * (ambient[j] + diffuse[j] * strength + specular[j] * shine);
         }
     }
     color = 0;
@@ -401,13 +404,16 @@ void Geometry::execute(unsigned op) {
             palette = w & 0x1fff;
             return;
         case 0x30:
-            diffuseAmbient = w;
+            diffuse = channels(w);
+            ambient = channels(w >> 16);
             if (w & 0x8000) {
                 color = rgb(w);
             }
             return;
         case 0x31:
             specularEmission = w;
+            specular = channels(w);
+            emission = channels(w >> 16);
             return;
         case 0x32:
             lights[w >> 30] = transform(vector10(w, 1.f / 512), model.direction);

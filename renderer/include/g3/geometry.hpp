@@ -86,7 +86,8 @@ private:
     float s = 0, t = 0, baseS = 0, baseT = 0;
     Word color = 0xffffff, attr = 0x1f00c0, activeAttr = 0, texture = 0, palette = 0;
     Word viewport = 0xbfff0000, clearColor = 0, clearDepth = 0x7fff;
-    Word diffuseAmbient = 0, specularEmission = 0;
+    Vec diffuse{}, ambient{}, specular{}, emission{};
+    Word specularEmission = 0;
     std::array<Vec, 4> lights{}, lightColors{};
     std::array<float, 128> shininess{};
 };

@@ -22,8 +22,8 @@ enum class WindowTileMode { Auto, On, Off, Joined, Split };
 // The standalone player can keep one actor image across all upload slots.
 // Independent color images allow the DS path to overlap multiple 3D frames.
 enum class ColorBuffering { PerSlot, Shared };
-// Auto uses GPU draw counts where available. Instanced additionally
-// culls clipped meshes and packs consecutive compatible draws together.
+// Auto culls clipped meshes and uses GPU draw counts where available.
+// Instanced additionally packs consecutive compatible draws together.
 enum class ActorBatching { Fixed, Auto, Instanced };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
