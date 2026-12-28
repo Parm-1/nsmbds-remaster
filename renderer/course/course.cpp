@@ -329,6 +329,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.arrows.clear();
     c.manholes.clear();
     c.swoopers.clear();
+    c.currents.clear();
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
@@ -808,6 +809,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             unsigned side = (param >> 4) & 3;
             c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
+        // The vertical water currents originate at the centre of a
+        // two-tile rim. The downward emitter starts below the second tile.
+        if (c.coastCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !word(entry, 6) &&
+            !dword(entry, 8)) {
+            c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
+        }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
         // individual coins (1) or a trail creator (2). Decode only
         // the two individual angles used in the underwater passage.
@@ -884,6 +891,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
     std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
+    std::ranges::sort(c.currents, {}, &Course::Current::x);
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);

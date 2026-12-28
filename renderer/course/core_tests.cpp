@@ -682,6 +682,91 @@ static void underwaterUpdates() {
     CHECK(s.underwaterRandom.state == random.state);
 }
 
+static void currentBubbles() {
+    constexpr int u = Body::unit;
+    CourseRandom random{41}, expected = random;
+    WaterCurrent up{{30, 144, false}}, down{{30, 48, true}};
+    auto other = random;
+    for (unsigned t = 1; t <= 80; ++t) {
+        up.advance(random);
+        down.advance(other);
+        if (!(t & 15)) {
+            int x = 30 - 12 + int(expected.choose(24));
+            expected.choose(49);
+            CHECK(up.particle(0, 0).x == x * u && up.particle(0, 4).x == (x + 1) * u);
+            CHECK(up.particle(0, 0).y == 140 * u && down.particle(0, 0).y == 52 * u);
+        }
+        CHECK(random.state == expected.state && other.state == expected.state);
+        unsigned active = 0;
+        for (unsigned spawn = 16; spawn <= t; spawn += 16) {
+            active += t - spawn < 40;
+        }
+        CHECK(up.count() == active && down.count() == active);
+        if (t == 17) {
+            CHECK(up.particle(0, 0).y == 132 * u && down.particle(0, 0).y == 60 * u);
+        }
+    }
+    // Check the closed form against the per-update DS particle loop.
+    // Cover the drift pause on either side of phases 16 and 64.
+    for (unsigned phase = 0; phase <= 48; ++phase) {
+        int y = 140 * u, speed = 8 * u;
+        bool drifting = false;
+        unsigned timer = phase;
+        for (unsigned t = 0; t < 40; ++t) {
+            up.age = 16 + t;
+            up.bubbles[t / 16].drift = std::uint8_t(phase);
+            CHECK(up.particle(t / 16, 0).y == y);
+            if (drifting) {
+                if (++timer & 0x30) {
+                    y -= u;
+                }
+            } else {
+                y -= speed;
+                drifting = speed < 0;
+                speed -= 0x700;
+            }
+        }
+    }
+}
+
+static void currentContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 1024;
+    room->height = 192;
+    room->underwater = true;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->currents = {{64, 112, false}, {160, 16, true}, {832, 112, false}};
+    Stage s(*room);
+    auto sample = [&](int x) {
+        s.player = {x * u, 80 * u};
+        s.step({});
+        return s.player.vy;
+    };
+    // Both currents affect the next update's velocity, with the
+    // strength determined by the distance from each pipe mouth.
+    int still = sample(32);
+    int y = s.player.y;
+    CHECK(sample(64) == still - 0x100 && s.player.y == y);
+    CHECK(sample(160) == still + 0x180 && s.player.y == y);
+    for (int i = 3; i < 16; ++i) {
+        sample(32);
+    }
+    CHECK(s.activeCurrents().size() == 2 && s.currents[0].count() == 1 && s.currents[1].count() == 1);
+    // The old camera controls activation. Moving away and returning
+    // must restart the emitter without reviving any old particles.
+    sample(832);
+    sample(832);
+    CHECK(s.activeCurrents().size() == 1 && s.activeCurrents().front().origin.x == 832);
+    CHECK(s.currents[0].count() == 0 && s.currents[1].count() == 0);
+    CHECK(sample(832) == still - 0x100);
+    sample(32);
+    sample(32);
+    CHECK(s.activeCurrents().size() == 2 && s.currents[0].age == 0 && s.currents[1].age == 0);
+    CHECK(sample(64) == still - 0x100 && s.currents[0].count() == 0);
+}
+
 static void fishGenerators() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -4177,6 +4262,41 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
         CHECK(scroll == (high ? 0x1fc87325u : 0x4fa17f93u));
     }
 
+    // Compare against the original pipe currents. The earlier contact
+    // test stays on the bottom while this route starts swimming at 1960.
+    s.restart();
+    hash = scroll = 2166136261u;
+    unsigned bubbles = 2166136261u, random = 2166136261u, shown = 0;
+    for (unsigned t = 0; t < Controls::jetsTicks; ++t) {
+        s.step(Controls::jets(t));
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        if (t >= Controls::shoalTicks) {
+            CHECK(s.room().currents.size() == 7 && s.atCheckpoint());
+            random = (random ^ s.underwaterRandom.state) * 16777619u;
+            // Hash the draw anchors to catch errors in both the physics
+            // and culling of the centred 8x8 sprites.
+            for (const auto &draw : models.draw(s, view)) {
+                CHECK(gpu.coverage.valid(draw));
+                if (draw.anchor[3] == 0.72f) {
+                    for (unsigned v : {t, unsigned((draw.anchor[0] + view.x) * Body::unit),
+                                       unsigned((draw.anchor[1] + view.y) * Body::unit)}) {
+                        bubbles = (bubbles ^ v) * 16777619u;
+                    }
+                    ++shown;
+                }
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == deaths && s.swimming && s.ticks == 2756);
+    CHECK(s.seconds() == 239 && s.coins == 80);
+    CHECK(hash == 0x4d4b7ce5u && scroll == 0xec4c4afbu && random == 0x14b35434u);
+    CHECK(shown == 4155 && bubbles == 0x7579019eu);
+    std::cout << "jets_run_frames=" << Controls::jetsRunTicks << " jets_hash=" << std::hex << hash
+              << " scroll=" << scroll << " bubbles=" << bubbles << std::dec << " visible=" << shown << '\n';
+
     // Hold against the ceiling. The swimming side probe releases one
     // pixel earlier than the standing probe when falling past a corner.
     s.restart();
@@ -5210,6 +5330,7 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
+constexpr CpuRoute jetsReplay{"jets-run", std::size(sections), Controls::jetsRun, Controls::jetsRunTicks, "jets"};
 constexpr CpuRoute shoalReplay{"shoal-run", std::size(sections), Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
 constexpr CpuRoute shoreReplay{"shore-run", std::size(sections), Controls::shoreRun};
 constexpr CpuRoute mummyReplay{"mummy-run", 15, Controls::mummyRun};
@@ -5252,7 +5373,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "shoal-run") {
+    if (route.name == "jets-run") {
+        CHECK(skipped == (prepare ? 5224u : 0u));
+        CHECK(stage.atCheckpoint() && !stage.cleared() && stage.room().underwater && stage.swimming &&
+              stage.ticks == 2756 && stage.transfers == 1);
+        CHECK(stage.player.x == 10784128 && stage.player.y == 2008384 && stage.completedStars == 14 &&
+              stage.coins == 80);
+    } else if (route.name == "shoal-run") {
         CHECK(skipped == (prepare ? 5224u : 0u));
         CHECK(stage.atCheckpoint() && !stage.cleared() && stage.room().underwater && stage.swimming &&
               stage.ticks == 1556 && stage.transfers == 1);
@@ -5456,9 +5583,10 @@ int main(int argc, char **argv) {
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
-                     option == "--benchmark-shore" || option == "--benchmark-shoal";
+                     option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-shoal"     ? shoalReplay
+        CpuRoute route = option == "--benchmark-jets"      ? jetsReplay
+                         : option == "--benchmark-shoal"   ? shoalReplay
                          : option == "--benchmark-shore"   ? shoreReplay
                          : option == "--benchmark-mummy"   ? mummyReplay
                          : option == "--benchmark-tomb"    ? tombReplay
@@ -5476,7 +5604,7 @@ int main(int argc, char **argv) {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal] ROM]\n";
+                     "benchmark-shoal|--benchmark-jets] ROM]\n";
         return 2;
     }
     pacing();
@@ -5496,6 +5624,8 @@ int main(int argc, char **argv) {
     cloudContacts();
     underwaterContacts();
     underwaterUpdates();
+    currentBubbles();
+    currentContacts();
     fishGenerators();
     chuteContacts();
     towerPlatforms();
@@ -5563,5 +5693,7 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, driftReplay);
         cpuSample<true>(cart, ironReplay);
         cpuSample<true>(cart, shoalReplay);
+        cpuSample<false>(cart, jetsReplay);
+        cpuSample<true>(cart, jetsReplay);
     }
 }

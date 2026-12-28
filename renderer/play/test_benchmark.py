@@ -40,7 +40,9 @@ class CourseBenchmark(unittest.TestCase):
             'mummy-run': 57170,
             'shore': 600,
             'shore-run': 57770,
+            'jets': 3000,
             'shoal': 1800,
+            'jets-run': 60170,
             'shoal-run': 58970,
             'tomb': 3638,
             'tomb-run': 55540,
@@ -87,7 +89,9 @@ class CourseBenchmark(unittest.TestCase):
             'mummy-run': (0, 14, 3, 2),
             'shore': (293, 0, 0, 0),
             'shore-run': (293, 14, 3, 0),
+            'jets': (239, 0, 0, 0),
             'shoal': (266, 0, 0, 0),
+            'jets-run': (239, 14, 3, 0),
             'shoal-run': (266, 14, 3, 0),
             'tomb': (430, 0, 0, 2),
             'tomb-run': (430, 14, 3, 2),
@@ -114,8 +118,8 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(42142, ticks)]
         elif route in ('iron', 'barrage', 'tomb', 'mummy'):
             segments = [(72079, ticks)]
-        elif route in ('shore', 'shoal'):
-            segments = [(79295, ticks)]
+        elif route in ('shore', 'shoal', 'jets'):
+            segments = [(79296, ticks)]
         elif route == 'drift':
             segments = [(62140, ticks)]
         elif route == 'blocks':
@@ -135,7 +139,7 @@ class CourseBenchmark(unittest.TestCase):
             # movie. Shorter routes can end partway through a course.
             prefix = [(4200, 3116), (8306, 2956), (12251, 2373), (15657, 6072), (23255, 2036),
                       (26397, 2608), (30229, 4223), (36111, 2357), (39348, 1896), (42142, 5305),
-                      (48354, 3382), (52682, 4575), (58754, 2247), (62140, 8756), (72079, 5268), (79295, 1800)]
+                      (48354, 3382), (52682, 4575), (58754, 2247), (62140, 8756), (72079, 5268), (79296, 3000)]
             remaining = ticks
             segments = []
             for start, count in prefix:
@@ -145,7 +149,7 @@ class CourseBenchmark(unittest.TestCase):
                 if not remaining:
                     break
             self.assertEqual(remaining, 0)
-        if route in ('shore-run', 'shoal-run'):
+        if route in ('shore-run', 'shoal-run', 'jets-run'):
             segments[-2:-1] = [(72079, 3493), (75573, 1775)]
         if route in ('mummy', 'mummy-run'):
             segments[-1:] = [(72079, 3493), (75573, 1775)]
@@ -200,7 +204,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -242,7 +246,9 @@ class CourseBenchmark(unittest.TestCase):
                         'castle-stars': ('4278,432', 20, 'small', 2, 7, 2, 0),
                         'castle-clear': ('1288,464', 57, 'small', 2, 2, 0, 22350),
                         'desert': ('1016,496', 24, 'small', 0, 1, 1, 13100),
+                        'jets': ('2632,490', 2, 'small', 0, 0, 1, 0),
                         'shoal': ('1320,392', 1, 'small', 0, 0, 1, 0),
+                        'jets-run': ('2632,490', 80, 'small', 0, 0, 1, 0),
                         'shoal-run': ('1320,392', 79, 'small', 0, 0, 1, 0),
                         'shore': ('328,440', 0, 'small', 0, 0, 1, 0),
                         'shore-run': ('328,440', 78, 'small', 0, 0, 1, 0),
@@ -294,7 +300,7 @@ class CourseBenchmark(unittest.TestCase):
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
                     exits = 3 if route.startswith('drain') else sewer
                     view = 2 if route.startswith('drift') else 1 if route.startswith(('drain', 'blocks')) else sewer
-                    end = ('final_course=3-1 final_area=2 goal_points=0' if route.startswith(('shore', 'shoal')) else
+                    end = ('final_course=3-1 final_area=2 goal_points=0' if route.startswith(('shore', 'shoal', 'jets')) else
                            'final_course=2-9 final_area=3 goal_points=0' if route.startswith(('tomb', 'mummy')) else
                            'final_course=2-9 final_area=2 goal_points=0' if route.startswith(('iron', 'barrage')) else
                            'final_course=2-6 final_area=1 goal_points=200' if route.startswith('drift') else
@@ -487,7 +493,7 @@ class CourseBenchmark(unittest.TestCase):
                 self.compare(fault, 'mummy-run')
 
     def test_world_three_handoff(self):
-        for route, length in (('shore', 600), ('shoal', 1800)):
+        for route, length in (('shore', 600), ('shoal', 1800), ('jets', 3000)):
             linked = route + '-run'
             self.compare(route=route)
             self.compare(route=linked)
@@ -495,9 +501,11 @@ class CourseBenchmark(unittest.TestCase):
             with patch.object(benchmark, 'course_inputs', side_effect=[full[-length:], full, full]):
                 movie = benchmark.course_movie('course', route)
                 self.assertEqual(movie, benchmark.course_movie('course', linked))
-            self.assertEqual(len(movie), 75095 + length)
+            self.assertEqual(len(movie), 75096 + length)
+            self.assertEqual(movie[75095], 4095)
+            self.assertEqual(movie[75096:], full[-length:])
             self.assertEqual(movie[74700], 4095 ^ 64 ^ 1)
-            self.assertEqual(list(benchmark.gameplay_segments(route)), [(79295, length)])
+            self.assertEqual(list(benchmark.gameplay_segments(route)), [(79296, length)])
             replay = [k for start, count in benchmark.gameplay_segments(linked)
                       for k in movie[start - 4200:start - 4200 + count]]
             self.assertEqual(replay, full)

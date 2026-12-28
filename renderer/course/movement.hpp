@@ -916,6 +916,21 @@ struct Controls {
     static Controls shoalRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : shoal(tick - mummyRunTicks);
     }
+    // Walk along the bottom after the checkpoint, then swim over the
+    // pipe mouths. A slower stroke carries the player below the last jets.
+    static constexpr unsigned jetsTicks = 3000, jetsRunTicks = mummyRunTicks + jetsTicks;
+    static Controls jets(unsigned tick) {
+        if (tick < shoalTicks) {
+            return shoal(tick);
+        }
+        bool stroke = (tick >= 1960 && tick < 2024 && (tick - 1960) % 26 < 12) ||
+                      (tick >= 2050 && tick < 2512 && (tick - 2050) % 30 < 12) ||
+                      (tick >= 2560 && tick < jetsTicks && (tick - 2560) % 36 < 13);
+        return {1, false, stroke};
+    }
+    static Controls jetsRun(unsigned tick) {
+        return tick < mummyRunTicks ? mummyRun(tick) : jets(tick - mummyRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1066,6 +1081,22 @@ struct CourseRandom {
         state = unsigned(next + (next >> 32));
         return ((state & 0x7fff) * count) >> 15;
     }
+};
+
+struct WaterCurrent {
+    Course::Current origin;
+    // One bubble every 16 ticks, each lasting 40. Retain only the
+    // random choices. The render path samples the flight by age.
+    struct Bubble {
+        std::uint8_t column, drift;
+    };
+    std::array<Bubble, 3> bubbles{};
+    unsigned age = 0;
+    void advance(CourseRandom &random);
+    unsigned count() const {
+        return std::min(age / 16, (age & 15) < 8 ? 3u : 2u);
+    }
+    Body particle(unsigned index, unsigned ticks) const;
 };
 
 struct MovingCoin {
@@ -1515,6 +1546,9 @@ class Stage {
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
+    size_t firstCurrent = 0, lastCurrent = 0;
+    void selectCurrents(int left);
+    void advanceCurrents(int left, const Body &before, int centre);
     void spawnAngledCoins(int left);
     void advanceAngledCoins(int left);
     void spawnFish(int left);
@@ -1684,6 +1718,10 @@ public:
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
+    std::vector<WaterCurrent> currents;
+    auto activeCurrents() const {
+        return std::span(currents).subspan(firstCurrent, lastCurrent - firstCurrent);
+    }
     std::vector<MovingCoin> angledCoins;
     size_t nextAngledCoin = 0;
     std::vector<Fish> fish;

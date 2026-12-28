@@ -446,16 +446,21 @@ struct Cache {
     Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, unsigned width = 16,
                 bool padded = false) {
         std::array<std::uint8_t, 32 * 32> pixels;
-        if ((width != 16 && width != 32) || (height != 16 && height != 32) ||
-            (padded && (height != 16 || width != 16))) {
+        if (padded ? (width != height || (width != 8 && width != 16))
+                   : ((width != 16 && width != 32) || (height != 16 && height != 32))) {
             throw std::invalid_argument("Unsupported OBJ size");
         }
+        // Padded sprites use the centre half of a square OBJ. The 8x8
+        // bubble crosses four source characters at a four-pixel inset.
+        unsigned stride = padded ? width * 2 : width;
+        unsigned inset = padded ? width / 2 : 0;
         auto texels = std::span(pixels).first(height * width);
-        auto tiles = Resource{source}.range(offset, padded ? 1024 : texels.size());
+        auto tiles = Resource{source}.range(offset, padded ? stride * stride : texels.size());
         for (unsigned y = 0; y < height; ++y) {
             for (unsigned x = 0; x < width; ++x) {
-                unsigned tile = (y / 8 + padded) * (padded ? 4 : width / 8) + x / 8 + padded;
-                texels[y * width + x] = tiles[tile * 64 + y % 8 * 8 + x % 8];
+                unsigned u = x + inset, v = y + inset;
+                unsigned tile = (v / 8) * (stride / 8) + u / 8;
+                texels[y * width + x] = tiles[tile * 64 + v % 8 * 8 + u % 8];
             }
         }
         if (spriteBase + texels.size() > flagBase) {
@@ -952,7 +957,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool paragoombas = false, batteries = false;
     bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
-    bool swimming = false, hasRightSign = false, hasAngledCoins = false;
+    bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, 2> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -979,6 +984,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             hasRightSign |= room->rightSign.has_value();
             hasAngledCoins |= !room->angledCoins.empty();
+            hasCurrents |= !room->currents.empty();
             fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
@@ -1044,8 +1050,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->angledCoins.size() + room->dunes.size() +
-                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
+                    room->placedCoins.size() + 2 * room->angledCoins.size() + 3 * room->currents.size() +
+                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -2049,6 +2056,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         coin[i] = cache.quad(cache.sprite(gpu, blocks, (21 + i) * 256), 0);
         shot[i] = cache.quad(cache.sprite(gpu, fire, i * 256), 2);
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
+    }
+    if (hasCurrents) {
+        // OBJ slot 18 has a transparent four-pixel border on every side.
+        auto bubbles = unpack(cart.file(0x699));
+        currentBubble = cache.quad(cache.sprite(gpu, bubbles, 0, 8, 8, true), 2, 8, -4, false, 4);
     }
     // Slot 9 entries 21 and 22. Centre the glint on the coin so
     // non-uniform scaling never moves its pivot.
@@ -3066,6 +3078,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (auto sign = stage.room().rightSign) {
         add(rightSign, {sign->x * Body::unit, sign->y * Body::unit}, 1, 0.72f, 32);
+    }
+    for (const auto &jet : stage.activeCurrents()) {
+        // The furthest column is 12 pixels from the centre, plus
+        // one pixel of sway and the four-pixel half width.
+        int x = jet.origin.x - int(view.x);
+        if (x <= -17 || x >= 256 + 17) {
+            continue;
+        }
+        for (unsigned i = 0, n = jet.count(); i < n; ++i) {
+            auto bubble = jet.particle(i, stage.ticks);
+            // At 1x zoom AddMainOamEntriesScrolled drops the fixed12 fraction
+            // before clipping. Keep the simulation subpixel until this point.
+            int px = bubble.column() - int(view.x), py = bubble.row() - int(view.y);
+            if (px > -4 && px < 260 && py > -4 && py < 196) {
+                auto &draw = visible.emplace_back(currentBubble);
+                draw.anchor = {float(px), float(py), 1.f, 0.72f};
+                draw.paletteShift += shift;
+            }
+        }
     }
     for (const auto &c : stage.angledCoins) {
         float x = float(c.body.x) / Body::unit - view.x;

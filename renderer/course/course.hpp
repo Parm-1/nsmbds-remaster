@@ -237,6 +237,11 @@ struct Course {
     struct AngledCoin {
         int x, y, speedX, speedY;
     };
+    struct Current {
+        int x, y; // Centre of the pipe opening, in pixels.
+        bool down;
+    };
+    std::vector<Current> currents;
     std::vector<AngledCoin> angledCoins;
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;

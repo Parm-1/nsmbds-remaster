@@ -324,6 +324,12 @@ void Stage::place(const Course::Entrance *entry) {
     slideBoost = false;
     gateAges.assign(course->gates.size(), 0);
     openManholes.assign(course->manholes.size(), false);
+    currents.clear();
+    currents.reserve(course->currents.size());
+    for (auto at : course->currents) {
+        currents.push_back({at});
+    }
+    firstCurrent = lastCurrent = 0;
     angledCoins.clear();
     angledCoins.reserve(course->angledCoins.size());
     nextAngledCoin = 0;
@@ -635,6 +641,12 @@ void Stage::place(const Course::Entrance *entry) {
                                           [](const auto &p, int edge) { return p.x < edge; }) -
                          walkers.begin();
     spawn();
+    if (!currents.empty()) {
+        int left = viewOrigin().x;
+        firstCurrent = lastCurrent =
+            std::ranges::lower_bound(course->currents, left - 64, {}, &Course::Current::x) - course->currents.begin();
+        selectCurrents(left);
+    }
     if (!course->angledCoins.empty()) {
         spawnAngledCoins(viewOrigin().x);
     }
@@ -1263,6 +1275,80 @@ void Fish::advance(unsigned ticks) {
         target = -target;
     }
     angle += std::clamp(target - angle, -0x40, 0x40);
+}
+
+void WaterCurrent::advance(CourseRandom &random) {
+    if ((++age & 15) == 0) {
+        bubbles[2] = bubbles[1];
+        bubbles[1] = bubbles[0];
+        bubbles[0] = {std::uint8_t(random.choose(24)), std::uint8_t(random.choose(49))};
+    }
+}
+
+Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
+    // CurrentParticle decelerates by 0x700 until the first step
+    // with reversed velocity. Both directions then drift upwards.
+    static constexpr auto travel = [] {
+        std::array<int, 21> offsets{};
+        int speed = gParticleStartSpeedsVertical[0];
+        for (size_t i = 1; i < offsets.size(); ++i) {
+            offsets[i] = offsets[i - 1] + speed;
+            speed -= 0x700;
+        }
+        return offsets;
+    }();
+    unsigned t = (age & 15) + index * 16;
+    const auto &bubble = bubbles[index];
+    auto offset = gParticleStartOffsets[origin.down];
+    int x = origin.x + bubble.column + gParticleSwayOffsets[(ticks >> 2) & 3];
+    int y = origin.y * unit - offset[1] + (origin.down ? 1 : -1) * travel[std::min(t, 20u)];
+    if (t > 20) {
+        // Count increments with (phase & 0x30) set. A 40-tick
+        // lifetime can only cross the interval [16,63] once.
+        int phase = bubble.drift;
+        y -= (std::clamp(phase + int(t) - 20, 15, 63) - std::max(phase, 15)) * unit;
+    }
+    return {x * unit + offset[0], y};
+}
+
+void Stage::selectCurrents(int left) {
+    // Enter with a 64-pixel margin and retire at 96. Keep the active
+    // range contiguous when backtracking or emerging from a side room.
+    while (firstCurrent && currents[firstCurrent - 1].origin.x >= left - 64) {
+        --firstCurrent;
+    }
+    while (lastCurrent < currents.size() && currents[lastCurrent].origin.x <= left + 320) {
+        ++lastCurrent;
+    }
+    while (firstCurrent < lastCurrent && currents[firstCurrent].origin.x < left - 96) {
+        currents[firstCurrent++].age = 0;
+    }
+    while (lastCurrent > firstCurrent && currents[lastCurrent - 1].origin.x > left + 352) {
+        currents[--lastCurrent].age = 0;
+    }
+}
+
+void Stage::advanceCurrents(int left, const Body &before, int centre) {
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (swimming) {
+        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+    }
+    for (size_t i = firstCurrent; i < lastCurrent; ++i) {
+        auto &jet = currents[i];
+        jet.advance(underwaterRandom);
+        auto [x, y, down] = jet.origin;
+        // Contact is latched before movement. The impulse changes
+        // velocity for the next update, with distance sampled now.
+        if (std::abs(before.x - x * unit) >= 14 * unit + box.halfWidth ||
+            std::abs(before.y - box.y - (y + (down ? 48 : -48)) * unit) >= 48 * unit + box.halfHeight ||
+            std::abs(player.vy) > 2 * unit) {
+            continue;
+        }
+        int distance = std::abs(player.y - centre - (y + (down ? 32 : 0)) * unit) / tileSize;
+        int push = gPushByDistance[std::min(distance, 7)];
+        player.vy += down ? -push : push;
+    }
+    selectCurrents(left);
 }
 
 void Stage::spawnAngledCoins(int left) {
@@ -5473,6 +5559,9 @@ void Stage::step(Controls input) {
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
     const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
+    if (!currents.empty()) {
+        advanceCurrents(old.x, before, centre);
+    }
     if (!angledCoins.empty() || (nextAngledCoin < course->angledCoins.size() &&
                                  course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
         advanceAngledCoins(old.x);

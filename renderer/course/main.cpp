@@ -81,6 +81,8 @@ constexpr Route routes[] = {
     {"shore-run", Controls::shoreRun, Controls::shoreRunTicks, "1-1", 15},
     {"shoal", Controls::shoal, Controls::shoalTicks, "3-1"},
     {"shoal-run", Controls::shoalRun, Controls::shoalRunTicks, "1-1", 15},
+    {"jets", Controls::jets, Controls::jetsTicks, "3-1"},
+    {"jets-run", Controls::jetsRun, Controls::jetsRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
     {"tomb-run", Controls::tombRun, Controls::tombRunTicks, "1-1", 14},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
@@ -137,7 +139,7 @@ struct Options {
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, "
-                        "shore, shore-run, shoal or shoal-run");
+                        "shore, shore-run, shoal, shoal-run, jets or jets-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -270,7 +272,7 @@ struct Options {
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
-                       "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run]"
+                       "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "
