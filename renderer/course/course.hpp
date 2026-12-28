@@ -33,8 +33,21 @@ struct Course {
     bool duneCourse() const {
         return address.world == 2 && address.course == 4 && address.area == 1 && viewId == 0;
     }
+    bool secondTower() const {
+        return address.world == 2 && address.course == 8;
+    }
+    bool towerPipeExit() const {
+        return secondTower() && address.area == 1 && (viewId == 1 || viewId == 2);
+    }
+    bool wheelRoom() const {
+        return secondTower() && address.area == 1 && viewId == 0;
+    }
+    bool squareRoom() const {
+        return secondTower() && address.area == 1 && viewId == 1;
+    }
     bool desertLead() const {
-        return firstDesertCourse() || cloudCourse() || duneCourse() || (sewerCourse() && address.area == 1 && goal);
+        return firstDesertCourse() || cloudCourse() || duneCourse() || wheelRoom() || squareRoom() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -55,6 +68,7 @@ struct Course {
     struct Entrance {
         int x, y;
         unsigned id, view, type, flags, targetArea, targetId;
+        Spawn cameraOrigin{};
         Pipe pipe() const;
         bool slideEntry() const {
             return type == 9;
@@ -199,6 +213,21 @@ struct Course {
         int direction, speed; // course-space sign and fixed12 speed
     };
     std::vector<Lift> lifts;
+    struct Wheel {
+        int x, y, step;
+    };
+    std::vector<Wheel> wheels;
+    struct Square {
+        int x, y, step, wait;
+        unsigned flag;
+    };
+    std::vector<Square> squares;
+    struct Toggle {
+        int x, y;
+        unsigned flag;
+    };
+    std::vector<Toggle> toggles;
+    std::optional<Spawn> jumpBoard;
     struct SpikedSpawn {
         int x, y;
         int segments; // one for a Spiny, two to nine for a Pokey

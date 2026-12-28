@@ -91,6 +91,11 @@ for name in ['gHoldFrameCounts', 'gQuarterFrameCounts']:
 parts.append(select(cycles, r'^FrameCycles::FrameCycles\(\).*?^\}'))
 parts.append(select(cycles, r'^BOOL UpdateFrameCycles\(void\).*?^\}').replace(
     'BOOL UpdateFrameCycles', 'BOOL FrameCycles::UpdateFrameCycles'))
+lift = (root / 'src/ov100/lift.cpp').read_text()
+parts.append(select(lift, r'^const s16 gLiftStepAnglePerCall\[2\]\[2\] = .*?;'))
+parts.append(select(lift, r'^const u8 gLiftPauseFrameCounts\[4\] = \{[^}]+\};'))
+wheel = (root / 'src/ov088/a_jiku.cpp').read_text()
+parts.append(select(wheel, r'^const s16 gAJikuAnglesPerCall\[\] = \{[^}]+\};'))
 counters = (root / 'src/ov054/counter_digit_gauge_cell_oam_entries.cpp').read_text()
 parts.append('struct CounterEntry { u32 xy, tile; };')
 for name in ['gCoinDigitEntries', 'gSecondsDigitEntries']:

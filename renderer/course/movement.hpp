@@ -146,14 +146,30 @@ struct Controls {
         bool jump = false;
         int vertical = 0;
     };
-    static Controls sprint(unsigned tick, std::span<const Run> inputs) {
-        for (auto part : inputs) {
-            if (tick < part.length) {
-                return {part.direction, true, part.jump, part.vertical};
+    // Build the run index at compile time. Random access and sequential
+    // playback both cost one byte per tick and no scan of preceding runs.
+    template <auto &inputs> static Controls sprint(unsigned tick) {
+        static_assert(std::size(inputs) <= 256);
+        static constexpr auto index = [] {
+            constexpr auto length = [] {
+                unsigned n = 0;
+                for (auto part : inputs) {
+                    n += part.length;
+                }
+                return n;
+            }();
+            std::array<std::uint8_t, length> table{};
+            auto it = table.begin();
+            for (unsigned i = 0; i < std::size(inputs); ++i) {
+                it = std::fill_n(it, inputs[i].length, std::uint8_t(i));
             }
-            tick -= part.length;
+            return table;
+        }();
+        if (tick >= index.size()) {
+            return {};
         }
-        return {};
+        const auto &part = inputs[index[tick]];
+        return {part.direction, true, part.jump, part.vertical};
     }
     // Reach the first Star Coin in the tower after three normal exits.
     // Each run keeps the sprint key held, including waits on the lifts.
@@ -172,7 +188,7 @@ struct Controls {
             {14, 0},        {4, 1, true},  {6, 0, true},   {26, 0},        {76, 1},       {34, 1, true},
             {14, 1},        {78, 0},       {92, -1},       {14, -1, true}, {23, 0},       {15, 0, true},
             {29, 0},        {110, 1},      {14, 0, true},  {31, 0}};
-        return sprint(tick - summitTicks, inputs);
+        return sprint<inputs>(tick - summitTicks);
     }
     // Backtrack from the first Star Coin. Climb the moving staircase,
     // wait for the walls to retract and take the high Star Coin.
@@ -188,7 +204,7 @@ struct Controls {
             {12, 0},       {28, 1},        {20, 0, true}, {12, -1, true}, {6, -1},        {195, 0},      {68, 1},
             {32, 0, true}, {7, 0},         {20, 1},       {32, 0, true},  {11, 0},        {32, 0, true}, {27, 0},
             {4, 1, true},  {28, 0, true},  {7, 0},        {7, -1},        {26, -1, true}, {6, 1, true},  {7, 1}};
-        return sprint(tick - towerTicks, inputs);
+        return sprint<inputs>(tick - towerTicks);
     }
     // Branch before the moving staircase. Shoot up the shaft, slide
     // down the left wall and return through both doors with Star Coin 2.
@@ -211,7 +227,7 @@ struct Controls {
                                          {28, 0},
                                          {172, 0, false, -1},
                                          {20, 0}};
-        return sprint(tick - branch, inputs);
+        return sprint<inputs>(tick - branch);
     }
     // Return to the moving staircase for the third Star Coin, climb
     // the closing stones and ride the second launch to the boss door.
@@ -230,7 +246,7 @@ struct Controls {
             {24, -1, true}, {8, 1, true},   {7, 1},        {3, 0},         {28, 1, true},  {4, -1, true},
             {7, -1},        {32, -1, true}, {20, -1},      {32, -1, true}, {7, -1},        {195, 0, false, 1},
             {44, 0},        {44, -1},       {12, 1},       {4, 0}};
-        return sprint(tick - vaultTicks, inputs);
+        return sprint<inputs>(tick - vaultTicks);
     }
     // Replay the climb from the default tower entrance with fresh counters.
     static constexpr unsigned wallsTicks = spireTicks - summitTicks;
@@ -244,7 +260,7 @@ struct Controls {
         }
         static constexpr Run inputs[] = {{12, 0, false, -1}, {456, 0}, {32, 0, true}, {180, 0}, {13, 1, true},
                                          {19, 0, true},      {174, 0}, {32, 0, true}, {614, 0}};
-        return sprint(tick - spireTicks, inputs);
+        return sprint<inputs>(tick - spireTicks);
     }
     // After the tower, stomp the hopping Koopa, break through the
     // brick column and take the high path to the top of the flagpole.
@@ -260,7 +276,7 @@ struct Controls {
             {17, 1},       {32, 1, true},  {42, 1},       {33, 1, true}, {160, 1},      {32, 1, true}, {47, 1},
             {32, 1, true}, {103, 1},       {32, 1, true}, {15, 1},       {23, -1},      {36, 1, true}, {18, 1},
             {32, 1, true}, {496, 1}};
-        return sprint(tick - duelTicks, inputs);
+        return sprint<inputs>(tick - duelTicks);
     }
     // Boost off the joined springs for the first Star Coin. Use the
     // pulleys to reach the second, then clear the red ring and flagpole.
@@ -274,7 +290,7 @@ struct Controls {
                                          {49, 1},  {32, 1, true}, {22, 1},  {32, 1, true}, {56, 1},  {32, 1, true},
                                          {27, 1},  {32, 1, true}, {422, 1}, {8, 1, true},  {109, 1}, {8, 1, true},
                                          {176, 1}, {22, 1, true}, {657, 1}};
-        return sprint(tick - ridgeTicks, inputs);
+        return sprint<inputs>(tick - ridgeTicks);
     }
     // Cross the castle ropes, stomp Dry Bones and reach the red
     // door. The bridge replay continues from this position.
@@ -286,7 +302,7 @@ struct Controls {
             {525, 1}, {27, 1, true}, {37, 1}, {3, 1, true},  {62, 1}, {4, 1, true},  {101, 1}, {35, 1, true},
             {50, 1},  {32, 1, true}, {48, 1}, {28, 1, true}, {46, 1}, {34, 1, true}, {158, 1}, {34, 1, true},
             {56, 1},  {32, 1, true}, {8, 1},  {27, -1},      {53, 0}};
-        return sprint(tick, inputs);
+        return sprint<inputs>(tick);
     }
     // Run the hall from its entrance with all three Star Coins. Brake
     // in the gap between presses and kick off the smooth right wall.
@@ -298,7 +314,7 @@ struct Controls {
         if (tick < 1730) {
             static constexpr Run gap[] = {{24, 1}, {179, 0}, {20, 0, true}, {6, 1, true}, {3, 1},       {21, -1, true},
                                           {37, 0}, {7, -1},  {166, 0},      {14, 1},      {5, 1, true}, {71, 1}};
-            return sprint(tick - 1177, gap);
+            return sprint<gap>(tick - 1177);
         }
         if (tick < 2072) {
             return hall(tick - 488);
@@ -309,7 +325,7 @@ struct Controls {
             {34, 1, true}, {69, 1},  {7, 0},  {56, 0, true, -1},  {268, 1}, {4, 1, true},  {50, 1}, {100, -1},
             {4, -1, true}, {15, -1}, {30, 0}, {120, 0, false, 1}, {137, 1}, {40, 1, true}, {55, 1}, {32, 1, true},
             {24, 1},       {27, -1}, {45, 0}};
-        return sprint(tick - 2072, finish);
+        return sprint<finish>(tick - 2072);
     }
     // Start at the hall, take the red door, jump over the boss
     // and make a second, shorter jump onto the bridge switch.
@@ -324,7 +340,7 @@ struct Controls {
         }
         static constexpr Run inputs[] = {{385, 1}, {30, 1, true}, {615, 1}, {38, 1, true},
                                          {19, 1},  {9, 1, true},  {1079, 0}};
-        return sprint(tick - 60, inputs);
+        return sprint<inputs>(tick - 60);
     }
     static constexpr unsigned castleTicks = skyTicks + hallTicks;
     static Controls castle(unsigned tick) {
@@ -354,7 +370,7 @@ struct Controls {
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
-               tick == cloudRunTicks || tick == drainRunTicks;
+               tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -477,6 +493,106 @@ struct Controls {
     static Controls oasisRun(unsigned tick) {
         return tick < drainRunTicks ? drainRun(tick) : oasis(tick - drainRunTicks);
     }
+    static constexpr unsigned wheelsTicks = 4575, wheelsRunTicks = oasisRunTicks + wheelsTicks;
+    static Controls wheels(unsigned tick) {
+        // World 2 tower. Ride the five wheels, drop from the bars, boost
+        // off the jump board and activate both groups of square lifts.
+        // Finish the arena with a stomp followed by a ground pound.
+        static constexpr Run inputs[] = {
+            {26, 1},
+            {36, 1, true},
+            {12, 1},
+            {29, 1, true},
+            {51, 1},
+            {41, 1, true},
+            {9, 1},
+            {27, -1},
+            {272, 0},
+            {18, 0, true},
+            {13, -1, true},
+            {41, 0},
+            {35, 0, true},
+            {310, 0},
+            {60, -1},
+            {11, 1, true},
+            {35, -1},
+            {36, -1, true},
+            {173, -1},
+            {8, 0, false, 1},
+            {35, -1},
+            {35, -1, true},
+            {18, -1},
+            {35, -1, true},
+            {29, -1},
+            {37, 1, true},
+            {8, 1},
+            {34, 1, true},
+            {20, 1},
+            {26, 0},
+            {35, 0, true},
+            {205, 0},
+            {8, 1},
+            {39, 1, true},
+            {10, 1},
+            {32, 1, true},
+            {141, 1},
+            {1, 1, false, 1},
+            {46, 1},
+            {34, 1, true},
+            {25, 1},
+            {34, 1, true},
+            {12, 1},
+            {16, 1, true, -1},
+            {82, 0, true, -1},
+            {98, 1},
+            {32, 1, true},
+            {7, 1},
+            {18, 1, true},
+            {18, 1},
+            {32, 1, true},
+            {27, 1},
+            {33, 1, true},
+            {10, 1},
+            {34, -1, true},
+            {15, -1},
+            {34, -1, true},
+            {25, -1},
+            {20, -1, true},
+            {31, -1},
+            {27, -1, true},
+            {5, 1, true},
+            {20, 1},
+            {34, 1, true},
+            {46, 1},
+            {37, 1, true},
+            {22, 1},
+            {32, 1, true},
+            {8, 1},
+            {17, -1, true},
+            {5, 0, false, 1},
+            {53, 0},
+            {5, -1},
+            {33, -1, true},
+            {24, -1},
+            {6, -1, true},
+            {8, -1},
+            {23, 1},
+            {9, 1, true, -1},
+            {52, 0, true, -1},
+            {159, 1},
+            {141, 0, false, -1},
+            {336, 0},
+            {15, 0, true},
+            {194, 0},
+            {18, 0, true},
+            {6, 0, false, 1},
+            {566, 0},
+        };
+        return sprint<inputs>(tick);
+    }
+    static Controls wheelsRun(unsigned tick) {
+        return tick < oasisRunTicks ? oasisRun(tick) : wheels(tick - oasisRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -498,6 +614,62 @@ struct Body {
 
 enum class Form { Small, Super, Fire };
 enum class Reward { None, Mushroom, Flower, Star, Life, Coin };
+
+// A_jiku rotates about one pivot. The four platform centres are
+// quarter turns of a single radius vector, all in fixed12 pixels.
+struct WheelLift {
+    Course::Wheel hub;
+    bool active = false;
+    std::uint16_t angle = 0;
+    std::array<std::int16_t, 2> turn{Body::unit, 0};
+    std::array<int, 2> offset(unsigned arm) const {
+        int dx = 96 * turn[0], dy = -96 * turn[1];
+        switch (arm) {
+            case 0:
+                return {dx, dy};
+            case 1:
+                return {-dy, dx};
+            case 2:
+                return {-dx, -dy};
+            default:
+                return {dy, -dx};
+        }
+    }
+};
+
+// JumpStep's top joint is twelve pixels above its base joint at rest.
+// The player follows the previous draw's joint, one tick behind the mesh.
+struct JumpBoard {
+    unsigned timer = 0;
+    bool held = false, boosted = false;
+    int scale() const {
+        // A catch sets up the 17-tick countdown on the following step.
+        int compression = int(timer) + 1;
+        if (compression >= 12) {
+            return Body::unit - (17 - std::min(compression, 17)) * 0x2cc;
+        }
+        if (compression >= 7) {
+            return 0x200;
+        }
+        return compression >= 3 ? 0x200 + (6 - compression) * 0x380 : Body::unit;
+    }
+};
+
+struct ToggleBlock {
+    Course::Toggle origin;
+    int offset = 0, velocity = 0, scale = Body::unit;
+    bool down = false;
+    void advance();
+};
+
+struct SquareLift {
+    Course::Square hub;
+    int pause = -1;
+    int scale = Body::unit, amplitude = 0;
+    unsigned wave = 0;
+    std::uint16_t angle = 0;
+    std::array<std::int16_t, 2> turn{Body::unit, 0};
+};
 
 struct MovingLift {
     Course::Lift origin;
@@ -752,7 +924,8 @@ struct TowerBoss {
     unsigned frame = 0, damage = 0, contacts = 0, runTimer = 0;
     unsigned guardTicks = 0, wait = 0;
     int facing = -1, floor = 0, rebound = 0;
-    bool turning = false, leap = true;
+    unsigned turnSteps = 0;
+    bool leap = true;
     bool stomped = false, pounded = false;
     void start(Phase next) {
         phase = next;
@@ -823,6 +996,10 @@ class Stage {
                     return {65, 75};
                 }
             }
+            if (target.towerPipeExit()) {
+                // Same-area iris transition between the two tower views.
+                return {34, 34};
+            }
             if (target.slideChute) {
                 return {95, 75};
             }
@@ -890,6 +1067,8 @@ class Stage {
     void setRedTiles(bool solid);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceLifts(int viewX, int oldY);
+    void advanceWheels(int viewX, int viewY, int oldY);
+    void advanceSquares(int viewX, int viewY);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
@@ -907,7 +1086,7 @@ class Stage {
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
-    bool boost = false, springRise = false, swimRise = false, enteringWater = false;
+    bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -992,6 +1171,11 @@ public:
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;
     std::vector<MovingLift> lifts;
+    std::vector<WheelLift> wheels;
+    std::vector<SquareLift> squares;
+    std::vector<ToggleBlock> toggles;
+    unsigned liftFlags = 0;
+    JumpBoard jumpBoard;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
@@ -1057,6 +1241,9 @@ public:
     std::vector<Button> sandButtons;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     unsigned redTicks = 0;
+    // Ceiling hand-over-hand travel, in half animation frames.
+    bool hanging = false;
+    unsigned handFrame = 0;
     bool swimming = false;
     unsigned strokeTicks = 0;
     bool stroking() const {
@@ -1071,13 +1258,15 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false, bridge = false;
+        bool entering = false, arena = false, bridge = false, secondTower = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;
         }
         unsigned transferAt() const {
-            return closing() + (bridge ? 142 : arena ? 120 : 66);
+            // The World 2 tower transfers two ticks earlier. The reveal
+            // in the destination takes one additional tick.
+            return closing() + (bridge ? 142 : secondTower ? 118 : arena ? 120 : 66);
         }
     } door;
     struct Cannon {

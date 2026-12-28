@@ -751,6 +751,59 @@ static void desertContacts() {
     CHECK(s.dying() && !s.stomps);
 }
 
+static void towerPlatforms() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 256;
+    room->spawnX = 128;
+    room->spawnY = 144;
+    room->wheels = {{128, 152, 0x100}};
+    Stage s(*room);
+    // A landing uses the previous step's surface. The player should
+    // move with the right-hand platform on the very first contact.
+    s.wheels.front().active = true;
+    s.player = {224 * u, 142 * u, 0, 3 * u};
+    for (unsigned i = 1; i <= 32; ++i) {
+        s.step({});
+        auto &wheel = s.wheels.front();
+        auto [dx, dy] = wheel.offset(0);
+        CHECK(wheel.angle == i * 0x100 && s.player.grounded);
+        CHECK(s.player.x == 128 * u + dx && s.player.y == 144 * u + dy);
+    }
+    s.step({0, false, true});
+    CHECK(!s.player.grounded && s.player.vy < 0);
+
+    // Check the half-open support interval of a stationary square
+    // and make sure the switch-gated neighbor has no collision yet.
+    room->wheels.clear();
+    room->squares = {{128, 152, -0x100, 6, 0}, {208, 152, 0x100, 6, 1}};
+    for (int x : {104, 151, 152, 208}) {
+        s.restart();
+        s.player = {x * u, 126 * u, 0, 3 * u};
+        s.step({});
+        CHECK(s.squares[1].pause < 0);
+        CHECK(s.player.grounded == (x < 152));
+        CHECK((s.player.y == 128 * u) == (x < 152));
+    }
+
+    room->squares.clear();
+    room->jumpBoard = {128, 152};
+    for (bool held : {false, true}) {
+        for (bool change : {false, true}) {
+            s.restart();
+            s.player = {128 * u, 126 * u, 0, 3 * u};
+            s.step({0, false, held});
+            CHECK(s.jumpBoard.timer == 17);
+            for (int i = 0; i < 17; ++i) {
+                s.step({0, false, held != change});
+            }
+            CHECK(!s.jumpBoard.timer && s.jumpBoard.scale() == u);
+            CHECK(s.player.vy == (change ? -0x4400 : -0x2d00));
+        }
+    }
+}
+
 static void springWindowAndRing() {
     auto room = std::make_unique<Course>();
     room->width = 1024;
@@ -3475,6 +3528,91 @@ static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint3
     }
 }
 
+static void wheelsRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 11);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned i = 0; i < Controls::oasisRunTicks; ++i) {
+        if (Controls::startsNextCourse(i)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::wheelsRun(i));
+        s.dirty.clear();
+    }
+    CHECK(Controls::startsNextCourse(Controls::oasisRunTicks) && s.advance());
+    CHECK(s.room().wheelRoom() && s.wheels.size() == 5 && s.room().jumpBoard);
+    CHECK(s.completedStars == 14 && s.coins == 8 && s.extraLives == 3);
+    auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
+    std::uint32_t hash = 2166136261u, scroll = hash, positions = hash;
+    unsigned hands = 0;
+    // USA clean boot, frames 52682..57256. The boss becomes visible
+    // to the actor list two steps after the arena transfer.
+    for (unsigned t = 0; t < Controls::wheelsTicks; ++t) {
+        s.step(Controls::wheelsRun(Controls::oasisRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        if (t >= 3465) {
+            positions = ((positions ^ s.boss.body.x) * 16777619u ^ s.boss.body.y) * 16777619u;
+        }
+        CHECK(!s.deaths && s.cleared() == (t + 1 == Controls::wheelsTicks));
+        CHECK(s.atCheckpoint() == (t >= 2361));
+        hands += s.hanging;
+        if (t == 2141) {
+            CHECK(s.jumpBoard.scale() == 0x200 && s.player.vx == 0);
+        } else if (t == 2149) {
+            CHECK(s.player.vy == -0x4400 && !s.jumpBoard.timer);
+        } else if (t == 2238) {
+            CHECK(s.room().squareRoom() && s.squares.size() == 8 && s.toggles.size() == 3 && !s.liftFlags);
+            CHECK(view.x == 1792 && view.y == 800);
+        } else if (t == 2496 || t == 2953) {
+            CHECK(s.liftFlags == (t == 2496 ? 1u : 3u));
+        } else if (t == 3813 || t == 4030) {
+            CHECK(s.boss.damage == (t == 3813 ? 0x30u : 0x90u));
+            CHECK(s.player.vy == (t == 3813 ? -0x4000 : 0x6000));
+        }
+        for (auto &a : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(a));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x48797188u && scroll == 0x453ff455u && positions == 0x5b1362f5u);
+    CHECK(hands && s.transfers == 2 && s.doors == 1 && s.room().address.area == 3);
+    CHECK(s.boss.phase == TowerBoss::Gone && s.stomps == 2 && s.ticks == 4054);
+    CHECK(s.goal.timeBonus == 11200 && !s.seconds() && s.coins == 31 && !s.starCoinMask);
+    CHECK(s.completedStars == 14 && s.extraLives == 3 && !s.canAdvance());
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    std::cout << "wheels_run_frames=" << Controls::wheelsRunTicks << " wheels_hash=" << std::hex << hash
+              << " scroll=" << scroll << " boss_positions=" << positions << std::dec << '\n';
+
+    // Omitting the jump input gives only the low bounce. A fresh
+    // attempt must release the board and both activated lift groups.
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.liftFlags && s.room().wheelRoom());
+    for (unsigned t = 0; t <= 2149; ++t) {
+        s.step(t < 2142 ? Controls::wheels(t) : Controls{});
+    }
+    CHECK(!s.jumpBoard.timer && s.player.vy == -0x2d00);
+    s.restart();
+    for (unsigned t = 0; t < 2500; ++t) {
+        s.step(Controls::wheels(t));
+    }
+    CHECK(s.atCheckpoint() && s.liftFlags == 1);
+    s.player = {1968 * Body::unit, 766 * Body::unit, 0, 4 * Body::unit};
+    s.step({});
+    CHECK(s.dying());
+    for (int t = 0; t < 256 && s.dying(); ++t) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.room().squareRoom() && s.atCheckpoint() && !s.liftFlags);
+    for (int t = 0; t < 60; ++t) {
+        s.step({});
+    }
+    CHECK(s.player.column() == 1824 && s.player.row() == 912 && s.player.grounded);
+}
+
 static void oasisRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 10);
@@ -4011,14 +4149,34 @@ constexpr unsigned boundaries[]{0,
                                 Controls::duelTicks,
                                 Controls::ridgeTicks,
                                 Controls::skyTicks,
-                                Controls::castleTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower", "1-4", "1-5", "castle"};
+                                Controls::castleClearTicks,
+                                Controls::dunesTicks,
+                                Controls::cloudRunTicks,
+                                Controls::drainRunTicks,
+                                Controls::oasisRunTicks,
+                                Controls::wheelsRunTicks};
+constexpr std::string_view sections[]{"1-1",    "1-2", "1-3", "tower", "1-4", "1-5",
+                                      "castle", "2-1", "2-2", "2-3",   "2-4", "wheels"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
-template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool castle) {
+struct CpuRoute {
+    std::string_view name;
+    unsigned count;
+    Controls (*input)(unsigned);
+    unsigned end(unsigned part) const {
+        // The older castle workload stops in the hall before the boss.
+        return name == "castle" && part == count ? Controls::castleTicks : boundaries[part];
+    }
+};
+
+constexpr CpuRoute duelReplay{"duel", 4, Controls::duel};
+constexpr CpuRoute castleReplay{"castle", 7, Controls::castle};
+constexpr CpuRoute wheelsReplay{"wheels-run", std::size(sections), Controls::wheelsRun};
+
+template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, castle ? 6 : 3);
+    level.preloadNext(cart, route.count - 1);
     Stage stage(level);
     Resources resources;
     Models models(cart, resources, level);
@@ -4027,13 +4185,14 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool c
     unsigned skipped = 0;
     CpuSample sample{};
     sample[0] = std::clock();
-    unsigned count = castle ? std::size(sections) : 4;
+    unsigned count = route.count;
     for (unsigned part = 1; part <= count; ++part) {
         if (part > 1) {
             CHECK(stage.cleared() && stage.advance());
         }
-        for (unsigned i = boundaries[part - 1]; i < boundaries[part]; ++i) {
-            stage.step(castle ? Controls::castle(i) : Controls::duel(i));
+        unsigned end = route.end(part);
+        for (unsigned i = boundaries[part - 1]; i < end; ++i) {
+            stage.step(route.input(i));
             if constexpr (prepare) {
                 if (room != &stage.room()) {
                     room = &stage.room();
@@ -4050,34 +4209,39 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool c
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    CHECK(skipped == (prepare ? (castle ? 1625u : 1487u) : 0u));
-    if (castle) {
+    if (route.name == "wheels-run") {
+        CHECK(skipped == (prepare ? 3374u : 0u));
+        CHECK(stage.cleared() && stage.room().secondTower() && stage.completedStars == 14 && stage.coins == 31 &&
+              stage.doors == 1 && stage.transfers == 2 && stage.goal.timeBonus == 11200);
+    } else if (route.name == "castle") {
+        CHECK(skipped == (prepare ? 1625u : 0u));
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.completedStars == 12 && stage.starCoinMask == 2 &&
               stage.coins == 57 && stage.stomps == 2 && stage.seconds() == 456 && stage.player.column() == 4280 &&
               stage.player.row() == 432);
     } else {
+        CHECK(skipped == (prepare ? 1487u : 0u));
         CHECK(stage.cleared() && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
               stage.goal.timeBonus == 19600);
     }
     return sample;
 }
 
-static void benchmarkCore(const Cartridge &cart, bool castle) {
+static void benchmarkCore(const Cartridge &cart, CpuRoute route) {
     constexpr unsigned runs = 11;
     std::array<CpuSample, runs> simulation{}, prepared{};
-    cpuSample<false>(cart, castle);
-    cpuSample<true>(cart, castle);
+    cpuSample<false>(cart, route);
+    cpuSample<true>(cart, route);
     for (unsigned i = 0; i < runs; ++i) {
         if (i % 2) {
-            prepared[i] = cpuSample<true>(cart, castle);
-            simulation[i] = cpuSample<false>(cart, castle);
+            prepared[i] = cpuSample<true>(cart, route);
+            simulation[i] = cpuSample<false>(cart, route);
         } else {
-            simulation[i] = cpuSample<false>(cart, castle);
-            prepared[i] = cpuSample<true>(cart, castle);
+            simulation[i] = cpuSample<false>(cart, route);
+            prepared[i] = cpuSample<true>(cart, route);
         }
     }
     auto report = [&](unsigned first, unsigned last) {
-        unsigned ticks = boundaries[last] - boundaries[first];
+        unsigned ticks = route.end(last) - boundaries[first];
         auto median = [&](const auto &samples) {
             std::array<std::clock_t, runs> elapsed;
             for (unsigned i = 0; i < runs; ++i) {
@@ -4086,19 +4250,19 @@ static void benchmarkCore(const Cartridge &cart, bool castle) {
             std::ranges::sort(elapsed);
             return 1e9 * double(elapsed[runs / 2]) / CLOCKS_PER_SEC / ticks;
         };
-        std::cout << "route=" << (castle ? "castle" : "duel");
+        std::cout << "route=" << route.name;
         if (last == first + 1) {
             std::cout << " section=" << sections[first];
         }
         std::cout << " ticks=" << ticks << " runs=" << runs << " median_simulation_ns=" << median(simulation)
                   << " median_simulation_and_scene_ns=" << median(prepared) << '\n';
     };
-    if (castle) {
-        for (unsigned i = 0; i < std::size(sections); ++i) {
+    if (route.name != "duel") {
+        for (unsigned i = 0; i < route.count; ++i) {
             report(i, i + 1);
         }
     }
-    report(0, castle ? std::size(sections) : 4);
+    report(0, route.count);
 }
 
 // Compare two ways of maintaining a shared image's history. Both use
@@ -4202,13 +4366,17 @@ int main(int argc, char **argv) {
         benchmarkHistory();
         return 0;
     }
-    bool benchmark = option == "--benchmark" || option == "--benchmark-castle";
+    bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels";
     if (argc == 3 && benchmark) {
-        benchmarkCore(Cartridge(argv[2]), option == "--benchmark-castle");
+        CpuRoute route = option == "--benchmark-wheels"   ? wheelsReplay
+                         : option == "--benchmark-castle" ? castleReplay
+                                                          : duelReplay;
+        benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
     if (argc > 2 || benchmark) {
-        std::cerr << "Usage: g3_course_core_tests [--benchmark-history | [--benchmark|--benchmark-castle] ROM]\n";
+        std::cerr << "Usage: g3_course_core_tests [--benchmark-history | "
+                     "[--benchmark|--benchmark-castle|--benchmark-wheels] ROM]\n";
         return 2;
     }
     pacing();
@@ -4224,6 +4392,7 @@ int main(int argc, char **argv) {
     desertContacts();
     cloudContacts();
     chuteContacts();
+    towerPlatforms();
     springWindowAndRing();
     launchers();
     movingStones();
@@ -4275,9 +4444,11 @@ int main(int argc, char **argv) {
         cloudRun(cart);
         chuteRun(cart);
         oasisRun(cart);
+        wheelsRun(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
-        cpuSample<true>(cart, false);
-        cpuSample<true>(cart, true);
+        cpuSample<true>(cart, duelReplay);
+        cpuSample<true>(cart, castleReplay);
+        cpuSample<true>(cart, wheelsReplay);
     }
 }

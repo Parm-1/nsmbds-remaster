@@ -274,6 +274,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `oasis-run` measures 36,324 ticks across eleven clears. It excludes 4,200 boot frames and 11,212 map and transition frames, including 907 ticks after the World 2-3 exit. The linked native run finishes with eight coins, fourteen Star Coins and three extra lives. The last course includes the underwater passage, the switch wall jump, the raised sand and the flagpole. See [native coverage and limits](../course/README.md#world-2-4) when interpreting timing differences.
 
+#### World 2 tower
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route wheels --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route wheels-run --runs 2
+```
+
+`wheels` measures the 4,575 ticks from DS frame 52,682 through 57,256 inclusive. The standalone practice start collects 23 coins. The DS reaches the tower with eight and ends with 31. The map takes 946 frames after the World 2-4 clear. The last locked frame holds Right and Run.
+
+`wheels-run` times 40,899 gameplay ticks across 12 clears, excluding 4,200 boot frames and 12,158 map and transition frames. The linked native replay carries coins, Star Coins and extra lives through the tower. See [route coverage](../course/README.md#world-2-tower) for the mechanics and remaining differences.
+
 #### World 2-3 main exit
 
 ```sh

@@ -33,6 +33,21 @@ for invalid in (report.split('\n', 1)[1], report.replace('6072', '6071'), report
         continue
     raise AssertionError('Invalid CPU benchmark accepted')
 
+# The longer workload includes the entire castle, then the desert
+# courses and second tower. A hall-only timing is not interchangeable.
+long_sections = sections[:-1] + [('castle', 4223), ('2-1', 2357), ('2-2', 1896), ('2-3', 5305),
+                                 ('2-4', 3382), ('wheels', 4575)]
+long_report = ''.join(f'route=wheels-run section={name} ticks={n} {timings}\n' for name, n in long_sections)
+long_report += f'route=wheels-run ticks=40899 {timings}\n'
+long_samples = parse_replay(long_report, 'wheels-run')
+assert long_samples['wheels']['ticks'] == 4575 and long_samples['total']['ticks'] == 40899
+for invalid in (report, long_report.replace('4223', '1988'), long_report.replace('40899', '40898')):
+    try:
+        parse_replay(invalid, 'wheels-run')
+    except ValueError:
+        continue
+    raise AssertionError('Mismatched full-castle workload accepted')
+
 # A fixed clear mode cannot also be the setting that alternates per pair.
 result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',
                          '--actor-clears', 'rows', '--compare-actor-clears'], capture_output=True, text=True)
@@ -125,6 +140,9 @@ assert drain[:len(flood)] == flood and drain_run == cloud_run + drain and len(dr
 oasis = route('oasis')
 oasis_run = route('oasis-run')
 assert oasis_run == drain_run + oasis and len(oasis_run) == 36324
+wheels = route('wheels')
+wheels_run = route('wheels-run')
+assert wheels_run == oasis_run + wheels and len(wheels_run) == 40899
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -140,6 +158,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('flood', '2-3', 3424, flood),
                                     ('drain', '2-3', 5305, drain),
                                     ('oasis', '2-4', 3382, oasis),
+                                    ('wheels', '2-8', 4575, wheels),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -172,7 +191,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81),
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_run, 0xb4875442),
-                       (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606)):
+                       (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
+                       (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

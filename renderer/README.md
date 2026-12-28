@@ -4,7 +4,7 @@ The Linux x86-64 executable supports a dual-screen native layout and a full-scre
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. For a single view that follows the 3D scene across screen changes, use `--mode main`. The complete campaign has yet to be tested.
 
-The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2-4 replay](course/README.md#world-2-4) verifies eleven consecutive main paths. Use `--play --route oasis-run` to run the sequence or `--play --course 2-4` to practice its last course.
+The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2 tower replay](course/README.md#world-2-tower) verifies 12 consecutive main paths across 86 main-world course slots. Use `--play --route wheels-run` for the sequence or `--play --course 2-8` to practice the tower.
 
 | Practice area | Direct start | Replay through the main exit |
 | --- | --- | --- |
@@ -14,8 +14,9 @@ The standalone [g3_course](course/README.md) port combines selected decompiled r
 | [World 2-2](course/README.md#world-2-2) | `--course 2-2` | `--route cloud` |
 | [World 2-3](course/README.md#world-2-3) | `--course 2-3` | `--route drain` |
 | [World 2-4](course/README.md#world-2-4) | `--course 2-4` | `--route oasis` |
+| [World 2 tower](course/README.md#world-2-tower) | `--course 2-8` | `--route wheels` |
 
-The tower and castle replays include their preceding courses. Append `-run` to `cloud`, `drain` or `oasis` to replay from World 1-1. Use `--route dunes` for the sequence through 2-1. Later levels, alternate routes, enemies, cutscenes, menus, map navigation, audio and saving remain incomplete in the standalone port.
+The World 1 tower and castle replays include their preceding courses. Append `-run` to `cloud`, `drain`, `oasis` or `wheels` to replay from World 1-1. Use `--route dunes` for the sequence through 2-1. Later levels, alternate routes, enemies, cutscenes, menus, map navigation, audio and saving remain incomplete in the standalone port.
 
 Vulkan shades changed 8 × 8 tiles and composites the original coin and clock graphics over scrolling terrain. The vertex shader rotates platforms, bends stems and ropes and animates the lava surface. For large windows Vulkan [checks which native pixels changed](course/README.md#reduce-window-shading-during-camera-movement) before scaling the view. A compute shader groups adjacent tiles, trims unchanged background pixels and builds indirect draws for both the background and detailed characters. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws, including all 21,149 ticks of the `castle` route. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core, either headless or [in matching windows](play/README.md#compare-the-two-players-in-a-window). The standalone Vulkan player also runs on [Linux ARM64](course/README.md#linux-arm64). The [portable core](course/README.md#portable-core) builds without Vulkan or SDL.
 

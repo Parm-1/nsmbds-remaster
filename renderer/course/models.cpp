@@ -775,6 +775,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false, dunes = false;
     unsigned liftWidths = 0, platformWidths = 0;
+    bool wheels = false, boardPresent = false, squares = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -800,6 +801,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
+            wheels |= !room->wheels.empty();
+            boardPresent |= room->jumpBoard.has_value();
+            squares |= !room->squares.empty();
             desertActors |= !room->spiked.empty();
             cloudActors |= room->cloudZone.has_value() || !room->pipePlants.empty();
             for (auto &platform : room->platforms) {
@@ -821,12 +825,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 capacity,
                 room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
-                    room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
-                    bool(room->waterSwitch || room->redSwitch));
+                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
+                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
+                    (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() + room->gates.size() +
+                    room->swoopers.size() + room->groundPlants.size() + room->placedCoins.size() + room->dunes.size() +
+                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -857,6 +862,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
+        if (wheels) {
+            character.grip = player(finishing, 10, 0);
+            for (unsigned i = 0; i < character.traverse.size(); ++i) {
+                character.traverse[i] = player(finishing, 12 + i / 4, 5 * (i % 4));
+            }
+        }
         if (pool) {
             // SWIM_WAIT, SWIM and PADDLE_TWO share the player skeleton.
             character.floatPose = player(finishing, 58, 0);
@@ -1396,6 +1407,62 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             platformWidths &= platformWidths - 1;
         }
     }
+    if (boardPresent) {
+        // The two rigid plates and the folding links share one compressed
+        // material. Encode each vertex's joint weight once. The spring
+        // path in actor.vert then needs just the displacement per step.
+        auto data = unpack(cart.file(FILE_ENEMY_JUMP_STEP_NSBMD).subspan(4));
+        Model boardModel(gpu, data, 0, 0x5f200, 0x160e0);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        boardModel.shape(pose, 0, 0, 0, 0xf0000);
+        auto mesh = pose.geometry.frame();
+        if (mesh.vertices.size() != 30) {
+            throw std::runtime_error("Unexpected JumpStep joint layout");
+        }
+        unsigned base = cache.vertices.size();
+        unsigned first = cache.indices.size();
+        for (unsigned i = 0; i < mesh.vertices.size(); ++i) {
+            auto v = mesh.vertices[i];
+            auto [x, y, z, w] = v.position;
+            bool top = i >= 20 && i < 24;
+            float weight = top ? 1.f : i >= 16 && i < 20 ? 0.f : x / 12.f;
+            v.position = {-y, x + (top ? 14.f : 2.f), z, weight};
+            v.rgba = 0xffcfcfcfu;
+            cache.vertices.push_back(v);
+        }
+        cache.indices.insert(cache.indices.end(), mesh.indices.begin(), mesh.indices.end());
+        jumpBoard = cache.finish({first, 0, {}}, base);
+        jumpBoard.spring = true;
+    }
+    if (squares) {
+        Model lift(gpu, cart.file(FILE_ENEMY_SQUARE_LIFT_NSBMD), 0, 0x5f000, 0x16000);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        lift.shape(pose, 0, 0, 0, 0xf0000);
+        squareLift = cache.append(pose, 1.f);
+        squareLift.rotateZ = true;
+    }
+    if (wheels) {
+        // AJiku::FlushBufferAndDrawWithModel uses a double-size axle
+        // with mirrored UVs. All five wheels share one copy of each mesh.
+        Model hub(gpu, cart.file(FILE_ENEMY_A_JIKU_NSBMD), 0, 0x7c000, 0x15d00);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        hub.shape(pose, 0, 0, 0, 0xf0000);
+        axle = cache.append(pose, 2.f);
+        axle.rotateZ = true;
+        Resource root{cart.file(FILE_ENEMY_WHEEL_LIFT_NSBTX)};
+        // The deck's 4x4 blocks need a distinct selector range in
+        // texture slot 1. Pack them between the square and jump board.
+        TextureBank deck(gpu, root.at(root.word(16)), 0x5f100, 0x15d20);
+        unsigned base = cache.vertices.size();
+        unsigned first = cache.indices.size();
+        cache.rectangle(base, deck.material(0, 0), -48, -8, -32, 8);
+        cache.rectangle(base, deck.material(1, 0x10000), -32, -8, 32, 8);
+        cache.rectangle(base, deck.material(2, 0), 32, -8, 48, 8);
+        wheelPlatform = cache.finish({first, 0, {}}, base);
+    }
     if (pulleys || liftWidths) {
         // The pulley and moving platforms use the same three materials.
         Resource root{cart.file(0x596)};
@@ -1500,6 +1567,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         question[i] = cache.quad(cache.sprite(gpu, blocks, i * 256), 0);
     }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
+    if (squares) {
+        for (unsigned i = 0; i < toggle.size(); ++i) {
+            toggle[i] = cache.quad(cache.sprite(gpu, blocks, (6 + i) * 256), 0);
+        }
+    }
     if (hall && !hall->bubbles.empty()) {
         auto sprites = unpack(cart.file(bubbleFile));
         Word textures[5];
@@ -1675,6 +1747,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
                     : (p.vy < 0 ? character.jump : character.fall);
+    if (stage.hanging && !stage.dying()) {
+        pose = stage.handFrame ? character.traverse[(stage.handFrame - 1) / 10] : character.grip;
+    }
     if (stage.swimming && !stage.dying() && stage.pipe() == Pipe::None) {
         unsigned frame = stage.strokeTicks / 2;
         pose = stage.stroking()                  ? character.swim[frame % character.swim.size()]
@@ -1834,6 +1909,51 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.anchor = {x, y, scale, 0.15f};
         draw.scaleY = scale;
         visible.push_back(draw);
+    }
+    if (auto at = stage.room().jumpBoard) {
+        int x = at->x - int(view.x), y = at->y - int(view.y);
+        if (x > -8 && x < 264 && y >= 0 && y < 210) {
+            auto &draw = visible.emplace_back(jumpBoard);
+            draw.anchor = {float(x), float(y), 1, 0.6f};
+            draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
+        }
+    }
+    for (const auto &lift : stage.squares) {
+        if (lift.pause < 0 && lift.hub.flag) {
+            continue;
+        }
+        int x = lift.hub.x - int(view.x), y = lift.hub.y - int(view.y);
+        // Include the enlarged silhouette during the switch animation.
+        const int radius = (34 * lift.scale + Body::unit - 1) / Body::unit;
+        if (x > -radius && x < 256 + radius && y > -radius && y < 192 + radius) {
+            auto &draw = visible.emplace_back(squareLift);
+            draw.scaleY = lift.scale / float(Body::unit);
+            draw.anchor = {float(x), float(y), draw.scaleY, 0.65f};
+            draw.turn = lift.turn;
+        }
+    }
+    for (const auto &w : stage.wheels) {
+        if (!w.active) {
+            continue;
+        }
+        int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
+        if (x < -144 || x > 400 || y < -104 || y > 296) {
+            continue;
+        }
+        if (x >= -96 && x <= 352 && y >= -96 && y <= 288) {
+            auto &draw = visible.emplace_back(axle);
+            draw.anchor = {float(x), float(y), 1, 0.66f};
+            draw.turn = w.turn;
+        }
+        // DrawAtFourOffsets truncates the DS coordinates before
+        // projecting. Screen Y increases in the opposite direction.
+        for (unsigned arm = 0; arm < 4; ++arm) {
+            auto [dx, dy] = w.offset(arm);
+            int px = x + (dx >> 12), py = y - (-dy >> 12);
+            if (px > -48 && px < 304 && py > -8 && py < 200) {
+                visible.emplace_back(wheelPlatform).anchor = {float(px), float(py), 1, 0.65f};
+            }
+        }
     }
     for (auto &s : stage.seesaws) {
         if (!s.active) {
@@ -2238,6 +2358,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 }
             }
         }
+    }
+    for (const auto &block : stage.toggles) {
+        int x = block.origin.x - int(view.x), y = block.origin.y - int(view.y);
+        if (x < -10 || x > 266 || y < -10 || y > 220) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(toggle[block.velocity != 0 || block.offset != 0]);
+        float shiftY = (block.down ? block.offset : -block.offset) / float(Body::unit);
+        draw.scaleY = block.scale / float(Body::unit);
+        draw.anchor = {float(x), y + shiftY + 8 * (draw.scaleY - 1), draw.scaleY, 0.45f};
+        draw.paletteShift += shift;
     }
     for (auto &b : stage.bumps) {
         sprite(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);

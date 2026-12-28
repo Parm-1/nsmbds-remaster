@@ -2011,6 +2011,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool wheels = mode == "--verify-wheels";
+    bool wheelsRun = mode == "--verify-wheels-run";
     bool oasis = mode == "--verify-oasis";
     bool oasisRun = mode == "--verify-oasis-run";
     bool drain = mode == "--verify-drain";
@@ -2025,11 +2027,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
-    bool isolated = hall || walls || desert || cloud || chute || oasis;
+    bool isolated = hall || walls || desert || cloud || chute || oasis || wheels;
     bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun ||
-                    chute || chuteRun || oasis || oasisRun;
-    bool castle =
-        mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun || oasisRun;
+                    chute || chuteRun || oasis || oasisRun || wheels || wheelsRun;
+    bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun ||
+                  oasisRun || wheelsRun;
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -2040,16 +2042,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(desert || cloud || chute || oasis) ? 2u : 1u,
-                       hall    ? 8u
-                       : walls ? 7u
-                       : oasis ? 4u
-                       : chute ? 3u
-                       : cloud ? 2u
-                               : 1u,
+    Level level(cart, {(desert || cloud || chute || oasis || wheels) ? 2u : 1u,
+                       hall || wheels ? 8u
+                       : walls        ? 7u
+                       : oasis        ? 4u
+                       : chute        ? 3u
+                       : cloud        ? 2u
+                                      : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, oasisRun   ? 10
+        level.preloadNext(cart, wheelsRun  ? 11
+                                : oasisRun ? 10
                                 : chuteRun ? 9
                                 : cloudRun ? 8
                                 : dunes    ? 7
@@ -2075,7 +2078,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = oasisRun   ? Controls::oasisRunTicks
+    auto ticks = wheelsRun  ? Controls::wheelsRunTicks
+                 : wheels   ? Controls::wheelsTicks
+                 : oasisRun ? Controls::oasisRunTicks
                  : oasis    ? Controls::oasisTicks
                  : drainRun ? Controls::drainRunTicks
                  : drain    ? Controls::drainTicks
@@ -2105,7 +2110,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit   ? Controls::summitTicks
                  : third    ? Controls::canopyTicks
                             : Controls::relayTicks;
-    auto controls = oasisRun   ? Controls::oasisRun
+    auto controls = wheelsRun  ? Controls::wheelsRun
+                    : wheels   ? Controls::wheels
+                    : oasisRun ? Controls::oasisRun
                     : oasis    ? Controls::oasis
                     : drainRun ? Controls::drainRun
                     : drain    ? Controls::drain
@@ -2130,13 +2137,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     for (unsigned i = 0; i < ticks; ++i) {
         if (!isolated && Controls::startsNextCourse(i)) {
             CHECK(stage.cleared() &&
-                  stage.starCoinMask == ((i == Controls::drainRunTicks || i == Controls::cloudRunTicks) ? 0u
-                                         : i == Controls::dunesTicks                                    ? 1u
-                                         : i == Controls::castleClearTicks                              ? 2u
-                                         : i == Controls::skyTicks                                      ? 3u
-                                         : i == Controls::ridgeTicks                                    ? 0u
-                                         : i == Controls::relayTicks                                    ? 1u
-                                                                                                        : 7u));
+                  stage.starCoinMask ==
+                      ((i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
+                           ? 0u
+                       : i == Controls::dunesTicks       ? 1u
+                       : i == Controls::castleClearTicks ? 2u
+                       : i == Controls::skyTicks         ? 3u
+                       : i == Controls::ridgeTicks       ? 0u
+                       : i == Controls::relayTicks       ? 1u
+                                                         : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -2181,7 +2190,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (oasis || oasisRun) {
+    if (wheels || wheelsRun) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.doors == 1);
+        CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
+        CHECK(stage.goal.timeBonus == 11200 && !stage.seconds() && stage.ticks == 4054);
+        CHECK(stage.completedStars == (wheelsRun ? 14u : 0u) && !stage.starCoinMask);
+        CHECK(stage.coins == (wheelsRun ? 31u : 23u) && stage.extraLives == (wheelsRun ? 3u : 0u));
+        CHECK(stage.stomps == 2 && stage.player.column() == 353 && stage.player.row() == 448);
+    } else if (oasis || oasisRun) {
         CHECK(stage.room().duneCourse() && stage.cleared() && stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.goal.points == 400 && stage.goal.timeBonus == 16750 && !stage.seconds() && stage.ticks == 3381);
         CHECK(stage.completedStars == (oasisRun ? 14u : 0u) && !stage.starCoinMask);
@@ -2295,7 +2311,8 @@ int main(int argc, char **argv) {
          mode == "--verify-cloud-run" || mode == "--verify-chute" || mode == "--verify-chute-run" ||
          mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-flood" ||
          mode == "--verify-flood-run" || mode == "--verify-drain" || mode == "--verify-drain-run" ||
-         mode == "--verify-oasis" || mode == "--verify-oasis-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-oasis" || mode == "--verify-oasis-run" || mode == "--verify-wheels" ||
+         mode == "--verify-wheels-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2309,12 +2326,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument(
-            "Expected [ROM] or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-run} ROM "
-            "[--scale N]");
+        throw std::invalid_argument("Expected [ROM] or "
+                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+                                    "run,wheels,wheels-run} ROM "
+                                    "[--scale N]");
     }
     parser();
     movement();

@@ -55,6 +55,63 @@ int MovingLift::advance() {
     return origin.axis == L::Horizontal ? origin.direction * step : 0;
 }
 
+void ToggleBlock::advance() {
+    if (!velocity && !offset) {
+        return;
+    }
+    velocity = std::max(-2 * unit, velocity - (down ? 0x480 : 0x400));
+    offset += velocity;
+    int step = down ? 0xe0 : 0x80;
+    scale = std::clamp(scale + (velocity > 0 ? step : -step), unit, 0x1480);
+    if (offset <= 0) {
+        offset = velocity = 0;
+        scale = unit;
+    }
+}
+
+void Stage::advanceWheels(int viewX, int viewY, int oldY) {
+    auto &p = player;
+    for (auto &w : wheels) {
+        auto [x, y, step] = w.hub;
+        if (!w.active) {
+            if (x > viewX - 192 && x <= viewX + 448 && y > viewY - 160 && y <= viewY + 352) {
+                w = {w.hub, true};
+            }
+            continue;
+        }
+        // IsBoundsOutsideViewPadded skips horizontal culling in the
+        // tower (BG3 index 0x27). The opposite wheel keeps rotating
+        // while the player crosses the room. Vertical padding is 256
+        // pixels on each side of a 256px actor.
+        if (y < viewY - 384 || y > viewY + 192 + 384) {
+            w.active = false;
+            continue;
+        }
+        auto previous = w;
+        w.angle += step;
+        w.turn = fixedTurn(w.angle);
+        if (riding || p.vy < 0 || std::abs(x * unit - p.x) > 148 * unit || std::abs(y * unit - p.y) > 112 * unit) {
+            continue;
+        }
+        // Probe the previous position before carrying a landing through
+        // the current step. Each platform has a 96px one-way surface.
+        for (unsigned arm = 0; arm < 4; ++arm) {
+            auto [left, top] = previous.offset(arm);
+            int surface = (y - 8) * unit + top;
+            if (std::abs(p.x - (x * unit + left)) > 52 * unit || oldY > surface + unit || p.y < surface - unit) {
+                continue;
+            }
+            auto [nx, ny] = w.offset(arm);
+            p.x += nx - left;
+            p.y = (y - 8) * unit + ny;
+            p.vy = 2 * unit;
+            p.grounded = riding = true;
+            boardAngle = groundTimer = 0;
+            break;
+        }
+    }
+}
+
 void Stage::advanceLifts(int viewX, int oldY) {
     for (auto &lift : lifts) {
         auto &a = lift.origin;

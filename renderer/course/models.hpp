@@ -13,7 +13,8 @@ class Models {
     struct Character {
         g3::Actor idle{}, jump{}, fall{}, spin{}, wall{}, shoot{};
         std::array<g3::Actor, 12> run{};
-        std::array<g3::Actor, 8> swim{};
+        std::array<g3::Actor, 8> swim{}, traverse{};
+        g3::Actor grip{};
         std::array<g3::Actor, 9> paddle{};
         g3::Actor floatPose{};
         std::array<g3::Actor, 10> flip{};
@@ -40,6 +41,8 @@ class Models {
     };
     std::unique_ptr<Sewer> sewer;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
+    std::array<g3::Actor, 2> toggle{};
+    g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};
     g3::Actor ring{};
     struct Castle {
         g3::Actor surface{}, pin{};

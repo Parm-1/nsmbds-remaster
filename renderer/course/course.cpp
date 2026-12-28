@@ -282,7 +282,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool direct = !(e[15] & (0x80 | 8 | 4)) && !e[17] && !e[19] &&
                       (!e[9] || ((!e[10] || e[10] == address.course) && (!e[11] || e[11] == address.world)));
         unsigned dest = direct ? (e[9] ? e[9] : address.area) : 0;
-        c.entrances.push_back({word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12]});
+        c.entrances.push_back(
+            {word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12], {word(e, 4), word(e, 6)}});
     }
     auto start = c.find(entrance.value_or(settings[0]));
     require(start || !entrance, "No such entrance in this area");
@@ -332,6 +333,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.redSwitch.reset();
     c.redTiles.clear();
     c.lifts.clear();
+    c.wheels.clear();
+    c.squares.clear();
+    c.toggles.clear();
+    c.jumpBoard.reset();
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
@@ -392,6 +397,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+        if (c.wheelRoom() && word(entry, 0) == 0x114 && !word(entry, 6)) {
+            // Right-hand camera stop, extending up from the lower shaft.
+            c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
+        }
         // Sliding walls often start outside the room and enter it later.
         if (word(entry, 0) == 0x12a && !word(entry, 6)) {
             Course::Stone stone(x, y, dword(entry, 8));
@@ -428,9 +437,33 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             continue;
         }
         unsigned kind = word(entry, 0);
+        if (c.squareRoom() && kind == 0x98 && word(entry, 6) >= 1 && word(entry, 6) <= 3 && !dword(entry, 8)) {
+            c.toggles.push_back({x + 8, y + 16, 1u << (word(entry, 6) - 1)});
+        }
+        if (c.squareRoom() && kind == 0xec && word(entry, 6) <= 3) {
+            auto param = dword(entry, 8);
+            // SquareLift uses stop lines at quarter turns. The lower
+            // and upper pairs use the same delay and opposite signs.
+            if ((param & ~0x1010000u) == 0x100) {
+                unsigned speed = (param >> 24) & 1, direction = (param >> 16) & 1;
+                c.squares.push_back({x + 8, y + 8, gLiftStepAnglePerCall[speed][direction],
+                                     gLiftPauseFrameCounts[speed], word(entry, 6) ? 1u << (word(entry, 6) - 1) : 0});
+            }
+        }
+        if (c.wheelRoom() && kind == 0x21 && !word(entry, 6) && !dword(entry, 8)) {
+            c.jumpBoard = {x + 8, y + 16};
+        }
+        if (c.wheelRoom() && kind == 0x7f && !word(entry, 6)) {
+            unsigned settings = dword(entry, 8);
+            if (!(settings & ~0x10000u)) {
+                c.wheels.push_back({x, y, gAJikuAnglesPerCall[settings >> 16]});
+            }
+        }
         if (kind == 0xc6 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if ((c.duneCourse() && !settings) || (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000))) {
+            if ((c.duneCourse() && !settings) || (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
+                (c.squareRoom() && (settings == 0 || settings == 0x10000000u)) ||
+                (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
                 // its row. A gap between pairs lets the camera climb.
                 int right = c.left + c.width;
@@ -444,7 +477,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     }
                 }
                 bool floor = settings == 0 || settings == 0x1000;
-                c.scrollLimits.push_back({x, right, floor ? y + 16 - 192 : y, floor});
+                int line = floor ? y + 16 - 192 : y - int(settings & 15);
+                c.scrollLimits.push_back({x, right, line, floor});
             }
         }
         if (c.duneCourse()) {
@@ -571,9 +605,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.ring = ring;
             }
         }
-        // The first tower uses the unmasked, low-speed chase variant.
-        if (kind == 0xdc && !word(entry, 6) && dword(entry, 8) == 0x20 && address.world == 1 && address.course == 7 &&
-            address.area == 2) {
+        // Both towers select the unmasked, low-speed chase. Check the
+        // full variant so a masked boss never falls back to this AI.
+        if (kind == 0xdc && !word(entry, 6) &&
+            ((dword(entry, 8) == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
+             (dword(entry, 8) == 0x10 && c.secondTower() && address.area == 3))) {
             c.towerBoss = Course::Spawn{x + 8, y + 16};
         }
         if (kind == 0xbd && !word(entry, 6) && dword(entry, 8) == 4) {
@@ -582,7 +618,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
             auto retry = c.find(settings[1]);
-            if (retry && retry->view == c.viewId && retry->type == 0) {
+            if (retry && retry->view == c.viewId &&
+                (retry->type == 0 || (c.squareRoom() && retry->pipe() == Pipe::Up))) {
                 c.checkpoint = Course::Checkpoint{kind == 0x83 ? y : x, retry->id, kind == 0x83};
             }
         }
@@ -649,7 +686,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.cloudCourse() || c.duneCourse() || c.sewerRoom() || !c.ropes.empty()) {
+    if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.sewerRoom() ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -857,6 +895,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().duneCourse()) {
+            following = std::make_unique<Level>(cart, Address{2, 8, 1});
         } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
             following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});
         } else {
@@ -900,9 +940,10 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             }
         }
         for (auto &e : room.entrances) {
-            bool arena =
-                e.door() && room.address.world == 1 && room.address.area == 1 &&
-                ((room.address.course == 7 && e.targetArea == 2) || (room.address.course == 8 && e.targetArea == 3));
+            bool arena = e.door() && room.address.area == 1 &&
+                         ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
+                                                       (room.address.course == 8 && e.targetArea == 3))) ||
+                          (room.secondTower() && e.targetArea == 3));
             bool door = e.door() && (arena || e.targetArea == room.address.area);
             if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
                 destination(e.targetArea, e.targetId, door)) {

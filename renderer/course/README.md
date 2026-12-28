@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-4) clears 11 of the 86 main-world course slots, ending at World 2-4. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-tower) clears 12 of the 86 main-world course slots, ending at the World 2 tower. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
@@ -120,17 +120,18 @@ build/core/course/g3_course_core_tests --benchmark-history
 build/core/course/g3_course_core_tests "$rom"
 build/core/course/g3_course_core_tests --benchmark "$rom"
 build/core/course/g3_course_core_tests --benchmark-castle "$rom"
+build/core/course/g3_course_core_tests --benchmark-wheels "$rom"
 ```
 
 The `--benchmark-history` option needs no ROM or graphics driver. It measures CPU time for draw comparison, actor coverage, damage, repaint selection and history updates in a generated 17-quad scene. Each scenario alternates between two frames. One changes a palette, one moves the last quad by a tile and one pans the scene by a pixel. The control retains projected bounds, rebuilds the tile mask and copies all 17 records. The incremental path skips unchanged records and reuses the mask on palette changes. Both run the same comparison and repaint planner.
 
 Each of nine pairs alternates which path runs first, warms both paths and measures 32,768 updates per path. The benchmark checks damage totals, replay counts and history writes. It reports median process nanoseconds per update and the median paired percentage saved. Negative percentages indicate higher cost. The measurements cover CPU planning only. Use the ROM and Vulkan benchmarks below for gameplay.
 
-Use `--benchmark` for the tower fight route (`duel`) or `--benchmark-castle` for the seven sections through the castle hall. The longer benchmark reports each section and the full replay. It reads the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
+Use `--benchmark` for the first tower fight (`duel`), `--benchmark-castle` for the seven sections through the castle hall or `--benchmark-wheels` for all twelve clears. Each benchmark reports individual sections and the full replay using the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
-The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images and `castle` reuses 1,625. A change to these counts now fails the ROM test before timing a release build.
+The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625 and `wheels-run` reuses 3,374. A change to these counts now fails the ROM test before timing a release build.
 
-Both benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
+All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
@@ -140,7 +141,7 @@ python3 -B renderer/course/benchmark_cpu.py --previous "$previous" \
     --pairs 12 --csv cpu-pairs.csv
 ```
 
-The script reverses execution order in each successive pair. It checks the seven section lengths, complete route length, repetition counts and timings before writing any samples. Each row contains the medians from one invocation. The report compares the two values in each pair before taking the median percentage change. A negative change means less CPU time. The `castle` row covers the last 1,988 ticks in the hall. The `total` row covers all 21,149 ticks.
+The script reverses execution order in each successive pair. The default route covers seven sections. Add `--route wheels-run` when both executables support the twelve-course replay. The script checks section lengths, complete route length, repetition counts and timings before writing any samples. Each row contains the medians from one invocation. The report compares the two values in each pair before taking the median percentage change. A negative change means less CPU time. The `castle` row covers the last 1,988 ticks in the hall. The `total` row covers all 21,149 ticks.
 
 ### Reducing CPU work during gameplay
 
@@ -182,7 +183,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks the main exits through World 2-4, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the main exits through the World 2 tower, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -872,6 +873,30 @@ The cartridge test checks the linked route against USA frames 48,354–51,735 in
 | 51,735 | `98232fd4` | `bc072539` (native), `05d8b794` (DS) |
 
 Vulkan draws a flat sand surface and its fill with two quads. Once a switch moves the surface, the same textures feed a resident strip mesh. The vertex shader scales the rise at each point using one height parameter per hill. The simulation uses the same [surface profile](../../src/ov097/suna_surface.cpp) for the player's feet. All four pipe orientations share the same plant meshes. Winged sprites are assembled from the cartridge once at load time.
+
+### World 2 tower
+
+Press Enter after the World 2-4 clear or start at `2-8`, the tower's cartridge slot. Ride the turning platforms, drop from the bars and press Jump as the springboard compresses. Take the pipe to the checkpoint. Hit the switches from below and land on the rotating squares to climb to the second pipe. Enter the door with Up. The replay defeats the boss with a stomp and a ground pound.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-8 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route wheels --headless
+build/linux/course/g3_course --rom "$rom" --play --route wheels-run --headless
+build/linux/course/g3_course_tests --verify-wheels "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-wheels-run "$rom" --scale 1
+build/linux/course/g3_course_core_tests --benchmark-wheels "$rom"
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `wheels` | 2-8 | 4,575 | 23 | 0 | 0 |
+| `wheels-run` | 1-1 | 40,899 | 31 | 14 | 3 |
+
+Both end in area 3 with two hits, zero deaths and an 11,200 time bonus. The [paired benchmark](../play/README.md#world-2-tower) plays through the preceding courses on the DS to preserve the original progression. The cartridge test also checks a low springboard bounce, spike damage and a checkpoint restart with the switches reset.
+
+The wheels and square platforms use a fixed-point turn shared by the collision checks and Vulkan draw list. The renderer loads the springboard mesh once and changes its height in the vertex shader. On Linux with Mesa software Vulkan, all 4,575 frames matched a full native redraw at both 1× and 4×. Reusing 680 unchanged images and updating only affected tiles reduced terrain compute workgroups from 3,513,600 to 1,471,645 at each scale, a 58.1% reduction. This counts dispatched workgroups. It does not measure power use or establish pixel parity with the DS.
+
+Coverage is limited to this path. The springboard cannot be carried. The bonus room, some enemy and block interactions, alternate boss behavior and the full victory presentation remain incomplete.
 
 ### Compare with the original game
 
