@@ -16,7 +16,9 @@ constexpr unsigned tilePageSize = 4096;
 using TilePages = std::bitset<(offsetof(Display, mainOnTop) - offsetof(Display, bgA)) / tilePageSize>;
 
 enum class DevicePreference { Performance, LowPower };
-enum class WindowTileMode { Auto, On, Off, Joined };
+// Split permits a second background rectangle per tile on aligned
+// windows at 1080p and above. Auto and On use one rectangle per tile.
+enum class WindowTileMode { Auto, On, Off, Joined, Split };
 // The standalone player can keep one actor image across all upload slots.
 // Independent color images allow the DS path to overlap multiple 3D frames.
 enum class ColorBuffering { PerSlot, Shared };
@@ -74,7 +76,8 @@ struct TerrainStats {
     std::uint64_t actorOnlyGroups = 0;
     // Host writes for the window comparison dispatch and masks.
     std::uint64_t windowWorkBytes = 0;
-    std::uint64_t backgroundTiles = 0, backgroundRuns = 0;
+    std::uint64_t reusedWindowPlans = 0;
+    std::uint64_t backgroundTiles = 0, backgroundSplits = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
     // Timed window comparisons only. Direct repaints are excluded.
     std::uint64_t drawnOverlayTiles = 0, overlayRuns = 0;

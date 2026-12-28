@@ -176,6 +176,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         compared = int(fields['compared_windows'])
         if not 0 <= groups <= 96 * compared:
             raise SystemExit('Inconsistent window comparison group count')
+        if not 0 <= int(fields.get('reused_window_plans', 0)) <= compared:
+            raise SystemExit('Inconsistent window comparison plan reuse')
         if 'window_work_bytes' in fields:
             uploaded = int(fields['window_work_bytes'])
             if uploaded % 2 or not 0 <= uploaded <= min(206 * compared, 16 * compared + 2 * groups):
@@ -206,8 +208,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             raise SystemExit('Disabled window comparison still dispatched')
         if window_tiles != 'off' and not compared:
             raise SystemExit('No eligible window frames. Try --window-height 1080 --route run.')
-        if args.compare_window_runs:
-            expected = compared if window_tiles == 'on' else 0
+        if args.compare_window_runs or args.compare_window_splits:
+            expected = 0 if window_tiles == 'joined' else compared
             if int(fields.get('fine_windows', -1)) != expected:
                 raise SystemExit('Run comparison needs a supported player and an aligned 1080p or larger game view.')
     if args.timestamps and 'window_pixels' in fields:
@@ -225,8 +227,12 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             raise SystemExit('Inconsistent window pixel count')
         if 'background_tiles' in fields:
             tiles, runs = int(fields['background_tiles']), int(fields['background_runs'])
-            if not 0 <= runs <= tiles <= 8 * runs:
-                raise SystemExit('Inconsistent window tile or run count')
+            splits = int(fields.get('background_splits', 0))
+            if not (0 <= splits <= tiles <= 768 * int(fields['compared_windows'])
+                    and (not splits or window_tiles == 'split')
+                    and splits <= 768 * int(fields.get('fine_windows', 0))
+                    and 0 <= runs <= tiles + splits <= 8 * runs):
+                raise SystemExit('Inconsistent window tile, split or run count')
             if 'drawn_overlay_tiles' in fields:
                 drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
                 actor_only = int(fields.get('actor_only_groups', 0))
@@ -394,6 +400,8 @@ def compare(args, route):
         targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_window_runs:
         targets = {'joined': args.player.resolve(), 'on': args.player.resolve()}
+    elif args.compare_window_splits:
+        targets = {'on': args.player.resolve(), 'split': args.player.resolve()}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_clears:
@@ -415,7 +423,7 @@ def compare(args, route):
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
             count = {'per-slot': '3', 'shared': '1'}.get(name)
-            tile_mode = name if args.compare_window_tiles or args.compare_window_runs else None
+            tile_mode = name if args.compare_window_tiles or args.compare_window_runs or args.compare_window_splits else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
@@ -487,7 +495,8 @@ def compare(args, route):
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
-                'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
+                'reused_window_plans',
+                'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_splits', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',
                 'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us'):
         for name, group in samples.items():
@@ -534,6 +543,8 @@ def main():
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-window-tiles', action='store_true',
                             help='alternate direct and GPU tile presentation in an aligned window')
+    comparison.add_argument('--compare-window-splits', action='store_true',
+                            help='alternate single and split background rectangles at 1080p or above')
     comparison.add_argument('--compare-window-runs', action='store_true',
                             help='alternate joined and fine background rectangles at 1080p or above')
     comparison.add_argument('--compare-actor-batches', action='store_true',
@@ -571,6 +582,8 @@ def main():
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
     if args.compare_window_tiles and not (args.fullscreen or args.window_height):
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')
+    if args.compare_window_splits and not (args.fullscreen or (args.window_height or 0) >= 1080):
+        parser.error('--compare-window-splits requires --window-height 1080 or larger, or --fullscreen')
     if args.compare_window_runs and not (args.fullscreen or (args.window_height or 0) >= 1080):
         parser.error('--compare-window-runs requires --window-height 1080 or larger, or --fullscreen')
     if args.runs < 1:

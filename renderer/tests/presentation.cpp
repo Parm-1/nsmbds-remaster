@@ -60,6 +60,39 @@ void checkLayout(bool native, int width, int height, SDL_Rect lcd, unsigned scal
     CHECK(scale > 1 || seen.all());
 }
 
+void checkWindowPlan() {
+    g3::WindowPlan plan;
+    std::array<std::array<std::byte, sizeof(g3::WindowWork)>, 3> slots;
+    std::array<std::uint64_t, 3> versions{};
+    auto cycle = [&](const g3::TerrainDamage &damage) {
+        g3::WindowWork expected(damage);
+        CHECK(plan.prepare(damage));
+        for (unsigned i = 0; i < slots.size(); ++i) {
+            CHECK(!plan.prepare(damage));
+            CHECK(plan.upload(slots[i].data(), versions[i]) == expected.bytes());
+            CHECK(plan.upload(slots[i].data(), versions[i]) == 0);
+            CHECK(std::memcmp(slots[i].data(), &expected, expected.bytes()) == 0);
+        }
+        // A geometry pass can overwrite just one producer's upload.
+        slots[1].fill(std::byte{0xff});
+        versions[1] = 0;
+        CHECK(!plan.prepare(damage));
+        CHECK(plan.upload(slots[1].data(), versions[1]) == expected.bytes());
+        CHECK(std::memcmp(slots[1].data(), &expected, expected.bytes()) == 0);
+        CHECK(plan.upload(slots[2].data(), versions[2]) == 0);
+    };
+    cycle({});
+    auto damage = g3::TerrainDamage::full();
+    cycle(damage);
+    damage.tiles[3] = 0x08040201u;
+    cycle(damage);
+    damage.tiles[4] = 0;
+    cycle(damage);
+    plan.invalidate(); // Resize with identical tile damage.
+    cycle(damage);
+    cycle({});
+}
+
 void checkWindowWork() {
     auto check = [](const g3::TerrainDamage &damage) {
         g3::WindowWork work(damage);
@@ -194,15 +227,18 @@ void checkDamage() {
         CHECK(g3::compareWindowTiles(lcd, Mode::Auto));
         CHECK(g3::compareWindowTiles(lcd, Mode::On));
         CHECK(g3::compareWindowTiles(lcd, Mode::Joined));
+        CHECK(g3::compareWindowTiles(lcd, Mode::Split));
         CHECK(!g3::compareWindowTiles(lcd, Mode::Off));
         CHECK(g3::fineWindowRuns(lcd, Mode::Auto) == (h >= 1080));
         CHECK(g3::fineWindowRuns(lcd, Mode::On) == (h >= 1080));
+        CHECK(g3::fineWindowRuns(lcd, Mode::Split) == (h >= 1080));
         CHECK(!g3::fineWindowRuns(lcd, Mode::Off));
         CHECK(!g3::fineWindowRuns(lcd, Mode::Joined));
     }
     CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::On));
     CHECK(!g3::fineWindowRuns(g3::firstLCD(1920, 1093, 1), Mode::On));
     CHECK(!g3::compareWindowTiles({}, Mode::On));
+    CHECK(!g3::compareWindowTiles(g3::firstLCD(1920, 1093, 1), Mode::Split));
 
     g3::TerrainDamage damage;
     damage.add(-10, -10, 8, 8);
@@ -543,6 +579,7 @@ void checkSwapchain() {
 
 int main() {
     checkWindowWork();
+    checkWindowPlan();
     checkWindowRegions();
     checkDamage();
     auto driver = std::getenv("G3_TEST_WSI");

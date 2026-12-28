@@ -4,13 +4,14 @@
 #include <bit>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 namespace g3 {
 // A 720p view already shades 30 x 30 pixels per native 8 x 8 tile.
 // Keep the rectangle path on fractional tile edges at every resolution.
 inline bool compareWindowTiles(LCDRect rect, WindowTileMode mode) {
     return rect.w > 0 && rect.h > 0 && !(rect.w % 32) && !(rect.h % 24) &&
-           (mode == WindowTileMode::On || mode == WindowTileMode::Joined ||
+           (mode == WindowTileMode::On || mode == WindowTileMode::Joined || mode == WindowTileMode::Split ||
             (mode == WindowTileMode::Auto && rect.h >= 720));
 }
 
@@ -71,6 +72,38 @@ private:
     }
 };
 static_assert(sizeof(WindowWork) == 208 && offsetof(WindowWork, groups) == 16);
+
+// The camera often moves while the same tiles need checking. Reuse the
+// dispatch list across consecutive masks. Each upload slot keeps its own
+// version because the producer queue and the swapchain rotate independently.
+struct WindowPlan {
+    TerrainDamage damage;
+    std::optional<WindowWork> work;
+    std::uint64_t version = 0;
+
+    void invalidate() {
+        // Existing slots may still carry the old version.
+        work.reset();
+    }
+    bool prepare(const TerrainDamage &next) {
+        if (work && damage.tiles == next.tiles) {
+            return false;
+        }
+        damage = next;
+        work.emplace(next);
+        ++version;
+        return true;
+    }
+    std::size_t upload(std::byte *dst, std::uint64_t &current) const {
+        if (current == version) {
+            return 0;
+        }
+        auto size = work->bytes();
+        std::memcpy(dst, &*work, size);
+        current = version;
+        return size;
+    }
+};
 
 // Presentation hints for integral tile edges. The GPU already clips the
 // draw, so the number of rectangles here does not affect command reuse.

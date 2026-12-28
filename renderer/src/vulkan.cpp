@@ -1675,6 +1675,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // slot had no terrain commands. Its upload range is also reused.
         slot.output3D->history.draws.clear();
         if (slot.terrain) {
+            if (swapchain) {
+                swapchain->invalidateWork(next);
+            }
             slot.tileCache = {};
             slot.projectionValid = false;
         }

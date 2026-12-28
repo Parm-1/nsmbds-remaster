@@ -41,6 +41,7 @@ template <unsigned Slots> class Swapchain {
         bool prepareTiles = false;
         std::byte *work = nullptr;
         vk::DeviceSize workOffset = 0;
+        uint64_t workVersion = 0;
         const std::byte *counter = nullptr;
         vk::DeviceSize counterOffset = 0;
         uint32_t tilePixels = 0;
@@ -75,9 +76,13 @@ template <unsigned Slots> class Swapchain {
     vk::UniquePipelineLayout layout;
     vk::UniquePipeline changed;
     WindowHistory history;
+    WindowPlan windowPlan;
+    std::array<vk::RectLayerKHR, WindowRegions::capacity> cachedRegions;
+    unsigned regionCount = 0;
+    uint64_t regionPixels = 0, reusedPlans = 0;
     WindowTileMode tileMode;
     bool tiled = false;
-    uint64_t groups = 0, actorOnly = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
+    uint64_t groups = 0, actorOnly = 0, skipped = 0, tiles = 0, splits = 0, runs = 0, actorTiles = 0, actorRuns = 0;
     uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0, workBytes = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
@@ -212,6 +217,8 @@ template <unsigned Slots> class Swapchain {
         auto replacement = device.createSwapchainKHRUnique(info);
         images.clear();
         history.release();
+        // Compositor hints depend on viewport coordinates as well as damage.
+        windowPlan.invalidate();
         chain = std::move(replacement);
         for (auto image : device.getSwapchainImagesKHR(*chain)) {
             Image out;
@@ -227,8 +234,8 @@ template <unsigned Slots> class Swapchain {
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
               vk::CommandPool pool, bool incremental, WindowTileMode mode, unsigned scale)
-        : window(w), gpu(physical), device(d), queue(q), surface(s), tileMode(mode), incremental(incremental),
-          pool(pool) {
+        : window(w), gpu(physical), device(d), queue(q), surface(s), history(mode), tileMode(mode),
+          incremental(incremental), pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
         auto selected = std::find_if(formats.begin(), formats.end(), [](auto f) {
             return (f.format == vk::Format::eB8G8R8A8Unorm || f.format == vk::Format::eR8G8B8A8Unorm) &&
@@ -260,14 +267,17 @@ public:
                 return runs <= limit && runs <= count && count <= 8 * runs;
             };
             uint32_t drawn = batch.actorStats & 65535u, coveredGroups = batch.actorStats >> 16;
-            if (!valid(batch.tiles, batch.draw.instanceCount, WindowHistory::maxRuns) ||
+            uint32_t touched = batch.backgroundStats & 65535u, splitTiles = batch.backgroundStats >> 16;
+            if (splitTiles > touched || (splitTiles && tileMode != WindowTileMode::Split) ||
+                !valid(touched + splitTiles, batch.draw.instanceCount, history.maxRuns) ||
                 !valid(drawn, batch.actors.instanceCount, WindowHistory::maxActorRuns) ||
-                coveredGroups > std::min(WindowWork::capacity, batch.actors.instanceCount) ||
-                batch.tiles + drawn > 768 || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
+                coveredGroups > std::min(WindowWork::capacity, batch.actors.instanceCount) || touched + drawn > 768 ||
+                batch.shaded > uint64_t(touched) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
             skipped += uint64_t(768) * f.tilePixels - batch.shaded;
-            tiles += batch.tiles;
+            tiles += touched;
+            splits += splitTiles;
             runs += batch.draw.instanceCount;
             actorOnly += coveredGroups;
             actorTiles += drawn;
@@ -275,6 +285,9 @@ public:
             f.tilePixels = 0;
         }
         f.pending = false;
+    }
+    void invalidateWork(unsigned slot) {
+        frames[slot].workVersion = 0;
     }
     void attach(unsigned slot, vk::ImageView color, const vk::DescriptorBufferInfo &camera, vk::DeviceSize tileOffset,
                 vk::DeviceSize counterOffset, std::byte *mapped, bool timestamps) {
@@ -328,8 +341,10 @@ public:
         stats.windowGroups = groups;
         stats.actorOnlyGroups = actorOnly;
         stats.windowWorkBytes = workBytes;
+        stats.reusedWindowPlans = reusedPlans;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;
+        stats.backgroundSplits = splits;
         stats.backgroundRuns = runs;
         stats.drawnOverlayTiles = actorTiles;
         stats.overlayRuns = actorRuns;
@@ -395,6 +410,7 @@ public:
         tiled = eligible && image.terrainReady;
         bool fine = tiled && fineWindowRuns(r, tileMode);
         fineWindows += fine;
+        bool newPlan = false;
         if (tiled) {
             // The GPU selects the quads. Keep the recorded command
             // independent of the current image's damage and defer the
@@ -402,10 +418,10 @@ public:
             area = clips[0] = rect(r);
             pixels = uint64_t(r.w) * r.h;
             if (image.cached) {
-                WindowWork work(image.damage);
-                auto bytes = work.bytes();
-                std::memcpy(f.work, &work, bytes);
-                workBytes += bytes;
+                newPlan = windowPlan.prepare(image.damage);
+                reusedPlans += !newPlan;
+                const auto &work = *windowPlan.work;
+                workBytes += windowPlan.upload(f.work, f.workVersion);
                 groups += work.count;
                 if (!incremental && work.count) {
                     partialFrame = work.repeated != ~0u;
@@ -527,19 +543,28 @@ public:
         vk::PresentInfoKHR present(*image.rendered, *chain, index);
         vk::Result result;
         if (incremental && variant) {
-            vk::RectLayerKHR rectangles[WindowRegions::capacity];
+            vk::RectLayerKHR fallback[2];
+            auto *rectangles = fallback;
             unsigned n = 0;
             uint64_t hinted = 0;
             if (tiled && image.cached) {
-                WindowRegions::visit(image.damage, r, [&](LCDRect b) {
-                    rectangles[n++] = vk::RectLayerKHR({b.x, b.y}, {unsigned(b.w), unsigned(b.h)}, 0);
-                    hinted += uint64_t(b.w) * b.h;
-                });
+                if (newPlan) {
+                    regionCount = 0;
+                    regionPixels = 0;
+                    WindowRegions::visit(image.damage, r, [&](LCDRect b) {
+                        cachedRegions[regionCount++] = vk::RectLayerKHR({b.x, b.y}, {unsigned(b.w), unsigned(b.h)}, 0);
+                        regionPixels += uint64_t(b.w) * b.h;
+                    });
+                }
+                rectangles = cachedRegions.data();
+                n = regionCount;
+                hinted = regionPixels;
                 partialFrame = n && hinted < pixels;
             }
             // On reset or empty damage, use the viewport. A zero
             // rectangle count would include the entire swapchain image.
             if (!n) {
+                rectangles = fallback;
                 for (unsigned i = 0; i < draws; ++i) {
                     rectangles[n++] = vk::RectLayerKHR(clips[i].offset, clips[i].extent, 0);
                 }

@@ -1,9 +1,11 @@
 #pragma once
 #include "changes.h"
+#include "splitChanges.h"
 #include "window_damage.hpp"
 #include <vulkan/vulkan.hpp>
 #include <cstdint>
 #include <cstddef>
+#include <span>
 #include <stdexcept>
 
 namespace g3 {
@@ -15,18 +17,23 @@ public:
     struct Batch {
         vk::DrawIndirectCommand draw{4, 0, 0, 0};
         vk::DrawIndirectCommand actors{4, 0, 0, 0};
-        // The low half counts overlay tiles, the high half actor-only groups.
-        uint32_t tiles = 0, shaded = 0, actorStats = 0;
+        // Each stats word counts tiles in the low half. The high half
+        // counts split tiles for scenery and actor-only groups for overlays.
+        uint32_t backgroundStats = 0, shaded = 0, actorStats = 0;
     };
-    static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, tiles) == 32 && sizeof(Batch) == 44);
-    static constexpr uint32_t maxRuns = WindowWork::capacity * 8;
+    static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, backgroundStats) == 32 && sizeof(Batch) == 44);
+    // The shader's fixed array length also determines the offset of
+    // the actor list. Select both once for the lifetime of the window.
+    static constexpr uint32_t tiles = WindowWork::capacity * 8;
+    const uint32_t maxRuns;
+    explicit WindowHistory(WindowTileMode mode) : maxRuns(mode == WindowTileMode::Split ? 2 * tiles : tiles) {}
     static constexpr uint32_t maxActorRuns = WindowWork::capacity * 4;
 
 private:
     static_assert(offsetof(WindowWork, repeated) == sizeof(vk::DispatchIndirectCommand));
-    static constexpr uint32_t bytes =
+    const uint32_t bytes =
         sizeof(Batch) + (maxRuns + maxActorRuns + WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
-    static constexpr uint32_t stride = (bytes + 255) & ~255u;
+    const uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
     vk::UniquePipeline pipeline;
@@ -56,7 +63,8 @@ public:
             vk::DescriptorSetLayout sets[] = {frameLayout, *historyLayout};
             vk::PushConstantRange mode(stage, 0, 16);
             layout = device.createPipelineLayoutUnique({{}, sets, mode});
-            auto module = device.createShaderModuleUnique({{}, sizeof(changes), changes});
+            auto code = maxRuns == tiles ? std::span<const uint32_t>(changes) : std::span<const uint32_t>(splitChanges);
+            auto module = device.createShaderModuleUnique({{}, code.size_bytes(), code.data()});
             pipeline = device.createComputePipelineUnique({}, {{}, {{}, stage, *module, "main"}, *layout}).value;
         }
         using Flags = vk::BufferUsageFlagBits;

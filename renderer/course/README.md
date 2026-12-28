@@ -403,15 +403,17 @@ A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, t
 
 With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full and partial updates when the game view is at least 720 pixels high and each native tile has integer output dimensions. At 1280 × 720, the centered 960 × 720 view maps each tile to 30 × 30 pixels. The threshold applies to the actual 4:3 view, so a narrow window can still use rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
 
-Each swapchain image keeps its own [snapshot and draw lists](../src/window_history.hpp), 197 KiB per image. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Recreating the swapchain or switching from software output requires a new snapshot. The first comparison initializes all 96 groups of eight adjacent tiles.
+Each swapchain image keeps its own [snapshot and draw lists](../src/window_history.hpp), 197 KiB per image by default. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Recreating the swapchain or switching from software output requires a new snapshot. The first comparison initializes all 96 groups of eight adjacent tiles.
 
 On the tiled path, the CPU skips the search for two scissor rectangles. It submits the GPU work first. If the driver supports `VK_KHR_incremental_present`, the CPU then builds presentation hints from the accumulated mask. Consecutive rows with the same bits share a band. Each band covers the first run of tiles separately from any remaining runs, leaving the first gap untouched. This produces at most 48 disjoint rectangles on exact tile boundaries. Snapshot initialization and empty masks use the full 4:3 view. The hints add no draw calls or GPU readback.
 
 Use `present_regions` and `present_region_pixels` together when comparing drivers. Smaller regions can reduce the area the compositor copies, while processing more rectangles can cost CPU time. Drivers can also ignore the hints. The GPU independently compares the actual pixels and determines what to draw. Enable `--timestamps` to measure that work separately.
 
-For later comparisons the host [packs the active groups](../src/window_damage.hpp) into the frame slot. Vulkan reads the count directly from the 16-byte header with `vkCmdDispatchIndirect`. The same recorded command handles zero through 96 groups.
+For later comparisons the host [packs the active groups](../src/window_damage.hpp) when the 96-byte mask changes. A repeated mask reuses the comparison list and compositor rectangles. Each frame slot remembers which list it holds, so a repeated mask can still require an upload when the producer advances to a different slot. A resize invalidates the rectangles and a geometry pass invalidates the slot it overwrites. Vulkan reads the count directly from the 16-byte header with `vkCmdDispatchIndirect`. The same recorded command handles zero through 96 groups. The shader still checks the latest pixels on every comparison.
 
-| Active groups | Window comparison upload |
+In a 450-tick `run` replay at 1080p and 4× actor scale on Linux with Xvfb and lavapipe, the host reused 43 lists across 449 comparisons. Writes fell from 62,930 to 62,554 bytes. Both runs dispatched 28,177 groups and reported the same 375,680,025 pixels in compositor hints. Reuse depends on movement and the order in which the driver returns images.
+
+| Active groups | Window comparison upload when the slot needs a new list |
 | --- | --- |
 | Fewer than 96 | 16 bytes plus a group index and an eight-bit mask per active group |
 | All 96, varying rows | 112 bytes including the 24 row masks in raster order |
@@ -427,7 +429,7 @@ The [overlay fragment shader](../shaders/present.frag) uses a fixed actor scale 
 
 At 1080p and above, each native tile covers at least 45 × 45 output pixels. Vulkan joins adjacent background tiles only when the changes touch the shared edge and have the same top and bottom bounds. The compute shader keeps the first and last set bits of each tile’s row mask. This lets tiles with different interior patterns share a rectangle when their bounds match. Smaller views keep contiguous tiles together. One indirect draw consumes all the background rectangles.
 
-The two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. The actor list needs at most 384 runs because it always joins neighboring occupied tiles within each group. An actor run packs the starting tile, width minus one, screen transition flag and water blending flag into bits 0–9, 10–12, 13 and 14 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
+By default the two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. The actor list needs at most 384 runs because it always joins neighboring occupied tiles within each group. An actor run packs the starting tile, width minus one, screen transition flag and water blending flag into bits 0–9, 10–12, 13 and 14 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
 
 To measure both paths on the same GPU, alternate run order with
 
@@ -445,9 +447,26 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 
 Compare `background_pixels` with `background_runs`. Tighter rectangles reduce fragment work but can generate more vertices. Use `device_to_window_us_per_tick` to see the combined device cost. Then repeat without `--timestamps` to measure CPU time and pacing under normal playback.
 
+#### Test split background rectangles
+
+With `--window-tiles split`, the [compute shader](../shaders/changes.comp) can draw two smaller rectangles for a single tile at 1080p and above. It collects changes in four quadrants during the same comparison. It tries a horizontal and a vertical cut through the middle of the tile and takes the cheaper cut when it saves at least 16 of the 64 native pixels. Adjacent rectangles can still join within each half. Both halves use the existing indirect draw. This mode reserves 1,536 background rectangles, increasing history storage to 200 KiB per swapchain image. The default and `on` modes keep the smaller allocation.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route run --scale 4 --window-height 1080 --compare-window-splits --runs 4 --timestamps
+```
+
+The benchmark alternates `on` and `split` and checks the final player state and offscreen image. Repeat at `--window-height 2160` on a 4K display. The following counts come from the 450-tick route on Linux with Xvfb and lavapipe. The actor draw is separate.
+
+| Output | Background pixels with `on` | Background pixels with `split` | Reduction |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 239,483,506 | 225,642,919 | 5.78% |
+| 3840 × 2160 | 960,719,826 | 905,080,886 | 5.79% |
+
+At both sizes, 17,389 of 158,103 background tiles split. The draw grew from 83,925 to 109,261 quads. In four preliminary alternating pairs before host list caching, median paired process CPU time changed by −0.27% at 1080p and +3.42% at 4K. That process includes the software Vulkan driver. Split mode remains opt-in pending GPU timing and energy measurements on hardware.
+
 #### Test the displayed window without a ROM
 
-The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six background images per resolution, with 12 presentations of each to exercise swapchain reuse. The generated pattern covers repeated, varying and sparse row masks. Thirteen additional images per resolution check the separate 4× actor overlay, with another pass at 3× for 1080p. The cases cover overlapping squares, translucent water, adjacent and disjoint actor runs in one group and a background tile edited behind a stationary actor. Removing the actor must reveal the new color at 720p, 1080p, 1440p and 2160p. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) enables the Khronos validation layer with synchronization checks for this window test. It also runs the existing actor and swapchain tests with presentation timestamps enabled.
+The [window test](../tests/window_pixels.cpp) runs on an isolated 24-bit Xvfb display. It checks the actual X11 window, including both side bars and every nearest-neighbor sample of the 4:3 picture. It checks six background images per resolution in both default and split modes, with 12 presentations of each to exercise swapchain reuse. At 1080p and above the split tests add six images covering both cuts, adjacent runs and all 1,536 background rectangles. The generated pattern covers repeated, varying and sparse row masks. Thirteen additional images per resolution check the separate 4× actor overlay. At 1080p the test repeats at 3× and checks the 4× actor list in split mode. The cases cover overlapping squares, translucent water, adjacent and disjoint actor runs in one group and a background tile edited behind a stationary actor. Removing the actor must reveal the new color at 720p, 1080p, 1440p and 2160p. The [Linux workflow](../../.github/workflows/linux-vulkan.yml) enables the Khronos validation layer with synchronization checks for this window test. It also runs the existing actor and swapchain tests with presentation timestamps enabled.
 
 With X11 development headers, Xvfb and xauth installed, run the following from the repository root.
 
@@ -1183,11 +1202,13 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `fine_windows` | Comparisons using the fine background rule. A subset of `compared_windows` |
 | `window_groups` | Eight-tile workgroups dispatched for presentation, including 96 for each new snapshot. The number avoided is `96 × compared_windows − window_groups` |
 | `actor_only_groups` | With `--timestamps`, groups that emitted only actor runs and skipped both barriers. These groups are included in `window_groups` |
-| `window_work_bytes` | Bytes the CPU writes for comparison headers and group masks. Snapshot initialization uses a direct dispatch and contributes zero. Excludes other camera data and driver traffic |
+| `window_work_bytes` | Bytes the CPU writes for comparison headers and group masks. Snapshot initialization and a slot that already holds the current list contribute zero. Excludes other camera data and driver traffic |
+| `reused_window_plans` | Comparisons that reuse a previously packed list and any associated compositor hints. The GPU still checks the active groups |
 | `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including trimmed edges and regions covered by the detailed actor overlay |
 | `background_pixels` | With `--timestamps`, the benchmark subtracts `skipped_window_pixels` from `window_pixels`. Includes clears and excludes the separate actor draw |
 | `background_tiles` | With `--timestamps`, native background tiles touched by the indirect draw, including partially shaded tiles |
-| `background_runs` | With `--timestamps`, quads drawn for those tiles. One quad covers the changed rectangle within one to eight consecutive tiles |
+| `background_splits` | With `--timestamps`, tiles divided into two rectangles before neighboring rectangles join |
+| `background_runs` | With `--timestamps`, quads drawn for the background. Each spans one to eight tiles. Split tiles can contribute to two quads |
 | `main_core_pct`, `process_core_pct` | CPU time on the main thread and across the process, each as a percentage of one core |
 | `late_ticks`, `worst_late_us` | Paced ticks that finished their work past the scheduled deadline, including catch-up ticks, and the largest such delay |
 | `pacing_recovered_us` | Total time reclaimed by shortening subsequent sleeps |
@@ -1205,7 +1226,7 @@ To measure room changes, run the `sky` route with `--timestamps`. The player gro
 python3 renderer/course/benchmark.py --rom "$rom" --route sky --gpu low-power --scale 1 --timestamps --runs 3
 ```
 
-With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands, the background tile count and the shaded background pixel count. Its last word packs the actor tile count into the low 16 bits and the number of actor-only groups into the high 16 bits. One atomic addition per group with actors updates both counts. The frame limits of 768 tiles and 96 groups prevent overflow. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. A third timestamp after the batched window draw measures how long the graphics queue takes to finish that frame after the scene. This interval can include waits for the acquired image. Work that overlaps scene rendering contributes only once. The timestamps end before display scanout and exclude independent repaints. Headless runs retain their two scene timestamps.
+With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands and the shaded background pixel count. The background statistics word packs the tile count into the low 16 bits and the split count into the high 16 bits. Its last word packs the actor tile count into the low 16 bits and the number of actor-only groups into the high 16 bits. One atomic addition per group with actors updates both counts. The frame limits of 768 tiles and 96 groups prevent overflow. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. A third timestamp after the batched window draw measures how long the graphics queue takes to finish that frame after the scene. This interval can include waits for the acquired image. Work that overlaps scene rendering contributes only once. The timestamps end before display scanout and exclude independent repaints. Headless runs retain their two scene timestamps.
 
 ### Check power use on hardware
 

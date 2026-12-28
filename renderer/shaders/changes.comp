@@ -13,9 +13,13 @@ layout(std430,set=1,binding=0) buffer History {
     uint vertices, count, first, instance;
     uint actorVertices, actorCount, actorFirst, actorInstance;
     uint drawn, shaded, actorStats;
-    // Backgrounds may split at any tile edge. Actor runs still join
-    // adjacent tiles, with at most four runs per eight-tile group.
+    // Up to two rectangles per background tile. Actor runs still
+    // join adjacent tiles, with at most four runs per eight-tile group.
+#ifdef SPLIT_SCENERY
+    uint runs[1536], actors[384];
+#else
     uint runs[768], actors[384];
+#endif
     uint overlaid[96];
     uint pixels[49152];
 } prev;
@@ -23,7 +27,48 @@ layout(std430,set=1,binding=0) buffer History {
 layout(push_constant) uniform Mode { uint reset, layered, pitch, fine; } mode;
 shared uint former;
 shared uint changes[64];
+#ifdef SPLIT_SCENERY
+shared uint dirty[16];
+#else
 shared uint dirty[8];
+#endif
+
+// For fine runs the first and last changed rows determine whether
+// adjacent rectangles share a vertical extent.
+uint edges(uint box) {
+    if (box==0u) return 0u;
+    uint rows=box&255u;
+    return (box&0xff00u)|(rows&(0u-rows))|(1u<<uint(findMSB(rows)));
+}
+
+#ifdef SPLIT_SCENERY
+
+// Track the top and bottom four rows in separate halves of a word.
+// Each half contains changed rows and columns in tile coordinates.
+uint mark(uint rows,uint column) {
+    return rows==0u ? 0u : rows|column;
+}
+uint extent(uint mask) {
+    return uint(findMSB(mask)-findLSB(mask)+1);
+}
+uint area(uint box) {
+    return box==0u ? 0u : extent(box&255u)*extent(box>>8);
+}
+// The four 4x4 quadrants describe two possible cuts without resampling
+// the LCD. Save a quarter tile or more to justify a second rectangle.
+uvec2 rectangles(uint left,uint right) {
+    uint both=left|right;
+    uint top=both&65535u, bottom=both>>16;
+    uint whole=top|bottom;
+    if (mode.fine==0u || whole==0u) return uvec2(whole,0u);
+    uint a=(left&65535u)|(left>>16), b=(right&65535u)|(right>>16);
+    uint horizontal=area(top)+area(bottom), vertical=area(a)+area(b);
+    if (min(horizontal,vertical)+16u<=area(whole)) {
+        return horizontal<=vertical ? uvec2(edges(top),edges(bottom)) : uvec2(edges(a),edges(b));
+    }
+    return uvec2(edges(whole),0u);
+}
+#endif
 
 // At large output sizes avoid filling the gap between two changes.
 // Join only if both touch the shared edge and have matching vertical
@@ -99,54 +144,65 @@ void main() {
             }
         }
     }
-    // Low byte marks changed rows, high byte marks changed columns.
-    // One OR reduction per tile gives both extents without atomics.
-    changes[lane]=delta==0u ? 0u : delta|(256u<<(lane&7u));
+    uint column=256u<<(lane&7u);
+#ifdef SPLIT_SCENERY
+    changes[lane]=mark(delta&15u,column)|(mark(delta&240u,column)<<16);
+#else
+    changes[lane]=delta==0u ? 0u : delta|column;
+#endif
     barrier();
     if (lane<8u) {
         uint bit=1u<<lane;
-        dirty[lane]=0u;
+        uvec2 boxes=uvec2(0u);
         if ((bits&bit)!=0u) {
-            uint id=row*32u+first+lane;
             if ((covered&bit)!=0u) {
-                actorRun(id,covered,lane);
+                actorRun(row*32u+first+lane,covered,lane);
+            } else if (mode.reset!=0u || (former&bit)!=0u) {
+                // Removing an overlay always restores the whole tile.
+                boxes.x=0xff81u;
             } else {
-                // An uncovered tile must be restored even if its
-                // current background happens to match the snapshot.
-                uint changed=0u;
-                if (mode.reset!=0u || (former&bit)!=0u) changed=65535u;
-                for (uint i=0u;i<8u;i++) changed|=changes[8u*lane+i];
-                if (mode.fine!=0u && changed!=0u) {
-                    // Keep just the lowest and highest set row bits.
-                    // Interior differences cannot change a rectangle.
-                    uint rows=changed&255u;
-                    uint edges=(rows&(0u-rows))|(1u<<uint(findMSB(rows)));
-                    changed=(changed&0xff00u)|edges;
+#ifdef SPLIT_SCENERY
+                uint left=0u, right=0u;
+                for (uint i=0u;i<4u;i++) {
+                    left|=changes[8u*lane+i];
+                    right|=changes[8u*lane+4u+i];
                 }
-                dirty[lane]=changed;
+                boxes=rectangles(left,right);
+#else
+                uint box=0u;
+                for (uint i=0u;i<8u;i++) box|=changes[8u*lane+i];
+                boxes.x=mode.fine!=0u ? edges(box) : box;
+#endif
             }
         }
+        dirty[lane]=boxes.x;
+#ifdef SPLIT_SCENERY
+        dirty[lane+8u]=boxes.y;
+#endif
     }
     barrier();
-    // Keep one draw per run. Only the first and last tiles can trim
-    // columns. A row must be unchanged across the entire run to skip it.
-    if (lane>=8u) return;
+    // Join the first and second rectangles independently. The second
+    // set is empty for whole tiles, reset frames and small windows.
+    if (lane>=dirty.length()) return;
     uint head=dirty[lane];
-    if (head==0u || (lane>0u && joined(dirty[lane-1u],head))) return;
-    uint end=lane+1u, rows=head, tail=head;
-    while (end<8u && joined(tail,dirty[end])) {
-        tail=dirty[end++];
+    uint cell=lane&7u;
+    if (head==0u || (cell>0u && joined(dirty[lane-1u],head))) return;
+    uint end=cell+1u, rows=head, tail=head;
+    uint base=lane-cell;
+    while (end<8u && joined(tail,dirty[base+end])) {
+        tail=dirty[base+end++];
         rows|=tail;
     }
     rows&=255u;
-    uvec2 lo=uvec2((first+lane)*8u+uint(findLSB(head>>8)),y+uint(findLSB(rows)));
+    uvec2 lo=uvec2((first+cell)*8u+uint(findLSB(head>>8)),y+uint(findLSB(rows)));
     uvec2 hi=uvec2((first+end-1u)*8u+uint(findMSB(tail>>8)),y+uint(findMSB(rows)));
     // Inclusive native coordinates fit four bytes, even at (255,191).
     uint at=atomicAdd(prev.count,1u);
     prev.runs[at]=lo.x|(lo.y<<8)|(hi.x<<16)|(hi.y<<24);
     if (mode.pitch!=0u) {
         uvec2 size=(((hi+1u)*mode.pitch+3u)>>3)-((lo*mode.pitch+3u)>>3);
-        atomicAdd(prev.drawn,end-lane);
+        // Count each tile once in the low half and each split in the high half.
+        atomicAdd(prev.drawn,(end-cell)<<(lane>=8u ? 16u : 0u));
         atomicAdd(prev.shaded,size.x*size.y);
     }
 }

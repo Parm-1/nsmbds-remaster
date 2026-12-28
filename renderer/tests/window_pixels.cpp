@@ -26,6 +26,15 @@ unsigned indexAt(unsigned x, unsigned y, unsigned frame) {
     if (change && x % 8 == 3 && y % 8 == 4) {
         index ^= 128;
     }
+    // The second animation starts with an unchanged frame. Exercise
+    // both cuts, then make matching halves join across all eight tiles.
+    unsigned u = x % 8, v = y % 8;
+    if ((frame == 5 && ((u == 0 && v == 0) || (u == 7 && v == 7))) ||
+        (frame == 6 && ((u == 0 && (v == 0 || v == 7)) || (u == 7 && (v == 1 || v == 6)))) ||
+        (frame == 7 && (v == 2 || v == 5))) {
+        // Index zero is transparent and cannot represent the test color.
+        index = index == 128 ? 1 : index ^ 128;
+    }
     return index;
 }
 
@@ -34,7 +43,7 @@ unsigned rgb(unsigned index) {
     return red | (green << 5) | (blue << 10);
 }
 
-std::unique_ptr<g3::Terrain> pattern() {
+std::unique_ptr<g3::Terrain> pattern(unsigned start = 0) {
     auto terrain = std::make_unique<g3::Terrain>();
     for (unsigned tile = 0; tile < 4; ++tile) {
         terrain->panels[0][tile] = 14 + tile;
@@ -46,7 +55,7 @@ std::unique_ptr<g3::Terrain> pattern() {
         for (unsigned x = 0; x < 16; ++x) {
             for (unsigned frame = 0; frame < 4; ++frame) {
                 unsigned id = 1408 + y / 8 * 8 + frame * 2 + x / 8;
-                terrain->characters[id * 64 + (y % 8) * 8 + x % 8] = indexAt(x, y, frame);
+                terrain->characters[id * 64 + (y % 8) * 8 + x % 8] = indexAt(x, y, start + frame);
             }
         }
     }
@@ -109,17 +118,17 @@ void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame,
     }
 }
 
-void checkWindow(unsigned height) {
+void checkWindow(unsigned height, g3::WindowTileMode mode) {
     unsigned width = height * 16 / 9;
     g3::SDLWindow window("G3 window pixels", width, height, false, false, 1, false, g3::Presenter::Vulkan);
     CHECK(window.drawable().width == width && window.drawable().height == height);
-    g3::Vulkan gpu(1, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto);
+    g3::Vulkan gpu(1, true, &window, g3::DevicePreference::LowPower, mode);
     auto terrain = pattern();
     gpu.loadTerrain(*terrain);
     auto show = [&](unsigned frame, const g3::TerrainDamage &damage = g3::TerrainDamage::full()) {
         // Give each swapchain image time to acquire the new pattern.
         for (unsigned i = 0; i < 12; ++i) {
-            gpu.presentTerrain({0, 0, i, frame * 2}, {}, damage);
+            gpu.presentTerrain({0, 0, i, (frame % 4) * 2}, {}, damage);
         }
         gpu.wait();
         verify(window.handle(), width, height, frame);
@@ -130,10 +139,12 @@ void checkWindow(unsigned height) {
     auto comparisons = after.comparedWindows - before.comparedWindows;
     CHECK(comparisons && after.fineWindows - before.fineWindows == (height >= 1080 ? comparisons : 0));
     auto uploads = after.windowWorkBytes - before.windowWorkBytes;
-    CHECK(uploads && uploads % 16 == 0 && uploads <= 16 * comparisons);
+    CHECK(after.reusedWindowPlans > before.reusedWindowPlans);
+    CHECK(uploads % 16 == 0 && uploads < 16 * comparisons);
     auto tiles = after.backgroundTiles - before.backgroundTiles;
     auto runs = after.backgroundRuns - before.backgroundRuns;
     CHECK(tiles >= 768 && tiles % 768 == 0);
+    CHECK(after.backgroundSplits == before.backgroundSplits);
     auto pitch = uint64_t(height / 24);
     auto edge = [pitch](unsigned i) { return (i * pitch + 3) / 8; };
     uint64_t area = 96 * (edge(57) - edge(7)) * (edge(7) - edge(1));
@@ -168,30 +179,51 @@ void checkWindow(unsigned height) {
     auto bands = show(3, sparse);
     auto end = show(0, repeated);
     // Pending damage can make the first update on a reacquired image
-    // denser. Late first acquisitions can also initialize a snapshot
-    // without a host upload.
+    // denser. Once the mask settles, each slot only needs one upload.
     auto count = mixed.comparedWindows - start.comparedWindows;
     auto bytes = mixed.windowWorkBytes - start.windowWorkBytes;
-    CHECK(bytes > 16 * count && bytes <= 112 * count);
+    CHECK(bytes >= 112 && bytes <= 112 * count);
     count = bands.comparedWindows - mixed.comparedWindows;
     bytes = bands.windowWorkBytes - mixed.windowWorkBytes;
-    CHECK(bytes > 16 * count && bytes <= 112 * count);
+    CHECK(bytes >= 112 && bytes <= 112 * count);
     count = end.comparedWindows - bands.comparedWindows;
     bytes = end.windowWorkBytes - bands.windowWorkBytes;
     CHECK(bytes > 0 && bytes < 112 * count);
-    std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height, width * height * 6,
-                static_cast<unsigned long long>(area));
+    bool splitting = height >= 1080 && mode == g3::WindowTileMode::Split;
+    if (splitting) {
+        terrain = pattern(4);
+        gpu.loadTerrain(*terrain);
+        auto split = [&](unsigned frame, uint64_t tileArea, unsigned rectangles) {
+            auto initial = show(4);
+            auto final = show(frame);
+            auto compared = final.comparedWindows - initial.comparedWindows;
+            auto changed = final.backgroundTiles - initial.backgroundTiles;
+            auto divided = final.backgroundSplits - initial.backgroundSplits;
+            CHECK(divided && divided % 768 == 0 && changed >= divided && changed % 768 == 0);
+            auto updates = divided / 768;
+            auto seeds = (changed - divided) / 768;
+            CHECK(final.backgroundRuns - initial.backgroundRuns == seeds * 96 + updates * rectangles);
+            CHECK(final.skippedWindowPixels - initial.skippedWindowPixels ==
+                  768 * ((compared - seeds) * pitch * pitch - updates * tileArea));
+        };
+        // Two isolated corners per tile fill all 1,536 slots. Widths
+        // include the half-pixel tie at fractional display scales.
+        split(5, edge(1) * edge(1) + (pitch - edge(7)) * (pitch - edge(7)), 1536);
+        split(6, edge(1) * pitch + (pitch - edge(7)) * (edge(7) - edge(1)), 1536);
+        split(7, pitch * (edge(3) - edge(2) + edge(6) - edge(5)), 192);
+    }
+    std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height,
+                width * height * (splitting ? 12 : 6), static_cast<unsigned long long>(area));
 }
 
 // Exercise the separate actor attachment through the swapchain.
 // The last square passes over the third one, leaves and returns.
-void checkRetained(unsigned height, unsigned scale) {
+void checkRetained(unsigned height, unsigned scale, g3::WindowTileMode mode) {
     unsigned width = height * 16 / 9;
     g3::SDLWindow window("G3 retained actors", width, height, false, false, scale, false, g3::Presenter::Vulkan);
     CHECK(window.drawable().width == width && window.drawable().height == height);
-    g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto,
-                   g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-                   g3::ActorClears::Retained);
+    g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower, mode, g3::ColorBuffering::Shared,
+                   g3::ActorBatching::Instanced, g3::TerrainThreads::Paired, g3::ActorClears::Retained);
     auto terrain = pattern();
     // Panel one changes just its upper-left tile to solid blue.
     std::copy_n(terrain->panels[0], 4, terrain->panels[1]);
@@ -280,10 +312,13 @@ void checkRetained(unsigned height, unsigned scale) {
 int main() {
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     for (unsigned height : {720, 1080, 1440, 2160}) {
-        checkWindow(height);
-        checkRetained(height, 4);
+        checkWindow(height, g3::WindowTileMode::Auto);
+        checkWindow(height, g3::WindowTileMode::Split);
+        checkRetained(height, 4, g3::WindowTileMode::Auto);
     }
     // Non-power-of-two internal scale at a fractional presentation ratio.
-    checkRetained(1080, 3);
+    checkRetained(1080, 3, g3::WindowTileMode::Auto);
+    // The longer background list changes the offset of the actor list.
+    checkRetained(1080, 4, g3::WindowTileMode::Split);
     SDL_Quit();
 }
