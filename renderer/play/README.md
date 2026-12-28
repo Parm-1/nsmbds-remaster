@@ -300,6 +300,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `blocks-run` measures 43,146 ticks across 13 clears. The paired run excludes 4,200 boot frames and 13,655 transition frames outside the courses. It includes the in-course pipe waits. See [World 2-5 coverage](../course/README.md#world-2-5) for the upper exit and current limitations.
 
+#### World 2-6
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route drift --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route drift-run --runs 2
+```
+
+`drift` measures 8,755 ticks from DS frame 62,140 through 70,894 inclusive. The DS movie inserts 1,139 frames of map navigation and entry after 2-5. The native player starts directly in 2-6. Both routes take the overhead pipe, ride the lifts, pop the cork and enter the exit pipe. The standalone replay finishes with 13 coins.
+
+`drift-run` measures 51,901 gameplay ticks across 14 clears. Its DS run excludes the initial 4,200 frames and 14,794 intervening map and entry frames. The linked native run ends with 61 coins, 14 Star Coins and three extra lives. Both benchmark modes check the final position, view, transfers, 200-point flag grab and 6,200-point time bonus.
+
 #### World 2-3 main exit
 
 ```sh

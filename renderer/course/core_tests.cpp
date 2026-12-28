@@ -734,6 +734,49 @@ static void blockContacts() {
     CHECK(!s.thrower.age && !s.thrower.defeated && !s.thrower.shots[0].direction);
 }
 
+static void skyLiftMechanics() {
+    constexpr int u = Body::unit;
+    using L = Course::Lift;
+    MovingLift carrier{{L::Rider, 64, 120, 160, 0, 1, u}};
+    CHECK(!carrier.advance() && carrier.left() == 64 * u);
+    carrier.started = true;
+    CHECK(carrier.advance() == u && carrier.left() == 65 * u && carrier.top() == 120 * u);
+
+    // No ROM needed to check acceleration, a diagonal bend and the
+    // final clamp. The camera stops once it reaches the last point.
+    auto room = std::make_unique<Course>();
+    room->width = 288;
+    room->height = 208;
+    room->scrollPath = {{128, 96, u, u / 4}, {144, 96, u, u / 4}, {160, 112, 0, 0}};
+    PathScroll scroll;
+    scroll.select(room->scrollPath);
+    scroll.advance(*room);
+    CHECK(scroll.x.pos == u / 4 && !scroll.y.pos);
+    for (int i = 0; i < 64; ++i) {
+        scroll.advance(*room);
+    }
+    CHECK(scroll.segment == 2 && scroll.x.pos == 32 * u && scroll.y.pos == 16 * u);
+
+    // A sustained landing generates only one pulse. A second
+    // compression requires release and recovery of the bellows.
+    Bellows pump;
+    for (int i = 0; i < 50; ++i) {
+        pump.advance(true, false);
+    }
+    CHECK(pump.height == 16 * u && pump.pressure == 20 * 0x200 && !pump.flight);
+    for (int i = 0; i < 50; ++i) {
+        pump.advance(false, false);
+    }
+    CHECK(pump.height == 32 * u && !pump.lowering && !pump.rising);
+    for (int i = 0; i < 2; ++i) {
+        pump.advance(true, true);
+        for (int j = 0; j < 50; ++j) {
+            pump.advance(false, false);
+        }
+    }
+    CHECK(pump.flight && !pump.pressure && pump.corkRise > 192 * u);
+}
+
 static void desertContacts() {
     constexpr int u = Body::unit;
     using L = Course::Lift;
@@ -3660,6 +3703,67 @@ static void blocksRun(const Cartridge &cart) {
     CHECK(s.dying() && s.player.x == 15116128 && s.player.y == 1585600 && s.remainingFixed() == 1489360);
 }
 
+static void driftRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 13);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned t = 0; t < Controls::blocksRunTicks; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::driftRun(t));
+        s.dirty.clear();
+    }
+    CHECK(Controls::startsNextCourse(Controls::blocksRunTicks) && s.cleared() && s.advance());
+    CHECK(s.room().skyLiftCourse() && s.completedStars == 14 && s.extraLives == 3 && s.coins == 48);
+    auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
+    std::uint32_t hash = 2166136261u, scroll = hash;
+    std::size_t peak = 0;
+    for (unsigned t = 0; t < Controls::driftTicks; ++t) {
+        s.step(Controls::driftRun(Controls::blocksRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(!s.deaths && !s.atCheckpoint() && s.cleared() == (t + 1 == Controls::driftTicks));
+        if (!s.room().scrollPath.empty()) {
+            peak = std::max(peak, s.lifts.size());
+        }
+        if (t == 379) {
+            CHECK(s.onBoard() && s.transfers == 1 && s.room().scrollPath.size() == 11);
+            CHECK(s.room().lifts.size() == 23 && s.lifts.size() == 1 && s.lifts.front().started);
+        } else if (t == 5806 || t == 6030) {
+            CHECK(s.plantShots.size() == 1 && s.plantShots.front().vx == (t == 5806 ? -0xb00 : 0xb00));
+        } else if (t == 7543) {
+            CHECK(s.pump().flight == 1 && s.pump().pressure == 0xca00 && s.lifts.empty());
+        } else if (t == 7544) {
+            CHECK(s.pump().dropping);
+        } else if (t == 8131) {
+            CHECK(s.transfers == 2 && s.room().goal && !s.pump().flight && s.plantShots.empty());
+        }
+        for (auto &a : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(a));
+        }
+        s.dirty.clear();
+    }
+    CHECK(peak == 6 && hash == 0xd0651febu && scroll == 0x355dd2e7u);
+    CHECK(s.ticks == 8301 && s.goal.points == 200 && s.goal.timeBonus == 6200);
+    CHECK(s.coins == 61 && s.completedStars == 14 && !s.starCoinMask && s.extraLives == 3);
+    CHECK(!s.canAdvance() && gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    std::cout << "drift_run_frames=" << Controls::driftRunTicks << " drift_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << '\n';
+
+    // Leaving the descending lift early crosses the second fireball.
+    s.restart();
+    CHECK(s.coins == 48 && !s.transfers && !s.pump().flight && s.plantShots.empty());
+    for (unsigned t = 0; t <= 6138; ++t) {
+        s.step(t < 6122 ? Controls::drift(t) : Controls{1, true, t >= 6132});
+        CHECK(s.dying() == (t == 6138));
+    }
+    CHECK(s.deaths == 1 && s.player.x == 23070016 && s.player.y == 1812201);
+}
+
 static void wheelsRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 11);
@@ -4290,9 +4394,10 @@ constexpr unsigned boundaries[]{0,
                                 Controls::drainRunTicks,
                                 Controls::oasisRunTicks,
                                 Controls::wheelsRunTicks,
-                                Controls::blocksRunTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower", "1-4",    "1-5",   "castle",
-                                      "2-1", "2-2", "2-3", "2-4",   "wheels", "blocks"};
+                                Controls::blocksRunTicks,
+                                Controls::driftRunTicks};
+constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower", "1-4",    "1-5",    "castle",
+                                      "2-1", "2-2", "2-3", "2-4",   "wheels", "blocks", "drift"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -4309,7 +4414,8 @@ struct CpuRoute {
 constexpr CpuRoute duelReplay{"duel", 4, Controls::duel};
 constexpr CpuRoute castleReplay{"castle", 7, Controls::castle};
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
-constexpr CpuRoute blocksReplay{"blocks-run", std::size(sections), Controls::blocksRun};
+constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
+constexpr CpuRoute driftReplay{"drift-run", std::size(sections), Controls::driftRun};
 
 template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
     Level level(cart, {1, 1, 1});
@@ -4346,7 +4452,11 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "blocks-run") {
+    if (route.name == "drift-run") {
+        CHECK(skipped == (prepare ? 4122u : 0u));
+        CHECK(stage.cleared() && stage.room().skyLiftCourse() && stage.completedStars == 14 && stage.coins == 61 &&
+              !stage.doors && stage.transfers == 2 && stage.goal.timeBonus == 6200);
+    } else if (route.name == "blocks-run") {
         CHECK(skipped == (prepare ? 3584u : 0u));
         CHECK(stage.cleared() && stage.room().blockCourse() && stage.completedStars == 14 && stage.coins == 48 &&
               !stage.doors && stage.transfers == 1 && stage.goal.timeBonus == 18200);
@@ -4508,9 +4618,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
-                     option == "--benchmark-blocks";
+                     option == "--benchmark-blocks" || option == "--benchmark-drift";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-blocks"   ? blocksReplay
+        CpuRoute route = option == "--benchmark-drift"    ? driftReplay
+                         : option == "--benchmark-blocks" ? blocksReplay
                          : option == "--benchmark-wheels" ? wheelsReplay
                          : option == "--benchmark-castle" ? castleReplay
                                                           : duelReplay;
@@ -4519,7 +4630,7 @@ int main(int argc, char **argv) {
     }
     if (argc > 2 || benchmark) {
         std::cerr << "Usage: g3_course_core_tests [--benchmark-history | "
-                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks] ROM]\n";
+                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift] ROM]\n";
         return 2;
     }
     pacing();
@@ -4532,6 +4643,7 @@ int main(int argc, char **argv) {
     curvedCoverage();
     mushrooms();
     pulleys();
+    skyLiftMechanics();
     desertContacts();
     blockContacts();
     cloudContacts();
@@ -4590,11 +4702,13 @@ int main(int argc, char **argv) {
         oasisRun(cart);
         wheelsRun(cart);
         blocksRun(cart);
+        driftRun(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, duelReplay);
         cpuSample<true>(cart, castleReplay);
         cpuSample<true>(cart, wheelsReplay);
         cpuSample<true>(cart, blocksReplay);
+        cpuSample<true>(cart, driftReplay);
     }
 }

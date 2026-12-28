@@ -47,6 +47,31 @@ void Swooper::advance(const Body &player) {
     }
 }
 
+bool Stage::advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight) {
+    // Projectiles outlive the plant. Use the same two fixed-point
+    // diagonals and three-pixel contact box as Projectile::SetupDiagonal.
+    for (auto it = plantShots.begin(); it != plantShots.end();) {
+        auto &shot = *it;
+        if (shot.column() < view.x - 8 || shot.column() > view.x + 264 || shot.row() < view.y - 8 ||
+            shot.row() > view.y + 200) {
+            it = plantShots.erase(it);
+            continue;
+        }
+        shot.x += shot.vx;
+        shot.y += shot.vy;
+        if (std::abs(player.x - shot.x) < halfWidth + 3 * unit &&
+            std::abs(player.y - halfHeight - shot.y) < halfHeight + 3 * unit) {
+            it = plantShots.erase(it);
+            if (!star && hitHazard()) {
+                return true;
+            }
+        } else {
+            ++it;
+        }
+    }
+    return false;
+}
+
 void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving) {
     auto &p = player;
     auto overlap = [&](int x, int y, int radius) {
@@ -92,16 +117,58 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
             b.row() < view.y - reach || b.row() > view.y + 192 + reach) {
             continue;
         }
+        int oldY = b.y;
+        if (course->bellows && b.column() == course->bellows->base.x) {
+            b.y = (course->bellows->base.y - 74) * unit - unit / 2 - bellows.corkRise;
+            if (bellows.flight) {
+                plant.defeated = bellows.flight > 40;
+                continue;
+            }
+        } else if (plant.age >= 0 && !course->scrollPath.empty()) {
+            // Pakkun can transfer between the rising platforms and a
+            // passing rider platform. Gravity precedes the line test.
+            b.vy = std::min(b.vy + 0x300, 4 * unit);
+            b.y += b.vy;
+            b.grounded = false;
+            if (!landOnLift(b, oldY, false)) {
+                int top = b.y & -(16 * unit);
+                if (oldY <= top && (flags(b.x, b.y) & 0x190000)) {
+                    b.y = top;
+                    b.vy = 0;
+                    b.grounded = true;
+                }
+            }
+        }
         // FindNearest rounds the upward-positive world position down
         // before subtracting the two centres.
-        plant.advance(p.column(), -((height() / 2 - p.y) >> 12));
+        auto offsetX = [&](Course::HeadPosition node) {
+            auto [c, s] = fixedTurn(plant.yaw);
+            return (node.x * c + node.z * s + 2048) >> 12;
+        };
+        int target = p.column();
+        if (plant.shooting && plant.age >= 0) {
+            // The attacking plant aims from the previous head pose.
+            target -= offsetX(course->shootingPoses[plant.age / 2].muzzle) >> 12;
+        }
+        plant.advance(target, -((height() / 2 - p.y) >> 12));
+        // The projectile becomes active after the clip reaches the fire
+        // frame and the pool runs its entry step.
+        if (plant.shooting && plant.age == 2 * GroundPlant::fireFrame + 3 && plantShots.size() < maxPlantShots) {
+            auto muzzle = course->shootingPoses[GroundPlant::fireFrame].muzzle;
+            int x = b.x + offsetX(muzzle);
+            int y = oldY - muzzle.y;
+            int dx = p.column() - (x >> 12);
+            bool far = std::abs(dx) >= 80;
+            int vx = far ? 0xe00 : 0xb00, vy = far ? 0x500 : 0xb00;
+            plantShots.push_back({x, y, dx < 0 ? -vx : vx, p.y - height() / 2 < y ? -vy : vy});
+        }
         int scale = plant.giant ? 2 : 1;
         if (std::abs(b.x - p.x) > 40 * scale * unit && shots.empty()) {
             continue;
         }
         // The moving jaw and the narrow stalk have separate colliders.
         auto [c, s] = fixedTurn(plant.yaw);
-        auto head = course->plantHeads[plant.age / 2];
+        auto head = plant.shooting ? course->shootingPoses[plant.age / 2].head : course->plantHeads[plant.age / 2];
         auto offset = std::int64_t(head.x) * c + std::int64_t(head.z) * s;
         int x = b.x + int((scale * offset + 2048) >> 12), y = b.y - head.y * scale;
         int jaw = plant.giant ? 13 : 8, stalk = plant.giant ? 6 : 4;

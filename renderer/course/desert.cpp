@@ -21,7 +21,8 @@ int sway(unsigned age, int segment) {
 } // namespace
 
 int MovingLift::left() const {
-    return origin.x * unit + (origin.axis == L::Horizontal ? origin.direction * offset : 0);
+    return origin.x * unit +
+           ((origin.axis == L::Horizontal || origin.axis == L::Rider) ? origin.direction * offset : 0);
 }
 
 int MovingLift::top(int index) const {
@@ -34,6 +35,13 @@ int MovingLift::top(int index) const {
 // The moving quads accelerate away from either end, with a minimum
 // speed of 1/8 pixel. At a reversal the horizontal carry is zero.
 int MovingLift::advance() {
+    if (origin.axis == L::Rider) {
+        if (!started) {
+            return 0;
+        }
+        offset += origin.speed;
+        return origin.speed;
+    }
     int distance = origin.range * unit;
     if (origin.axis == L::Stream) {
         offset += origin.speed;
@@ -53,6 +61,112 @@ int MovingLift::advance() {
         return 0;
     }
     return origin.axis == L::Horizontal ? origin.direction * step : 0;
+}
+
+// ObjBellows compresses under a rider, then rises when they leave.
+// BellowsCorkParent integrates a separate twenty-tick pressure pulse.
+void Bellows::advance(bool contact, bool pound) {
+    if (flight) {
+        pressure = std::max(0, pressure - 0x2000);
+        if (flight < 48) {
+            ++flight;
+            corkRise += 8 * unit;
+        }
+        return;
+    }
+    if (remaining) {
+        pressure += stroke;
+        if (remaining <= 10) {
+            corkRise += 2 * stroke;
+        }
+        --remaining;
+        if (pressure >= 0xc800) {
+            flight = 1;
+            corkRise += 8 * unit;
+            remaining = 0;
+        }
+    }
+    if (lowering) {
+        height = std::max(16 * unit, height - std::min(2 * unit, 0x200 - ((16 * unit - height) >> (diving ? 0 : 2))));
+        if (height == 16 * unit && !contact) {
+            lowering = false;
+            rising = true;
+        }
+    } else if (rising) {
+        height = std::min(32 * unit, height + std::min(2 * unit, ((32 * unit - height) >> 2) + 0x200));
+        rising = height != 32 * unit;
+    } else if (contact) {
+        lowering = true;
+        diving = pound;
+        stroke = pound ? 0x600 : 0x200;
+        remaining = 20;
+    }
+}
+
+bool Stage::touchBellows(int oldY, bool diving) {
+    auto &pipe = *course->bellows;
+    auto &p = player;
+    int centre = pipe.base.x * unit;
+    if (p.x < std::min(centre, pipe.pump.x * unit) - 64 * unit && !bellows.flight && !bellows.remaining &&
+        !bellows.lowering && !bellows.rising) {
+        return false;
+    }
+    int top = pipe.pump.y * unit - bellows.height;
+    bool present = bellows.flight < 2;
+    bool contact =
+        present && p.vy >= 0 && std::abs(p.x - pipe.pump.x * unit) < 20 * unit && oldY <= top + unit && p.y >= top;
+    bellows.advance(contact, diving);
+    if (contact) {
+        p.y = top;
+        p.vy = 2 * unit;
+        p.grounded = true;
+        if (bellows.flight == 2) {
+            // Losing the last support resumes the dive under constant
+            // gravity, without the freeze used when breaking bricks.
+            bellows.dropping = true;
+            startFall = true;
+        }
+        groundTimer = 0;
+    }
+    if (bellows.dropping && !contact && p.grounded) {
+        bellows.dropping = false;
+    }
+    int lip = pipe.base.y * unit - bellows.rim();
+    if (std::abs(p.x - centre) >= 24 * unit || p.y < lip || p.y - height() >= pipe.base.y * unit) {
+        return false;
+    }
+    if (p.vy < 0 && p.y <= lip + 4 * unit) {
+        return false;
+    }
+    if (oldY > lip + unit) {
+        p.x = centre + (p.x < centre ? -24 : 24) * unit;
+        p.vx = 0;
+        return false;
+    }
+    if (p.vy < 0) {
+        return false;
+    }
+    p.y = lip;
+    p.grounded = true;
+    p.vy = 2 * unit;
+    if (!bellows.flight || bellows.pressure || !level || std::abs(p.x - centre) > 20 * unit) {
+        return false;
+    }
+    auto target = level->destination(pipe.area, pipe.entry);
+    if (!target) {
+        return false;
+    }
+    // Once the cork is free the pipe claims the landing automatically.
+    transit.mouth = Pipe::Up;
+    transit.destination = target;
+    transit.exit = target->find(pipe.entry);
+    transit.sceneStep = transit.aligning = true;
+    transit.targetX = centre;
+    transit.targetY = (pipe.base.y - 16) * unit;
+    transit.edge = lip / unit;
+    p.vx = p.vy = 0;
+    pound = {};
+    return true;
 }
 
 void ToggleBlock::advance() {
@@ -113,26 +227,49 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
 }
 
 void Stage::advanceLifts(int viewX, int oldY) {
+    // Keep only the live window on a forward path. Player contact,
+    // falling plants and the draw pass all use this same short list.
+    bool forward = !course->scrollPath.empty();
+    if (forward) {
+        const auto &all = course->lifts;
+        while (nextLift < all.size() && all[nextLift].activationX() <= viewX) {
+            lifts.push_back({all[nextLift++]});
+        }
+    }
+    bool retired = false;
     for (auto &lift : lifts) {
         auto &a = lift.origin;
         // Horizontal actors have a wider spawn box to include their path.
-        int margin = a.axis == L::Horizontal ? 304 : 48;
-        if (a.x > viewX + 256 + margin || a.x + a.width < viewX - margin) {
+        int margin = a.margin();
+        int left = a.axis == L::Rider ? lift.left() >> 12 : a.x;
+        if (left > viewX + 256 + margin || left + a.width < viewX - margin) {
             lift.active = false;
+            retired = true;
             continue;
         }
         if (!lift.active) {
             lift.active = true;
-            lift.returning = false;
+            lift.returning = lift.started = false;
             lift.offset = lift.carry = 0;
+            lift.previousTop = a.y * unit;
         } else {
+            lift.previousTop = lift.top();
             lift.carry = lift.advance();
         }
+    }
+    if (forward && retired) {
+        std::erase_if(lifts, [viewX](const MovingLift &lift) {
+            const auto &a = lift.origin;
+            int left = a.axis == L::Rider ? lift.left() >> 12 : a.x;
+            return left + a.width < viewX - a.margin();
+        });
     }
     if (!riding && landOnLift(player, oldY, true)) {
         riding = true;
         boardAngle = 0;
         groundTimer = 0;
+    } else {
+        liftSpeed = 0;
     }
 }
 
@@ -141,7 +278,9 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         return false;
     }
     int reach = controlled ? 4 * unit : 0;
-    for (const auto &lift : lifts) {
+    MovingLift *support = nullptr;
+    int surface = 0;
+    for (auto &lift : lifts) {
         if (!lift.active) {
             continue;
         }
@@ -150,7 +289,7 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         if (!controlled && b.grounded && lift.origin.axis == L::Horizontal) {
             continue;
         }
-        int x = b.x - lift.left();
+        int x = b.x - lift.left() + (lift.origin.axis == L::Rider ? lift.carry : 0);
         if (x < -reach || x > lift.origin.width * unit + reach) {
             continue;
         }
@@ -159,7 +298,21 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
             // A grounded step can catch a moving platform up to half
             // a tile above the floor. Falling bodies must cross the line.
             int overlap = controlled && b.grounded && lift.origin.axis == L::Vertical ? 8 * unit : unit;
-            if (oldY <= top + overlap && b.y >= top - (controlled ? unit : lift.origin.speed)) {
+            int line = top;
+            if (controlled && !course->scrollPath.empty()) {
+                // Probe the prior line, then snap to its new position.
+                // A horizontal carrier can push the rider onto a higher ledge.
+                line = lift.previousTop;
+                overlap = liftSpeed ? 5 * unit : unit;
+            }
+            if (oldY <= line + overlap && b.y >= line - (controlled ? unit : lift.origin.speed)) {
+                if (!course->scrollPath.empty()) {
+                    if (!support || top < surface || (top == surface && support->origin.axis == L::Rider)) {
+                        support = &lift;
+                        surface = top;
+                    }
+                    continue;
+                }
                 b.x += lift.carry;
                 b.y = top;
                 b.vy = controlled ? 2 * unit : 0;
@@ -168,7 +321,23 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
             }
         }
     }
-    return false;
+    if (!support) {
+        return false;
+    }
+    if (controlled && support->origin.axis == L::Rider) {
+        if (!liftSpeed && support->carry && b.vx > 0) {
+            b.vx = std::max(0, b.vx - support->carry);
+        }
+        support->started = true;
+        liftSpeed = support->origin.speed;
+    } else if (controlled) {
+        liftSpeed = 0;
+    }
+    b.x += support->carry;
+    b.y = surface;
+    b.vy = controlled ? 2 * unit : 0;
+    b.grounded = true;
+    return true;
 }
 
 int SpikedEnemy::segmentX(int i) const {

@@ -34,6 +34,8 @@ class CourseBenchmark(unittest.TestCase):
             'oasis-run': 36324,
             'blocks': 2247,
             'blocks-run': 43146,
+            'drift': 8755,
+            'drift-run': 51901,
             'wheels': 4575,
             'wheels-run': 40899,
             'flood': 3424,
@@ -67,6 +69,8 @@ class CourseBenchmark(unittest.TestCase):
             'oasis-run': (0, 14, 3, 0),
             'blocks': (0, 0, 0, 0),
             'blocks-run': (0, 14, 3, 0),
+            'drift': (0, 0, 0, 0),
+            'drift-run': (0, 14, 3, 0),
             'wheels': (0, 0, 0, 1),
             'wheels-run': (0, 14, 3, 1),
             'flood': (432, 0, 0, 0),
@@ -84,6 +88,8 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(30229, ticks)]
         elif route in ('chute', 'sewer', 'flood', 'drain'):
             segments = [(42142, ticks)]
+        elif route == 'drift':
+            segments = [(62140, ticks)]
         elif route == 'blocks':
             segments = [(58754, ticks)]
         elif route == 'wheels':
@@ -100,22 +106,24 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(4200, 3116), (8306, 2956)]
             if route != 'relay':
                 segments.append((12251, 1801 if route == 'canopy' else 2373))
-            if route in ('ridge', 'sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run'):
+            if route in ('ridge', 'sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                 segments.extend([(15657, 6072), (23255, 2036)])
-                if route in ('sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run'):
+                if route in ('sky', 'castle', 'castle-clear', 'dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                     segments.append((26397, 2608))
-                if route in ('dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run'):
+                if route in ('dunes', 'cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                     segments.extend([(30229, 4223), (36111, 2357)])
-                    if route in ('cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run'):
+                    if route in ('cloud-run', 'chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                         segments.append((39348, 1896))
-                    if route in ('chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run'):
+                    if route in ('chute-run', 'sewer-run', 'flood-run', 'drain-run', 'oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                         segments.append((42142, min(ticks - 27637, 5305)))
-                        if route in ('oasis-run', 'wheels-run', 'blocks-run'):
+                        if route in ('oasis-run', 'wheels-run', 'blocks-run', 'drift-run'):
                             segments.append((48354, 3382))
-                        if route in ('wheels-run', 'blocks-run'):
+                        if route in ('wheels-run', 'blocks-run', 'drift-run'):
                             segments.append((52682, 4575))
-                        if route == 'blocks-run':
+                        if route in ('blocks-run', 'drift-run'):
                             segments.append((58754, 2247))
+                        if route == 'drift-run':
+                            segments.append((62140, 8755))
                 elif route in ('castle', 'castle-clear'):
                     segments.append((30229, ticks - 19161))
             elif tower:
@@ -150,7 +158,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -188,6 +196,8 @@ class CourseBenchmark(unittest.TestCase):
                         'castle-stars': ('4278,432', 20, 'small', 2, 7, 2, 0),
                         'castle-clear': ('1288,464', 57, 'small', 2, 2, 0, 22350),
                         'desert': ('1016,496', 24, 'small', 0, 1, 1, 13100),
+                        'drift': ('1768,496', 13, 'small', 0, 0, 2, 6200),
+                        'drift-run': ('1768,496', 61, 'small', 0, 0, 2, 6200),
                         'blocks': ('1256,480', 17, 'small', 0, 0, 1, 18200),
                         'blocks-run': ('1256,480', 48, 'small', 0, 0, 1, 18200),
                         'wheels': ('353,448', 23, 'small', 2, 0, 2, 11200),
@@ -219,14 +229,15 @@ class CourseBenchmark(unittest.TestCase):
                     if fault == 'goal':
                         bonus = 0
                     one_up = int(route in ('finish', 'stars') or fault == 'one_up')
-                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run')) != (fault == 'checkpoint')
+                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
                     exits = 3 if route.startswith('drain') else sewer
-                    view = 1 if route.startswith(('drain', 'blocks')) else sewer
-                    end = ('final_course=2-5 final_area=2 goal_points=100' if route.startswith('blocks') else
+                    view = 2 if route.startswith('drift') else 1 if route.startswith(('drain', 'blocks')) else sewer
+                    end = ('final_course=2-6 final_area=1 goal_points=200' if route.startswith('drift') else
+                           'final_course=2-5 final_area=2 goal_points=100' if route.startswith('blocks') else
                            'final_course=2-8 final_area=3 goal_points=0' if route.startswith('wheels') else
                            'final_course=2-4 final_area=1 goal_points=400' if route.startswith('oasis') else
                            'final_course=2-3 final_area=1 goal_points=800' if route.startswith('drain') else
@@ -244,7 +255,7 @@ class CourseBenchmark(unittest.TestCase):
                            'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear", "desert", "dunes", "cloud", "cloud-run", "drain", "drain-run", "oasis", "oasis-run", "wheels", "wheels-run", "blocks", "blocks-run"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
+                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear", "desert", "dunes", "cloud", "cloud-run", "drain", "drain-run", "oasis", "oasis-run", "wheels", "wheels-run", "blocks", "blocks-run", "drift", "drift-run"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
                             f'seconds={seconds} time_bonus={bonus} '
                             f'{end} total_star_coins={stars} bonus_lives={lives} '
                             f'final_view={view ^ (fault == "view")} doors={doors} '
@@ -405,6 +416,23 @@ class CourseBenchmark(unittest.TestCase):
             inputs.assert_called_with('course', 'sky')
         self.assertEqual(movie, benchmark.relay_movie(sky + stars))
         self.assertEqual(movie[30229 - 4200:], stars)
+
+    def test_drift_handoff(self):
+        self.compare(route='drift')
+        self.compare(route='drift-run')
+        for fault in ('doors', 'checkpoint', 'goal', 'state', 'view'):
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'drift')
+        keys = [2031] * 8755
+        full = [4095] * 43146 + keys
+        with patch.object(benchmark, 'course_inputs', side_effect=[keys, full]):
+            movie = benchmark.course_movie('course', 'drift')
+        first = 62140 - 4200
+        self.assertEqual(movie[first:], keys)
+        bridge = movie[first - 1139:first]
+        self.assertEqual(bridge[509:815], [4079] * 306)
+        self.assertEqual(bridge[815:821], [4078] * 6)
+        self.assertEqual(bridge[947:], [4095] * 192)
 
     def test_blocks_handoff(self):
         self.compare(route='blocks')

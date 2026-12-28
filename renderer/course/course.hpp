@@ -36,6 +36,9 @@ struct Course {
     bool blockCourse() const {
         return address.world == 2 && address.course == 5;
     }
+    bool skyLiftCourse() const {
+        return address.world == 2 && address.course == 6;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -49,14 +52,14 @@ struct Course {
         return secondTower() && address.area == 1 && viewId == 1;
     }
     bool desertLead() const {
-        return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || wheelRoom() || squareRoom() ||
-               (sewerCourse() && address.area == 1 && goal);
+        return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
+               wheelRoom() || squareRoom() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
-        return duneCourse() || blockCourse() || secondTower();
+        return duneCourse() || blockCourse() || skyLiftCourse() || secondTower();
     }
     bool insetProbes() const {
         return sewerRoom() || usesWalkingBounds();
@@ -184,7 +187,7 @@ struct Course {
     std::vector<Spawn> manholes, swoopers;
     struct PlantSpawn {
         int x, y;
-        bool giant = false;
+        bool giant = false, shooting = false;
     };
     std::vector<PlantSpawn> groundPlants;
     // A red switch swaps the two outline variants for the same solid panel.
@@ -200,6 +203,10 @@ struct Course {
         int x, y, z;
     };
     std::vector<HeadPosition> plantHeads;
+    struct ShootingPose {
+        HeadPosition head, muzzle;
+    };
+    std::vector<ShootingPose> shootingPoses;
     struct Gate {
         int x, y; // hinge, in pixels
         unsigned facing; // WBen creation parameter, low three bits
@@ -218,11 +225,27 @@ struct Course {
     };
     std::vector<ScrollLimit> scrollLimits;
     struct Lift {
-        enum Axis { Vertical, Horizontal, Stream } axis;
+        enum Axis { Vertical, Horizontal, Stream, Rider } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
         int direction, speed; // course-space sign and fixed12 speed
+        int margin() const {
+            return axis == Horizontal ? 304 : 48;
+        }
+        int activationX() const {
+            return x - 256 - margin();
+        }
     };
     std::vector<Lift> lifts;
+    // PathScroll uses view centres in pixels and fixed12 rates.
+    struct ScrollPoint {
+        int x, y, speed, acceleration;
+    };
+    std::vector<ScrollPoint> scrollPath;
+    struct BellowsPipe {
+        Spawn base, pump; // pipe base and pump base, in course pixels
+        unsigned area, entry;
+    };
+    std::optional<BellowsPipe> bellows;
     struct Wheel {
         int x, y, step;
     };

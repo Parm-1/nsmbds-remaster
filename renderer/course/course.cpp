@@ -325,6 +325,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.swoopers.clear();
     c.groundPlants.clear();
     c.plantHeads.clear();
+    c.shootingPoses.clear();
     c.gates.clear();
     c.sideExits.clear();
     c.upperStop.reset();
@@ -333,6 +334,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.redSwitch.reset();
     c.redTiles.clear();
     c.lifts.clear();
+    c.scrollPath.clear();
+    c.bellows.reset();
     c.wheels.clear();
     c.squares.clear();
     c.toggles.clear();
@@ -439,10 +442,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sideExits.push_back({y, id, x < c.left, param >> 20, true});
             }
         }
-        if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
+        unsigned kind = word(entry, 0);
+        // Sky plants can start above the view and drop onto a lift.
+        int margin = c.skyLiftCourse() && (kind == 0x78 || kind == 0x7b) ? 48 : 0;
+        if (x < c.left || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
-        unsigned kind = word(entry, 0);
         if (c.squareRoom() && kind == 0x98 && word(entry, 6) >= 1 && word(entry, 6) <= 3 && !dword(entry, 8)) {
             c.toggles.push_back({x + 8, y + 16, 1u << (word(entry, 6) - 1)});
         }
@@ -491,6 +496,38 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.scrollLimits.push_back({x, right, line, floor});
             }
         }
+        if (c.skyLiftCourse() && kind == 0xf5 && !word(entry, 6)) {
+            // BellowsCorkParent stores two signed five-bit tile offsets
+            // and an exit reference independent of the terrain pipes.
+            auto settings = dword(entry, 8);
+            auto tiles = [](unsigned value) { return int((value & 31) ^ 16) - 16; };
+            int dx = tiles(settings >> 4), dy = tiles(settings >> 12);
+            Course::Spawn base{x + 16, y + 16};
+            Course::Spawn pump{base.x + (dx + (dx < 0 ? -2 : 3)) * 16, base.y - dy * 16};
+            c.bellows = {base, pump, (settings >> 20) & 15, settings & 15};
+        }
+        if (c.skyLiftCourse() && kind == 0xda && !word(entry, 6) && dword(entry, 8) == 0x20101) {
+            // StartPathScroll selects a path by ID. Block 9 contains
+            // progress markers, while blocks 10 and 12 drive the camera.
+            auto paths = block(10);
+            for (size_t j = 0; j + 8 <= paths.size(); j += 8) {
+                if (paths[j] != (entry[8] & 15)) {
+                    continue;
+                }
+                auto points = slice(block(12), word(paths, j + 2) * 16, word(paths, j + 4) * 16);
+                for (size_t k = 0; k < points.size(); k += 16) {
+                    Course::ScrollPoint node{word(points, k), word(points, k + 2), int(dword(points, k + 4)),
+                                             int(dword(points, k + 8))};
+                    require((!k || (node.x > c.scrollPath.back().x && node.y >= c.scrollPath.back().y)) &&
+                                node.speed >= 0 && node.speed <= 0x10000 && node.acceleration >= 0 &&
+                                node.acceleration <= 0x10000,
+                            "Unsupported camera path segment");
+                    c.scrollPath.push_back(node);
+                }
+                break;
+            }
+            require(c.scrollPath.size() >= 2, "Missing scrolling camera path");
+        }
         if (c.duneCourse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
             if (kind == 0x8d && settings == 0x10000000 && event && event < 256) {
@@ -499,9 +536,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sandSwitches.push_back({{x, y, event}, bool(settings & 1)});
             } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
-            } else if (!event && !settings && kind == 0x78) {
-                c.groundPlants.push_back({x + 16, y + 32});
-            } else if (!event && !settings && kind >= 0x17 && kind <= 0x1a) {
+            }
+        }
+        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom()) && !word(entry, 6) && !dword(entry, 8)) {
+            if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && c.skyLiftCourse())) {
+                bool giant = kind == 0x7a;
+                c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant, kind == 0x7b});
+            } else if (!c.sewerRoom() && kind >= 0x17 && kind <= 0x1a) {
                 // VPakkun starts one pipe-width behind the rim. Store
                 // the opening itself in course coordinates.
                 constexpr Pipe directions[]{Pipe::Up, Pipe::Down, Pipe::Right, Pipe::Left};
@@ -525,9 +566,6 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.cameraFence = {x, y};
             } else if (kind == 0x5e && !settings) {
                 c.swoopers.push_back({x + 8, y + 16});
-            } else if ((kind == 0x78 || kind == 0x7a) && !settings) {
-                bool giant = kind == 0x7a;
-                c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant});
             } else if (kind == 0x6c && settings == 0x100) {
                 c.redSwitch = {x, y};
             } else if (kind == 0x92 && !settings) {
@@ -565,9 +603,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 require(c.cloudZone.has_value(), "Missing cloud spawn zone");
             }
         }
-        // Worlds 2-1 and 2-5 use the free-running variants of these actors.
+        // Worlds 2-1, 2-5 and 2-6 use the free-running variants of these actors.
         // The same IDs can be event-controlled in other courses.
-        if ((c.firstDesertCourse() || c.blockCourse()) && !word(entry, 6)) {
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
             if (kind == 0x113 && c.blockCourse() && !(param & ~0x30fu) && (param & 15) <= 4) {
@@ -576,6 +614,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.boomerangBro = {x + 8, y + 16};
             } else if (kind == 0x88 || (kind == 0x25 && !param)) {
                 c.spiked.push_back({x + 8, y + 16, kind == 0x25 ? 1 : int(param & 7) + 2});
+            } else if (kind == 0x4e && c.skyLiftCourse() && (param & ~0x300000fu) == 0x20000) {
+                // RiderStartedQuad is placed at its centre, unlike the reciprocating lifts.
+                int width = std::max(2, int(param & 15) + 1) * 16;
+                int speed = 0x1000 >> std::min(2u, param >> 24);
+                c.lifts.push_back({L::Rider, x - width / 2, y, width, 0, 1, speed});
             } else if (kind == 0x44 || kind == 0x45) {
                 bool horizontal = kind == 0x45;
                 int width = std::max(2, int(param & 15) + 1) * 16;
@@ -695,13 +738,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    if (!c.scrollPath.empty()) {
+        // A forward-only camera crosses each activation edge once.
+        std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
+    }
     if (!c.groundPlants.empty()) {
         readPlantHeads(c);
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
-        c.sewerRoom() || !c.ropes.empty()) {
+        c.skyLiftCourse() || c.sewerRoom() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -907,7 +954,7 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
         return;
     }
     if (!following) {
-        if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse()) {
+        if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
         } else if (start().duneCourse()) {
             following = std::make_unique<Level>(cart, Address{2, 8, 1});
@@ -942,6 +989,17 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     }
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
+        if (room.bellows) {
+            auto &pipe = *room.bellows;
+            if (!destination(pipe.area, pipe.entry)) {
+                auto target = std::make_unique<Course>();
+                cart.load({address.world, address.course, pipe.area}, *target, pipe.entry);
+                auto exit = target->find(pipe.entry);
+                require(exit && exit->view == target->viewId && exit->acceptsPassage(false),
+                        "Invalid bellows pipe exit");
+                rooms.push_back(std::move(target));
+            }
+        }
         for (auto &link : room.sideExits) {
             auto outgoing = room.address;
             outgoing.area = link.area;

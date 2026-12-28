@@ -30,6 +30,7 @@ class Models {
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
+    g3::Actor pump{}, cork{};
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
         g3::Actor surface{}, submerged{};
@@ -38,6 +39,7 @@ class Models {
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
         std::array<g3::Actor, 30> plant{};
+        std::vector<g3::Actor> shooting;
     };
     std::unique_ptr<Sewer> sewer;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};

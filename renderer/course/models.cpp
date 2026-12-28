@@ -735,17 +735,32 @@ struct Cache {
 // PakkunWithBubble::RefreshNodeOffsetPosition attaches the bite to
 // joint six. Bake the local offsets once, including for CPU-only play.
 void Cartridge::readPlantHeads(Course &room) const {
-    auto clip = Resource{file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20).item(0);
-    room.plantHeads.resize(90);
-    for (unsigned i = 0; i < room.plantHeads.size(); ++i) {
-        Pose p(Pose::View::Front);
-        p.animate(clip, i, plantParents, true);
+    auto clips = Resource{file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20);
+    auto sample = [](Pose &p, int y, int z) {
         p.send(0x14, 6);
-        for (auto v : {0, 0x7000, 0}) {
+        for (auto v : {0, y, z}) {
             p.send(0x1c, v);
         }
         auto at = p.geometry.modelMatrix()[3];
-        room.plantHeads[i] = {int(at[0] * 0x1200), int(at[1] * 0x1200), int(at[2] * 0x1200)};
+        return Course::HeadPosition{int(at[0] * 0x1200), int(at[1] * 0x1200), int(at[2] * 0x1200)};
+    };
+    room.plantHeads.resize(90);
+    auto attack = clips.item(0);
+    for (unsigned i = 0; i < room.plantHeads.size(); ++i) {
+        Pose p(Pose::View::Front);
+        p.animate(attack, i, plantParents, true);
+        room.plantHeads[i] = sample(p, 0x7000, 0);
+    }
+    if (std::ranges::any_of(room.groundPlants, &Course::PlantSpawn::shooting)) {
+        // Both offsets use the same animated joint. Resolve it once per
+        // frame and store the two contact points together for simulation.
+        room.shootingPoses.resize(GroundPlant::cycleFrames);
+        for (unsigned i = 0; i < room.shootingPoses.size(); ++i) {
+            Pose p(Pose::View::Front);
+            bool attacking = i < GroundPlant::attackFrames;
+            p.animate(clips.item(attacking ? 2 : 3), attacking ? i : i - GroundPlant::attackFrames, plantParents, true);
+            room.shootingPoses[i] = {sample(p, 0x7000, 0), sample(p, 0xc000, -0x4000)};
+        }
     }
 }
 
@@ -777,16 +792,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool paragoombas = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
-    bool desertActors = false, cloudActors = false, chute = false, dunes = false;
+    bool desertActors = false, cloudActors = false, chute = false, dunes = false, groundPlants = false;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool hasThrower = false;
+    bool hasThrower = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
+            hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
+            groundPlants |= !room->groundPlants.empty();
+            shootingPlants |= !room->shootingPoses.empty();
             dunes |= !room->dunes.empty();
             if (room->redSwitch) {
                 redRoom = room.get();
@@ -840,6 +858,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
@@ -965,10 +984,42 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
         }
     }
-    if (cannons) {
+    if (cannons || hasBellows) {
         Resource root{cart.file(0x6f9)};
         TextureBank bank(gpu, root.at(root.word(16)), 0x4d000, 0xc000);
         cannon = cache.pipe(bank);
+    }
+    if (hasBellows) {
+        // Reuse the spring vertex path. The end plates translate while
+        // the six folds compress, all in one resident draw.
+        Model bellows(gpu, cart.file(FILE_ENEMY_OBJ_BELLOWS_NSBMD), 0, 0x12500, 0x7700);
+        Pose p(Pose::View::Front);
+        for (int joint = 0; joint < 5; ++joint) {
+            p.send(0x13, joint);
+        }
+        bellows.shape(p, 0, 0, 0, 0xf0000);
+        auto mesh = p.geometry.frame();
+        if (mesh.vertices.size() != 32) {
+            throw std::runtime_error("Unexpected bellows joint layout");
+        }
+        unsigned base = cache.vertices.size(), first = cache.indices.size();
+        for (unsigned i = 0; i < mesh.vertices.size(); ++i) {
+            auto v = mesh.vertices[i];
+            auto [x, y, z, w] = v.position;
+            float weight = i < 4 ? 1.f : i >= 28 ? 0.f : x / 24.f;
+            float height = i < 4 ? 28 + x : i >= 28 ? (i < 30 ? 0.f : 4.f) : x + 4.f;
+            v.position = {-y, height, z, weight};
+            cache.vertices.push_back(v);
+        }
+        cache.indices.insert(cache.indices.end(), mesh.indices.begin(), mesh.indices.end());
+        pump = cache.finish({first, 0, {}}, base);
+        pump.spring = true;
+        Model stopper(gpu, cart.file(FILE_ENEMY_OBJ_CORK_NSBMD), 0, 0x12600, 0x7760);
+        Pose cap(Pose::View::Front);
+        cap.send(0x13, 0);
+        stopper.shape(cap, 0, 0, 0, 0xf0000);
+        cork = cache.append(cap, 1.f);
+        cork.rotateZ = true;
     }
     if (doors) {
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_NSBMD).subspan(4));
@@ -1143,7 +1194,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             v.position[1] -= 24;
         }
     }
-    if (chute || dunes) {
+    if (chute || dunes || groundPlants) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX));
@@ -1219,12 +1270,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             sewer->flight[i] = bat(false, 0, i * 3);
         }
     }
-    if (chute || dunes) {
+    if (groundPlants) {
         Model jaw(gpu, cart.file(FILE_ENEMY_PAKKUN_NSBMD), 0, 0x5ec00, 0x15600);
-        auto attack = Resource{cart.file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20).item(0);
-        for (unsigned i = 0; i < sewer->plant.size(); ++i) {
+        auto clips = Resource{cart.file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20);
+        auto bake = [&](Resource clip, unsigned frame) {
             Pose pose(Pose::View::Front);
-            pose.animate(attack, i * 3, plantParents, true);
+            pose.animate(clip, frame, plantParents, true);
             // The single display list restores joints from the matrix
             // stack. Its two mouth joints follow a blended neck envelope.
             for (unsigned slot : {8u, 7u}) {
@@ -1250,8 +1301,20 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             pose.send(0x13, 6);
             jaw.shape(pose, 7, 0, 0);
-            sewer->plant[i] = cache.append(pose, 1.125f);
-            sewer->plant[i].yaw = true;
+            auto mesh = cache.append(pose, 1.125f);
+            mesh.yaw = true;
+            return mesh;
+        };
+        for (unsigned i = 0; i < sewer->plant.size(); ++i) {
+            sewer->plant[i] = bake(clips.item(0), i * 3);
+        }
+        if (shootingPlants) {
+            sewer->shooting.reserve((GroundPlant::cycleFrames + 2) / 3);
+            for (unsigned i = 0; i < GroundPlant::cycleFrames; i += 3) {
+                bool attacking = i < GroundPlant::attackFrames;
+                sewer->shooting.push_back(
+                    bake(clips.item(attacking ? 2 : 3), attacking ? i : i - GroundPlant::attackFrames));
+            }
         }
     }
     if (chute) {
@@ -1868,6 +1931,29 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.cannon.phase != Stage::Cannon::Free) {
         pose.clip.bottom = std::clamp(stage.cannon.pipe->y - int(view.y), 0, 192);
     }
+    if (auto &pipe = stage.room().bellows; pipe && pipe->pump.x < int(view.x) + 272) {
+        const auto &b = stage.pump();
+        float x = pipe->base.x - int(view.x);
+        float y = pipe->base.y - int(view.y);
+        if (x < 272) {
+            auto &shaft = visible.emplace_back(cannon);
+            float height = float(b.rim()) / Body::unit;
+            shaft.anchor = {x, y - height, 1.f, .4f};
+            shaft.scaleY = height / 48.f;
+            float cap = y - 48 - float(b.corkRise) / Body::unit;
+            if (cap > -24 && cap < 216) {
+                auto &stopper = visible.emplace_back(cork);
+                stopper.anchor = {x + 1, cap, 1.f, .65f};
+                stopper.scaleY = 3.f;
+                stopper.turn = fixedTurn(b.flight * 0x1000);
+            }
+        }
+        if (b.flight < 2) {
+            auto &draw = visible.emplace_back(pump);
+            draw.anchor = {float(pipe->pump.x - int(view.x)), float(pipe->pump.y - int(view.y)), 1.f, .45f};
+            draw.scaleY = float(b.height) / Body::unit - 32.f;
+        }
+    }
     for (auto rim : stage.room().cannons) {
         int x = rim.x - int(view.x), y = rim.y - int(view.y);
         if (x > -16 && x < 272 && y > -48 && y < 192) {
@@ -2274,7 +2360,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
-    if (stage.room().sewerRoom() || !stage.dunes.empty()) {
+    if (stage.room().sewerRoom() || !stage.dunes.empty() || !stage.groundPlants.empty()) {
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
             return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||
@@ -2328,7 +2414,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             float x = float(plant.base.x) / Body::unit - view.x;
             float y = float(plant.base.y) / Body::unit - view.y;
             if (x >= -32 * scale && x <= 256 + 32 * scale && y >= -16 && y <= 192 + 48 * scale) {
-                auto &mesh = visible.emplace_back(sewer->plant[plant.age / 6]);
+                auto pose = plant.age / 6;
+                auto &mesh = visible.emplace_back(plant.shooting ? sewer->shooting[pose] : sewer->plant[pose]);
                 mesh.turn = fixedTurn(plant.yaw);
                 mesh.scaleY = float(scale);
                 mesh.anchor = {x, y, float(scale), 0.43f};
@@ -2477,6 +2564,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                : item.kind == Reward::Star   ? star
                                                              : life;
         sprite(sequence[rows - 1], item.body, 1, 0.5f);
+    }
+    for (auto b : stage.plantShots) {
+        b.y += 8 * Body::unit;
+        sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
     }
     for (auto &b : stage.shots) {
         sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);

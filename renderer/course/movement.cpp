@@ -292,12 +292,17 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto at : course->swoopers) {
         swoopers.emplace_back().body = {at.x * unit, at.y * unit};
     }
+    plantShots.clear();
+    if (!course->shootingPoses.empty()) {
+        plantShots.reserve(maxPlantShots);
+    }
     groundPlants.clear();
     groundPlants.reserve(course->groundPlants.size());
     for (auto at : course->groundPlants) {
         auto &plant = groundPlants.emplace_back();
         plant.base = {at.x * unit, at.y * unit};
         plant.giant = at.giant;
+        plant.shooting = at.shooting;
     }
     slideSide = 0;
     wallGrace = wallCooldown = doorFall = 0;
@@ -361,10 +366,16 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto hub : course->wheels) {
         wheels.push_back({hub});
     }
+    liftSpeed = 0;
+    scroll = {};
+    bellows = {};
     lifts.clear();
     lifts.reserve(course->lifts.size());
-    for (auto lift : course->lifts) {
-        lifts.push_back({lift});
+    nextLift = 0;
+    if (course->scrollPath.empty()) {
+        for (auto lift : course->lifts) {
+            lifts.push_back({lift});
+        }
     }
     cloud = {};
     plants.clear();
@@ -917,6 +928,10 @@ void Stage::advancePipe() {
                            : motion.ApproachTargetPosYWithOffset(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL, offset);
     player.x = motion.mPos.x;
     player.y = -motion.mPos.y;
+    if (!transit.destination && !course->scrollPath.empty()) {
+        // The pipe starts the path when the camera centre reaches its first marker.
+        cameraX = std::min(player.column(), course->scrollPath.front().x) - 128;
+    }
     if (!transit.destination && course->towerPipeExit() && transit.mouth == Pipe::Up &&
         player.y <= transit.targetY + 2 * unit) {
         player.y = transit.targetY;
@@ -937,6 +952,28 @@ void Stage::advancePipe() {
             player.vy = 2 * unit;
         }
         transit = {};
+        if (course->skyLiftCourse() && course->goal) {
+            // The visible vertical platforms take their first step on
+            // the last exit tick, before the player regains control.
+            for (auto &lift : lifts) {
+                if (lift.origin.x <= viewOrigin().x + 304) {
+                    lift.active = true;
+                    lift.advance();
+                }
+            }
+        }
+        if (!course->scrollPath.empty()) {
+            // RiderStartedQuad attaches on the last exit step. The
+            // first carry is on the first tick with player control.
+            advanceLifts(cameraX, player.y);
+            auto start = course->scrollPath.front();
+            // The pipe scroll crosses the trigger half a pixel beyond it.
+            scroll.x.pos = (start.x - 128) * unit + unit / 2;
+            scroll.y.pos = (start.y - 96) * unit;
+            scroll.select(course->scrollPath);
+            scroll.advance(*course);
+            cameraX = scroll.x.pos >> 12;
+        }
         // Pipe exits grant brief protection without the damage blink.
         exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
     }
@@ -1902,10 +1939,60 @@ std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle) {
     return turnAt(angle);
 }
 
+// TileMapView::AdvanceToNextPathPoint projects the current node's
+// rates onto the next segment. Resolve the direction once per bend.
+void PathScroll::select(std::span<const Course::ScrollPoint> points) {
+    auto a = points[segment], b = points[segment + 1];
+    // FX_Atan2Idx uses seven fractional bits for the slope, unlike
+    // the more precise angle lookup used by the player and enemies.
+    int dx = b.x - a.x, dy = b.y - a.y;
+    int index = std::min(dx, dy) * 128 / std::max(dx, dy);
+    int angle = gAngleByRatioTable[index * 8];
+    auto [c, s] = turnAt(dx < dy ? 0x4000 - angle : angle);
+    auto project = [&](Axis &axis, int factor) {
+        axis.target = scaled(a.speed, factor);
+        if (axis.target) {
+            axis.step = scaled(a.acceleration, factor);
+        }
+    };
+    project(x, c);
+    project(y, s);
+}
+
+void PathScroll::Axis::advance(int limit) {
+    velocity = target ? std::min(velocity + step, target) : std::max(velocity - step, 0);
+    pos = std::min(pos + velocity, limit);
+}
+
+void PathScroll::advance(const Course &room) {
+    // The supported path travels right and down. Keep subpixel
+    // positions through all scroll steps, including the final descent.
+    auto &path = room.scrollPath;
+    if (segment + 1 == path.size()) {
+        return;
+    }
+    x.advance((room.left + room.width - 256) * unit);
+    y.advance((room.top + room.height - 192) * unit);
+    auto point = path[segment + 1];
+    if (x.pos >= (point.x - 128) * unit && y.pos >= (point.y - 96) * unit) {
+        ++segment;
+        if (segment + 1 < path.size()) {
+            select(path);
+        }
+    }
+}
+
 void GroundPlant::advance(int column, int centerRow) {
     // Pakkun starts turning one tick after activation. A single ratio
     // lookup gives the target yaw, including near-vertical approaches.
     if (++age == 0) {
+        return;
+    }
+    if (shooting) {
+        // Attack and recovery take 100 and 12 frames at half speed.
+        age %= 2 * cycleFrames;
+        int target = age < 2 * attackFrames ? (column < base.column() ? -0x2000 : 0x2000) : 0;
+        yaw += std::clamp(target - yaw, -0x200, 0x200);
         return;
     }
     age %= 180;
@@ -4124,6 +4211,13 @@ void Stage::step(Controls input) {
         --star;
     }
     auto old = viewOrigin();
+    if (!plantShots.empty()) {
+        // Diagonal projectiles test the player before this tick's movement.
+        const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (advancePlantShots(old, box.halfWidth, box.halfHeight)) {
+            return;
+        }
+    }
     if (!springs.empty()) {
         selectSprings(old.x);
     }
@@ -4306,6 +4400,7 @@ void Stage::step(Controls input) {
             int launch =
                 stats.mJumpSpeed + (speed >= stats.mRunSpeed ? 0x480 : gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
             p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
+            p.vx += liftSpeed;
             if (ropeJump) {
                 jumpStage = 0;
                 p.vy = -stats.mJumpSpeed;
@@ -4353,7 +4448,9 @@ void Stage::step(Controls input) {
             p.vy = 0;
             startFall = false;
         }
-        if (slideSide && wallGrace && !p.grounded) {
+        if (bellows.dropping) {
+            p.vy = std::min(p.vy - gVerticalAccelerationTables[0][0], -gVerticalTargetTables[0][3]);
+        } else if (slideSide && wallGrace && !p.grounded) {
             int target = -gVerticalTargetTables[0][2];
             int delta = -gVerticalAccelerationTables[0][0];
             p.vy += std::clamp(target - p.vy, -delta, delta);
@@ -4485,6 +4582,10 @@ void Stage::step(Controls input) {
     }
     // Tile pickups precede the platform pass. A horizontal lift can
     // move the rider out of the coin column on the same tick.
+    if (!course->scrollPath.empty()) {
+        // View bounds apply to tile motion before the lift's carry.
+        p.x = std::clamp(p.x, scroll.x.pos, scroll.x.pos + 256 * unit);
+    }
     int tileX = p.x, tileY = p.y;
     bool lifted = false;
     if (!stones.empty()) {
@@ -4497,7 +4598,7 @@ void Stage::step(Controls input) {
     if (!launchers.empty()) {
         advanceLaunchers(before.x, before.y);
     }
-    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !lifts.empty() || !ropes.empty() ||
+    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !course->lifts.empty() || !ropes.empty() ||
         !wheels.empty() || !squares.empty() || !hoppers.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
@@ -4513,8 +4614,11 @@ void Stage::step(Controls input) {
         if (!ropes.empty()) {
             advanceRopes();
         }
-        if (!lifts.empty()) {
+        if (!course->lifts.empty()) {
             advanceLifts(old.x, before.y);
+            if (riding && !course->scrollPath.empty()) {
+                groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+            }
             if (riding) {
                 floorShape = flat;
             }
@@ -4534,7 +4638,7 @@ void Stage::step(Controls input) {
                 return;
             }
         }
-        if (steppedOff && !riding) {
+        if (steppedOff && !riding && !groundTimer) {
             startFall = true;
         }
     }
@@ -4560,6 +4664,9 @@ void Stage::step(Controls input) {
             p.grounded = false;
             pound = {};
         }
+    }
+    if (course->bellows && touchBellows(before.y, diving)) {
+        return;
     }
     if (course->lava) {
         advanceLava(old.x);
@@ -4634,7 +4741,7 @@ void Stage::step(Controls input) {
     }
     // Tile contacts precede the wheel's carry. In particular a rising
     // wheel can lift the head into a coin one tick before its pickup.
-    int contactX = stones.empty() && wheels.empty() ? p.x : tileX;
+    int contactX = stones.empty() && wheels.empty() && !liftSpeed ? p.x : tileX;
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
     const auto &contacts = form == Form::Small ? smallContacts : largeContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
@@ -4689,6 +4796,10 @@ void Stage::step(Controls input) {
         if (!course->sideExits.empty()) {
             crossSideExit(before);
         }
+    } else if (!course->scrollPath.empty()) {
+        scroll.advance(*course);
+        cameraX = scroll.x.pos >> 12;
+        cameraY = scroll.y.pos >> 12;
     } else if (course->desertLead()) {
         if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
@@ -4747,6 +4858,9 @@ void Stage::step(Controls input) {
     }
     spawn();
     int bottom = (course->top + course->height + 24) * unit;
+    if (!course->scrollPath.empty()) {
+        bottom = std::min(bottom, scroll.y.pos + 264 * unit);
+    }
     if (p.y > bottom && !sinking) {
         ++deaths;
         respawn();

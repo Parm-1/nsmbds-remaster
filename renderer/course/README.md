@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-5) clears 13 of the 86 main-world course slots, ending at World 2-5. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-6) clears 14 of the 86 main-world course slots, ending at World 2-6. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
@@ -129,7 +129,7 @@ Each of nine pairs alternates which path runs first, warms both paths and measur
 
 Use `--benchmark` for the first tower fight (`duel`), `--benchmark-castle` for the seven sections through the castle hall, `--benchmark-wheels` through the World 2 tower or `--benchmark-blocks` for all thirteen clears. Each benchmark reports individual sections and the full replay using the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
-The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625, `wheels-run` reuses 3,375 and `blocks-run` reuses 3,584. A change to these counts now fails the ROM test before timing a release build.
+The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625, `wheels-run` reuses 3,375, `blocks-run` reuses 3,584 and `drift-run` reuses 4,122. A change to these counts now fails the ROM test before timing a release build.
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
@@ -141,7 +141,7 @@ python3 -B renderer/course/benchmark_cpu.py --previous "$previous" \
     --pairs 12 --csv cpu-pairs.csv
 ```
 
-The script reverses execution order in each successive pair. The default route covers seven sections. Add `--route wheels-run` for twelve courses or `--route blocks-run` for thirteen when both executables support the route. The script checks section lengths, complete route length, repetition counts and timings before writing any samples. Each row contains the medians from one invocation. The report compares the two values in each pair before taking the median percentage change. A negative change means less CPU time. The `castle` row covers the last 1,988 ticks in the hall. The `total` row covers all 21,149 ticks.
+The script reverses execution order in each successive pair. The default route covers seven sections. Add `--route wheels-run` for twelve courses, `--route blocks-run` for thirteen or `--route drift-run` for fourteen when both executables support the route. The script checks section lengths, complete route length, repetition counts and timings before writing any samples. Each row contains the medians from one invocation. The report compares the two values in each pair before taking the median percentage change. A negative change means less CPU time. The `castle` row covers the last 1,988 ticks in the hall. The `total` row covers all 21,149 ticks.
 
 ### Reducing CPU work during gameplay
 
@@ -183,7 +183,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks the main exits through World 2-5, the Blockhopper stack and boomerang contacts, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks the main exits through World 2-6, the scrolling lifts and bellows, the Blockhopper stack and boomerang contacts, backtracking to the checkpoint, both earlier desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -933,6 +933,30 @@ With Mesa software Vulkan, the incremental image matched a full native redraw on
 The renderer reads each stack height from the room and builds one shared mesh per height at load time. Each resting Blockhopper takes one instance. The patrol uses eight cached poses, two reusable projectile slots and a fixed-point turn for the blade.
 
 The tested path takes the upper exit. A separate quicksand replay matches the DS through a fatal boomerang hit below the pipe. A successful lower exit remains unverified. Bonus content, enemy variants, head removal and item drops remain incomplete or unverified. Blockhoppers use a stage clock in place of audio cues. The patrol starts in a fixed cycle and the throwing hand uses approximate attachment points. The victory sequence keeps a wide camera while the DS zooms in.
+
+### World 2-6
+
+Press Enter after clearing 2-5, or start with `--play --course 2-6`. Take the pipe in the ceiling. The long platform starts when you step onto it. Jump to the second carrier, then use the descending lifts to avoid the plant's fireballs. At the far end, jump over the yellow bellows and press Down in the air to ground-pound them. Repeat until the cork flies out. Land on the open pipe and cross the final lifts to the flagpole.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-6 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route drift --headless
+build/linux/course/g3_course --rom "$rom" --play --route drift-run --headless
+build/linux/course/g3_course_tests --verify-drift "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-drift-run "$rom" --scale 1
+build/linux/course/g3_course_core_tests --benchmark-drift "$rom"
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `drift` | 2-6 | 8,755 | 13 | 0 | 0 |
+| `drift-run` | 1-1 | 51,901 | 61 | 14 | 3 |
+
+Both routes finish as Small with two pipe transfers, 200 points on the pole and a 6,200-point time bonus. The linked test checks the player and clock checksum `d0651feb` and the camera checksum `355dd2e7` for 2-6. A separate replay jumps early into the second fireball and checks the location and timing of the hit.
+
+The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,901 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,803,629 terrain workgroups against 39,859,968 for a full redraw.
+
+The tested route takes the main exit. Alternate paths, collectibles and all possible lift transfers still need testing. The pipe stretches as pressure rises, the airborne cork rotates in the screen plane and the camera stays wide during the victory zoom. The single gameplay view and simplified HUD still differ from the DS presentation.
 
 ### Compare with the original game
 

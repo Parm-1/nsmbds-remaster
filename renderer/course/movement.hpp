@@ -145,6 +145,7 @@ struct Controls {
         int direction;
         bool jump = false;
         int vertical = 0;
+        bool running = true;
     };
     // Build the run index at compile time. Random access and sequential
     // playback both cost one byte per tick and no scan of preceding runs.
@@ -169,7 +170,7 @@ struct Controls {
             return {};
         }
         const auto &part = inputs[index[tick]];
-        return {part.direction, true, part.jump, part.vertical};
+        return {part.direction, part.running, part.jump, part.vertical};
     }
     // Reach the first Star Coin in the tower after three normal exits.
     // Each run keeps the sprint key held, including waits on the lifts.
@@ -370,7 +371,8 @@ struct Controls {
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
-               tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks;
+               tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
+               tick == blocksRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -685,6 +687,74 @@ struct Controls {
     static Controls blocksRun(unsigned tick) {
         return tick < wheelsRunTicks ? wheelsRun(tick) : blocks(tick - wheelsRunTicks);
     }
+    static constexpr unsigned driftTicks = 8755, driftRunTicks = blocksRunTicks + driftTicks;
+    static Controls drift(unsigned tick) {
+        // Ride the first platform, step onto the descending lifts,
+        // work the bellows and jump from the return pipe to the pole.
+        static constexpr Run inputs[] = {
+            {1, 0, false, 0, false},
+            {24, 1},
+            {27, 1, true},
+            {70, 1},
+            {13, 1, true},
+            {23, 1, true, -1},
+            {155, 1, false, -1},
+            {59, 1},
+            {2528, 0, false, 0, false},
+            {5, 1, true},
+            {25, 0, true, 0, false},
+            {1172, 0, false, 0, false},
+            {22, 1},
+            {1721, 0, false, 0, false},
+            {35, -1, false, 0, false},
+            {82, 0, false, 0, false},
+            {20, 1},
+            {17, 1, true},
+            {12, 0, true, 0, false},
+            {161, 0, false, 0, false},
+            {10, 1},
+            {28, 1, true},
+            {102, 0, false, 0, false},
+            {6, 1},
+            {25, 1, true},
+            {6, 0, true, 0, false},
+            {156, 0, false, 0, false},
+            {6, 1},
+            {13, 1, true},
+            {378, 0, false, 0, false},
+            {6, 1},
+            {30, 1, true},
+            {274, 0, false, 0, false},
+            {145, 1},
+            {25, 0, false, 0, false},
+            {24, 0, true, 0, false},
+            {66, 0, false, 1, false},
+            {10, 0, false, 0, false},
+            {24, 0, true, 0, false},
+            {62, 0, false, 1, false},
+            {14, 0, false, 0, false},
+            {24, 0, true, 0, false},
+            {62, 0, false, 1, false},
+            {14, 0, false, 0, false},
+            {24, 0, true, 0, false},
+            {62, 0, false, 1, false},
+            {14, 0, false, 0, false},
+            {32, 1, true},
+            {25, 1},
+            {29, 1, true},
+            {7, 1},
+            {168, 0, false, 1, false},
+            {150, 1},
+            {27, 1, true},
+            {29, 1},
+            {27, 1, true},
+            {479, 1},
+        };
+        return sprint<inputs>(tick);
+    }
+    static Controls driftRun(unsigned tick) {
+        return tick < blocksRunTicks ? blocksRun(tick) : drift(tick - blocksRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -765,8 +835,8 @@ struct SquareLift {
 
 struct MovingLift {
     Course::Lift origin;
-    bool active = false, returning = false;
-    int offset = 0, carry = 0;
+    bool active = false, returning = false, started = false;
+    int offset = 0, carry = 0, previousTop = 0;
     // Stream emitters share one phase across all their platforms.
     int left() const;
     int top(int index = 0) const;
@@ -774,6 +844,28 @@ struct MovingLift {
         return origin.axis == Course::Lift::Stream ? 3 : 1;
     }
     int advance();
+};
+
+struct Bellows {
+    int height = 32 * Body::unit;
+    int pressure = 0, stroke = 0, corkRise = 0;
+    unsigned remaining = 0, flight = 0;
+    bool lowering = false, rising = false, diving = false, dropping = false;
+    int rim() const {
+        return 48 * Body::unit + ((pressure / 2 + 16) & ~31);
+    }
+    void advance(bool contact, bool pound);
+};
+
+struct PathScroll {
+    struct Axis {
+        int pos = 0, velocity = 0, target = 0, step = 0;
+        void advance(int limit);
+    };
+    Axis x, y;
+    unsigned segment = 0;
+    void select(std::span<const Course::ScrollPoint> points);
+    void advance(const Course &room);
 };
 
 struct PipePlant {
@@ -815,10 +907,11 @@ struct Swooper {
 };
 
 struct GroundPlant {
+    static constexpr int attackFrames = 100, cycleFrames = attackFrames + 12, fireFrame = 58;
     Body base;
     int age = -1;
     std::int16_t yaw = 0;
-    bool defeated = false, giant = false;
+    bool defeated = false, giant = false, shooting = false;
     unsigned hits = 0;
     void advance(int column, int centerRow);
 };
@@ -1122,6 +1215,12 @@ class Stage {
             if (target.firstDesertCourse() && address.area == 2) {
                 return {60, 73};
             }
+            if (target.skyLiftCourse() && target.goal) {
+                return {82, 73};
+            }
+            if (!target.scrollPath.empty()) {
+                return {83, 74};
+            }
             if (target.blockCourse() && address.area == 2) {
                 return {61, 74};
             }
@@ -1184,7 +1283,9 @@ class Stage {
     void crossSideExit(const Body &before);
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
+    bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
+    bool touchBellows(int oldY, bool diving);
     void advanceLifts(int viewX, int oldY);
     void advanceWheels(int viewX, int viewY, int oldY);
     void advanceSquares(int viewX, int viewY);
@@ -1246,6 +1347,8 @@ class Stage {
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     int cameraX, cameraY;
+    PathScroll scroll;
+    Bellows bellows;
     Course::ViewOrigin viewOrigin() const {
         return course->viewOrigin(cameraX, cameraY);
     }
@@ -1292,6 +1395,8 @@ public:
     std::vector<Bump> bumps;
     std::vector<StarCoin> starCoins;
     std::vector<MovingLift> lifts;
+    std::size_t nextLift = 0;
+    int liftSpeed = 0; // Horizontal speed inherited by a jumping rider.
     std::vector<WheelLift> wheels;
     std::vector<SquareLift> squares;
     std::vector<ToggleBlock> toggles;
@@ -1304,6 +1409,8 @@ public:
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
     std::vector<GroundPlant> groundPlants;
+    static constexpr unsigned maxPlantShots = 12;
+    std::vector<Body> plantShots;
     CloudRider cloud{};
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
@@ -1432,6 +1539,9 @@ public:
         return deathTicks != 0;
     }
     void restart();
+    const Bellows &pump() const {
+        return bellows;
+    }
     void step(Controls input);
     g3::Camera camera(bool collision = false) const;
 };
