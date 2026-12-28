@@ -1,51 +1,153 @@
-# New Super Mario Bros. decompilation
+# New Super Mario Bros. DS — native C++ port and Vulkan renderer
 
-A matching decompilation of *New Super Mario Bros.* for the Nintendo DS. Built with the original compiler, the
-source reproduces the game's code and data byte for byte. The source code was written with AI assistance.
+**NSMBDS Remaster** is a native Linux port of the Nintendo DS game *New Super Mario Bros.* (NSMBDS). The standalone C++ player runs on x86-64 and ARM64 without an emulator. It reads levels and artwork from your cartridge dump and renders one 4:3 view with Vulkan. The port is playable through parts of Worlds 1 and 2.
 
-**No game content is included.** The repository holds no ROM, no assets and no disassembly. To build, you need your
-own dump of the game; see [INSTALL.md](INSTALL.md).
+This repository, formerly `nsmbds-GPU`, also contains a matching Nintendo DS decompilation and a separate melonDS player for the original game. The project aims to preserve the full image and gameplay timing while reducing CPU work, GPU work and power consumption.
 
-| Version | Game code | SHA-1 |
-| --- | --- | --- |
-| USA | `A2DE` | `a22713711b5cd58dfbafc9688dadea66c59888ce` |
+[Choose a player](#playing-on-linux) · [Build the port](#build-the-native-linux-port) · [Check coverage](#standalone-port-coverage) · [Benchmark](#benchmark-the-port-against-melonds) · [Find code](#repository-map-for-developers-and-coding-agents) · [DS decompilation](#nintendo-ds-decompilation)
 
 ## Playing on Linux
 
-To play from the title screen with your own DS ROM, [build the Linux player](renderer/play/README.md) and run
-
-```sh
-build/play/g3_play --rom "/path/to/game.nds"
-```
-
-| Program | What runs |
-| --- | --- |
-| [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | The standalone C++ port with one 4:3 Vulkan view. Play from World 1-1 into the World 2 castle. Press Enter after each clear to skip the map. |
-| [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
+| I want to… | Start here | What runs |
+| --- | --- | --- |
+| Play a ported level or test native performance | [`g3_course`](#build-the-native-linux-port) | Portable C++ simulation and Vulkan graphics. Start at a course entrance. |
+| Play from the title screen with sound and saves | [`g3_play`](#play-the-original-nintendo-ds-game) | The original DS program running in the melonDS 1.1 core on Linux x86-64. Choose two screens or one. |
+| Develop the renderer or replay a graphics trace | [`g3_linux`](renderer/README.md#build-and-check) | Graphics samples and [captured frames](renderer/capture/README.md). Samples run without a ROM. |
+| Rebuild the original DS program | [Matching build](INSTALL.md) | ARM9 code, overlays and libraries compiled with the original toolchain. |
 
 ### Standalone port coverage
 
-The [standalone build](renderer/course/port.py) compiles selected routines from the decompilation and reads course data and artwork from your ROM. It runs without an emulator. In `g3_play`, the `native` display option selects the two-screen layout and the melonDS core still runs the game.
+**14 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-corridor) clears seven courses in World 1 and seven in World 2 through 2-6. It then passes both sand switches and the large door in the World 2 castle, stopping in the corridor before Mummipokey.
 
-The [linked replay](renderer/course/README.md#world-2-castle-boss-corridor) verifies **14 of 86 course slots** through World 2-6, then reaches the corridor before Mummipokey in the World 2 castle. The boss fight and castle exit remain unfinished. All 176 areas load, but each verified clear covers only one path. Alternate exits, enemy behavior, the world map, menus, saves, sound and the second display still need work.
+The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. The castle boss, later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
-After [building the standalone player](renderer/course/README.md#build-and-run), use your USA ROM to play from the beginning, start at the World 2 castle or watch the linked replay.
+### Required ROM
+
+Use your own legally obtained, uncompressed USA Nintendo DS cartridge dump. The repository includes no ROM or extracted game assets. Both Linux players accept a local path. Only the matching DS build needs the [specific extraction layout](extract/README.md).
+
+| Release | Game code | Expected SHA-1 for the standalone port and matching build |
+| --- | --- | --- |
+| USA | `A2DE` | `a22713711b5cd58dfbafc9688dadea66c59888ce` |
+
+## Build the native Linux port
+
+Use a C++20 compiler, CMake 3.20+, Ninja, Python 3.9+, SDL2, OpenSSL development headers and a [Vulkan 1.1 driver](renderer/README.md#build-and-check). On Debian or Ubuntu, install the build dependencies and clone the project.
 
 ```sh
-rom="/path/to/game.nds"
-build/linux/course/g3_course --rom "$rom" --play --course 1-1
-build/linux/course/g3_course --rom "$rom" --play --course 2-9
-build/linux/course/g3_course --rom "$rom" --play --route tomb-run
+sudo apt install build-essential git cmake ninja-build python3 libsdl2-dev libssl-dev libvulkan-dev glslang-tools
+git clone https://github.com/Parm-1/nsmbds-remaster.git
+cd nsmbds-remaster
 ```
 
-Run `build/linux/course/g3_course_core_tests --coverage "$rom"` to reproduce the counts without a GPU. The [gameplay benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) compares the port and the melonDS software core using the same gameplay inputs.
+Run the remaining commands from the repository root. Leave `G3_NATIVE` off (the default) for a build that can move between CPUs of the same architecture.
+
+```sh
+cmake -S renderer -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=ON
+cmake --build build/linux --parallel 2
+ctest --test-dir build/linux --output-on-failure
+```
+
+Set `rom` to the path of your cartridge dump in the current shell. Check its digest against the table above, then start World 1-1.
+
+```sh
+rom="/path/to/your-game.nds"
+sha1sum "$rom"
+build/linux/course/g3_course --rom "$rom" --play --course 1-1
+```
+
+Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
+
+To start at the World 2 castle in a 1080p window, run
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-9 --window-height 1080 --scale 4
+```
+
+The window fits the entire 4:3 image at 720p, 1080p, 1440p or 2160p (4K). Black bars preserve the aspect ratio. The `--scale` option controls internal character resolution independently of the window size. The terrain retains its original 256 × 192 pixel grid.
+
+## Play the original Nintendo DS game
+
+Use [the Linux ROM player](renderer/play/README.md) for the original title screen, menus, world map, sound and saves. It builds separately with a clean checkout of [melonDS 1.1](https://github.com/melonDS-emu/melonDS/tree/1.1). Compatibility across the whole campaign remains unverified.
+
+```sh
+git clone --depth 1 --branch 1.1 https://github.com/melonDS-emu/melonDS.git build/melon-core
+cmake -S renderer/play -B build/play -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMELONDS_SOURCE="$PWD/build/melon-core"
+cmake --build build/play --parallel 2
+ctest --test-dir build/play --output-on-failure
+build/play/g3_play --rom "$rom" --mode native
+```
+
+In `g3_play`, **native** names the stacked dual-screen layout. The melonDS core runs the game in every [display mode](renderer/play/README.md#play). Use `--mode main` to follow the 3D scene across screen changes or `--mode remaster` to show the physical top screen. Hold **Tab** in either single-screen mode to see the other screen. The custom remaster overlay is a separate project.
+
+Normal play stores a `.g3.sav` file beside the ROM. Use `--fresh-save` for a temporary save. Input recordings can contain save data, so keep them private.
+
+## Benchmark the port against melonDS
+
+The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the castle benchmark from the repository root.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route tomb --runs 2
+```
+
+| Route | Measured gameplay | Updates |
+| --- | --- | ---: |
+| [`tomb`](renderer/play/README.md#world-2-castle-boss-corridor) | World 2 castle entrance to the boss corridor | 3,638 |
+| [`tomb-run`](renderer/course/README.md#world-2-castle-boss-corridor) | World 1-1 through 14 clears and the same corridor | 55,540 |
+
+The reference player boots the game and travels to the course before timing begins. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
+
+## How the Vulkan renderer reduces work
+
+The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
+
+The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
+
+### Portability and iPad Metal
+
+Linux Vulkan is the first target. The [portable core](renderer/course/README.md#portable-core) builds without Vulkan or SDL. The [iPad shader check](renderer/README.md#check-shader-portability-for-ipad) validates SPIR-V and translates shaders to Metal Shading Language. A native Metal backend, iPad app and on-device energy measurements remain future work.
+
+## Repository map for developers and coding agents
+
+Choose the build directory and tests for the component you change. The original DS build uses Ninja at the repository root. The Linux targets use separate CMake build directories.
+
+| Task | Source entry points | Verification |
+| --- | --- | --- |
+| Load cartridge data and port gameplay | [Course loader](renderer/course/course.cpp), [controls and state](renderer/course/movement.hpp), [simulation](renderer/course/movement.cpp), [source adapter](renderer/course/port.py) | [Core tests](renderer/course/core_tests.cpp) and `--coverage` |
+| Animate models and reduce redraws | [Models](renderer/course/models.cpp), [actor history](renderer/include/g3/actor_history.hpp), [terrain](renderer/include/g3/terrain.hpp) | [Rendering tests](renderer/course/tests.cpp) |
+| Change Vulkan rendering or presentation | [Backend](renderer/src/vulkan.cpp), [shaders](renderer/shaders/), [frame layout](renderer/include/g3/geometry.hpp) | [Linux CI](.github/workflows/linux-vulkan.yml) and [window tests](renderer/course/README.md#test-the-displayed-window-without-a-rom) |
+| Compare gameplay with the DS | [ROM player](renderer/play/), [paired benchmark](renderer/play/benchmark.py), [input tests](renderer/course/test_routes.py) | `ctest --test-dir build/play` and the paired replay |
+| Work on the matching decompilation | [ARM9 code and overlays](src/), [headers](include/), [libraries](libs/), [USA configuration](config/usa/) | [Matching build and report](INSTALL.md) |
+
+### Tests without a ROM or GPU
+
+```sh
+cmake -S renderer -B build/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DG3_COURSE=ON -DG3_VULKAN=OFF
+cmake --build build/core --parallel 2
+ctest --test-dir build/core --output-on-failure
+build/core/course/g3_course_core_tests --benchmark-history
+```
+
+### Tests with a USA ROM
+
+Reproduce the course counts on the CPU. With the Vulkan build, verify the castle replay at native and higher internal resolution.
+
+```sh
+build/core/course/g3_course_core_tests --coverage "$rom"
+build/linux/course/g3_course_tests --verify-tomb "$rom" --scale 1
+build/linux/course/g3_course_tests --verify-tomb "$rom" --scale 4
+```
+
+## Nintendo DS decompilation
+
+The matching project reconstructs the original *New Super Mario Bros.* DS program. It uses [ds-decomp](https://github.com/AetiasHax/ds-decomp), Metrowerks CodeWarrior for DS through [wibo](https://github.com/decompals/wibo), and [objdiff](https://github.com/encounter/objdiff). The source was written with AI assistance.
+
+Follow [INSTALL.md](INSTALL.md) for the matching toolchain and ROM layout. The build checks the reconstructed USA ROM against [the expected digest](nsmb_usa.sha1).
 
 ## Progress
 
-The percentages below measure the matching DS build. They do not measure Linux gameplay coverage.
-The section below is recorded from a build (`python3 tools/configure.py`):
-`ninja report && python3 tools/progress.py update`.
+The generated report below tracks matching DS code and data. For playable Linux routes, see [standalone port coverage](#standalone-port-coverage).
 
 ### USA
 <!-- progress:usa:start -->
@@ -63,16 +165,14 @@ The section below is recorded from a build (`python3 tools/configure.py`):
 _Last updated 2026-12-15. Over time: [graph](progress/usa/progress.svg), [`progress/usa/history.csv`](progress/usa/history.csv)._
 <!-- progress:usa:end -->
 
-## Documentation
-- [Native x86-64 course playtest](renderer/course/README.md) with Vulkan terrain and animated 3D actors, movement and collision without ARM emulation
-- [Play your own DS ROM on Linux](renderer/play/README.md) and compare the native route with the melonDS software renderer
-- [Linux Vulkan runtime](renderer/README.md) for native dual-screen and full-screen remaster layouts, 2D compositing and [melonDS trace replay](renderer/capture/README.md)
-- [INSTALL.md](INSTALL.md): setting up and building
-- [CONTRIBUTING.md](CONTRIBUTING.md): repository layout, naming and workflow
-- [docs/codebase.md](docs/codebase.md): what is where: modules, overlays and the classes in each area
-- [docs/compiler.md](docs/compiler.md): how the compiler and flags were identified
-- [docs/decompiling.md](docs/decompiling.md): workflow and source patterns that matter for matching
-- [docs/matching.md](docs/matching.md): notes on turning compiler output back into source
+[The progress tool](tools/progress.py) refreshes this section after a matching build with `ninja report && python3 tools/progress.py update`.
 
-Built with [ds-decomp](https://github.com/AetiasHax/ds-decomp), Metrowerks CodeWarrior for DS run through
-[wibo](https://github.com/decompals/wibo), and [objdiff](https://github.com/encounter/objdiff).
+## Documentation
+
+- [Contributing and repository conventions](CONTRIBUTING.md)
+- [DS codebase, libraries and overlay map](docs/codebase.md)
+- [Original compiler and build flags](docs/compiler.md)
+- [Decompilation workflow](docs/decompiling.md) and [matching techniques](docs/matching.md)
+- [Native course runtime](renderer/course/README.md), [DS player](renderer/play/README.md) and [Vulkan renderer](renderer/README.md)
+
+This is an unofficial project. Nintendo owns the original game and its assets. The ROM player links [melonDS under GPL-3.0-or-later](https://github.com/melonDS-emu/melonDS/blob/1.1/LICENSE). See the [player build notes](renderer/play/README.md#build) for redistribution requirements.
