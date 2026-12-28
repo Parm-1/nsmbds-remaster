@@ -20,6 +20,9 @@ class PanDamage {
     enum class Cover : std::uint8_t { Unknown, Partial, Complete };
     Cover cover = Cover::Unknown;
     unsigned scrolling = 0;
+    // A set bit means the last view published a single static offset
+    // for every row. The same map can have different rates elsewhere.
+    unsigned uniformLayers = 0;
     // While only the distant layer moves, the same near tiles occlude
     // it on every tick. Rebuild lazily after the camera moves.
     g3::TerrainDamage visible;
@@ -69,6 +72,7 @@ class PanDamage {
     std::array<std::uint32_t, std::extent_v<decltype(terrain.panels)>> ink;
     unsigned cached = ~0u;
     bool hasFill = false;
+    bool haveForeground = false;
     // The foreground window changes only when the camera crosses a
     // 128x64 boundary or a cell is edited. Reduce neighbouring characters
     // once per window so a pan needs only one shift per row and view.
@@ -231,6 +235,12 @@ class PanDamage {
         return (layer.offset + (delta >> 12)) & 511u;
     }
 
+    // Two unaligned positions in one 8-pixel column cover the same
+    // pair of characters. At an aligned edge only one contributes.
+    static bool sameColumns(unsigned a, unsigned b) {
+        return (a ^ b) < 8 && (a & 7) && (b & 7);
+    }
+
     // Return the shorter span on a wrapping 512-texel map.
     static unsigned distance(unsigned &first, unsigned last) {
         unsigned step = (last - first) & 511;
@@ -262,13 +272,20 @@ class PanDamage {
         }
     };
 
-    void publish(g3::TerrainScroll &scroll, unsigned layer, unsigned x, unsigned first, unsigned end) const {
+    // Line zero precedes the first horizontal-blank update. Entries
+    // 0 through 190 supply the other 191 lines of the LCD.
+    bool uniformBand(unsigned i, unsigned top) const {
+        return maps[i].run[top] >= 191 && !terrain.layers[i].rows[top].velocity;
+    }
+
+    void publish(g3::TerrainScroll &scroll, unsigned layer, unsigned x, unsigned first, unsigned end,
+                 bool reuseNear = false) const {
         if (first >= end) {
             return;
         }
         auto &rows = scroll.rows[layer];
         std::fill(rows.begin() + first, rows.begin() + end, std::uint16_t(x + 1));
-        if (layer == 1 && maskNear) {
+        if (layer == 1 && maskNear && !reuseNear) {
             Coverage clear(blank, x, scroll.top[1]);
             for (unsigned r = first; r < end; ++r) {
                 scroll.emptyNear[r] = clear(r);
@@ -289,6 +306,44 @@ class PanDamage {
             }
         }
         return bottom;
+    }
+
+    template <bool stationary>
+    static unsigned horizontal(const Map &m, g3::TerrainDamage &damage, unsigned top, unsigned left, unsigned dx,
+                               unsigned y, unsigned end) {
+        // The isolated first scanline never crosses a tile row.
+        // Ink below it may already use the next HBlank phase.
+        bool extraRow = (top & 7) && end != 1;
+        Sample first(m.across[left & 7], left, top, extraRow);
+        if (dx == 1) {
+            return mark<stationary>(y, end, damage, first);
+        }
+        // The first and last eight-boundary spans overlap
+        // or meet for dx <= 8. Together they cover the step.
+        unsigned right = left + dx - 1;
+        Sample last(m.across[right & 7], right, top, extraRow);
+        return mark<stationary>(y, end, damage, [&](unsigned r) { return first(r) | last(r); });
+    }
+
+    // A subpixel step may leave all samples unchanged. When the
+    // texel changes but the same characters cover each tile, publish
+    // the new offset and retain the near-layer transparency mask.
+    unsigned panUniform(unsigned i, unsigned top, unsigned x, g3::TerrainDamage &damage,
+                        g3::TerrainScroll &scroll) const {
+        const auto &layer = terrain.layers[i];
+        unsigned left = scroll.rows[i][0] - 1;
+        unsigned next = (((x - layer.left) * layer.rows[top].horizontalRate) >> 12) & 511u;
+        if (left == next) {
+            return 0;
+        }
+        publish(scroll, i, next, 0, 24, sameColumns(left, next));
+        unsigned dx = distance(left, next);
+        if (dx > 8) {
+            damage = g3::TerrainDamage::full();
+        } else {
+            horizontal<false>(maps[i], damage, top, left, dx, 0, 192);
+        }
+        return 192;
     }
 
     // A diagonal pan is safe only when both legs preserve the sampled
@@ -361,20 +416,7 @@ class PanDamage {
                 });
             }
             if (dx) {
-                // The isolated first scanline never crosses a tile row.
-                // Ink below it may already use the next HBlank phase.
-                bool extraRow = (top & 7) && end != 1;
-                Sample first(m.across[left & 7], left, top, extraRow);
-                unsigned changed;
-                if (dx == 1) {
-                    changed = mark<stationary>(y, end, damage, first);
-                } else {
-                    // The first and last eight-boundary spans overlap
-                    // or meet for dx <= 8. Together they cover the step.
-                    unsigned right = left + dx - 1;
-                    Sample last(m.across[right & 7], right, top, extraRow);
-                    changed = mark<stationary>(y, end, damage, [&](unsigned r) { return first(r) | last(r); });
-                }
+                auto changed = horizontal<stationary>(m, damage, top, left, dx, y, end);
                 if constexpr (stationary) {
                     bottom = std::max(bottom, changed);
                 } else {
@@ -382,11 +424,7 @@ class PanDamage {
                 }
             }
         };
-        // Line zero precedes the first horizontal-blank update. With
-        // zero velocity and one rate, it uses the same shift as all 191
-        // following lines, which read rate entries 0 through 190.
-        if (m.run[line] >= 191 && !layer.rows[line].velocity &&
-            (!vertical || (m.run[prior] >= 191 && !layer.rows[prior].velocity))) {
+        if (uniformBand(i, line) && (!vertical || uniformBand(i, prior))) {
             band(0, 192, 0);
             return bottom;
         }
@@ -573,6 +611,8 @@ public:
     // static band covers the display when entries 0 through 190 match.
     void resetScroll(g3::Camera view, g3::TerrainScroll &scroll) {
         cover = Cover::Unknown;
+        haveForeground = false;
+        uniformLayers = 0;
         scroll = {};
         if (!enabled && !scrolling) {
             return;
@@ -580,10 +620,11 @@ public:
         for (unsigned i = 0; i < 2; ++i) {
             const auto &layer = terrain.layers[i];
             unsigned top = firstLine(layer, view.y);
-            if (maps[i].run[top] >= 191 && !layer.rows[top].velocity) {
+            if (uniformBand(i, top)) {
                 unsigned dx = (view.x - layer.left) * layer.rows[top].horizontalRate;
                 scroll.top[i] = top;
                 publish(scroll, i, (dx >> 12) & 511u, 0, 24);
+                uniformLayers |= 1u << i;
             }
         }
     }
@@ -603,6 +644,7 @@ public:
                     // No distant samples until the next camera move.
                     // Retire the old offsets before skipping projection.
                     scroll.rows[0] = {};
+                    uniformLayers &= ~1u;
                     cover = Cover::Complete;
                 }
             }
@@ -636,15 +678,18 @@ public:
 
     void invalidate() {
         cached = ~0u;
+        haveForeground = false;
     }
 
-    void trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty,
+    // On success empty describes the new foreground. Keep that mask
+    // until the next call, including on frames with no camera movement.
+    // A false result requests a full reset of all three outputs.
+    bool trim(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainDamage &empty,
               g3::TerrainScroll &scroll) {
         unsigned left = std::min(before.x, after.x), top = std::min(before.y, after.y);
         unsigned dx = std::max(before.x, after.x) - left, dy = std::max(before.y, after.y) - top;
         if (!enabled || dx > 8 || dy > 8 || ((before.options | after.options) & (1u | g3::Camera::wipeMask))) {
-            resetScroll(after, scroll);
-            return;
+            return false;
         }
         cover = Cover::Unknown;
         g3::TerrainDamage changed;
@@ -652,9 +697,15 @@ public:
             const auto &layer = terrain.layers[i];
             unsigned line = firstLine(layer, after.y);
             unsigned touched;
-            if (before.y != after.y && firstLine(layer, before.y) != line) {
+            if (!dy && (uniformLayers & (1u << i))) {
+                touched = panUniform(i, line, after.x, changed, scroll);
+            } else if (dy && firstLine(layer, before.y) != line) {
+                uniformLayers &= ~(1u << i);
                 touched = project<false, true>(i, line, before, after, changed, scroll);
             } else if (dx || (scrolling & (1u << i))) {
+                if (uniformBand(i, line)) {
+                    uniformLayers |= 1u << i;
+                }
                 touched = project<false, false>(i, line, before, after, changed, scroll);
             } else {
                 // The camera moved vertically but this layer stayed
@@ -678,21 +729,35 @@ public:
         unsigned originX = left & ~127u, originY = top & ~63u;
         unsigned x0 = before.x - originX, y0 = before.y - originY;
         unsigned x1 = after.x - originX, y1 = after.y - originY;
-        auto prior = occupancy.rows(x0, y0), current = occupancy.rows(x1, y1);
-        for (unsigned i = 0; i < 24; ++i) {
-            auto now = std::uint32_t(current[i] >> (x1 / 8));
-            // Restore the union, but read the foreground only where
-            // the new view has ink.
-            empty.tiles[i] = ~now;
-            damage.tiles[i] = changed.tiles[i] | now | std::uint32_t(prior[i] >> (x0 / 8));
+        // On consecutive pans, empty still describes the previous
+        // foreground. Reconstruct it after a reset or a cell edit.
+        if (!haveForeground) {
+            auto prior = occupancy.rows(x0, y0);
+            for (unsigned i = 0; i < 24; ++i) {
+                empty.tiles[i] = ~std::uint32_t(prior[i] >> (x0 / 8));
+            }
+            haveForeground = true;
+        }
+        if (!dy && sameColumns(x0, x1)) {
+            for (unsigned i = 0; i < 24; ++i) {
+                damage.tiles[i] = changed.tiles[i] | ~empty.tiles[i];
+            }
+        } else {
+            auto current = occupancy.rows(x1, y1);
+            for (unsigned i = 0; i < 24; ++i) {
+                auto now = std::uint32_t(current[i] >> (x1 / 8));
+                damage.tiles[i] = changed.tiles[i] | ~empty.tiles[i] | now;
+                empty.tiles[i] = ~now;
+            }
         }
         if (hasFill) {
-            prior = fillTiles.rows(x0, y0);
-            current = fillTiles.rows(x1, y1);
+            auto prior = fillTiles.rows(x0, y0);
+            auto current = fillTiles.rows(x1, y1);
             for (unsigned i = 0; i < 24; ++i) {
                 damage.tiles[i] &= ~std::uint32_t((prior[i] >> (x0 / 8)) & (current[i] >> (x1 / 8)));
             }
         }
+        return true;
     }
 };
 } // namespace native

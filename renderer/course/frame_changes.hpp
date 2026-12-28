@@ -279,20 +279,17 @@ public:
                 last = next;
                 return rows != 0;
             }
+        } else if (valid && !stationary && !dirty && pan.trim(last, next, damage, empty, scroll)) {
+            if ((next.options ^ last.options) & g3::Camera::counterMask) {
+                counterRows(next);
+            }
         } else {
             damage = g3::TerrainDamage::full();
             empty = {};
-            if (valid && !stationary && !dirty) {
-                pan.trim(last, next, damage, empty, scroll);
-                if ((next.options ^ last.options) & g3::Camera::counterMask) {
-                    counterRows(next);
-                }
-            } else {
-                if (dirty) {
-                    pan.invalidate();
-                }
-                pan.resetScroll(next, scroll);
+            if (dirty) {
+                pan.invalidate();
             }
+            pan.resetScroll(next, scroll);
         }
         if (actors.empty()) {
             lastActors.clear();

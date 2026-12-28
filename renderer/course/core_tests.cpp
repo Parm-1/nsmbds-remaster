@@ -2461,6 +2461,70 @@ static void nearCoverage() {
     CHECK(update(257, 321) == expected);
 }
 
+static void consecutivePans() {
+    auto t = std::make_unique<g3::Terrain>();
+    // Put one occupied 8x8 character at x=16 on both layers. The mask
+    // shrinks to one bit at alignment and grows on the opposite side.
+    t->characters[20 * 64] = 1;
+    t->panels[1][0] = 20;
+    t->cells[0][1] = 1;
+    t->characters[32768 + 64] = 1;
+    t->near[2] = 1;
+    for (auto &rate : t->layers[1].rows) {
+        rate.horizontalRate = 4096;
+    }
+    FrameChanges changes(*t);
+    changes.updateScene({0, 0}, {}, false);
+    auto pan = [&](unsigned x, unsigned bits) {
+        CHECK(changes.updateScene({x, 0}, {}, false));
+        CHECK(changes.emptyForeground().tiles[0] == ~bits);
+        CHECK(changes.projection().emptyNear[0] == ~bits);
+        CHECK(changes.projection().rows[1][0] == x + 1);
+    };
+    pan(1, 6);
+    pan(7, 6);
+    pan(8, 2);
+    CHECK(changes.sceneryDamage().tiles[0] == 6);
+    pan(9, 3);
+    pan(13, 3);
+    pan(8, 2);
+    CHECK(changes.sceneryDamage().tiles[0] == 3);
+    pan(7, 6);
+    // Only the foreground moves to x=32. Neither view of the edit
+    // may use the previous occupancy, even within the same column.
+    t->cells[0][1] = 0;
+    t->cells[0][2] = 1;
+    CHECK(changes.updateScene({6, 0}, {}, true));
+    CHECK(changes.emptyForeground().tiles[0] == ~24u);
+    CHECK(changes.projection().emptyNear[0] == ~6u);
+    CHECK(changes.updateScene({5, 0}, {}, false));
+    CHECK(changes.emptyForeground().tiles[0] == ~24u);
+}
+
+static void hiddenPanOffsets() {
+    auto t = std::make_unique<g3::Terrain>();
+    // The distant layer scrolls only outside the visible lines. A
+    // stationary update retires its offsets while the near map hides it.
+    for (auto &rate : t->layers[0].rows) {
+        rate.horizontalRate = 2048;
+    }
+    t->layers[0].rows[300].velocity = 4096;
+    std::fill_n(t->characters + 32768 + 64, 64, 1);
+    std::fill_n(t->near, 4096, 1);
+    FrameChanges changes(*t);
+    changes.updateScene({2, 0, 0}, {}, false);
+    CHECK(changes.projection().rows[0][0] == 2);
+    changes.updateScene({2, 0, 1}, {}, false);
+    CHECK(!changes.projection().rows[0][0]);
+    // Rebuild on a half-pixel pan, then advance to the next texel.
+    for (unsigned x : {3, 4, 5, 6}) {
+        g3::Camera view{x, 0, x};
+        CHECK(changes.updateScene(view, {}, false));
+        CHECK(changes.projection().rows[0][0] == x / 2 + 1);
+        checkProjection(*t, changes.projection(), view);
+    }
+}
+
 static void nearFootprints() {
     auto room = ProjectionFixture::makeRoom();
     auto &t = room->terrain;
@@ -5968,6 +6032,8 @@ int main(int argc, char **argv) {
     parallaxOffsets();
     scrollOffsets();
     nearCoverage();
+    consecutivePans();
+    hiddenPanOffsets();
     nearFootprints();
     actorProjection();
     fractionalScroll();
