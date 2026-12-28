@@ -13,6 +13,10 @@ SECTIONS = ('1-1', '1-2', '1-3', 'tower', '1-4', '1-5', 'castle')
 CHECKPOINTS = ('stars', 'relay', 'summit', 'duel', 'ridge', 'sky', 'castle')
 ROUTES = {
     'castle': (SECTIONS, CHECKPOINTS, '--benchmark-castle'),
+    'blocks-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks'),
+                   CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
+                                        'blocks-run'),
+                   '--benchmark-blocks'),
     'wheels-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels'),
                    CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run'),
                    '--benchmark-wheels'),

@@ -337,6 +337,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.squares.clear();
     c.toggles.clear();
     c.jumpBoard.reset();
+    c.hoppers.clear();
+    c.boomerangBro.reset();
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
@@ -423,14 +425,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // Side exits are placed one tile outside the view. Read these
         // before filtering ordinary in-view actors. The upper field
         // selects the destination area for a return through a pipe.
-        if (c.sewerRoom() && word(entry, 0) == 0x9b && !word(entry, 6) && (x + 16 == c.left || x == c.left + c.width) &&
-            y >= c.top && y + 32 <= c.top + c.height) {
+        if ((c.sewerRoom() || c.blockCourse()) && word(entry, 0) == 0x9b && !word(entry, 6) &&
+            (x + 16 == c.left || x == c.left + c.width) && y >= c.top && y + 32 <= c.top + c.height) {
             unsigned param = dword(entry, 8), id = param & 15;
             auto exit = c.find(id);
             if ((param >> 4) == 1 && exit && exit->type == 0 && exit->view != c.viewId) {
-                c.sideExits.push_back({y, id, x < c.left});
-            } else if ((param >> 4) == 0x10002) {
+                c.sideExits.push_back({y, id, x < c.left, address.area});
+            } else if (c.blockCourse() && (param >> 4) == 0x20001) {
+                // The path under the pipe opens onto a standing entrance
+                // in a different area, without a pipe traversal.
                 c.sideExits.push_back({y, id, x < c.left, param >> 20});
+            } else if ((param >> 4) == 0x10002) {
+                c.sideExits.push_back({y, id, x < c.left, param >> 20, true});
             }
         }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
@@ -461,7 +467,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xc6 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if ((c.duneCourse() && !settings) || (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
+            if ((c.duneCourse() && !settings) || (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
+                (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.squareRoom() && (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
@@ -476,8 +483,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                         }
                     }
                 }
-                bool floor = settings == 0 || settings == 0x1000;
-                int line = floor ? y + 16 - 192 : y - int(settings & 15);
+                bool floor = settings == 0 || settings == 0x1000 || c.blockCourse();
+                // The second desert exit uses stepped markers. The lower
+                // edge of the view sits one or two tiles below the marker.
+                int bottom = y + (settings == 0x1010 ? 32 : 16);
+                int line = floor ? bottom - 192 : y - int(settings & 15);
                 c.scrollLimits.push_back({x, right, line, floor});
             }
         }
@@ -555,12 +565,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 require(c.cloudZone.has_value(), "Missing cloud spawn zone");
             }
         }
-        // World 2-1 uses the free-running variants of these actors.
+        // Worlds 2-1 and 2-5 use the free-running variants of these actors.
         // The same IDs can be event-controlled in other courses.
-        if (c.firstDesertCourse() && !word(entry, 6)) {
+        if ((c.firstDesertCourse() || c.blockCourse()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
-            if (kind == 0x88 || (kind == 0x25 && !param)) {
+            if (kind == 0x113 && c.blockCourse() && !(param & ~0x30fu) && (param & 15) <= 4) {
+                c.hoppers.push_back({x + 8, y + 16, std::max(1, int(param & 15))});
+            } else if (kind == 0x9e && c.blockCourse() && !param) {
+                c.boomerangBro = {x + 8, y + 16};
+            } else if (kind == 0x88 || (kind == 0x25 && !param)) {
                 c.spiked.push_back({x + 8, y + 16, kind == 0x25 ? 1 : int(param & 7) + 2});
             } else if (kind == 0x44 || kind == 0x45) {
                 bool horizontal = kind == 0x45;
@@ -686,8 +700,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.sewerRoom() ||
-        !c.ropes.empty()) {
+    if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
+        c.sewerRoom() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -897,6 +911,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
         } else if (start().duneCourse()) {
             following = std::make_unique<Level>(cart, Address{2, 8, 1});
+        } else if (start().secondTower()) {
+            following = std::make_unique<Level>(cart, Address{2, 5, 1});
         } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
             following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});
         } else {
@@ -928,14 +944,12 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
         auto &room = *rooms[i];
         for (auto &link : room.sideExits) {
             auto outgoing = room.address;
-            if (link.pipeArea) {
-                outgoing.area = link.pipeArea;
-            }
-            if (!destination(outgoing.area, link.entry, !link.pipeArea)) {
+            outgoing.area = link.area;
+            if (!destination(outgoing.area, link.entry, !link.pipe)) {
                 auto target = std::make_unique<Course>();
                 cart.load(outgoing, *target, link.entry);
                 auto exit = target->find(link.entry);
-                require(exit && exit->acceptsPassage(!link.pipeArea), "Invalid side exit");
+                require(exit && exit->acceptsPassage(!link.pipe), "Invalid side exit");
                 rooms.push_back(std::move(target));
             }
         }

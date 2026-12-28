@@ -33,6 +33,9 @@ struct Course {
     bool duneCourse() const {
         return address.world == 2 && address.course == 4 && address.area == 1 && viewId == 0;
     }
+    bool blockCourse() const {
+        return address.world == 2 && address.course == 5;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -46,18 +49,25 @@ struct Course {
         return secondTower() && address.area == 1 && viewId == 1;
     }
     bool desertLead() const {
-        return firstDesertCourse() || cloudCourse() || duneCourse() || wheelRoom() || squareRoom() ||
+        return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || wheelRoom() || squareRoom() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
+    }
+    bool usesWalkingBounds() const {
+        return duneCourse() || blockCourse() || secondTower();
+    }
+    bool insetProbes() const {
+        return sewerRoom() || usesWalkingBounds();
     }
     bool slideChute = false;
     struct SideExit {
         int top;
         unsigned entry;
         bool left;
-        unsigned pipeArea = 0; // zero for a standing entrance in this area
+        unsigned area;
+        bool pipe = false;
     };
     std::vector<SideExit> sideExits;
     unsigned viewId = 0, spawnId = 0;
@@ -228,6 +238,11 @@ struct Course {
     };
     std::vector<Toggle> toggles;
     std::optional<Spawn> jumpBoard;
+    struct Hopper {
+        int x, y, heads;
+    };
+    std::vector<Hopper> hoppers;
+    std::optional<Spawn> boomerangBro;
     struct SpikedSpawn {
         int x, y;
         int segments; // one for a Spiny, two to nine for a Pokey

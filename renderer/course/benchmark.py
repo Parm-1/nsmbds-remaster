@@ -19,9 +19,10 @@ ROUTE_TICKS = {
     'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
     'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
     'wheels': 4575, 'wheels-run': 40899,
+    'blocks': 2247, 'blocks-run': 43146,
     'walls': 4540,
 }
-STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8'}
+STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5'}
 
 
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
@@ -266,7 +267,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         state += (fields['star_mask'],)
     if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
                  'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge', 'desert', 'dunes', 'cloud', 'cloud-run',
-                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run'):
+                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -279,6 +280,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'hall': ('4280,432', '16', '2', '0', 'small', '0', '0', '1-8', '1', '0', '1', '2', '0', '0'),
             'castle-clear': ('1288,464', '57', '2', '0', 'small', '2', '1', '1-8', '3', '0', '13', '2', '0', '0'),
             'desert': ('1016,496', '24', '0', '0', 'small', '0', '1', '2-1', '2', '1', '1', '1', '800', '0'),
+            'blocks': ('1256,480', '17', '0', '0', 'small', '0', '1', '2-5', '2', '1', '0', '0', '100', '0'),
+            'blocks-run': ('1256,480', '48', '0', '0', 'small', '3', '1', '2-5', '2', '1', '14', '0', '100', '0'),
             'wheels': ('353,448', '23', '2', '0', 'small', '0', '1', '2-8', '3', '2', '0', '0', '0', '0'),
             'wheels-run': ('353,448', '31', '2', '0', 'small', '3', '1', '2-8', '3', '2', '14', '0', '0', '0'),
             'oasis': ('4696,480', '2', '5', '0', 'small', '0', '1', '2-4', '1', '0', '0', '0', '400', '0'),
@@ -305,10 +308,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
-    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run'):
+    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('1', '0', '11200', '1', '0', '0') if route.startswith('wheels') else
+        target = (('1', '0', '18200', '0', '1', '0') if route.startswith('blocks') else
+                  ('1', '0', '11200', '1', '0', '0') if route.startswith('wheels') else
                   ('1', '0', '16750', '0', '0', '0') if route.startswith('oasis') else
                   ('1', '0', '20200', '0', '1', '3') if route.startswith('drain') else
                   ('1', '432', '0', '0', '2', '2') if route.startswith('flood') else

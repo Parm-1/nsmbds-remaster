@@ -156,7 +156,10 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
         }
         for (int j = 0; j < lift.count(); ++j) {
             int top = lift.top(j);
-            if (oldY <= top + unit && b.y >= top - (controlled ? unit : lift.origin.speed)) {
+            // A grounded step can catch a moving platform up to half
+            // a tile above the floor. Falling bodies must cross the line.
+            int overlap = controlled && b.grounded && lift.origin.axis == L::Vertical ? 8 * unit : unit;
+            if (oldY <= top + overlap && b.y >= top - (controlled ? unit : lift.origin.speed)) {
                 b.x += lift.carry;
                 b.y = top;
                 b.vy = controlled ? 2 * unit : 0;

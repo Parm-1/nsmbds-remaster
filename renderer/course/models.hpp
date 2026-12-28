@@ -53,6 +53,9 @@ class Models {
     struct Desert {
         g3::Actor head{}, body{};
         std::array<g3::Actor, 6> spiny{};
+        std::array<g3::Actor, 5> stacks{};
+        g3::Actor feet{}, boomerang{};
+        std::array<g3::Actor, 8> thrower{};
         // Width in 16-pixel quads, including the two end caps.
         std::array<g3::Actor, 17> lifts{}, platforms{};
     };

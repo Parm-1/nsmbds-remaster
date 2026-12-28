@@ -257,7 +257,7 @@ void Stage::respawn(Form initial) {
         !home->spawnId && remaining) {
         remaining -= 4 * timerStep;
     }
-    slideHits = stomps = ticks = transfers = sideExits = doors = 0;
+    slideHits = stomps = ticks = transfers = sideExits = doors = musicDelay = 0;
     placedCoinMask = 0;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
@@ -377,6 +377,12 @@ void Stage::place(const Course::Entrance *entry) {
             plant.exposed = rim.horizontal() ? 66 : 58;
         }
     }
+    thrower = {};
+    hoppers.clear();
+    hoppers.reserve(course->hoppers.size());
+    for (auto spawn : course->hoppers) {
+        hoppers.push_back({spawn});
+    }
     spiked.clear();
     spiked.reserve(course->spiked.size());
     for (auto enemy : course->spiked) {
@@ -431,7 +437,7 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
-    sinking = false;
+    sinking = sandJump = false;
     // The desert surface accepts input before the first clock tick.
     entranceStep =
         (course->desertLead() || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
@@ -525,7 +531,7 @@ void Stage::place(const Course::Entrance *entry) {
             case Pipe::Down:
                 transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
                 player.y -= 2 * unit; // SetupExitPipeDown
-                cameraY = entry->y - 32;
+                cameraY = entry->y - (course->blockCourse() ? course->walking.upper : 32);
                 break;
             case Pipe::Left:
                 transit.targetX -= 24 * unit;
@@ -883,6 +889,9 @@ void Stage::advancePipe() {
     if (transit.sceneStep) {
         ++ticks;
         transit.sceneStep = false;
+    } else {
+        // Music continues while the pipe transition pauses the course clock.
+        ++musicDelay;
     }
     if (transit.wait) {
         if (!--transit.wait) {
@@ -1004,6 +1013,11 @@ g3::Camera Stage::camera(bool collision) const {
     } else if (transit.wait) {
         bool closing = transit.destination != nullptr;
         int phase = closing ? int(transit.timing(*transit.destination).close - transit.wait) : int(transit.wait) - 35;
+        if (closing && transit.wait == 1 && transit.destination->blockCourse()) {
+            auto at = transit.exit->position();
+            view = transit.destination->camera(at.x - 128, transit.exit->y - transit.destination->walking.upper, ticks,
+                                               collision);
+        }
         if (phase >= 2) {
             view.setWipe(closing || !transit.swapScreens ? transit.fromBottom : !transit.fromBottom,
                          std::min(unsigned(phase), g3::Camera::blackPhase));
@@ -1205,6 +1219,16 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
     }
+    // While jumping out of quicksand, a trailing shoulder under
+    // the ledge pushes right by at most two pixels. The leading
+    // sensor still samples the position before that displacement.
+    int pushed = 0;
+    if (controlled && sandJump && b.vy < 0 && b.vx > 0 && (flags(x - 8 * unit, y - upper) & solid) &&
+        !(flags(x, y - upper) & solid)) {
+        int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
+        pushed = std::min(left, (x & -unit) + 2 * unit) - x;
+        x += pushed;
+    }
     int edge = x + probe;
     bool lowerWall = flags(edge, y - 4 * unit) & solid;
     bool upperWall = flags(edge, y - upper) & solid;
@@ -1212,8 +1236,8 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
     bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 &&
-                  depth < (course->duneCourse() ? 2 : 1) * unit && (y & -tileSize) == (b.y & -tileSize) &&
-                  (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
+                  depth < (course->duneCourse() || course->blockCourse() ? 2 : 1) * unit &&
+                  (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
     if (corner) {
         lowerWall = false;
     }
@@ -1268,13 +1292,15 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     }
     // A sideways step just after the apex can bring the head probe
     // under a lip without touching either side probe. Move down to
-    // the last solid pixel and preserve the existing fall velocity.
+    // the last solid pixel for terrain, but clear a block or brick
+    // completely as on the upward pass. Preserve fall velocity.
     if (controlled && !b.grounded && b.vy > 0 && b.vx && !wall) {
         int tip = b.vx < 0 ? -2 * unit : unit;
         int head = y - height;
         if (((x + tip) & -tileSize) != ((b.x + tip) & -tileSize) &&
             (head & (tileSize - 1)) >= tileSize - (height - upper) && (flags(x + tip, head) & solid)) {
-            y = std::max(y, (head & -tileSize) + tileSize - unit + height);
+            int inset = (flags(x + tip, head) & (block | brick)) ? 0 : unit;
+            y = std::max(y, (head & -tileSize) + tileSize - inset + height);
         }
     }
     if (controlled && !toggles.empty()) {
@@ -1395,10 +1421,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 continue;
             }
             int stop = (top & -tileSize) + tileSize + height;
-            y = controlled && (course->sewerRoom() || course->duneCourse() || course->secondTower()) &&
-                        !(info & (block | brick))
-                    ? std::max(y, stop - unit)
-                    : stop;
+            y = controlled && course->insetProbes() && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
             b.vy = 0;
             if (controlled && course->wheelRoom() && (info & 0xf000) == 0x6000 &&
                 pound.phase == GroundPound::Phase::None) {
@@ -1477,7 +1500,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     if (controlled) {
         // RefreshContactFlags resets horizontal speed within the side probe
         // even when no position correction is required.
-        int sensor = x + (dx < 0 ? -9 : 8) * unit;
+        int sensor = x - pushed + (dx < 0 ? -9 : 8) * unit;
         if (b.vx && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             b.vx = 0;
         }
@@ -2475,6 +2498,179 @@ void Pulley::advance(int contact, bool leftOfCentre) {
     }
     for (auto &platform : platforms) {
         platform.advance();
+    }
+}
+
+// ModelProjectile::AdvanceFirstKind. The first four steps are spent at
+// the hand. The projectile bends back horizontally and levels out on
+// its return. Course-space Y is the negative of the cartridge velocity.
+void BoomerangBro::Shot::advance() {
+    ++age;
+    int returning = direction > 0;
+    if (age >= 60 && body.vx != gFirstKindVelocityXs[returning]) {
+        body.vx += gFirstKindVelocityXPerCall[returning];
+    }
+    if (!(age & 1) && (age < 78 || body.vy)) {
+        body.vy -= gFirstKindVelocityYPerCall[age >= 78];
+    }
+    body.x += body.vx;
+    body.y += body.vy;
+}
+
+// The free-running Boomerang Bro patrols the ledge in two 64-step
+// passes separated by 16-step rests. Use the leftward opening cycle.
+void Stage::advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving) {
+    auto &r = thrower;
+    auto at = *course->boomerangBro;
+    if (!r.age) {
+        if (at.x < viewX - 64 || at.x > viewX + 312) {
+            return;
+        }
+        r.body = {at.x * unit, at.y * unit, 0, 0, true};
+    }
+    auto &b = r.body;
+    ++r.age;
+    if (r.age <= 3) {
+        return;
+    }
+    unsigned timer = r.age - 3;
+    auto overlaps = [&](int x, int y, int w, int h) {
+        return std::abs(player.x - x) <= halfWidth + w && std::abs(player.y - halfHeight - y) <= halfHeight + h;
+    };
+    for (auto &s : r.shots) {
+        if (!s.direction) {
+            continue;
+        }
+        s.advance();
+        const auto &p = s.body;
+        if (p.column() < viewX - 64 || p.column() > viewX + 320 || (s.age > 120 && (p.x - b.x) * s.direction <= 0)) {
+            s = {};
+            continue;
+        }
+        // Four axis-aligned contact boxes follow the spinning blade.
+        int angle = s.angle();
+        bool side = angle > 0x4000 || (angle < 0 && angle >= -0x4000);
+        int x = p.x + (side ? (angle < 0 ? -4 : 4) * unit : 0);
+        int y = p.y - (side ? 7 : angle < 0 ? 1 : 13) * unit;
+        if (!star && overlaps(x, y, (side ? 4 : 8) * unit, (side ? 13 : 3) * unit)) {
+            thrower.contact = true;
+        }
+    }
+    if (r.defeated) {
+        return;
+    }
+    unsigned step = (timer - 1) % 160;
+    if (!(timer % 16)) {
+        r.facing = player.x < b.x ? -1 : 1;
+    }
+    b.vx = step % 80 < 64 ? (step < 80 ? -0x800 : 0x800) : 0;
+    if (!(timer % 256) && b.grounded) {
+        b.vy = -0x3000;
+        b.grounded = false;
+    }
+    if (b.grounded) {
+        b.x += b.vx;
+    } else {
+        b.vy = std::min(4 * unit, b.vy + 0x300);
+        move(b, false, true);
+    }
+    if (timer % 320 == 50 || timer % 320 == 130) {
+        unsigned hand = timer % 320 == 130;
+        // Approximate the two release points of the waving arm.
+        int x = b.x + r.facing * (hand ? 14 * unit : 17 * unit / 2);
+        int speed = gFirstKindVelocityXs[r.facing < 0];
+        r.shots[hand] = {{x, b.y - 24 * unit, speed, -0x1400}, r.facing};
+    }
+    if (overlaps(b.x, b.y - 14 * unit, 8 * unit, 14 * unit)) {
+        if (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - 20 * unit)) {
+            if (!star && !diving) {
+                ++stomps;
+                bounceFromEnemy();
+            }
+            r.defeated = true;
+        } else {
+            hitHazard();
+        }
+    }
+}
+
+// Gorem's question block and stack share one body. Coordinates in the
+// original actor increase upwards. Keep the same fixed-point steps here.
+void Stage::advanceHoppers(int viewX, const Body &before) {
+    // Desert music cues arrive at alternating 261/262-tick intervals.
+    // Use the stage clock until the sequencer can supply gSeqVariables[2].
+    unsigned music = ticks + musicDelay;
+    unsigned phase = music % 1045;
+    bool beat = music >= 516 && (phase == 516 || phase == 777 || phase == 1038 || phase == 254);
+    for (auto &h : hoppers) {
+        auto &b = h.body;
+        if (h.removed) {
+            continue;
+        }
+        if (!h.active) {
+            if (h.origin.x < viewX - 64 || h.origin.x > viewX + 336) {
+                continue;
+            }
+            b = {h.origin.x * unit, h.origin.y * unit, 0, 0, true};
+            h.active = true;
+        }
+        if (b.column() < viewX - 128 || b.column() > viewX + 384 || b.row() > course->top + course->height + 64) {
+            h = {h.origin};
+            continue;
+        }
+        auto old = b;
+        if (h.crouch) {
+            h.crouch = false;
+            b.vx = gLeapSpeedX[player.x < b.x];
+            b.vy = -0x6000;
+            b.grounded = false;
+        } else {
+            if (beat && b.grounded) {
+                if (std::abs(b.x - player.x) < 80 * unit && std::abs(b.y - player.y) < 96 * unit) {
+                    h.crouch = true;
+                } else {
+                    b.vy = -0x4000;
+                    b.grounded = false;
+                }
+            }
+            if (!b.grounded) {
+                b.vy = std::min(b.vy + 0x400, 4 * unit);
+                move(b, false, true);
+                if (b.grounded) {
+                    b.vx = b.vy = 0;
+                }
+            }
+        }
+        int reach = (8 + 7) * unit;
+        if (std::abs(player.x - b.x) >= reach) {
+            continue;
+        }
+        int heightAbove = (h.origin.heads + 1) * tileSize;
+        int top = b.y - heightAbove;
+        if (player.y < top || player.y - height() >= b.y) {
+            continue;
+        }
+        if (star) {
+            h.removed = true;
+            continue;
+        }
+        if (before.y <= old.y - heightAbove + unit && player.vy >= 0) {
+            player.y = top;
+            player.x += b.x - old.x;
+            player.vy = 2 * unit;
+            player.grounded = riding = true;
+            floorShape = flat;
+            boardAngle = groundTimer = 0;
+        } else if (before.y - height() >= old.y && player.vy < 0) {
+            player.y = b.y + height();
+            player.vy = 0;
+            if (b.vy > 0 && hitHazard()) {
+                return;
+            }
+        } else {
+            player.x = b.x + (before.x < old.x ? -reach : reach);
+            player.vx = 0;
+        }
     }
 }
 
@@ -3764,6 +3960,8 @@ void Stage::step(Controls input) {
         // step before the old view stops, then settles on the exit floor.
         if (transit.destination && transit.wait == transit.sideDelay()) {
             ++ticks;
+        } else {
+            ++musicDelay;
         }
         if (!--transit.wait) {
             if (transit.destination) {
@@ -3832,6 +4030,12 @@ void Stage::step(Controls input) {
             goal.timeBonus += drainTime(remaining);
         }
         return;
+    }
+    // The projectile records contact after the player step. Resolve
+    // it before the next course-clock tick and player movement.
+    if (thrower.contact) {
+        thrower.contact = false;
+        hitHazard();
     }
     if (!firstStep && !deathTicks && remaining && !boss.holdsClock() &&
         !(boss.phase == TowerBoss::Intro && player.grounded)) {
@@ -4034,6 +4238,7 @@ void Stage::step(Controls input) {
         jumpStage = jumpChain = 0;
         jumping = pressed;
         if (pressed) {
+            sandJump = true;
             bool deep = (flags(p.x, p.y - height() / 2) & 0xf000) == 0x3000;
             p.vy = -(deep ? stats.mJumpSpeedFlagSet : stats.mJumpSpeedFlagClear);
         }
@@ -4163,6 +4368,14 @@ void Stage::step(Controls input) {
             p.vy = gravity(p.vy, alwaysRise || (input.jump && !springRise));
         }
     }
+    // The surface drift stops on takeoff, but the speed cap
+    // persists until the feet leave the sand or land again.
+    if (sandJump && !sinking) {
+        sandJump = !p.grounded && (flags(p.x, p.y) & 0x8000f000u) == 0x80003000u;
+        if (sandJump) {
+            p.vx = std::clamp(p.vx, -0x400, 0x400);
+        }
+    }
     held = input.jump;
     downHeld = !input.direction && input.vertical > 0;
     updateShots(!pounding && !guided && input.run && !runHeld);
@@ -4239,9 +4452,10 @@ void Stage::step(Controls input) {
         // The one-way landings in the vertical sewer shafts break a
         // wall slide within one tile, just as the solid floor does.
         bool landingBelow = (course->sewerRoom() || course->squareRoom()) && (flags(p.x, p.y + tileSize) & 0x80000000u);
-        bool atFloor =
-            landingBelow || ((towardWall || (wallGrace && course->water)) && (flags(p.x, p.y + tileSize) & solid));
-        if (wallGrace && (!--wallGrace || landingBelow || (course->water && atFloor))) {
+        bool holdSlide = course->water || course->blockCourse();
+        auto below = towardWall || (wallGrace && holdSlide) ? flags(p.x, p.y + tileSize) : 0u;
+        bool atFloor = landingBelow || (below & solid) || (below & 0x8000f000u) == 0x80003000u;
+        if (wallGrace && (!--wallGrace || landingBelow || (holdSlide && atFloor))) {
             slideSide = 0;
         }
         // A pipe side is a live collider. It slows the fall only
@@ -4256,19 +4470,15 @@ void Stage::step(Controls input) {
         // enough. Brake only if the wall stopped the horizontal step.
         if (towardWall && !atFloor &&
             (p.vy >= -gVerticalTargetTables[0][2] ||
-             ((course->sewerRoom() || course->duneCourse() || course->secondTower()) &&
-              before.vx * input.direction > 0 && !p.vx))) {
+             (course->insetProbes() && before.vx * input.direction > 0 && !p.vx))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact = before.vx * input.direction > 0 && before.x + before.vx != p.x;
-            int upperProbe = (course->sewerRoom() || course->duneCourse() || course->secondTower())
-                                 ? (form == Form::Small ? 11 : 19) * unit
-                                 : height();
+            int upperProbe = course->insetProbes() ? (form == Form::Small ? 11 : 19) * unit : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
-                wallGrace = shortDrop && !(course->water && slideSide == input.direction)
-                                ? 1
-                                : SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
+                wallGrace =
+                    shortDrop && !(holdSlide && slideSide == input.direction) ? 1 : SLOT_PLAYER_WALL_JUMP_FRAMES - 1;
                 slideSide = input.direction;
             }
         }
@@ -4288,7 +4498,7 @@ void Stage::step(Controls input) {
         advanceLaunchers(before.x, before.y);
     }
     if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !lifts.empty() || !ropes.empty() ||
-        !wheels.empty() || !squares.empty()) {
+        !wheels.empty() || !squares.empty() || !hoppers.empty()) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (!seesaws.empty()) {
@@ -4317,6 +4527,12 @@ void Stage::step(Controls input) {
         }
         if (!squares.empty()) {
             advanceSquares(old.x, old.y);
+        }
+        if (!hoppers.empty()) {
+            advanceHoppers(old.x, before);
+            if (deathTicks || transform) {
+                return;
+            }
         }
         if (steppedOff && !riding) {
             startFall = true;
@@ -4480,9 +4696,12 @@ void Stage::step(Controls input) {
         } else if (!firstStep) {
             // Camera lead uses the horizontal step before the side
             // contact resets speed, including the switch collider.
-            followHall(p.x, before.x, course->duneCourse() || course->secondTower() ? before.vx : p.vx);
+            followHall(p.x, before.x, course->usesWalkingBounds() ? before.vx : p.vx);
         }
-        if (course->duneCourse() || course->secondTower()) {
+        if (!course->sideExits.empty()) {
+            crossSideExit(before);
+        }
+        if (course->usesWalkingBounds()) {
             cameraY = std::clamp(old.y, p.row() - course->walking.lower, p.row() - course->walking.upper);
             for (auto limit : course->scrollLimits) {
                 if (p.x >= limit.left * unit && p.x < limit.right * unit) {
@@ -4539,7 +4758,8 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (!spiked.empty() || course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty()) {
+    if (course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() || !swoopers.empty() ||
+        !groundPlants.empty()) {
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
         if (!swoopers.empty() || !groundPlants.empty()) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
@@ -4549,6 +4769,9 @@ void Stage::step(Controls input) {
         }
         if (!plants.empty()) {
             advancePlants(old, box.halfWidth, box.halfHeight);
+        }
+        if (course->boomerangBro) {
+            advanceThrower(old.x, box.halfWidth, box.halfHeight, diving);
         }
         if (!spiked.empty()) {
             advanceSpiked(old.x, box.halfWidth, box.halfHeight);

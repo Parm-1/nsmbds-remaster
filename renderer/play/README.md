@@ -287,6 +287,19 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 
 `wheels-run` times 40,899 gameplay ticks across 12 clears, excluding 4,200 boot frames and 12,158 map and transition frames. The linked native replay carries coins, Star Coins and extra lives through the tower. See [route coverage](../course/README.md#world-2-tower) for the mechanics and remaining differences.
 
+#### World 2-5
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route blocks --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route blocks-run --runs 2
+```
+
+`blocks` measures the 2,247 gameplay ticks from DS frame 58,754 through 61,000 inclusive. On a clean USA boot the prompts, map walk and course entrance take 1,497 frames after the tower. The isolated native start collects 17 coins. The DS carries 31 in from the tower and finishes with 48.
+
+`blocks-run` measures 43,146 ticks across 13 clears. The paired run excludes 4,200 boot frames and 13,655 transition frames outside the courses. It includes the in-course pipe waits. See [World 2-5 coverage](../course/README.md#world-2-5) for the upper exit and current limitations.
+
 #### World 2-3 main exit
 
 ```sh

@@ -321,6 +321,11 @@ parts.append('constexpr int sandBottom = -(' + select(sand, r'^s32 gFillBottomYs
 rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
 for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
     parts.append('constexpr ' + select(rebound, rf'^const (\w+ {name}\[.*?;)'))
+projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
+for name in ('Xs', 'XPerCall', 'YPerCall'):
+    parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))
+hopper = (root / 'src/ov069/gorem.cpp').read_text()
+parts.append(select(hopper, r'^const s32 gLeapSpeedX\[2\] = \{[^}]+\};'))
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 
 # Compile slot 17's OBJ records to a resident pose table. Offsets are in

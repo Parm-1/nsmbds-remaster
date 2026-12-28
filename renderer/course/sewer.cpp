@@ -352,19 +352,18 @@ void Stage::crossSideExit(const Body &before) {
     for (const auto &exit : course->sideExits) {
         // The swimming pose reaches one pixel farther into the exit.
         // Preserve the fractional position before the edge clamp.
-        int reach = exit.pipeArea ? 1 : swimming ? 3 : 2;
+        int reach = exit.pipe ? 1 : swimming ? 3 : 2;
         bool reached = exit.left ? player.x < (course->left + reach) * unit
                                  : player.x >= (course->left + course->width - reach) * unit;
         if (!reached || exit.left != (before.vx < 0) || player.y <= exit.top * unit ||
             player.y > (exit.top + 32) * unit) {
             continue;
         }
-        unsigned area = exit.pipeArea ? exit.pipeArea : course->address.area;
-        if (auto target = level->destination(area, exit.entry, !exit.pipeArea)) {
+        if (auto target = level->destination(exit.area, exit.entry, !exit.pipe)) {
             transit.destination = target;
             transit.exit = target->find(exit.entry);
             transit.sideExit = true;
-            transit.swapScreens = exit.pipeArea != 0;
+            transit.swapScreens = exit.pipe;
             transit.fromBottom = transit.swapScreens;
             transit.wait = transit.sideDelay();
             player.vx = player.vy = 0;

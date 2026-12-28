@@ -2011,6 +2011,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool blocks = mode == "--verify-blocks";
+    bool blocksRun = mode == "--verify-blocks-run";
     bool wheels = mode == "--verify-wheels";
     bool wheelsRun = mode == "--verify-wheels-run";
     bool oasis = mode == "--verify-oasis";
@@ -2027,11 +2029,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
-    bool isolated = hall || walls || desert || cloud || chute || oasis || wheels;
+    bool isolated = hall || walls || desert || cloud || chute || oasis || wheels || blocks;
     bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun ||
-                    chute || chuteRun || oasis || oasisRun || wheels || wheelsRun;
+                    chute || chuteRun || oasis || oasisRun || wheels || wheelsRun || blocks || blocksRun;
     bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun ||
-                  oasisRun || wheelsRun;
+                  oasisRun || wheelsRun || blocksRun;
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -2042,26 +2044,28 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(desert || cloud || chute || oasis || wheels) ? 2u : 1u,
+    Level level(cart, {(desert || cloud || chute || oasis || wheels || blocks) ? 2u : 1u,
                        hall || wheels ? 8u
                        : walls        ? 7u
+                       : blocks       ? 5u
                        : oasis        ? 4u
                        : chute        ? 3u
                        : cloud        ? 2u
                                       : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, wheelsRun  ? 11
-                                : oasisRun ? 10
-                                : chuteRun ? 9
-                                : cloudRun ? 8
-                                : dunes    ? 7
-                                : castle   ? 6
-                                : sky      ? 5
-                                : ridge    ? 4
-                                : tower    ? 3
-                                : third    ? 2
-                                           : 1);
+        level.preloadNext(cart, blocksRun   ? 12
+                                : wheelsRun ? 11
+                                : oasisRun  ? 10
+                                : chuteRun  ? 9
+                                : cloudRun  ? 8
+                                : dunes     ? 7
+                                : castle    ? 6
+                                : sky       ? 5
+                                : ridge     ? 4
+                                : tower     ? 3
+                                : third     ? 2
+                                            : 1);
     }
     Stage stage(level);
     auto *room = &stage.room();
@@ -2078,74 +2082,78 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = wheelsRun  ? Controls::wheelsRunTicks
-                 : wheels   ? Controls::wheelsTicks
-                 : oasisRun ? Controls::oasisRunTicks
-                 : oasis    ? Controls::oasisTicks
-                 : drainRun ? Controls::drainRunTicks
-                 : drain    ? Controls::drainTicks
-                 : floodRun ? Controls::floodRunTicks
-                 : flood    ? Controls::floodTicks
-                 : sewerRun ? Controls::sewerRunTicks
-                 : sewer    ? Controls::sewerTicks
-                 : chuteRun ? Controls::chuteRunTicks
-                 : chute    ? Controls::chuteTicks
-                 : cloudRun ? Controls::cloudRunTicks
-                 : cloud    ? Controls::cloudTicks
-                 : dunes    ? Controls::dunesTicks
-                 : desert   ? Controls::desertTicks
-                 : clear    ? Controls::castleClearTicks
-                 : bridge   ? Controls::bridgeTicks
-                 : stars    ? Controls::castleStarTicks
-                 : hall     ? Controls::hallTicks
-                 : walls    ? Controls::wallsTicks
-                 : castle   ? Controls::castleTicks
-                 : sky      ? Controls::skyTicks
-                 : ridge    ? Controls::ridgeTicks
-                 : duel     ? Controls::duelTicks
-                 : spire    ? Controls::spireTicks
-                 : vault    ? Controls::vaultTicks
-                 : ascent   ? Controls::ascentTicks
-                 : tower    ? Controls::towerTicks
-                 : summit   ? Controls::summitTicks
-                 : third    ? Controls::canopyTicks
-                            : Controls::relayTicks;
-    auto controls = wheelsRun  ? Controls::wheelsRun
-                    : wheels   ? Controls::wheels
-                    : oasisRun ? Controls::oasisRun
-                    : oasis    ? Controls::oasis
-                    : drainRun ? Controls::drainRun
-                    : drain    ? Controls::drain
-                    : floodRun ? Controls::floodRun
-                    : flood    ? Controls::flood
-                    : sewerRun ? Controls::sewerRun
-                    : sewer    ? Controls::sewer
-                    : chuteRun ? Controls::chuteRun
-                    : chute    ? Controls::chute
-                    : cloudRun ? Controls::cloudRun
-                    : cloud    ? Controls::cloud
-                    : dunes    ? Controls::dunes
-                    : desert   ? Controls::desert
-                    : clear    ? Controls::castleClear
-                    : bridge   ? Controls::bridge
-                    : stars    ? Controls::castleStars
-                    : hall     ? Controls::hall
-                    : walls    ? Controls::walls
-                    : vault    ? Controls::castle
-                    : summit   ? Controls::ascent
-                               : Controls::canopy;
+    auto ticks = blocksRun   ? Controls::blocksRunTicks
+                 : blocks    ? Controls::blocksTicks
+                 : wheelsRun ? Controls::wheelsRunTicks
+                 : wheels    ? Controls::wheelsTicks
+                 : oasisRun  ? Controls::oasisRunTicks
+                 : oasis     ? Controls::oasisTicks
+                 : drainRun  ? Controls::drainRunTicks
+                 : drain     ? Controls::drainTicks
+                 : floodRun  ? Controls::floodRunTicks
+                 : flood     ? Controls::floodTicks
+                 : sewerRun  ? Controls::sewerRunTicks
+                 : sewer     ? Controls::sewerTicks
+                 : chuteRun  ? Controls::chuteRunTicks
+                 : chute     ? Controls::chuteTicks
+                 : cloudRun  ? Controls::cloudRunTicks
+                 : cloud     ? Controls::cloudTicks
+                 : dunes     ? Controls::dunesTicks
+                 : desert    ? Controls::desertTicks
+                 : clear     ? Controls::castleClearTicks
+                 : bridge    ? Controls::bridgeTicks
+                 : stars     ? Controls::castleStarTicks
+                 : hall      ? Controls::hallTicks
+                 : walls     ? Controls::wallsTicks
+                 : castle    ? Controls::castleTicks
+                 : sky       ? Controls::skyTicks
+                 : ridge     ? Controls::ridgeTicks
+                 : duel      ? Controls::duelTicks
+                 : spire     ? Controls::spireTicks
+                 : vault     ? Controls::vaultTicks
+                 : ascent    ? Controls::ascentTicks
+                 : tower     ? Controls::towerTicks
+                 : summit    ? Controls::summitTicks
+                 : third     ? Controls::canopyTicks
+                             : Controls::relayTicks;
+    auto controls = blocksRun   ? Controls::blocksRun
+                    : blocks    ? Controls::blocks
+                    : wheelsRun ? Controls::wheelsRun
+                    : wheels    ? Controls::wheels
+                    : oasisRun  ? Controls::oasisRun
+                    : oasis     ? Controls::oasis
+                    : drainRun  ? Controls::drainRun
+                    : drain     ? Controls::drain
+                    : floodRun  ? Controls::floodRun
+                    : flood     ? Controls::flood
+                    : sewerRun  ? Controls::sewerRun
+                    : sewer     ? Controls::sewer
+                    : chuteRun  ? Controls::chuteRun
+                    : chute     ? Controls::chute
+                    : cloudRun  ? Controls::cloudRun
+                    : cloud     ? Controls::cloud
+                    : dunes     ? Controls::dunes
+                    : desert    ? Controls::desert
+                    : clear     ? Controls::castleClear
+                    : bridge    ? Controls::bridge
+                    : stars     ? Controls::castleStars
+                    : hall      ? Controls::hall
+                    : walls     ? Controls::walls
+                    : vault     ? Controls::castle
+                    : summit    ? Controls::ascent
+                                : Controls::canopy;
     for (unsigned i = 0; i < ticks; ++i) {
         if (!isolated && Controls::startsNextCourse(i)) {
             CHECK(stage.cleared() &&
-                  stage.starCoinMask ==
-                      ((i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
-                           ? 0u
-                       : i == Controls::dunesTicks       ? 1u
-                       : i == Controls::castleClearTicks ? 2u
-                       : i == Controls::skyTicks         ? 3u
-                       : i == Controls::ridgeTicks       ? 0u
-                       : i == Controls::relayTicks       ? 1u
-                                                         : 7u));
+                  stage.starCoinMask == ((i == Controls::wheelsRunTicks || i == Controls::oasisRunTicks ||
+                                          i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
+                                             ? 0u
+                                         : i == Controls::dunesTicks       ? 1u
+                                         : i == Controls::castleClearTicks ? 2u
+                                         : i == Controls::skyTicks         ? 3u
+                                         : i == Controls::ridgeTicks       ? 0u
+                                         : i == Controls::relayTicks       ? 1u
+                                                                           : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -2190,7 +2198,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (wheels || wheelsRun) {
+    if (blocks || blocksRun) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 1 && !stage.doors);
+        CHECK(stage.room().blockCourse() && stage.room().address.area == 2);
+        CHECK(stage.goal.timeBonus == 18200 && !stage.seconds() && stage.ticks == 2056);
+        CHECK(stage.completedStars == (blocksRun ? 14u : 0u) && !stage.starCoinMask);
+        CHECK(stage.coins == (blocksRun ? 48u : 17u) && stage.extraLives == (blocksRun ? 3u : 0u));
+        CHECK(!stage.stomps && stage.player.column() == 1256 && stage.player.row() == 480);
+    } else if (wheels || wheelsRun) {
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.doors == 1);
         CHECK(stage.room().secondTower() && stage.room().address.area == 3 && stage.boss.phase == TowerBoss::Gone);
         CHECK(stage.goal.timeBonus == 11200 && !stage.seconds() && stage.ticks == 4053);
@@ -2312,7 +2327,8 @@ int main(int argc, char **argv) {
          mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-flood" ||
          mode == "--verify-flood-run" || mode == "--verify-drain" || mode == "--verify-drain-run" ||
          mode == "--verify-oasis" || mode == "--verify-oasis-run" || mode == "--verify-wheels" ||
-         mode == "--verify-wheels-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-wheels-run" || mode == "--verify-blocks" || mode == "--verify-blocks-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2330,7 +2346,7 @@ int main(int argc, char **argv) {
                                     "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
                                     "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
                                     "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-                                    "run,wheels,wheels-run} ROM "
+                                    "run,wheels,wheels-run,blocks,blocks-run} ROM "
                                     "[--scale N]");
     }
     parser();

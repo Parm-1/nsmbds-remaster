@@ -41,6 +41,17 @@ long_report = ''.join(f'route=wheels-run section={name} ticks={n} {timings}\n' f
 long_report += f'route=wheels-run ticks=40899 {timings}\n'
 long_samples = parse_replay(long_report, 'wheels-run')
 assert long_samples['wheels']['ticks'] == 4575 and long_samples['total']['ticks'] == 40899
+block_sections = long_sections + [('blocks', 2247)]
+block_report = ''.join(f'route=blocks-run section={name} ticks={n} {timings}\n' for name, n in block_sections)
+block_report += f'route=blocks-run ticks=43146 {timings}\n'
+block_samples = parse_replay(block_report, 'blocks-run')
+assert block_samples['blocks']['ticks'] == 2247 and block_samples['total']['ticks'] == 43146
+for invalid in (long_report, block_report.replace('2247', '2246'), block_report.replace('43146', '43145')):
+    try:
+        parse_replay(invalid, 'blocks-run')
+    except ValueError:
+        continue
+    raise AssertionError('Invalid World 2-5 CPU benchmark accepted')
 for invalid in (report, long_report.replace('4223', '1988'), long_report.replace('40899', '40898')):
     try:
         parse_replay(invalid, 'wheels-run')
@@ -143,6 +154,9 @@ assert oasis_run == drain_run + oasis and len(oasis_run) == 36324
 wheels = route('wheels')
 wheels_run = route('wheels-run')
 assert wheels_run == oasis_run + wheels and len(wheels_run) == 40899
+blocks = route('blocks')
+blocks_run = route('blocks-run')
+assert blocks_run == wheels_run + blocks and len(blocks_run) == 43146
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -159,6 +173,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('drain', '2-3', 5305, drain),
                                     ('oasis', '2-4', 3382, oasis),
                                     ('wheels', '2-8', 4575, wheels),
+                                    ('blocks', '2-5', 2247, blocks),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -192,7 +207,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (flood, 0xf807cf66), (flood_run, 0x9ed04601),
                        (drain, 0x221f8463), (drain_run, 0xb4875442),
                        (oasis, 0xdd1c386d), (oasis_run, 0xc66b9606),
-                       (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707)):
+                       (wheels, 0x7dfa1d8e), (wheels_run, 0x16256707),
+                       (blocks, 0x54002e02), (blocks_run, 0x6484ec4c)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

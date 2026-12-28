@@ -446,14 +446,18 @@ struct Cache {
         return {attr | dst / 8 | (kind >= 2 ? 0u : 0x50000u), pal / 16};
     }
 
-    void rectangle(unsigned base, Material m, int l, int t, int r, int b, int v = 0) {
+    void rectangle(unsigned base, Material m, int l, int t, int r, int b, int v = 0, int u = 0) {
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
             indices.push_back(g3::Index(vertices.size() - base + offset));
         }
         for (int x : {l, r}) {
             for (int y : {t, b}) {
-                vertices.push_back(
-                    {{float(x), float(-y), 0, 1}, float(x - l), float(y - t + v), 0xffffffffu, m.texture, m.palette});
+                vertices.push_back({{float(x), float(-y), 0, 1},
+                                    float(x - l + u),
+                                    float(y - t + v),
+                                    0xffffffffu,
+                                    m.texture,
+                                    m.palette});
             }
         }
     }
@@ -774,7 +778,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false, dunes = false;
-    unsigned liftWidths = 0, platformWidths = 0;
+    unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
+    bool hasThrower = false;
     bool wheels = false, boardPresent = false, squares = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -805,6 +810,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             boardPresent |= room->jumpBoard.has_value();
             squares |= !room->squares.empty();
             desertActors |= !room->spiked.empty();
+            hasThrower |= room->boomerangBro.has_value();
+            for (auto &hopper : room->hoppers) {
+                stackHeights |= 1u << hopper.heads;
+            }
             cloudActors |= room->cloudZone.has_value() || !room->pipePlants.empty();
             for (auto &platform : room->platforms) {
                 platformWidths |= 1u << (platform.halfWidth / 8);
@@ -828,10 +837,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
                     room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
                     3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
-                    (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() + room->gates.size() +
-                    room->swoopers.size() + room->groundPlants.size() + room->placedCoins.size() + room->dunes.size() +
-                    room->sandSwitches.size() + bool(room->water) + bool(room->waterSwitch || room->redSwitch));
+                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->placedCoins.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    bool(room->waterSwitch || room->redSwitch));
         }
     }
     visible.reserve(capacity + 16);
@@ -1293,8 +1303,50 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         ring = cache.append(p, 2.f);
         ring.yaw = true;
     }
-    if (desertActors || cloudActors || liftWidths || platformWidths) {
+    if (desertActors || cloudActors || liftWidths || platformWidths || stackHeights || hasThrower) {
         desert = std::make_unique<Desert>();
+    }
+    if (hasThrower) {
+        Model bro(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
+        // ThrowingBros::NotifyBeforeDraw selects the blue palette.
+        // This room has only the boomerang variant. Bake it into the
+        // 4-bit material so the vertex shader needs no variant test.
+        bro.textures.palette += 4 * 16;
+        auto clip = Resource{cart.file(FILE_ENEMY_HAMMER_BROS_NSBCA)}.at(20).item(0);
+        constexpr unsigned parent[] = {0, 0, 0, 2, 0, 0, 5, 0, 7};
+        for (unsigned i = 0; i < desert->thrower.size(); ++i) {
+            Pose p(Pose::View::Walker);
+            p.animate(clip, clip.u16(4) * i / desert->thrower.size(), parent, true);
+            bro.shape(p, 4, 0, 0, 0xf0000);
+            desert->thrower[i] = cache.append(p, 1.f);
+        }
+        Model blade(gpu, cart.file(FILE_ENEMY_BOOMERANG_NSBMD), 0, 0x12200, 0x7680);
+        Pose p(Pose::View::Flag);
+        p.send(0x13, 0);
+        blade.shape(p, 0, 0, 0);
+        desert->boomerang = cache.append(p, 1.f);
+    }
+    if (stackHeights) {
+        // Gorem's head and body share both 16x16 block faces. Bake one
+        // indexed strip per used height, independent of the spawn count.
+        Model hopper(gpu, cart.file(FILE_ENEMY_GOREM_BODY_NSBMD), 0, 0x11000, 0x7500);
+        while (stackHeights) {
+            int heads = std::countr_zero(stackHeights);
+            unsigned base = cache.vertices.size();
+            g3::Actor stack{unsigned(cache.indices.size()), 0, {}};
+            for (int i = 0; i <= heads; ++i) {
+                int bottom = -16 * i;
+                cache.rectangle(base, hopper.textures.material(i ? 1 : 0, 0), -8, bottom - 16, 8, bottom, 8, 8);
+            }
+            desert->stacks[heads] = cache.finish(stack, base);
+            stackHeights &= stackHeights - 1;
+        }
+        Pose p(Pose::View::Front);
+        auto leap = Resource{cart.file(FILE_ENEMY_GOREM_NSBCA)}.at(20).item(4);
+        constexpr unsigned parent[] = {0, 0, 1, 0, 3, 0};
+        p.animate(leap, leap.u16(4) / 2, parent, true);
+        hopper.shape(p, 3, 0, 2, 0);
+        desert->feet = cache.append(p, 1.f);
     }
     if (desertActors) {
         // Store just two meshes for every size and sway phase. Instance
@@ -2089,6 +2141,41 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             int x = lift.left() + half * Body::unit;
             for (int j = 0; j < lift.count(); ++j) {
                 add(desert->lifts[lift.origin.width / 16], {x, lift.top(j) + 8 * Body::unit}, 1, 0.45f, half);
+            }
+        }
+        if (auto &r = stage.thrower; r.age > 3) {
+            if (!r.defeated) {
+                add(desert->thrower[(r.age % 25) * desert->thrower.size() / 25], r.body, r.facing, 0.42f);
+                unsigned cycle = (r.age - 3) % 320;
+                if (cycle < 160 && cycle % 80 >= 34 && cycle % 80 < 50) {
+                    // The sixteen-tick wind-up precedes the live projectile.
+                    Body hand{r.body.x - r.facing * 9 * Body::unit, r.body.y - 24 * Body::unit};
+                    add(desert->boomerang, hand, r.facing, 0.4f);
+                }
+            }
+            for (auto &s : r.shots) {
+                if (s.direction) {
+                    auto blade = desert->boomerang;
+                    blade.turn = fixedTurn(s.angle());
+                    add(blade, s.body, 1, 0.4f);
+                }
+            }
+        }
+        for (const auto &hopper : stage.hoppers) {
+            if (!hopper.active || hopper.removed) {
+                continue;
+            }
+            auto &b = hopper.body;
+            float x = float(b.x) / Body::unit - view.x;
+            float y = float(b.y) / Body::unit - view.y;
+            int heads = hopper.origin.heads;
+            if (x <= -8 || x >= 264 || y <= 0 || y >= 192 + 16 * (heads + 1)) {
+                continue;
+            }
+            auto &stack = visible.emplace_back(desert->stacks[heads]);
+            stack.anchor = {x, y, 1.f, 0.42f};
+            if (!b.grounded && b.vx) {
+                add(desert->feet, {b.x, b.y + 6 * Body::unit}, b.vx < 0 ? -1 : 1, 0.43f);
             }
         }
         for (const auto &enemy : stage.spiked) {

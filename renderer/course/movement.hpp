@@ -370,7 +370,7 @@ struct Controls {
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
-               tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks;
+               tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -593,6 +593,98 @@ struct Controls {
     static Controls wheelsRun(unsigned tick) {
         return tick < oasisRunTicks ? oasisRun(tick) : wheels(tick - oasisRunTicks);
     }
+    static constexpr unsigned blocksTicks = 2247, blocksRunTicks = wheelsRunTicks + blocksTicks;
+    static Controls blocks(unsigned tick) {
+        // Cross the stacks, brake on the rising lift, jump past the
+        // second throw and take the ceiling pipe to the flag.
+        static constexpr Run inputs[] = {
+            {1, 1},
+            {4, 1, true},
+            {25, 1},
+            {34, 1, true},
+            {22, 1},
+            {4, 1, true},
+            {26, 1},
+            {4, 1, true},
+            {18, 1},
+            {6, 1, true},
+            {3, 1},
+            {21, 1, true},
+            {8, 1},
+            {32, 1, true},
+            {40, 1},
+            {20, 1, true},
+            {24, 1},
+            {16, 1, true},
+            {4, 1},
+            {24, 1, true},
+            {5, 1},
+            {16, 1, true},
+            {3, 1},
+            {4, 1, true},
+            {35, 1},
+            {9, 1, true},
+            {1, 1},
+            {16, 1, true},
+            {16, 1},
+            {15, 1, true},
+            {1, 1},
+            {4, 1, true},
+            {23, 1},
+            {16, 1, true},
+            {4, 1},
+            {24, 1, true},
+            {9, 1},
+            {31, 1, true},
+            {24, 1},
+            {24, 1, true},
+            {46, 1},
+            {9, 1, true},
+            {1, 1},
+            {16, 1, true},
+            {45, 1},
+            {9, 1, true},
+            {4, 1},
+            {22, 1, true},
+            {1, 1},
+            {27, 1, true},
+            {29, 1},
+            {15, 1, true},
+            {2, 1},
+            {22, 1, true},
+            {22, 1},
+            {18, 1, true},
+            {18, 1},
+            {14, 1, true},
+            {1, 1},
+            {23, 1, true},
+            {2, 1},
+            {16, 1, true},
+            {40, 1},
+            {14, 1, true},
+            {2, 1},
+            {22, 1, true},
+            {25, 1},
+            {16, 1, true},
+            {10, -1},
+            {117, 0},
+            {18, 1},
+            {40, 1, true},
+            {28, 1},
+            {36, 1, true},
+            {14, 1},
+            {24, 1, true},
+            {31, 1, false, -1},
+            {11, 1, true, -1},
+            {305, 1},
+            {32, 1, true},
+            {484, 1},
+        };
+        return sprint<inputs>(tick);
+    }
+    static Controls blocksRun(unsigned tick) {
+        return tick < wheelsRunTicks ? wheelsRun(tick) : blocks(tick - wheelsRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -729,6 +821,30 @@ struct GroundPlant {
     bool defeated = false, giant = false;
     unsigned hits = 0;
     void advance(int column, int centerRow);
+};
+
+struct BoomerangBro {
+    struct Shot {
+        Body body{};
+        int direction = 0;
+        unsigned age = 0;
+        std::int16_t angle() const {
+            return std::int16_t(direction * int((age + 4) & 31) * 0x800);
+        }
+        void advance();
+    };
+    // Two throws per cycle. Both can be in flight during the turn.
+    std::array<Shot, 2> shots{};
+    Body body{};
+    int facing = -1;
+    unsigned age = 0;
+    bool defeated = false, contact = false;
+};
+
+struct Blockhopper {
+    Course::Hopper origin;
+    Body body{};
+    bool active = false, crouch = false, removed = false;
 };
 
 struct SpikedEnemy {
@@ -1006,6 +1122,9 @@ class Stage {
             if (target.firstDesertCourse() && address.area == 2) {
                 return {60, 73};
             }
+            if (target.blockCourse() && address.area == 2) {
+                return {61, 74};
+            }
             return {80, 73};
         }
     } transit;
@@ -1054,7 +1173,7 @@ class Stage {
     void selectSprings(int viewX);
     void advanceSprings(int oldY, bool pressed);
     void advancePulleys(int viewX);
-    bool entranceStep = false, sinking = false;
+    bool entranceStep = false, sinking = false, sandJump = false;
     unsigned slideDrop = 0;
     bool slideFall = false, slideBoost = false;
     void swim(Controls input, bool pressed);
@@ -1069,6 +1188,8 @@ class Stage {
     void advanceLifts(int viewX, int oldY);
     void advanceWheels(int viewX, int viewY, int oldY);
     void advanceSquares(int viewX, int viewY);
+    void advanceHoppers(int viewX, const Body &before);
+    void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
@@ -1176,6 +1297,9 @@ public:
     std::vector<ToggleBlock> toggles;
     unsigned liftFlags = 0;
     JumpBoard jumpBoard;
+    BoomerangBro thrower;
+    unsigned musicDelay = 0;
+    std::vector<Blockhopper> hoppers;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
