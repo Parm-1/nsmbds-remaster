@@ -2407,7 +2407,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         stage.step(controls(i));
         if (!changes || room != &stage.room()) {
             room = &stage.room();
-            changes.emplace(room->terrain);
+            FrameChanges::enter(changes, room->terrain);
             // Keep an independent reference even if both renders use the
             // same sequence of rooms and cartridge graphics.
             full.loadTerrain(room->terrain, g3::AtlasUpdate::Full);
@@ -2419,8 +2419,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
             sparse.updateCell(p.x, p.y, id);
         }
         auto view = stage.camera();
-        auto actors = models.draw(stage, view);
-        bool changed = changes->updateScene(view, actors, !stage.dirty.empty());
+        auto [actors, changed] = changes->prepare(models, stage, view, !stage.dirty.empty());
         stage.dirty.clear();
         if (changed) {
             sparse.submitTerrain(view, true, actors, changes->sceneryDamage(), changes->emptyForeground(),

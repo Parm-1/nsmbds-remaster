@@ -2939,6 +2939,27 @@ static void counters() {
     CHECK(view.options == 0x8901787fu);
     view.setCounters(0, 9);
     CHECK(view.options == 0x8009007fu);
+    auto checkDigits = [&](unsigned coins, unsigned seconds) {
+        view.options = 0xffffffffu;
+        view.setCounters(coins, seconds);
+        // Reference the shader's five decimal nibbles independently of
+        // the lookup table. Preserve layer flags and remove both wipes.
+        unsigned expected = 0xc00000ffu;
+        for (unsigned i = 0; i < 5; ++i) {
+            auto &value = i < 2 ? coins : seconds;
+            expected |= (value % 10) << (8 + 4 * i);
+            value /= 10;
+        }
+        CHECK(view.options == expected);
+    };
+    for (unsigned seconds = 0; seconds < 1000; ++seconds) {
+        for (unsigned coins = 0; coins < 100; ++coins) {
+            checkDigits(coins, seconds);
+        }
+    }
+    checkDigits(100, 1000);
+    checkDigits(~0u, ~0u);
+
     auto room = std::make_unique<Course>();
     room->width = 512;
     room->height = 192;
@@ -3347,6 +3368,68 @@ static void starCoinVisibility(Stage &stage, Models &models) {
     check(128, 240 * unit, true);
     check(128, 240 * unit + 1, false);
     stage.starCoins.swap(saved);
+}
+
+static void trackedActors() {
+    ProjectionFixture scene;
+    auto &stage = scene.stage;
+    g3::Camera view{1024, 512};
+    std::optional<FrameChanges> changes;
+    FrameChanges::enter(changes, scene.room->terrain);
+    auto draw = [&](bool dirty = false) { return changes->prepare(scene.models, stage, view, dirty); };
+    auto first = draw();
+    CHECK(first.changed && first.actors.size() == 4);
+    auto a = first.actors.data();
+    auto still = draw();
+    CHECK(!still.changed && still.actors.data() != a);
+    auto b = still.actors.data();
+    // An unchanged list stays in the scratch buffer, even on a tile edit.
+    CHECK(draw(true).changed);
+    stage.player.x += Body::unit;
+    auto moved = draw();
+    CHECK(moved.changed && moved.actors.data() == b);
+    stage.player.x += Body::unit;
+    CHECK(draw().actors.data() == a);
+
+    view.setWipe(false, g3::Camera::blackPhase);
+    auto black = draw();
+    CHECK(black.changed && black.actors.empty());
+    CHECK(!draw().changed);
+    view.options = 0;
+    CHECK(draw().changed && !draw().changed);
+    FrameChanges::enter(changes, scene.room->terrain, false);
+    CHECK(draw().changed && changes->sceneryRows() == 192);
+    CHECK(!draw().changed);
+
+    stage.form = Form::Fire;
+    for (unsigned t = 0; t <= 36; ++t) {
+        stage.transform = t;
+        for (unsigned star : {0u, 4u, 8u}) {
+            stage.star = star;
+            auto frame = draw();
+            CHECK(frame.actors.size() == 4);
+            auto &pose = frame.actors.front();
+            CHECK(pose.scaleY == stage.verticalScale());
+            CHECK(pose.paletteShift == ((star ? star == 4 : stage.firePalette()) ? 32u : 0u));
+        }
+    }
+    stage.protection = 4;
+    stage.transform = 0;
+    CHECK(draw().actors.size() == 3);
+    stage.protection = 0;
+    for (int edge : {-20, 276}) {
+        stage.player.x = (int(view.x) + edge) * Body::unit;
+        CHECK(draw().actors.size() == 4);
+        stage.player.x += edge < 0 ? -1 : 1;
+        CHECK(draw().actors.size() == 3);
+    }
+
+    // Callers using a borrowed list still get a private snapshot.
+    std::array<g3::Actor, 1> borrowed{g3::Actor{0, 3, {}}};
+    CHECK(changes->updateScene(view, borrowed, false));
+    ++borrowed.front().paletteShift;
+    CHECK(changes->updateScene(view, borrowed, false));
+    CHECK(!changes->updateScene(view, borrowed, false));
 }
 
 static void actorProjection() {
@@ -5768,11 +5851,10 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
             if constexpr (prepare) {
                 if (room != &stage.room()) {
                     room = &stage.room();
-                    changes.emplace(room->terrain);
+                    FrameChanges::enter(changes, room->terrain);
                 }
                 auto view = stage.camera();
-                auto actors = models.draw(stage, view);
-                skipped += !changes->updateScene(view, actors, !stage.dirty.empty());
+                skipped += !changes->prepare(models, stage, view, !stage.dirty.empty()).changed;
             }
             stage.dirty.clear();
         }
@@ -6076,6 +6158,7 @@ int main(int argc, char **argv) {
     consecutivePans();
     hiddenPanOffsets();
     nearFootprints();
+    trackedActors();
     actorProjection();
     fractionalScroll();
     retainedBackdrop();

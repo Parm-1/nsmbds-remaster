@@ -194,9 +194,22 @@ struct Camera {
         return wipePhase() >= blackPhase ? 0 : 6 * int(blackPhase + 1 - wipePhase());
     }
     void setCounters(unsigned coins, unsigned seconds) {
-        auto pair = [](unsigned n) { return n % 10 | (n / 10) << 4; };
-        options = (options & ~(counterMask | wipeMask)) | 0x80000000u | (pair(coins % 100) << 8) |
-                  (pair(seconds % 100) << 16) | (seconds / 100 % 10 << 24);
+        // Three decimal digits in the order consumed by counterPixel.
+        static constexpr auto digits = [] {
+            std::array<std::uint16_t, 1000> table{};
+            for (unsigned n = 0; n < table.size(); ++n) {
+                table[n] = (n % 10) | ((n / 10 % 10) << 4) | ((n / 100) << 8);
+            }
+            return table;
+        }();
+        if (coins >= 100) {
+            coins %= 100;
+        }
+        if (seconds >= 1000) {
+            seconds %= 1000;
+        }
+        options = (options & ~(counterMask | wipeMask)) | 0x80000000u | (unsigned(digits[coins]) << 8) |
+                  (unsigned(digits[seconds]) << 16);
     }
 };
 } // namespace g3

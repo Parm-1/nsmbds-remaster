@@ -2,8 +2,10 @@
 #include "g3/terrain.hpp"
 #include "g3/actors.hpp"
 #include "pan_damage.hpp"
+#include "models.hpp"
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace native {
 // The layer tables stay immutable while this view is active. Track the
@@ -222,10 +224,43 @@ public:
         return scroll;
     }
 
-    // The renderer already knows which cells were written. Invalidate
-    // the cached animation lookup and submit those edits even if the
-    // remaining scenery and all actors are unchanged.
+    // Rebuild room-specific masks and history. Carry only the storage,
+    // so the first frame is always redrawn even if the poses are equal.
+    static void enter(std::optional<FrameChanges> &slot, const g3::Terrain &terrain, bool nearMask = true) {
+        std::vector<g3::Actor> scratch;
+        if (slot) {
+            scratch.swap(slot->lastActors);
+            scratch.clear();
+        }
+        slot.emplace(terrain, nearMask);
+        scratch.swap(slot->lastActors);
+    }
+
+    struct Frame {
+        std::span<const g3::Actor> actors;
+        bool changed;
+    };
+
+    // The model builder and tracker exchange storage on a new draw
+    // list. Swapping vectors preserves the span into the completed list.
+    // Consume it before either object is updated or destroyed.
+    Frame prepare(Models &models, const Stage &stage, g3::Camera next, bool cellsChanged) {
+        auto actors = models.draw(stage, next);
+        bool changed = track(next, models.visible, cellsChanged);
+        return {actors, changed};
+    }
+
+    // Caller-owned spans can be overwritten immediately after return.
     bool updateScene(g3::Camera next, std::span<const g3::Actor> actors, bool cellsChanged) {
+        return track(next, actors, cellsChanged);
+    }
+
+    bool update(g3::Camera next, std::span<const g3::Actor> actors, bool dirty) {
+        return compare(next, actors, dirty);
+    }
+
+private:
+    template <class List> bool track(g3::Camera next, List &actors, bool cellsChanged) {
         if (cellsChanged) {
             // The renderer marks edits in both camera views. Rebuild
             // nearby coverage from the new cells before trimming a pan.
@@ -233,10 +268,24 @@ public:
             empty = {};
             haveAnimation = false;
         }
-        return update(next, actors, false) || cellsChanged;
+        // Always advance the tracker, even for an explicit cell edit.
+        return compare(next, actors, false) || cellsChanged;
     }
 
-    bool update(g3::Camera next, std::span<const g3::Actor> actors, bool dirty) {
+    void remember(std::span<const g3::Actor> actors) {
+        lastActors.assign(actors.begin(), actors.end());
+    }
+
+    void remember(std::vector<g3::Actor> &actors) {
+        // Preserve the model builder's reservation on the first swap.
+        // Later frames reuse the same two allocations.
+        if (lastActors.capacity() < actors.capacity()) {
+            lastActors.reserve(actors.capacity());
+        }
+        lastActors.swap(actors);
+    }
+
+    template <class List> bool compare(g3::Camera next, List &actors, bool dirty) {
         bool stationary = valid && !dirty && next.x == last.x && next.y == last.y;
         haveAnimation &= stationary;
         scenery = rows = 192;
@@ -291,11 +340,7 @@ public:
             }
             pan.resetScroll(next, scroll);
         }
-        if (actors.empty()) {
-            lastActors.clear();
-        } else {
-            lastActors.assign(actors.begin(), actors.end());
-        }
+        remember(actors);
         last = next;
         valid = true;
         return true;

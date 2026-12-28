@@ -1179,6 +1179,12 @@ g3::Camera Stage::camera(bool collision) const {
     // Apply vibration after the arena clamps the normal follow camera.
     view.x += worm.shakeX;
     view.y += worm.shakeY;
+    // Counters share their word with the wipe and iris. Most frames
+    // have neither a door animation nor a pending pipe transition.
+    if (!door.entering && !door.exitWait && !transit.wait) {
+        view.setCounters(coins, seconds());
+        return view;
+    }
     if ((door.arena || door.passage) && door.entering && door.age >= door.closing() + 43) {
         // A World 2 area change latches its camera one tick before the
         // player changes rooms, while the iris is completely closed.

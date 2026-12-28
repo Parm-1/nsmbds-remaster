@@ -8,6 +8,8 @@ namespace native {
 class Models {
     // Only the synthetic rendering tests construct a bank without cartridge data.
     friend struct ProjectionFixture;
+    // Live play passes the finished vector to the tracker without a copy.
+    friend class FrameChanges;
     Models() = default;
 
     struct Character {

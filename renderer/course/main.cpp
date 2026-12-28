@@ -544,7 +544,7 @@ int main(int argc, char **argv) try {
         if (sample) {
             sample->input = Clock::now();
         }
-        bool dirty = false;
+        bool changed;
         if (stage) {
             if (opt.route && opt.route->exits && stage->cleared() && Controls::startsNextCourse(frames)) {
                 stage->advance();
@@ -560,23 +560,30 @@ int main(int argc, char **argv) try {
             if (course != &stage->room()) {
                 course = &stage->room();
                 renderer.loadTerrain(course->terrain, opt.atlas);
-                changes.emplace(course->terrain, nearMask);
+                native::FrameChanges::enter(changes, course->terrain, nearMask);
             }
-            dirty = !stage->dirty.empty();
+            bool dirty = !stage->dirty.empty();
             for (auto cell : stage->dirty) {
                 renderer.updateCell(cell.x, cell.y, course->terrain.cells[cell.y][cell.x]);
             }
             stage->dirty.clear();
             camera = stage->camera(opt.collision);
-            actors = models->draw(*stage, camera);
+            if (opt.realtime) {
+                auto frame = changes->prepare(*models, *stage, camera, dirty);
+                actors = frame.actors;
+                changed = frame.changed;
+            } else {
+                // Throughput benchmarks submit every draw. Only scenery
+                // tracking is needed to compute the terrain work.
+                actors = models->draw(*stage, camera);
+                changed = changes->updateScene(camera, {}, dirty);
+            }
         } else {
             camera = course->camera(x, y, frames, opt.collision);
+            changed = changes->updateScene(camera, {}, false);
         }
         x = camera.x;
         y = camera.y;
-        // Throughput benchmarks always submit. During play, preserve the
-        // current swapchain image while simulation and input continue at 60 Hz.
-        bool changed = changes->updateScene(camera, opt.realtime ? actors : std::span<const g3::Actor>{}, dirty);
         if (sample) {
             sample->scene = Clock::now();
             sample->rendered = changed;

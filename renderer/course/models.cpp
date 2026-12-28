@@ -679,6 +679,7 @@ struct Cache {
             ranges[1].first += 6;
             ranges[1].count -= 6;
         }
+        ranges[1].paletteShift = WaveTexture::coastShift;
         return ranges;
     }
 
@@ -2502,10 +2503,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (view.wipePhase() == g3::Camera::blackPhase) {
         return visible;
     }
-    auto add = [&](const g3::Actor &pose, const Body &b, int sign, float depth, int reach = 20,
-                   unsigned palette = 0) {
-        float x = float(b.x) / Body::unit - view.x, y = float(b.y) / Body::unit - view.y;
-        if (x >= -reach && x <= 256 + reach && y >= -16 && y <= 240) {
+    auto add = [this, originX = float(view.x), originY = float(view.y)](
+                   const g3::Actor &pose, const Body &b, int sign, float depth, int reach = 20, unsigned palette = 0) {
+        float x = float(b.x) / Body::unit - originX;
+        if (x < -reach || x > 256 + reach) {
+            return;
+        }
+        float y = float(b.y) / Body::unit - originY;
+        if (y >= -16 && y <= 240) {
             auto &draw = visible.emplace_back(pose);
             draw.anchor = {x, y, float(sign), depth};
             draw.paletteShift += palette;
@@ -2705,8 +2710,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = character.celebrate[t / 30];
         }
     }
-    pose.scaleY = stage.verticalScale();
-    pose.paletteShift = stage.star ? ((stage.star / 4) % 2) * 32 : (stage.firePalette() ? 32 : 0);
+    pose.scaleY = stage.transform ? stage.verticalScale() : 1.f;
+    bool fire = stage.transform ? stage.firePalette() : stage.form == Form::Fire;
+    pose.paletteShift = (stage.star ? (stage.star / 4) % 2 : unsigned(fire)) * 32;
     int edge = stage.pipeEdge();
     switch (stage.pipe()) {
         case Pipe::Up:
@@ -3319,7 +3325,6 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             visible.push_back(submerged);
         } else if (y < 196 && y >= -waterDepth) {
             auto surface = sewer->surface[bank];
-            surface.paletteShift = bank * WaveTexture::coastShift;
             if (reachesBottom && y + waterBand < 192) {
                 surface.flatWaterRows = (192 - y - waterBand) / 8;
             }
