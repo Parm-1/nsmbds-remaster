@@ -6,7 +6,9 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-6) clears 14 of the 86 main-world course slots, ending at World 2-6. Loading the 176 areas tests the cartridge reader. A clear verifies one input sequence through a course. Other routes, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The 72 remaining slots have no verified clear on this route. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+
+Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
@@ -118,6 +120,7 @@ cmake --build build/core -j4
 ctest --test-dir build/core --output-on-failure
 build/core/course/g3_course_core_tests --benchmark-history
 build/core/course/g3_course_core_tests "$rom"
+build/core/course/g3_course_core_tests --coverage "$rom"
 build/core/course/g3_course_core_tests --benchmark "$rom"
 build/core/course/g3_course_core_tests --benchmark-castle "$rom"
 build/core/course/g3_course_core_tests --benchmark-wheels "$rom"
@@ -827,9 +830,21 @@ The cartridge test compares the combined replay with the USA game from a fresh s
 
 Player state matches the reference through the final step. Both scroll axes match through frame 47,189. The port retains the full field of view while the DS zooms in during the victory pose for 184 ticks. Camera positions agree again from frame 47,374 through the finish. The last row records the native camera checksum for regression testing. Two additional runs check a fatal collision with the giant plant and waiting for the red bridge to disappear.
 
-Two alternate inputs test the bat collision at tick 1,317 and plant collision at tick 1,664, including the start of the death animation. Tick numbers start at zero. On Mesa llvmpipe, `--verify-sewer` at 1× and 4× reused 152 frames and dispatched 787,859 of 1,620,480 terrain workgroups. Every frame matched a full Vulkan redraw of the native scene. This checks rendering consistency. Visual differences from the original game remain. The `flood` checks at 1× and 4× matched every full redraw, reused 173 frames and dispatched 1,509,756 of 2,629,632 terrain workgroups. The 1× `flood-run` check matched all 31,061 frames and dispatched 9,448,899 of 23,854,848 terrain workgroups. These counts measure how much terrain work the incremental renderer skipped. Hardware timings and energy use need separate measurements. The comparison against the DS covers simulation and camera state. Water ripples, bubbles, switch particles and animation timing still differ visually.
+Two alternate inputs test the bat collision at tick 1,317 and plant collision at tick 1,664, including the start of the death animation. Tick numbers start at zero. On Mesa llvmpipe, `--verify-sewer` at 1× and 4× reused 152 frames and dispatched 787,859 of 1,620,480 terrain workgroups. Every frame matched a full Vulkan redraw of the native scene. This checks rendering consistency. Visual differences from the original game remain. The `flood` checks at 1× and 4× matched every full redraw, reused 173 frames and dispatched 1,374,341 of 2,629,632 terrain workgroups. The 1× `flood-run` check matched all 31,061 frames and dispatched 9,317,026 of 23,854,848 terrain workgroups. These counts measure how much terrain work the incremental renderer skipped. Hardware timings and energy use need separate measurements. The comparison against the DS covers simulation and camera state. Water ripples, bubbles, switch particles and animation timing still differ visually.
 
-The 1× and 4× `--verify-drain` runs on Mesa llvmpipe matched a full Vulkan redraw on all 5,305 frames. Each run reused 435 frames and dispatched 2,154,974 of 4,074,240 terrain workgroups. Those counts measure rendering work. A hardware energy comparison is still needed.
+When all eight frames have the same uniform last row, every pixel at least 17 native pixels below the waterline has a fixed tint. This allows 15 pixels of texture and two pixels of wave displacement. The renderer keeps whole 8-pixel rows that were fully covered in both views. The crest, moving sprites and changed scenery still update. With `--actor-clears retained`, Vulkan also preserves the unchanged part of the actor image. Each rotating image uses its own previous waterline.
+
+Both `--verify-drain` runs at 1× and 4× on Mesa llvmpipe matched a full Vulkan redraw on all 5,305 ticks. Each reused 435 unchanged images. The following counts compare the same offscreen route with [b9305e7](https://github.com/Parm-1/nsmbds-remaster/commit/b9305e77c432697dd63d1b06303998e1ff53346d). The terrain saving applies to both the default and retained modes. The actor clear savings require retained mode.
+
+| Work over World 2-3 | Previous | With water reuse |
+|---|---:|---:|
+| Terrain workgroups | 2,154,974 | 2,019,559 |
+| Actor pixels cleared at 1× | 99,074,112 | 81,895,488 |
+| Actor pixels cleared at 4× | 1,423,115,264 | 1,156,711,424 |
+| Terrain tile ID and band uploads in bytes | 1,308,249 | 1,410,168 |
+| Commands recorded at 4× in retained mode | 1,700 | 1,787 |
+
+The extra tile IDs replace some full rectangular dispatches with smaller lists of tiles. These counts measure work submitted to Vulkan. Frame time and energy depend on the driver and hardware.
 
 For a [paired gameplay benchmark](../play/README.md#world-2-3-main-exit), use `--native-route drain` or `--native-route drain-run`.
 
@@ -958,7 +973,7 @@ Both routes finish as Small with two pipe transfers, 200 points on the pole and 
 
 For timing comparisons use the fresh-save movie. At the bellows exit the camera switches to the destination room one frame before the player arrives. The player starts moving again at tick 8,132 of the zero-based `drift` replay. Resuming melonDS from an intermediate save state can change the duration of these transfers.
 
-The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,902 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,804,397 terrain workgroups against 39,860,736 for a full redraw.
+The camera follows the ROM's 11 points at fixed-point precision. On this forward path the simulation activates lifts in order and retires them after they pass the camera. The player, plants and renderer share the active list. It peaks at six of the 23 lifts. The renderer reuses resident meshes and animation poses for the lifts, shooting plant, pump and cork. The linked Mesa software Vulkan test matched a full native redraw across 51,902 ticks, skipping 4,122 unchanged images. The incremental renderer issued 14,603,720 terrain workgroups against 39,860,736 for a full redraw.
 
 The tested route takes the main exit. Alternate paths, collectibles and all possible lift transfers still need testing. The pipe stretches as pressure rises, the airborne cork rotates in the screen plane and the camera stays wide during the victory zoom. The single gameplay view and simplified HUD still differ from the DS presentation.
 

@@ -12,6 +12,8 @@ namespace native {
 struct Address {
     unsigned world, course, area;
     static Address parse(std::string_view value);
+    // Zero outside the main-world tables. Slot numbers start at one.
+    static unsigned areaCount(unsigned world, unsigned course);
     unsigned index() const;
 };
 enum class Pipe { None, Up, Down, Left, Right };

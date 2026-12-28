@@ -39,6 +39,10 @@ struct Actor {
     bool yaw : 1 = false, spring : 1 = false;
     // Apply after yaw and before signed scale for a horizontal pipe.
     bool swapAxes : 1 = false;
+    // Host hint for the last water draw. Whole 8-pixel rows from
+    // the screen bottom covered edge to edge by this pose's fixed
+    // tint across all phases and texture frames. Zero disables reuse.
+    std::uint8_t flatWaterRows : 5 = 0;
     // The castle reuses the two signed turn components for a rope's
     // bend in 1/128 pixels or the phases of the two surface waves.
     // Water uses the same wave strip as lava and finishes the list.

@@ -31,6 +31,11 @@ struct ActorEdits {
     enum Change : std::uint8_t { Project, Repaint, Same };
     std::vector<Change> changes;
     unsigned prefix = 0, suffix = 0, matches = 0, repaints = 0;
+    int waterBottom = 192;
+
+    bool canRetain() const {
+        return matches || waterBottom < 192;
+    }
 
     static Change classifyEdit(const Actor &a, const Actor &b) {
         // Palettes never affect coverage. The wave mesh already bounds
@@ -51,6 +56,7 @@ struct ActorEdits {
     // The first and last mismatches are already known after the two scans.
     bool compare(std::span<const Actor> before, std::span<const Actor> next) {
         prefix = suffix = matches = repaints = 0;
+        waterBottom = 192;
         unsigned shared = unsigned(std::min(before.size(), next.size()));
         while (prefix < shared && before[prefix] == next[prefix]) {
             ++prefix;
@@ -66,6 +72,19 @@ struct ActorEdits {
             ++suffix;
         }
         matches = prefix + suffix;
+        // A moving water strip can still end in the same constant
+        // tint. Only the intersection at the same depth survives. A
+        // depth change can move the water behind an unchanged sprite.
+        // Keep the draw itself changed so its projection and animation
+        // are updated, even if no other actor stayed in place.
+        if (!suffix && prefix < shared && next.back().flatWaterRows) {
+            const auto &a = before.back(), &b = next.back();
+            if (a.effect == Actor::Effect::Water && b.effect == Actor::Effect::Water && a.pose == b.pose &&
+                a.first == b.first && a.count == b.count && a.anchor[3] == b.anchor[3] && a.clip == Actor::Clip{} &&
+                b.clip == Actor::Clip{} && a.flatWaterRows <= 24 && b.flatWaterRows <= 24) {
+                waterBottom -= 8 * std::min(a.flatWaterRows, b.flatWaterRows);
+            }
+        }
         if (!aligned) {
             // Insertions and removals can shift every intervening draw.
             changes.clear();
@@ -110,14 +129,17 @@ struct ActorEdits {
         }
         // A mesh or texture change drops the draw list but the former
         // pixels must still be erased. Handle an all-culled list here too.
-        if (!matches || actors.empty()) {
+        if (!canRetain() || actors.empty()) {
             damage.include(old.covered);
             damage.include(covered);
             return;
         }
         auto mark = [&](const ActorCoverage::Projection &list, unsigned i) {
+            // Underwater sprites and changes to the scenery still
+            // damage their own tiles, including below the waterline.
+            int limit = i + 1 == list.ends.size() ? waterBottom : 192;
             for (auto c : list[i]) {
-                damage.add(c.left, c.top, c.right, c.bottom);
+                damage.add(c.left, c.top, c.right, std::min<int>(c.bottom, limit));
             }
         };
         if (!changes.empty()) {

@@ -1799,7 +1799,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         };
         const auto &diff = sharedColor ? edits : targetEdits;
         // When all actors move, emit instances as they are projected.
-        bool retain = retainedPass && diff.matches;
+        bool retain = retainedPass && diff.canRetain();
         if (!retain && !reuseMask) {
             return bounds.project(view.coverage.tiles, actors, visit, reuse, &projected);
         }

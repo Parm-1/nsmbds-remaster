@@ -157,10 +157,14 @@ Address Address::parse(std::string_view value) {
     a.index();
     return a;
 }
+unsigned Address::areaCount(unsigned world, unsigned course) {
+    if (world < 1 || world > 8 || course < 1 || course > unsigned(GetSubgroupCount(world - 1))) {
+        return 0;
+    }
+    return GetItemCount(world - 1, course - 1);
+}
 unsigned Address::index() const {
-    require(world >= 1 && world <= 8 && course >= 1 && course <= unsigned(GetSubgroupCount(world - 1)) && area >= 1 &&
-                area <= unsigned(GetItemCount(world - 1, course - 1)),
-            "No such course area");
+    require(area >= 1 && area <= areaCount(world, course), "No such course area");
     return ComputeFlatItemIndex(world - 1, course - 1, area - 1);
 }
 

@@ -773,6 +773,68 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     CHECK(gpu.terrainStats().actorInstances - before.actorInstances == actors.size());
     actors.clear();
     check();
+
+    // Alternate two visibly different surfaces with the same translucent
+    // last row. No stationary draw is available to trigger retention.
+    auto corner = [](float x, float y) {
+        return g3::Vertex{{x, y, 0, 0}, 0, 0, 0xffffffff, WaveTexture::waterBase / 8, WaveTexture::material};
+    };
+    g3::Vertex bank[] = {vertices[0],  vertices[1],    vertices[2],     vertices[3],
+                         corner(0, 4), corner(256, 4), corner(0, -192), corner(256, -192)};
+    g3::ActorPose poses[] = {{0, 6, 0}, {6, 6, 4}};
+    g3::Index elements[] = {0, 1, 2, 1, 2, 3, 0, 1, 2, 1, 2, 3};
+    std::array<g3::Word, 2 * WaveTexture::texels> texture;
+    for (unsigned i = 0; i < texture.size(); ++i) {
+        texture[i] = i % WaveTexture::texels >= 240 ? 0x80603010 : i < WaveTexture::texels ? 0x800000ff : 0x80ff0000;
+    }
+    for (auto renderer : {&gpu, &full}) {
+        renderer->writeTexture(WaveTexture::waterBase, std::as_bytes(std::span(texture)));
+        renderer->loadActors(bank, elements, poses);
+    }
+    g3::Actor layer{6, 6, {0, 47, 1, .08f}};
+    layer.pose = 1;
+    layer.effect = g3::Actor::Effect::Water;
+    layer.flatWaterRows = 16;
+    actors = {layer};
+    // Prime rotating images in phase. Every measured step must then
+    // change both the last presented surface and its target image.
+    for (unsigned i = 0; i < 3; ++i) {
+        actors.back().paletteShift ^= WaveTexture::stride;
+        check(true);
+    }
+    start = gpu.terrainStats();
+    for (unsigned i = 0; i < 6; ++i) {
+        actors.back().paletteShift ^= WaveTexture::stride;
+        check();
+    }
+    end = gpu.terrainStats();
+    CHECK(end.partialActorPasses - start.partialActorPasses == 6);
+    CHECK(end.terrainGroups - start.terrainGroups == 6 * 3 * 32);
+    CHECK(end.actorPixels - start.actorPixels == 6 * 3 * 32 * 64 * scale * scale);
+
+    // Move the surface in both directions while a submerged sprite
+    // enters, moves under the preserved rows and leaves the scene.
+    for (int i = 0; i < 12; ++i) {
+        if (i == 2) {
+            actors.insert(actors.begin(), g3::Actor{0, 6, {32, 136, 1, .5f}});
+        } else if (i == 8) {
+            actors.erase(actors.begin());
+        }
+        if (actors.size() == 2) {
+            actors.front().anchor[0] += 8;
+        }
+        int rise = std::min(i, 11 - i);
+        actors.back().anchor[1] = float(47 - 8 * rise);
+        actors.back().flatWaterRows = 16 + rise;
+        check(i == 6);
+    }
+    // The same tint behind a stationary sprite changes its appearance.
+    actors.insert(actors.begin(), g3::Actor{0, 6, {32, 136, 1, .5f}});
+    for (unsigned i = 0; i < 3; ++i) {
+        check();
+    }
+    actors.back().anchor[3] = .9f;
+    check();
 }
 
 static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
@@ -2400,14 +2462,9 @@ int main(int argc, char **argv) {
         unsigned entrances = 0, links = 0, slides = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {
-            for (unsigned c = 1; c <= 12; c++) {
-                for (unsigned a = 1; a <= 3; a++) {
+            for (unsigned c = 1; auto count = Address::areaCount(w, c); ++c) {
+                for (unsigned a = 1; a <= count; ++a) {
                     Address at{w, c, a};
-                    try {
-                        at.index();
-                    } catch (const std::runtime_error &) {
-                        continue;
-                    }
                     CHECK(at.index() == index);
                     rom.load(at, *area);
                     entrances += area->entrances.size();

@@ -390,6 +390,53 @@ static void actorHistory() {
         CHECK(check(larger, base, extra, base.size()) == g3::ActorRepaint::Reuse);
         CHECK(edits.matches == base.size() && plan.retained == base.size());
     }
+
+    // A wave with a 24-pixel changing band and a uniform tint below.
+    // Reuse the lower rows even when the last draw is the only draw.
+    g3::Actor wave{0, 6, {0, 64, 32, .08f}};
+    wave.scaleY = 16;
+    wave.effect = g3::Actor::Effect::Water;
+    wave.flatWaterRows = 13;
+    auto ripple = wave;
+    ripple.turn[0] = 512;
+    g3::TerrainDamage band;
+    band.add(0, 64, 256, 88);
+    CHECK(check(std::span(&wave, 1), std::span(&ripple, 1), band, 1) == g3::ActorRepaint::Partial);
+    CHECK(edits.canRetain() && !edits.matches && edits.repaintOnly() && plan.box.bottom == 88);
+
+    // The moving surface must restore the old edge in either direction.
+    // Edits below the surface survive the water cut, including a change
+    // in the length of the list and the removal of the last sprite.
+    auto higher = ripple;
+    higher.anchor[1] -= 8;
+    higher.scaleY = 17;
+    higher.flatWaterRows = 14;
+    band.add(0, 56, 256, 64);
+    g3::Actor swimmer{0, 6, {16, 136, 1, .5f}};
+    g3::Actor withSwimmer[] = {swimmer, higher};
+    band.add(16, 136, 24, 144);
+    CHECK(check(std::span(&wave, 1), withSwimmer, band, 2) == g3::ActorRepaint::Partial);
+    CHECK(!edits.matches && !edits.repaints && plan.box.bottom == 144);
+    CHECK(check(withSwimmer, std::span(&wave, 1), band, 1) == g3::ActorRepaint::Partial);
+    swimmer.anchor[0] += 16;
+    g3::Actor shifted[] = {swimmer, wave};
+    band.add(32, 136, 40, 144);
+    CHECK(check(withSwimmer, shifted, band, 2) == g3::ActorRepaint::Partial);
+    CHECK(!edits.matches && plan.draws.size() == 2);
+
+    // Ordinary water, clipped draws and the first frame lack a proof
+    // for both views. In each case the full strip must be restored.
+    g3::TerrainDamage entire;
+    entire.add(0, 64, 256, 192);
+    CHECK(check({}, std::span(&wave, 1), entire, 1) == g3::ActorRepaint::Full);
+    ripple.flatWaterRows = 0;
+    CHECK(check(std::span(&ripple, 1), std::span(&wave, 1), entire, 1) == g3::ActorRepaint::Full);
+    ripple.flatWaterRows = 13;
+    ripple.clip.left = 16;
+    CHECK(check(std::span(&wave, 1), std::span(&ripple, 1), entire, 1) == g3::ActorRepaint::Full);
+    ripple.clip = {};
+    ripple.anchor[3] = .9f;
+    CHECK(check(std::span(&wave, 1), std::span(&ripple, 1), entire, 1) == g3::ActorRepaint::Full);
 }
 
 static void boardCoverage() {
@@ -3703,20 +3750,29 @@ static void blocksRun(const Cartridge &cart) {
     CHECK(s.dying() && s.player.x == 15116128 && s.player.y == 1585600 && s.remainingFixed() == 1489360);
 }
 
-static void driftRun(const Cartridge &cart) {
+static std::vector<Address> driftRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 13);
     Resources gpu;
     Models models(cart, gpu, level);
     Stage s(level);
+    // A clear belongs to a course slot, even when the exit is in
+    // another area. Record it before the transition replaces the room.
+    std::vector<Address> clears;
+    auto recordClear = [&] {
+        CHECK(s.cleared());
+        clears.push_back(s.room().address);
+    };
     for (unsigned t = 0; t < Controls::blocksRunTicks; ++t) {
         if (Controls::startsNextCourse(t)) {
-            CHECK(s.cleared() && s.advance());
+            recordClear();
+            CHECK(s.advance());
         }
         s.step(Controls::driftRun(t));
         s.dirty.clear();
     }
-    CHECK(Controls::startsNextCourse(Controls::blocksRunTicks) && s.cleared() && s.advance());
+    recordClear();
+    CHECK(Controls::startsNextCourse(Controls::blocksRunTicks) && s.advance());
     CHECK(s.room().skyLiftCourse() && s.completedStars == 14 && s.extraLives == 3 && s.coins == 48);
     auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
     std::uint32_t hash = 2166136261u, scroll = hash;
@@ -3751,6 +3807,7 @@ static void driftRun(const Cartridge &cart) {
         }
         s.dirty.clear();
     }
+    recordClear();
     CHECK(peak == 6 && hash == 0x0d7465d8u && scroll == 0xec45c5bfu);
     CHECK(s.ticks == 8301 && s.goal.points == 200 && s.goal.timeBonus == 6200);
     CHECK(s.coins == 61 && s.completedStars == 14 && !s.starCoinMask && s.extraLives == 3);
@@ -3766,6 +3823,36 @@ static void driftRun(const Cartridge &cart) {
         CHECK(s.dying() == (t == 6138));
     }
     CHECK(s.deaths == 1 && s.player.x == 23070016 && s.player.y == 1812201);
+    return clears;
+}
+
+// Keep the denominator independent of the preload chain. A readable
+// area proves that the loader works, even in a course we cannot finish.
+static void courseCoverage(const Cartridge &cart) {
+    auto clears = driftRun(cart);
+    auto room = std::make_unique<Course>();
+    unsigned slots = 0, loaded = 0, verified = 0;
+    for (unsigned world = 1; world <= 8; ++world) {
+        unsigned courses = 0, areas = 0, exits = 0;
+        for (unsigned c = 1; auto count = Address::areaCount(world, c); ++c) {
+            ++courses;
+            for (unsigned a = 1; a <= count; ++a) {
+                Address at{world, c, a};
+                CHECK(at.index() == loaded + areas);
+                cart.load(at, *room);
+                ++areas;
+            }
+            exits += std::ranges::any_of(clears, [&](Address at) { return at.world == world && at.course == c; });
+        }
+        std::cout << "world=" << world << " loaded_areas=" << areas << " course_slots=" << courses
+                  << " verified_clears=" << exits << " unverified=" << courses - exits << '\n';
+        slots += courses;
+        loaded += areas;
+        verified += exits;
+    }
+    CHECK(slots == 86 && loaded == 176 && verified == clears.size());
+    std::cout << "route=drift-run loaded_areas=" << loaded << " course_slots=" << slots
+              << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
 static void wheelsRun(const Cartridge &cart) {
@@ -4103,6 +4190,9 @@ static void chuteRun(const Cartridge &cart) {
                 CHECK(s.waterLevel() == 672 - int(t - 2741));
                 CHECK(!draws.empty() && draws.back().effect == g3::Actor::Effect::Water);
                 CHECK(draws.back().count == (!cadence && t == 2965 ? 6u : 136u * 6));
+                if (t == 2813 && cadence == 26) {
+                    CHECK(draws.back().flatWaterRows == 9);
+                }
             } else if (t == 2830) {
                 CHECK(s.swimming == bool(cadence));
             } else if (t == 2893) {
@@ -4570,7 +4660,8 @@ static void benchmarkHistory() {
                     region = bounds.project(covered.tiles, draws, [](const auto &, bool) {}, lookup, &next);
                 }
                 edits.include(damage, history, draws, next, covered);
-                auto mode = edits.matches ? plan.select(covered, damage, region, draws, next) : g3::ActorRepaint::Full;
+                auto mode =
+                    edits.canRetain() ? plan.select(covered, damage, region, draws, next) : g3::ActorRepaint::Full;
                 result.replayed += mode == g3::ActorRepaint::Full ? draws.size() : plan.draws.size();
                 result.damage += std::uint64_t(damage.tiles[2]) + damage.tiles[8] + damage.tiles[10];
                 result.writes += history.replace(draws, covered, next, incremental ? &edits : nullptr);
@@ -4617,6 +4708,10 @@ static void benchmarkHistory() {
 
 int main(int argc, char **argv) {
     std::string_view option = argc > 1 ? argv[1] : "";
+    if (argc == 3 && option == "--coverage") {
+        courseCoverage(Cartridge(argv[2]));
+        return 0;
+    }
     if (argc == 2 && option == "--benchmark-history") {
         benchmarkHistory();
         return 0;
@@ -4632,8 +4727,8 @@ int main(int argc, char **argv) {
         benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
-    if (argc > 2 || benchmark) {
-        std::cerr << "Usage: g3_course_core_tests [--benchmark-history | "
+    if (argc > 2 || benchmark || option == "--coverage") {
+        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift] ROM]\n";
         return 2;
     }
@@ -4706,7 +4801,7 @@ int main(int argc, char **argv) {
         oasisRun(cart);
         wheelsRun(cart);
         blocksRun(cart);
-        driftRun(cart);
+        courseCoverage(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, duelReplay);

@@ -2620,11 +2620,21 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         // DrawIfSetAndNotBelowBound raises the visual waterline by two
         // pixels without moving the simulation's centre sensor.
         int y = stage.waterLevel() - 2 - int(view.y);
-        // Both terms together move the water crest by at most two pixels.
-        if (y <= -17 && y >= -288 && sewer->submerged.count) {
+        // A crest can dip two pixels. Below it the sampler clamps
+        // to row 15, checked across all eight frames at upload time.
+        constexpr int flat = 15 + 2;
+        static_assert(waterWave.firstHeight + waterWave.secondHeight <= 2 * 4096);
+        // Only claim a full-width lower band if the 480-pixel strip
+        // reaches the bottom of the display. Keep the original mesh.
+        bool reachesBottom = sewer->submerged.count && y >= 192 - 480;
+        if (reachesBottom && y <= -flat) {
             visible.push_back(sewer->submerged);
         } else if (y < 196 && y >= -480) {
-            wave(sewer->surface, waterWave, y, stage.waterTicks + 1);
+            auto surface = sewer->surface;
+            if (reachesBottom && y + flat < 192) {
+                surface.flatWaterRows = (192 - y - flat) / 8;
+            }
+            wave(surface, waterWave, y, stage.waterTicks + 1);
         }
     }
     return visible;
