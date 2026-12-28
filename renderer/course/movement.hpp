@@ -1612,6 +1612,7 @@ class Stage {
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
+    bool swimRebound = false;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {

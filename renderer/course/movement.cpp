@@ -371,7 +371,7 @@ void Stage::place(const Course::Entrance *entry) {
     dunes.assign(course->dunes.size(), Dune{course->batteryHall()});
     sandButtons.assign(course->sandSwitches.size(), {});
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
-    swimming = false;
+    swimming = swimRebound = false;
     waterRise = 0;
     skidding = false;
     landing = -1;
@@ -2259,6 +2259,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 cannon = {};
             }
             if (controlled && (info & (block | brick))) {
+                // An underside strike sets the player's surface flag
+                // for the next swim update, even if the tile changes.
+                swimRebound = swimming;
                 strike(probe, top, info);
                 // A wide underside contact can break both plain bricks
                 // at a seam. A question block still gets only one strike.
@@ -4785,7 +4788,10 @@ void Stage::finishTower() {
 // swimming. On entry it also bleeds off running speed for four steps.
 void Stage::swim(Controls input, bool pressed) {
     auto &p = player;
-    bool standing = p.grounded && !pressed;
+    // AdvanceSwim switches to ground movement before testing Jump on
+    // landing. A new press on a later grounded tick can start a stroke.
+    bool standing = p.grounded && (swimming || !pressed);
+    bool rebound = std::exchange(swimRebound, false);
     strokeTicks = !swimming || (input.jump != held) || standing ? 0 : strokeTicks + 1;
     swimming = !standing;
     alwaysRise = false;
@@ -4826,7 +4832,10 @@ void Stage::swim(Controls input, bool pressed) {
         p.vy = 2 * unit + (course->underwater ? gVerticalAccelerationTables[0][6] : 0);
         return;
     }
-    if (pressed) {
+    if (rebound) {
+        // The strike overrides a paddle impulse before water drag.
+        p.vy = 0x1e00;
+    } else if (pressed) {
         p.vy = std::max(-0x2000, (p.grounded ? 0 : p.vy) - 0x1400);
     }
     // AdvanceSwim applies buoyancy after a plunge until downward speed
@@ -5069,7 +5078,7 @@ void Stage::step(Controls input) {
     bool submerged = course->underwater || (course->water && p.y - centre >= course->water->level * unit - waterRise);
     bool surfacing = swimming && !submerged && p.vy <= 0;
     if (!submerged) {
-        swimming = false;
+        swimming = swimRebound = false;
         submergedTicks = 0;
     }
     if (hanging && (input.vertical > 0 || (flags(p.x, p.y - height()) & 0xf000) != 0x6000)) {

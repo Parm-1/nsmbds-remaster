@@ -4466,6 +4466,39 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
         }
     }
 
+    // Alternate USA traces through the last swim, up to the first
+    // Cheep Chomp grab. One hits a brick. The other lands under the pipe.
+    for (bool land : {false, true}) {
+        s.restart();
+        hash = scroll = 2166136261u;
+        unsigned end = land ? 4210 : 3302;
+        for (unsigned t = 0; t < end; ++t) {
+            auto keys = Controls::coast(t);
+            if (!land && t >= Controls::jetsTicks) {
+                bool stroke = t >= 3001 && (t < 3041 ? (t - 3001) % 20 < 9 : (t - 3041) % 38 < 13);
+                keys = {1, false, stroke};
+            } else if (land && t >= 3900) {
+                keys = t < 4045 ? Controls{1, false, (t - 3040) % 37 < 10, t >= 4000 ? -1 : 0} : Controls{};
+            }
+            s.step(keys);
+            hash = towerSample(hash, s);
+            auto view = s.camera();
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+            if (!land && t == 3054) {
+                CHECK(s.swimming && s.player.y == 1703936 && !s.player.vy);
+            } else if (!land && t == 3055) {
+                CHECK(s.player.y == 1711232 && s.player.vy == 7296);
+            } else if (land && t == 3928) {
+                CHECK(s.player.grounded && !s.swimming && s.player.vx == 4544);
+            } else if (land && t == 3965) {
+                CHECK(s.swimming && !s.player.grounded && s.player.vy == -4944);
+            }
+            s.dirty.clear();
+        }
+        CHECK(hash == (land ? 0x7bc95036u : 0x25105da9u));
+        CHECK(scroll == (land ? 0xd519b46du : 0xca551b0cu));
+    }
+
     s.restart();
     deaths = s.deaths;
     hash = scroll = 2166136261u;
