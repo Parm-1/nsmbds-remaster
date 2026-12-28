@@ -682,6 +682,35 @@ static void underwaterUpdates() {
     CHECK(s.underwaterRandom.state == random.state);
 }
 
+static void movingCoinTrails() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 128;
+    room->spawnY = 96;
+    room->underwater = true;
+    room->angledCoins = {{64, 64, 1448, 1448, true}, {216, 64, 1448, 1448, true}};
+    Stage s(*room);
+    auto capacity = s.angledCoins.capacity();
+    CHECK(capacity >= 6 && s.angledCoins.size() == 2);
+    s.step({});
+    CHECK(s.angledCoins.size() == 4);
+    auto child = [&](unsigned index, int x, int y, int vx, int vy) {
+        const auto &c = s.angledCoins[index];
+        CHECK(!c.age && !c.trail && c.body.x == x * u && c.body.y == y * u);
+        CHECK(c.body.vx == vx && c.body.vy == vy);
+    };
+    child(2, 40, 48, 1892, 784);
+    child(3, 240, 48, -1892, 784);
+    s.step({});
+    CHECK(s.angledCoins.size() == 6 && s.angledCoins[2].age == 1);
+    child(4, 16, 64, 2048, 0);
+    child(5, 264, 64, -2048, 0);
+    s.step({});
+    CHECK(s.angledCoins.size() == 6 && s.angledCoins.capacity() == capacity);
+}
+
 static void currentBubbles() {
     constexpr int u = Body::unit;
     CourseRandom random{41}, expected = random;
@@ -4415,9 +4444,48 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
             CHECK(s.player.x == 4358464 && s.player.y == 2023424 && s.remainingFixed() == 1098160);
         }
     }
+
+    s.restart();
+    deaths = s.deaths;
+    hash = scroll = 2166136261u;
+    for (unsigned t = 0; t < Controls::coastTicks; ++t) {
+        s.step(Controls::coast(t));
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        // During the victory zoom the native camera keeps the entire playfield.
+        if (t < 4571 || t >= 4755) {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        CHECK(s.cleared() == (t + 1 == Controls::coastTicks));
+        CHECK(s.transfers == unsigned(t >= 219) + unsigned(t >= 4148));
+        if (t >= 3434 && t <= 3436) {
+            // The parent and two children are born on successive updates.
+            int offset = int(t) - 3434;
+            CHECK(std::ranges::any_of(s.angledCoins, [&](const auto &c) {
+                return !c.age && c.body.x == (3336 + 24 * offset) * Body::unit &&
+                       c.body.y == (offset == 1 ? 416 : 432) * Body::unit;
+            }));
+        }
+        if (t >= 3000) {
+            CHECK(s.coins == 80u + unsigned(t >= 3571) + unsigned(t >= 3824));
+        }
+        if (t == 4147 || t == 4148) {
+            CHECK(view.x == 0 && view.y == 64 && s.room().underwater == (t == 4147));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xc54bb826u && scroll == 0xe1d66811u);
+    CHECK(s.deaths == deaths);
+    CHECK(s.room().address.area == 1 && s.room().viewId == 1 && s.atCheckpoint());
+    CHECK(s.ticks == 4351 && !s.seconds() && s.goal.points == 400 && !s.goal.oneUp);
+    CHECK(s.goal.timeBonus == 10650 && s.completedStars == 14 && s.extraLives == 3);
+    std::cout << "coast_run_frames=" << Controls::coastRunTicks << " coins=" << s.coins << '\n';
 }
 
-static Address mummyRun(const Cartridge &cart) {
+static std::array<Address, 2> coastRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 15);
     struct SandResources final : Resources {
@@ -4706,14 +4774,16 @@ static Address mummyRun(const Cartridge &cart) {
     }
     shoreOpening(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return exitAddress;
+    return {exitAddress, s.room().address};
 }
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
-    clears.push_back(mummyRun(cart));
+    for (auto exit : coastRun(cart)) {
+        clears.push_back(exit);
+    }
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -4735,7 +4805,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=mummy-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=coast-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -5398,6 +5468,7 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
+constexpr CpuRoute coastReplay{"coast-run", std::size(sections), Controls::coastRun, Controls::coastRunTicks, "coast"};
 constexpr CpuRoute jetsReplay{"jets-run", std::size(sections), Controls::jetsRun, Controls::jetsRunTicks, "jets"};
 constexpr CpuRoute shoalReplay{"shoal-run", std::size(sections), Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
 constexpr CpuRoute shoreReplay{"shore-run", std::size(sections), Controls::shoreRun};
@@ -5441,7 +5512,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "jets-run") {
+    if (route.name == "coast-run") {
+        CHECK(skipped == (prepare ? 5396u : 0u));
+        CHECK(stage.cleared() && stage.atCheckpoint() && stage.ticks == 4351 && stage.transfers == 2);
+        CHECK(stage.player.x == 1998848 && stage.player.y == 917504 && stage.completedStars == 14 &&
+              stage.coins == 82 && stage.extraLives == 3 && stage.goal.timeBonus == 10650);
+    } else if (route.name == "jets-run") {
         CHECK(skipped == (prepare ? 5224u : 0u));
         CHECK(stage.atCheckpoint() && !stage.cleared() && stage.room().underwater && stage.swimming &&
               stage.ticks == 2756 && stage.transfers == 1);
@@ -5651,9 +5727,11 @@ int main(int argc, char **argv) {
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
-                     option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets";
+                     option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
+                     option == "--benchmark-coast";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-jets"      ? jetsReplay
+        CpuRoute route = option == "--benchmark-coast"     ? coastReplay
+                         : option == "--benchmark-jets"    ? jetsReplay
                          : option == "--benchmark-shoal"   ? shoalReplay
                          : option == "--benchmark-shore"   ? shoreReplay
                          : option == "--benchmark-mummy"   ? mummyReplay
@@ -5672,7 +5750,7 @@ int main(int argc, char **argv) {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal|--benchmark-jets] ROM]\n";
+                     "benchmark-shoal|--benchmark-jets|--benchmark-coast] ROM]\n";
         return 2;
     }
     pacing();
@@ -5692,6 +5770,7 @@ int main(int argc, char **argv) {
     cloudContacts();
     underwaterContacts();
     underwaterUpdates();
+    movingCoinTrails();
     currentBubbles();
     waterlineDeath();
     currentContacts();
@@ -5764,5 +5843,7 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, shoalReplay);
         cpuSample<false>(cart, jetsReplay);
         cpuSample<true>(cart, jetsReplay);
+        cpuSample<false>(cart, coastReplay);
+        cpuSample<true>(cart, coastReplay);
     }
 }

@@ -382,17 +382,22 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route jets --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route jets-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route coast --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route coast-run --runs 2
 ```
 
 The DS boots from a fresh save. Its first movement update on the beach occurs at frame 79,296, counting from zero. The [standalone replays](../course/README.md#world-3-1-beach-and-underwater-opening) use the same gameplay inputs. Starting directly in World 3-1 resets the native counters. Both the DS and the linked native replay carry 78 coins, 14 Star Coins and three extra lives onto the beach.
 
-| Beach route | From World 1-1 | Last location | Beach and swim updates | Linked updates | DS frames from boot |
+| Beach route | From World 1-1 | Last location | World 3-1 updates | Linked updates | DS frames from boot |
 | --- | --- | --- | ---: | ---: | ---: |
 | `shore` | `shore-run` | First swim | 600 | 57,770 | 79,898 |
 | `shoal` | `shoal-run` | Underwater checkpoint | 1,800 | 58,970 | 81,098 |
 | `jets` | `jets-run` | Beyond the pipe currents | 3,000 | 60,170 | 82,298 |
+| `coast` | `coast-run` | Beach flagpole and course clear | 4,828 | 61,998 | 84,127 |
 
-The linked runs measure 18 gameplay intervals. Timing excludes 4,200 startup frames, 17,925 map and entry frames, one repeated frame in the World 2 castle and two extra frames while loading the underwater room. The final map transition takes 1,948 frames, including the save prompt and the turn north at the junction. Keep the last neutral frame before starting the beach controls. Starting a frame early changes when the player enters the pipe. After 219 beach updates the replay holds Down for two extra DS frames and resumes timing at frame 79,517. Always compare from a fresh boot because restoring an emulator state can change the loading delay.
+The linked runs through `jets-run` measure 18 gameplay intervals. The full `coast-run` measures 19. Timing excludes 4,200 startup frames, 17,925 map and entry frames, one repeated frame in the World 2 castle and two extra frames while loading the underwater room. The final map transition takes 1,948 frames, including the save prompt and the turn north at the junction. Keep the last neutral frame before starting the beach controls. Starting a frame early changes when the player enters the pipe. After 219 beach updates the replay holds Down for two extra DS frames and resumes timing at frame 79,517. The return pipe adds one more loading frame at 83,445. Timing resumes at frame 83,446 for the last 681 updates through the flagpole. Always compare from a fresh boot because restoring an emulator state can change the loading delay.
 
 #### World 2-3 main exit
 

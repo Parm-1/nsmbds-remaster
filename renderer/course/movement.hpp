@@ -931,6 +931,26 @@ struct Controls {
     static Controls jetsRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : jets(tick - mummyRunTicks);
     }
+    // Take a lower line past the blocks, then shorten the last strokes
+    // to reach the overhead exit without landing on the seabed.
+    static constexpr unsigned coastTicks = 4828, coastRunTicks = mummyRunTicks + coastTicks;
+    static Controls coast(unsigned tick) {
+        if (tick < jetsTicks) {
+            return jets(tick);
+        }
+        if (tick < 4115) {
+            bool stroke = (tick >= 3010 && tick < 3020) || (tick >= 3040 && tick < 3900 && (tick - 3040) % 37 < 10) ||
+                          (tick >= 3921 && tick < 4049 && (tick - 3921) % 32 < 10);
+            return {1, false, stroke, tick >= 4000 ? -1 : 0};
+        }
+        if (tick < 4264) {
+            return {};
+        }
+        return {1, true, (tick >= 4304 && tick < 4346) || (tick >= 4364 && tick < 4406)};
+    }
+    static Controls coastRun(unsigned tick) {
+        return tick < mummyRunTicks ? mummyRun(tick) : coast(tick - mummyRunTicks);
+    }
     // Extend the last stroke pattern through a fish hit, then wait
     // for the native checkpoint retry in the same room.
     static constexpr unsigned swimHitTicks = 3142;
@@ -1111,7 +1131,7 @@ struct WaterCurrent {
 struct MovingCoin {
     Body body;
     unsigned age = 0;
-    bool horizontalFirst = false;
+    bool horizontalFirst = false, trail = false;
 };
 
 struct FishSchool {

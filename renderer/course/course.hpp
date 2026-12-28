@@ -236,6 +236,7 @@ struct Course {
     };
     struct AngledCoin {
         int x, y, speedX, speedY;
+        bool trail = false;
     };
     struct Current {
         int x, y; // Centre of the pipe opening, in pixels.
@@ -246,6 +247,9 @@ struct Course {
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     static constexpr unsigned fishPerZone = 2;
+    size_t movingCoinCapacity() const {
+        return angledCoins.size() + 2 * std::ranges::count(angledCoins, true, &AngledCoin::trail);
+    }
     size_t fishCapacity() const {
         return fish.size() + fishPerZone * fishZones.size();
     }

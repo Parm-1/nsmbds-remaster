@@ -294,7 +294,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
-    bool fixedHorizon = course->coastCourse() && (course->width == 256 || course->underwater);
+    bool fixedHorizon = course->coastCourse() && (course->address.area == 1 || course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
     roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
     roomRules.hasFish = course->fishCapacity() != 0;
@@ -331,7 +331,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     firstCurrent = lastCurrent = 0;
     angledCoins.clear();
-    angledCoins.reserve(course->angledCoins.size());
+    angledCoins.reserve(course->movingCoinCapacity());
     nextAngledCoin = 0;
     fish.clear();
     nextFish = 0;
@@ -634,6 +634,9 @@ void Stage::place(const Course::Entrance *entry) {
             default:
                 break;
         }
+    }
+    if (course->coastCourse() && course->goal) {
+        cameraY = course->top + course->height - 192;
     }
     // Spawn records are sorted by X. At a mid-course entrance the
     // camera can uncover new records on either side of the player.
@@ -1201,10 +1204,13 @@ g3::Camera Stage::camera(bool collision) const {
         bool closing = transit.destination != nullptr;
         int phase = closing ? int(transit.timing(*transit.destination).close - transit.wait) : int(transit.wait) - 35;
         if (closing && transit.wait == 1) {
-            // The destination view latches before the player moves through
-            // the last pipe in 2-5 and the bellows exit in 2-6.
+            // These exits latch the new scroll registers during the
+            // last fully black frame before the player changes rooms.
             const auto &target = *transit.destination;
-            if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
+            if (target.coastCourse() && target.goal) {
+                view =
+                    target.camera(transit.exit->position().x - 128, target.top + target.height - 192, ticks, collision);
+            } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
                 int offset = target.blockCourse() ? target.walking.upper : 32;
                 view = target.camera(transit.exit->position().x - 128, transit.exit->y - offset, ticks, collision);
             }
@@ -1359,7 +1365,7 @@ void Stage::spawnAngledCoins(int left) {
         if (at.x >= left - 56) {
             int vx = at.x * unit > player.x ? -at.speedX : at.speedX;
             bool horizontal = underwaterRandom.choose(2);
-            angledCoins.push_back({{at.x * unit, at.y * unit, vx, at.speedY}, 0, horizontal});
+            angledCoins.push_back({{at.x * unit, at.y * unit, vx, at.speedY}, 0, horizontal, at.trail});
         }
     }
 }
@@ -1369,6 +1375,7 @@ void Stage::advanceAngledCoins(int left) {
     // Use the same probes as coinContacts, translated into coin space
     // so fractional positions survive all the way to the contact test.
     auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
+    bool emit = false;
     advanceAndErase(angledCoins, [&](MovingCoin &coin) {
         auto &b = coin.body;
         if (b.x < (left - 128) * unit || b.x > (left + 384) * unit ||
@@ -1393,8 +1400,28 @@ void Stage::advanceAngledCoins(int left) {
         b.x += b.vx;
         b.y += b.vy;
         ++coin.age;
+        emit |= coin.trail && coin.age <= 2;
         return false;
     });
+    if (emit) {
+        // AdvanceAngledMoveWithTrail creates one coin on each of the
+        // first two updates. Keep the birth positions fixed relative
+        // to the original spawn and leave new coins still for one tick.
+        for (size_t i = 0, count = angledCoins.size(); i < count; ++i) {
+            const auto &coin = angledCoins[i];
+            if (!coin.trail || coin.age > 2) {
+                continue;
+            }
+            const auto &b = coin.body;
+            int direction = b.vx < 0 ? -1 : 1;
+            int age = int(coin.age);
+            int x = b.x - age * (b.vx + direction * 24 * unit);
+            int y = b.y - age * b.vy - (age == 1 ? tileSize : 0);
+            int vx = direction * (age == 1 ? 1892 : 2048);
+            bool horizontal = underwaterRandom.choose(2);
+            angledCoins.push_back({{x, y, vx, age == 1 ? 784 : 0}, 0, horizontal});
+        }
+    }
     spawnAngledCoins(left);
 }
 

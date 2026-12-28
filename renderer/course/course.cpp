@@ -816,15 +816,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
         }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
-        // individual coins (1) or a trail creator (2). Decode only
-        // the two individual angles used in the underwater passage.
+        // individual coins (1) or a trail creator (2). Both creators
+        // in the underwater passage start at 45 degrees.
         if (c.coastCourse() && address.area == 2 && kind == 0x39 && !word(entry, 6)) {
             auto param = dword(entry, 8);
-            if (param == 0x101 || param == 0x201) {
+            bool trail = param == 0x102 || param == 0x202;
+            if (param == 0x101 || param == 0x201 || trail) {
                 // Half a pixel per update at 22.5 or 45 degrees, rounded
                 // from the original fixed12 sine and cosine tables.
-                bool steep = param == 0x201;
-                c.angledCoins.push_back({x + 8, y + 16, steep ? 1448 : 1892, steep ? 1448 : 784});
+                bool steep = trail || param == 0x201;
+                c.angledCoins.push_back({x + 8, y + 16, steep ? 1448 : 1892, steep ? 1448 : 784, trail});
             }
         }
         // Plain, grid-aligned placed coins can share the animated

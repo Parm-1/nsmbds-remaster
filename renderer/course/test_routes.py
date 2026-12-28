@@ -93,7 +93,7 @@ for checkpoint, length, total in (('iron', 1601, 53503), ('barrage', 2279, 54181
     report += f'route={checkpoint}-run ticks={total} {timings}\n'
     samples = parse_replay(report, checkpoint + '-run')
     assert samples[checkpoint]['ticks'] == length and samples['total']['ticks'] == total
-for section, ticks in [('shore', 600), ('shoal', 1800), ('jets', 3000)]:
+for section, ticks in [('shore', 600), ('shoal', 1800), ('jets', 3000), ('coast', 4828)]:
     coast_sections = drift_sections + [('mummy', 5268), (section, ticks)]
     report = ''.join(f'route={section}-run section={name} ticks={n} {timings}\n' for name, n in coast_sections)
     report += f'route={section}-run ticks={57170 + ticks} {timings}\n'
@@ -229,11 +229,14 @@ shoal = route('shoal')
 shoal_run = route('shoal-run')
 jets = route('jets')
 jets_run = route('jets-run')
+coast = route('coast')
+coast_run = route('coast-run')
 mummy = route('mummy')
 mummy_run = route('mummy-run')
 assert shore_run == mummy_run + shore and len(shore_run) == 57770
 assert shoal[:len(shore)] == shore and shoal_run == mummy_run + shoal and len(shoal_run) == 58970
 assert jets[:len(shoal)] == shoal and jets_run == mummy_run + jets and len(jets_run) == 60170
+assert coast[:len(jets)] == jets and coast_run == mummy_run + coast and len(coast_run) == 61998
 assert mummy[:len(tomb)] == tomb and mummy_run == drift_run + mummy and len(mummy_run) == 57170
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
@@ -260,6 +263,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('shore', '3-1', 600, shore),
                                     ('shoal', '3-1', 1800, shoal),
                                     ('jets', '3-1', 3000, jets),
+                                    ('coast', '3-1', 4828, coast),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -302,7 +306,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (mummy, 0xd8d98dd0), (mummy_run, 0x710809f6),
                        (shore, 0x14fb1174), (shore_run, 0xe00911d7),
                        (shoal, 0xf77e118e), (shoal_run, 0x16780f1d),
-                       (jets, 0xe4e29dd2), (jets_run, 0xc63f2979)):
+                       (jets, 0xe4e29dd2), (jets_run, 0xc63f2979),
+                       (coast, 0xb018c749), (coast_run, 0x95463f0a)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

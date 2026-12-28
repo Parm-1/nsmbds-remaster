@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**15 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-and-key) clears seven courses in World 1 and eight in World 2. It finishes the World 2 castle by defeating Mummipokey, collecting the key and walking out of the arena.
+**16 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-1-beach-and-underwater-opening) clears seven courses in World 1, eight in World 2 and World 3-1. It reaches the flag on the beach after 61,998 gameplay updates with 82 coins, 14 Star Coins and three extra lives.
 
-The port continues into [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening). The native replay enters the beach pipe, swims through two schools of Cheep Cheeps, crosses the checkpoint and navigates the currents above and below seven underwater pipes. A separate replay follows a fish collision through the underwater death animation and a direct checkpoint retry. World 3-1 remains outside the clear count because the route ends before the flagpole.
+In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. A separate test follows a fish collision through the underwater death animation and a direct checkpoint retry.
 
 The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
@@ -66,7 +66,7 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-1
 
 Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
-To try the World 3-1 opening in a 1080p window, run
+To play World 3-1 in a 1080p window, run
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-1 --window-height 1080 --scale 4
@@ -100,11 +100,11 @@ Normal play stores a `.g3.sav` file beside the ROM. Use `--fresh-save` for a tem
 
 ## Benchmark the port against melonDS
 
-The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the castle benchmark from the repository root.
+The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the World 3-1 benchmark from the repository root.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route mummy --runs 2
+  --native-course build/linux/course/g3_course --native-route coast --runs 2
 ```
 
 | Route | Measured gameplay | Updates |
@@ -117,6 +117,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`shoal-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 checkpoint | 58,970 |
 | [`jets`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 beach through the pipe currents | 3,000 |
 | [`jets-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 pipe currents | 60,170 |
+| [`coast`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 from the beach to the flagpole | 4,828 |
+| [`coast-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 flagpole | 61,998 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 

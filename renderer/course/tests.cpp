@@ -2167,13 +2167,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
+    bool coast = mode == "--verify-coast" || mode == "--verify-coast-run";
     bool swimHit = mode == "--verify-swim-hit";
     bool jets = mode == "--verify-jets" || mode == "--verify-jets-run";
     bool shoal = mode == "--verify-shoal" || mode == "--verify-shoal-run";
-    bool shore = swimHit || mode == "--verify-jets" || mode == "--verify-shoal" || mode == "--verify-shore" ||
-                 mode == "--verify-rectangles";
-    bool shoreRun = mode == "--verify-jets-run" || mode == "--verify-shoal-run" || mode == "--verify-shore-run" ||
-                    mode == "--verify-rectangles-run";
+    bool shore = swimHit || mode == "--verify-coast" || mode == "--verify-jets" || mode == "--verify-shoal" ||
+                 mode == "--verify-shore" || mode == "--verify-rectangles";
+    bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
+                    mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
@@ -2266,7 +2267,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = swimHit     ? Controls::swimHitTicks
+    auto ticks = coast       ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
+                 : swimHit   ? Controls::swimHitTicks
                  : jets      ? (shoreRun ? Controls::jetsRunTicks : Controls::jetsTicks)
                  : shoal     ? (shoreRun ? Controls::shoalRunTicks : Controls::shoalTicks)
                  : shoreRun  ? Controls::shoreRunTicks
@@ -2312,7 +2314,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = swimHit     ? Controls::swimHit
+    auto controls = coast       ? (shoreRun ? Controls::coastRun : Controls::coast)
+                    : swimHit   ? Controls::swimHit
                     : jets      ? (shoreRun ? Controls::jetsRun : Controls::jets)
                     : shoal     ? (shoreRun ? Controls::shoalRun : Controls::shoal)
                     : shoreRun  ? Controls::shoreRun
@@ -2416,7 +2419,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (swimHit) {
+    if (coast) {
+        CHECK(stage.cleared() && stage.room().coastCourse() && stage.transfers == 2 && !stage.doors);
+        CHECK(stage.room().address.area == 1 && stage.room().viewId == 1 && stage.atCheckpoint());
+        CHECK(stage.ticks == 4351 && !stage.seconds() && !stage.starCoinMask && !stage.stomps);
+        CHECK(stage.goal.points == 400 && !stage.goal.oneUp && stage.goal.timeBonus == 10650);
+        CHECK(stage.coins == (shoreRun ? 82u : 4u) && stage.extraLives == (shoreRun ? 3u : 0u));
+        CHECK(stage.completedStars == (shoreRun ? 14u : 0u));
+        CHECK(stage.player.x == 1998848 && stage.player.y == 917504);
+    } else if (swimHit) {
         CHECK(!stage.dying() && !stage.ticks && !stage.transfers && stage.atCheckpoint());
         CHECK(stage.room().underwater && stage.room().address.area == 2 && stage.coins == 2);
         CHECK(stage.player.x == 5341184 && stage.player.y == 2031616 && stage.seconds() == 300);
@@ -2647,9 +2658,10 @@ int main(int argc, char **argv) {
          mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
-         mode == "--verify-swim-hit" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
-         mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
-         mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-swim-hit" ||
+         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
+         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-rectangles-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2669,7 +2681,7 @@ int main(int argc, char **argv) {
                                     "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
-                                    "jets-run,swim-hit,rectangles,rectangles-run} ROM "
+                                    "jets-run,coast,coast-run,swim-hit,rectangles,rectangles-run} ROM "
                                     "[--scale N]");
     }
     parser();
