@@ -208,7 +208,12 @@ uint sampleBackdrop(uint layer, uvec2 p, uint origin) {
     return backdrop[layer][(origin&~511u)|((origin+p.x)&511u)];
 }
 
-void shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool covered) {
+// A 32-lane invocation shades columns x and x+4. Keep the first
+// pixel's atlas address so we can advance within the same 16x16 panel.
+// The low nibble is the column. An invalid address always forces a
+// map lookup, including when the first pixel was HUD ink or a wipe.
+const uint noPanel=~0u;
+uint shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool covered, uint previous) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
@@ -224,20 +229,25 @@ void shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool co
         for(uint dy=0;dy<scale;++dy)
             for(uint dx=0;dx<scale;++dx)
                 storePixel(p*scale+uvec2(dx,dy),ink);
-        return;
+        return noPanel;
     }
-    uint color=0u, id=0u;
+    uint color=0u, address=0u;
     if (foreground) {
-        uvec2 world=(view.origin+p)&uvec2(8191,4095);
-        uint index=(world.y>>4)*512u+(world.x>>4);
-        id=min(halfAt(cells[index>>1],index),1535u);
-        color=panelPixels[id*256u+(world.y&15u)*16u+(world.x&15u)];
+        if ((previous&15u)<12u) {
+            address=previous+4u;
+        } else {
+            uvec2 world=(view.origin+p)&uvec2(8191,4095);
+            uint index=(world.y>>4)*512u+(world.x>>4);
+            uint id=min(halfAt(cells[index>>1],index),1535u);
+            address=id*256u+(world.y&15u)*16u+(world.x&15u);
+        }
+        color=panelPixels[address];
         if((color&0xff000000u)==animated)
             color=sampleAnimated(color);
     }
     if(color==0 && nearLayer) color=sampleBackdrop(1u,p,origins.y);
     if(color==0) color=sampleBackdrop(0u,p,origins.x);
-    if((view.options&1u)!=0 && (flags[id]&0x10000u)!=0)
+    if((view.options&1u)!=0 && (flags[address>>8]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
 
     color |= 0xff000000u;
@@ -262,12 +272,13 @@ void shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool co
                 }
                 storePixel(p*scale+uvec2(dx,dy), actor.a>0.0 ? packUnorm4x8(actor) : color);
             }
-        return;
+        return address;
     }
 #endif
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
             storePixel(p*scale+uvec2(dx,dy), color);
+    return address;
 }
 void main() {
     // The dispatch width is uniform across all groups. A full row
@@ -297,7 +308,7 @@ void main() {
         origins.x=rowOrigin(0u,p);
         if (nearLayer) origins.y=rowOrigin(1u,p);
     }
-    shadePixel(p,foreground,nearLayer,origins,covered);
-    if (gl_WorkGroupSize.x==4u) shadePixel(p+uvec2(4,0),foreground,nearLayer,origins,covered);
+    uint address=shadePixel(p,foreground,nearLayer,origins,covered,noPanel);
+    if (gl_WorkGroupSize.x==4u) shadePixel(p+uvec2(4,0),foreground,nearLayer,origins,covered,address);
 }
 #endif

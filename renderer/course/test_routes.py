@@ -111,10 +111,11 @@ for invalid in (report, long_report.replace('4223', '1988'), long_report.replace
         continue
     raise AssertionError('Mismatched full-castle workload accepted')
 
-# A fixed clear mode cannot also be the setting that alternates per pair.
-result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',
-                         '--actor-clears', 'rows', '--compare-actor-clears'], capture_output=True, text=True)
-assert result.returncode == 2 and '--actor-clears cannot be combined' in result.stderr
+# A fixed option cannot also be the setting that alternates per pair.
+for option, value in [('actor-clears', 'rows'), ('terrain-threads', '32'), ('near-mask', 'on')]:
+    result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',
+                             '--' + option, value, '--compare-' + option], capture_output=True, text=True)
+    assert result.returncode == 2 and f'--{option} cannot be combined' in result.stderr
 
 
 def route(name, *options):

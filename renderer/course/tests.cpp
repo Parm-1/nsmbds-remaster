@@ -1131,6 +1131,58 @@ static void stonePixels() {
     }
 }
 
+// Each channel identifies a column, row or cell. Move the viewport by
+// one pixel at a time across the last panel and both map wrap points.
+static void panelEdges(g3::Vulkan &gpu) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    for (unsigned i = 0; i < 64; ++i) {
+        t.characters[40 * 64 + i] = i + 1;
+    }
+    for (unsigned cell = 0; cell < 4; ++cell) {
+        // A malformed cell at the corner must clamp to the last panel.
+        unsigned id = cell ? cell : 1535;
+        t.cells[cell < 2 ? 255 : 0][cell & 1 ? 0 : 511] = cell ? cell : 65535;
+        t.flags[id] = cell & 1 ? 0x10000 : 0;
+        for (unsigned q = 0; q < 4; ++q) {
+            unsigned bank = 4 * cell + q;
+            t.panels[id][q] = 40 | (bank << 12);
+            for (unsigned i = 0; i < 64; ++i) {
+                unsigned u = (q & 1) * 8 + i % 8, v = (q >> 1) * 8 + i / 8;
+                t.palette[8192 + bank * 256 + i + 1] = u | (v << 5) | ((cell + 1) << 10);
+            }
+        }
+    }
+    // HUD ink skips the first lookup. Column four must still fetch
+    // the correct panel, including when both columns share one.
+    t.counters.columns[0] = 0x8000;
+    t.counters.characters[0] = 1;
+    t.counters.palette[1] = 31 << 10;
+    gpu.loadTerrain(t);
+    auto expand = [](unsigned c) { return c * 8 + c / 8; };
+    for (unsigned shift = 0; shift < 16; ++shift) {
+        g3::Camera camera{8192 - 16 + shift, 4096 - 8, 0, 1};
+        camera.setCounters(0, 400);
+        gpu.submitTerrain(camera, true);
+        auto pixels = gpu.pixels();
+        for (unsigned y = 0; y < 16; ++y) {
+            for (unsigned x = 0; x + shift < 32; ++x) {
+                unsigned cell = 2 * (y >= 8) + (x + shift >= 16);
+                unsigned rgb = expand((x + shift) % 16) | (expand((y + 8) % 16) << 8) | (expand(cell + 1) << 16);
+                if (cell & 1) {
+                    rgb = ((rgb & 0xfefefe) >> 1) + 0x204080;
+                }
+                if (!x && !y) {
+                    rgb = expand(31) << 16;
+                }
+                g3::Word actual;
+                std::memcpy(&actual, pixels.data() + 4 * (y * 256 + x), 4);
+                CHECK(actual == (0xff000000u | rgb));
+            }
+        }
+    }
+}
+
 static void atlasPixels(g3::TerrainThreads threads) {
     // Put the last character in each layer through all four flip modes.
     // Include a transparent word, isolated transparent bytes and index 255.
@@ -1177,6 +1229,7 @@ static void atlasPixels(g3::TerrainThreads threads) {
             CHECK(unsigned(pixel[3]) == 255);
         }
     }
+    panelEdges(gpu);
 }
 
 static void atlasUpdates() {

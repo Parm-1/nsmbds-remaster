@@ -1452,11 +1452,37 @@ python3 renderer/course/benchmark.py --rom "$rom" --route run --compare-terrain-
 
 The benchmark alternates `single` (64 threads) and `paired` (32 threads). It checks the device, final pixels, player state, frames rendered, terrain groups and atlas rebuilds before comparing timings. The [incremental rendering tests](#verify-incremental-rendering) force 32 threads for the incremental path and 64 for the full redraw, comparing every frame.
 
-Both modes cover the same pixels. The paired shader uses a 4 × 8 workgroup. Each invocation decodes the tile once, then shades columns X and X+4 of one row. Adjacent lanes access consecutive texels. Each pixel still resolves its own panel, scrolling layers, counters, transitions and actor coverage. The camera uniform, tile IDs and dispatch dimensions stay the same, and the CPU sends no extra frame data.
+The paired shader uses a 4 × 8 workgroup. Each invocation decodes the tile once, then shades columns X and X+4 of one row. Adjacent lanes access consecutive texels. The two pixels still sample their own colors, animation, scrolling layers, counters, transitions and actors. The camera uniform, tile IDs and dispatch dimensions stay the same, and the CPU sends no extra frame data.
+
+#### Sharing a foreground panel lookup
+
+A foreground cell identifies a 16 × 16 panel. The low four bits of the panel atlas address give its column. If the first pixel is in columns 0–11, the second can add four to that address and skip another cell map read. In columns 12–15 it resolves the next cell normally, including at the right edge of the wrapping map. HUD ink or a fully black transition can skip the first lookup. In that case the second pixel starts without a saved address. The 64-thread shader still resolves each pixel independently.
+
+The [panel edge test](tests.cpp) crosses both map boundaries at all 16 horizontal offsets. It checks the color and collision tint against expected values and includes a HUD pixel followed by exposed scenery. In a separate diagnostic build, counters at the cell and atlas reads gave these results on Linux x86-64 with Mesa llvmpipe, offscreen at 1×. The independent path reads one cell word per foreground atlas sample, as the [previous paired shader](https://github.com/Parm-1/nsmbds-remaster/blob/b2a4f6030cbdd9509201b3763d7c7d85ddc85264/renderer/shaders/terrain.comp) did.
+
+| Route | Ticks | Independent cell reads | Paired cell reads | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| `run` | 450 | 5,036,106 | 2,974,152 | 40.94% |
+| `hall` | 1,988 | 17,781,882 | 10,931,502 | 38.52% |
+| `drain` | 5,305 | 100,769,443 | 61,558,779 | 38.91% |
+| `coast` | 4,828 | 42,471,022 | 26,716,335 | 37.10% |
+
+Across these routes both paths sampled 166,058,453 foreground atlas pixels. The paired path skipped 63,877,685 cell reads (38.47%). With a 4× actor overlay on the 450-tick `run` route, reads fell from 3,523,542 to 2,213,455 at each of 720p, 1080p and 2160p. The scene shader works at the same native resolution across those windows. These are shader operations. Cache behavior determines the effect on memory traffic. The normal player contains no per-pixel counters.
+
+To isolate this change, use `--terrain-threads 32` with `--previous` so both builds use paired pixels even if the GPU defaults to 64 threads. The benchmark checks the reported size for each run. Use `--terrain-threads 64` as a control.
+
+```sh
+old=/path/to/previous/build/linux/course
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$old/g3_course" --rom "$rom" --route drain --scale 1 --terrain-threads 32 --runs 6 --timestamps
+```
+
+With the normal players and six alternating pairs per route, the median paired device time per tick changed by −6.11% on `drain`, −1.00% on `hall` and +3.15% on `coast`. These were offscreen results on a shared Linux host running software Vulkan. Timing and energy on a physical GPU remain unmeasured.
+
+#### Comparing thread counts
 
 The 1× offscreen `sky` replay uses 5,330,455 terrain tiles. Pairing reduces shader invocations from 341,149,120 to 170,574,560. The two pixels still need their own color calculations, so timing and energy savings must be measured separately.
 
-The commands above gave these medians across four runs per mode on a shared Linux x86-64 VM. Mesa llvmpipe used two workers with process affinity to logical CPUs 0, 2 and 4. The window test used Xvfb and 450 simulation ticks. Process CPU includes the software Vulkan workers. GPU timestamps were enabled only for the offscreen run.
+The earlier comparison between 64 and 32 threads gave these medians across four runs per mode on a shared Linux x86-64 VM. Mesa llvmpipe used two workers with process affinity to logical CPUs 0, 2 and 4. The window test used Xvfb and 450 simulation ticks. Process CPU includes the software Vulkan workers. GPU timestamps were enabled only for the offscreen run.
 
 | Test | Metric | 64 threads | 32 threads |
 | --- | --- | ---: | ---: |

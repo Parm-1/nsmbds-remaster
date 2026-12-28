@@ -487,7 +487,7 @@ def compare(args, route):
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      full_atlas=name == 'full-atlas', window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
-                                     terrain_threads={'single': '64', 'paired': '32'}.get(name),
+                                     terrain_threads={'single': '64', 'paired': '32'}.get(name, args.terrain_threads),
                                      near_mask={'direct': 'off', 'masked': 'on'}.get(name, args.near_mask),
                                      actor_clears=name if args.compare_actor_clears else args.actor_clears)
             if args.compare_atlas:
@@ -630,6 +630,8 @@ def main():
                             help='alternate two clear modes on the same replay (default bounds,rows)')
     parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans', 'retained', 'rectangles'),
                         help='use the same actor clear mode in every run, including --previous')
+    parser.add_argument('--terrain-threads', choices=('32', '64'),
+                        help='use the same terrain workgroup size in every run, including --previous')
     parser.add_argument('--near-mask', choices=('on', 'off'),
                         help='force near background masking in every run, including --previous')
     parser.add_argument('--rom', type=Path, required=True)
@@ -648,6 +650,8 @@ def main():
     args = parser.parse_args()
     if args.compare_actor_clears and args.actor_clears:
         parser.error('--actor-clears cannot be combined with --compare-actor-clears')
+    if args.compare_terrain_threads and args.terrain_threads:
+        parser.error('--terrain-threads cannot be combined with --compare-terrain-threads')
     if args.compare_near_mask and args.near_mask:
         parser.error('--near-mask cannot be combined with --compare-near-mask')
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
