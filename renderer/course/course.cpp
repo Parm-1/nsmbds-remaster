@@ -372,7 +372,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft()) {
+    if (c.towerShaft() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

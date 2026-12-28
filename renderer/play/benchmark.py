@@ -12,9 +12,10 @@ import tempfile
 COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe': 1932, 'finish': 2725, 'stars': 3116,
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
-                'sky': 19161, 'castle': 21149, 'hall': 1988, 'walls': 4540}
-# Full replay, preceding replay and starting course for isolated segments.
-ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'walls': ('spire', 'summit', '1-7')}
+                'sky': 19161, 'castle': 21149, 'hall': 1988, 'castle-stars': 3189, 'walls': 4540}
+# Full replay (if one exists), preceding replay and starting course for isolated segments.
+ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
+            'walls': ('spire', 'summit', '1-7')}
 # Native tick and number of intervening DS world-map ticks at each exit.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
@@ -72,6 +73,9 @@ def course_movie(course, route):
         # A clean DS save must traverse the earlier levels. Verify the
         # isolated replay against its full route before seeking.
         parent, prefix, _ = ISOLATED[route]
+        if parent is None:
+            # Alternate route from the same entrance, with no combined replay.
+            return relay_movie(course_inputs(course, prefix) + inputs)
         full = course_inputs(course, parent)
         if full[COURSE_TICKS[prefix]:] != inputs:
             raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
@@ -81,7 +85,10 @@ def course_movie(course, route):
 
 def gameplay_segments(route):
     if route in ISOLATED:
-        yield list(gameplay_segments(ISOLATED[route][0]))[-1]
+        # Enter after the complete prefix and its last map transition.
+        prefix_ticks = COURSE_TICKS[ISOLATED[route][1]]
+        skip = 4200 + prefix_ticks + sum(length for tick, length in HANDOFFS if tick <= prefix_ticks)
+        yield skip, COURSE_TICKS[route]
         return
     skip, start = 4200, 0
     for tick, length in HANDOFFS:
@@ -200,6 +207,7 @@ def compare_course(args, player, movie):
               'sky': 'World 1-1 through the World 1-5 flagpole',
               'castle': 'World 1-1 to the first castle boss door',
               'hall': 'First castle hall to the boss door',
+              'castle-stars': 'First castle via all three Star Coins to the boss door',
               'duel': 'World 1-1 through the first tower fight',
               'spire': 'World 1-1 to the first tower boss door',
               'walls': 'First tower entrance to the boss door',
@@ -280,6 +288,7 @@ def compare_course(args, player, movie):
                     'sky': ('6376,752', '41', '0', 'small', '4', '3', '0'),
                     'castle': ('4280,432', '57', '0', 'small', '2', '2', '0'),
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
+                    'castle-stars': ('4278,432', '20', '0', 'small', '2', '7', '2'),
                     'duel': ('353,496', '17', '0', 'small', '4', '7', '0'),
                     'spire': ('327,224', '17', '0', 'small', '1', '7', '0'),
                     'walls': ('327,224', '39', '0', 'small', '1', '7', '0'),
@@ -304,6 +313,7 @@ def compare_course(args, player, movie):
                         'sky': ('1', '1-5', '1', '12', '2', '17600', '1000', '0', '0'),
                         'castle': ('0', '1-8', '1', '13', '2', '0', '0', '0', '456'),
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
+                        'castle-stars': ('0', '1-8', '1', '3', '0', '0', '0', '0', '438'),
                         'spire': ('0', '1-7', '1', '10', '2', '0', '0', '0', '406'),
                         'walls': ('0', '1-7', '1', '3', '0', '0', '0', '0', '406'),
                         'vault': ('0', '1-7', '1', '9', '2', '0', '0', '0', '437'),
@@ -315,10 +325,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall') and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
-                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall'):
-                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0'}.get(route, '2')
+                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars'):
+                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0', 'castle-stars': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
                         raise SystemExit('Unexpected final room or door count')
                 pixels = image.read_bytes()

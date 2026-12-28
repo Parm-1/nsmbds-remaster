@@ -217,6 +217,15 @@ Use `--native-actor-clears bounds` for the default attachment clear, `rows` for 
 
 The DS player starts from a temporary clean save and replays the earlier courses on each run. Allow time for the first 30,229 frames before measurement starts. The benchmark measures DS frames 30,229 through 32,216 inclusive and checks that all 1,988 button masks match the standalone hall route. The standalone player starts directly in World 1-8 with fresh counters. It must reach the same door with 16 coins, one Star Coin and no bonus lives. Both tests finish before the boss fight. To include display and pacing costs, add `--window-height 1080`.
 
+To include the bonus room and all three castle Star Coins, use
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route castle-stars --runs 2
+```
+
+The clean-save movie takes the same path through World 1-5, then uses the standalone controller sequence for DS frames 30,229 through 33,417 inclusive. Only these 3,189 ticks count toward the timings. Both players reach the closed boss door after two pipe transfers. The standalone run collects 20 regular coins. The original carries another 41 into the hall. The original also simulates both screens and additional systems, so these timings compare two different workloads.
+
 To stop at World 1-5, run
 
 ```sh

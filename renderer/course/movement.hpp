@@ -288,6 +288,29 @@ struct Controls {
             {56, 1},  {32, 1, true}, {8, 1},  {27, -1},      {53, 0}};
         return sprint(tick, inputs);
     }
+    // Run the hall from its entrance with all three Star Coins. Brake
+    // in the gap between presses and kick off the smooth right wall.
+    static constexpr unsigned castleStarTicks = 3189;
+    static Controls castleStars(unsigned tick) {
+        if (tick < 1177) {
+            return hall(tick);
+        }
+        if (tick < 1730) {
+            static constexpr Run gap[] = {{24, 1}, {179, 0}, {20, 0, true}, {6, 1, true}, {3, 1},       {21, -1, true},
+                                          {37, 0}, {7, -1},  {166, 0},      {14, 1},      {5, 1, true}, {71, 1}};
+            return sprint(tick - 1177, gap);
+        }
+        if (tick < 2072) {
+            return hall(tick - 488);
+        }
+        // Jump from the loaded rope into the overhead pipe. Collect
+        // the third coin, return through the pipe and cross the last gap.
+        static constexpr Run finish[] = {
+            {34, 1, true}, {69, 1},  {7, 0},  {56, 0, true, -1},  {268, 1}, {4, 1, true},  {50, 1}, {100, -1},
+            {4, -1, true}, {15, -1}, {30, 0}, {120, 0, false, 1}, {137, 1}, {40, 1, true}, {55, 1}, {32, 1, true},
+            {24, 1},       {27, -1}, {45, 0}};
+        return sprint(tick - 2072, finish);
+    }
     static constexpr unsigned castleTicks = skyTicks + hallTicks;
     static Controls castle(unsigned tick) {
         return tick < skyTicks ? sky(tick) : hall(tick - skyTicks);
@@ -521,17 +544,32 @@ class Stage {
         const Course::Entrance *exit = nullptr;
         bool aligning = false;
         // The two DS displays trade roles during an ordinary cross-screen pipe.
-        bool swapScreens = false, fromBottom = false;
+        bool swapScreens = false, fromBottom = false, sceneStep = false;
         unsigned wait = 0;
-        unsigned closeTicks() const {
-            return swapScreens ? (fromBottom ? 84 : 77) : 80;
-        }
-        unsigned openTicks() const {
-            return swapScreens && !fromBottom ? 72 : 73;
+        struct Timing {
+            unsigned close, open;
+        };
+        // Measured waits between the last pipe step, room transfer and
+        // first exit step. The smaller castle room loads more quickly.
+        Timing timing(const Course &target) const {
+            if (swapScreens) {
+                return fromBottom ? Timing{84, 73} : Timing{77, 72};
+            }
+            auto address = target.address;
+            if (address.world == 1 && address.course == 8) {
+                if (address.area == 2) {
+                    return {58, 72};
+                }
+                if (address.area == 1) {
+                    return {65, 75};
+                }
+            }
+            return {80, 73};
         }
     } transit;
     int horizontalFrames = 0;
     unsigned turnTicks = 0;
+    bool skidding = false;
     bool wasGrounded = false;
     bool enterPassage(Controls);
     void advanceDoor();
@@ -576,7 +614,8 @@ class Stage {
     void advanceRopes();
     unsigned bubbleRandom = 0;
     void advanceLava(int viewX);
-    bool advanceStones(int viewX, int viewY, int oldX, int oldY, bool entrancePass = false);
+    bool advanceStones(Course::ViewOrigin view, const Body &before, int wallDirection = 0, bool entrancePass = false);
+    int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
@@ -625,7 +664,7 @@ class Stage {
     }
     int cameraLead = 0;
     bool leadLimited = false;
-    void followHall(int x, int oldX);
+    void followHall(int x, int oldX, int vx);
     // Vertical follow lines and the launch pipe target retain fixed12 fractions.
     int upperFollow = 0, lowerFollow = 0, carryTarget = 0;
     void followTower(int previous, bool guided);

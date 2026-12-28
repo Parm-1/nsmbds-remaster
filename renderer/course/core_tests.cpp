@@ -719,6 +719,101 @@ static void movingStones() {
     CHECK(!s.player.grounded && s.player.y > 208 * u);
 }
 
+static void stoneKicks() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 320;
+    room->spawnX = 24;
+    room->spawnY = 176;
+    room->stones.emplace_back(112, 96, 0x71);
+    auto &wall = room->stones.front();
+    Stage s(*room);
+    for (int side : {1, -1}) {
+        s.restart();
+        int x = side > 0 ? wall.x - 7 : wall.x + wall.width + 7;
+        s.player = {x * u, 165 * u, 0, 2 * u};
+        s.step({side, true});
+        CHECK(s.sliding() == side && !s.dying());
+        s.step({-side, true, true});
+        s.step({-side, true, true});
+        CHECK(!s.sliding() && side * s.player.vx < 0 && s.player.vy < 0);
+    }
+
+    auto approach = [&](int direction, int feet, int vy) {
+        s.restart();
+        s.player = {(wall.x - 7) * u, feet * u, 0, vy};
+        s.step({direction, true});
+        CHECK(!s.sliding());
+    };
+    approach(0, 165, 2 * u);
+    approach(1, 165, -2 * u);
+    approach(1, 101, 2 * u);
+    wall.scan = 2;
+    approach(1, 165, 2 * u);
+    CHECK(!s.dying());
+    wall.scan = 0;
+    wall.spikes = Course::Stone::Left;
+    approach(1, 165, 2 * u);
+    CHECK(s.dying());
+}
+
+static void shortDrop() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 320;
+    room->spawnX = 24;
+    room->spawnY = 176;
+    room->terrain.flags[1] = 0x10000u;
+    for (int y = 8; y < 12; ++y) {
+        room->terrain.cells[y][10] = 1;
+    }
+    room->terrain.cells[12][9] = 1;
+    Stage s(*room);
+    // The extended sensor sees the wall in both cases. Only the
+    // second step crosses the contact boundary at x = 153.
+    for (int half : {-1, 1}) {
+        s.restart();
+        s.player = {150 * u + half * u / 2, 166 * u, 3 * u, 4 * u};
+        s.step({1, true});
+        CHECK(!s.player.vx && s.sliding() == (half > 0 ? 1 : 0));
+        s.step({});
+        CHECK(s.player.vy == 4 * u - (half > 0 ? 0x580 : 0));
+        CHECK(!s.sliding());
+    }
+}
+
+static void runningTurn() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 320;
+    room->spawnX = 24;
+    room->spawnY = 176;
+    room->terrain.flags[1] = 0x80000000u;
+    for (int i = 0; i < 16; ++i) {
+        room->terrain.cells[12][i] = 1;
+    }
+    Stage s(*room);
+    s.player = {96 * u, 192 * u, 3 * u, 2 * u, true};
+    for (int i = 1; i <= 32; ++i) {
+        s.step({-1, true});
+        CHECK(s.player.vx == 3 * u - i * 0x180);
+    }
+    for (int i = 0; i < 8; ++i) {
+        s.step({-1, true});
+        CHECK(s.player.vx == 0);
+    }
+    s.step({-1, true});
+    CHECK(s.player.vx < 0);
+    s.restart();
+    s.player = {96 * u, 192 * u, 3 * u, 2 * u, true};
+    s.step({-1, true});
+    s.step({1, true});
+    CHECK(s.player.vx > 3 * u - 0x180);
+}
+
 static void boards() {
     constexpr int unit = Body::unit;
     auto room = std::make_unique<Course>();
@@ -2850,6 +2945,43 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     CHECK(!s.dying() && s.atCheckpoint() && !s.starCoinMask && s.coins == 57 && s.player.column() == 2760);
     s.restart();
     CHECK(!s.atCheckpoint() && s.coins == 41 && s.player.column() == 40 && !s.starCoinMask);
+
+    // Replay from the same hall entrance with the counters carried from 1-5.
+    // The USA reference starts on a clean save and traverses all six earlier
+    // sections before this segment. Only sample the camera while visible.
+    hash = scroll = 2166136261u;
+    unsigned black = 0;
+    for (unsigned i = 0; i < Controls::castleStarTicks; ++i) {
+        s.step(Controls::castleStars(i));
+        CHECK(!s.dying() && !s.cleared());
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        if (view.wipePhase() == g3::Camera::blackPhase) {
+            ++black;
+        } else {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        if (i == 1407) {
+            CHECK(s.sliding() == 1);
+        }
+        CHECK(s.transfers == (i < 2316 ? 0u : i < 2821 ? 1u : 2u));
+        CHECK(s.room().address.area == (s.transfers == 1 ? 2u : 1u));
+        CHECK(s.starCoinMask == (i < 1426 ? 0u : i < 2070 ? 1u : i < 2520 ? 3u : 7u));
+    }
+    std::cout << "castle_star_frames=" << Controls::castleStarTicks << " castle_star_hash=" << std::hex << hash
+              << " visible_scroll_hash=" << scroll << std::dec << " black_ticks=" << black << '\n';
+    CHECK(hash == 0x246c73cau && scroll == 0xd062abbbu && black == 86);
+    CHECK(s.atCheckpoint() && s.coins == 61 && s.stomps == 2 && s.extraLives == 2 && s.seconds() == 438 &&
+          s.player.column() == 4278 && s.player.row() == 432 && !s.player.vx && !s.canAdvance());
+    // A round trip through another area must preserve the first coin
+    // banked at the checkpoint, but drop the two collected afterwards.
+    s.player = {410 * Body::unit, 484 * Body::unit};
+    s.step({});
+    CHECK(s.dying());
+    for (unsigned i = 0; s.dying() && i < 256; ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && s.starCoinMask == 1 && s.coins == 61 && s.player.column() == 2760);
 }
 
 static void tower(const Cartridge &cart) {
@@ -2980,9 +3112,9 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, bool c
         sample[part] = std::clock();
     }
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
-    // The tower camera continues to move while the launch pipe holds
-    // the player. Those 23 additional frames must reach the compositor.
-    CHECK(skipped == (prepare ? (castle ? 1623u : 1485u) : 0u));
+    // Account for camera motion during cannon launches and the last
+    // scene step on pipe entry, even while the game clock is paused.
+    CHECK(skipped == (prepare ? (castle ? 1625u : 1487u) : 0u));
     if (castle) {
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.completedStars == 12 && stage.starCoinMask == 2 &&
               stage.coins == 57 && stage.stomps == 2 && stage.seconds() == 456 && stage.player.column() == 4280 &&
@@ -3156,6 +3288,9 @@ int main(int argc, char **argv) {
     springWindowAndRing();
     launchers();
     movingStones();
+    stoneKicks();
+    shortDrop();
+    runningTurn();
     surfaceColors();
     stoneColors();
     boards();

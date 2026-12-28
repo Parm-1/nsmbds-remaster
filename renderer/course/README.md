@@ -34,7 +34,9 @@ To practice just the fight, use `--play --course 1-7-2`. A direct start has a fr
 
 **World 1-5** — Start with `--play --course 1-5` to practice the spring platforms. Tap Jump as you land to bounce higher. Standing on one pulley lift raises the opposite lift. Jump away before the pair starts to fall. After the checkpoint, pass through the ring to start the timed red coins. The `sky` replay takes the normal route, collects the first two Star Coins and finishes at the castle. The bonus area and third Star Coin are outside the tested route. Press Enter after the clear to continue into the World 1 castle.
 
-**World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. The bonus room and castle boss fight are unfinished. The door stays closed.
+**World 1 castle** — Use `--play --course 1-8` to start in the main hall. The cartridge reserves slot 1-8 for this castle. Let a tightrope sag under your weight to get a higher jump. Time the crossing between moving spikes, watch for Lava Bubbles and jump on Dry Bones to cross the last gap. A fall into lava costs an attempt in every form. The checkpoint works on retries. The `castle` replay collects the second Star Coin and stops at the red door. The door stays closed because the castle boss fight is unfinished.
+
+**All three castle Star Coins** — The `castle-stars` replay starts at the hall entrance. For the first coin, wait for the moving stones to separate, jump into the gap and hold Right against the smooth side of the right stone. Press Jump again to kick left. The checkpoint banks this coin. Cross the moving platforms to the second coin. Let the last rope sag, jump and hold Up under the hanging pipe. Collect the third coin on the right side of the bonus room. Return to the pipe on the left and hold Down to rejoin the hall.
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
@@ -116,7 +118,7 @@ Each of nine pairs alternates which path runs first, warms both paths and measur
 
 Use `--benchmark` for the tower fight route (`duel`) or `--benchmark-castle` for the seven sections through the castle hall. The longer benchmark reports each section and the full replay. It reads the process clock at course boundaries. Each section after World 1-1 includes the transfer into that course.
 
-The ROM test also runs each benchmark’s scene preparation once. With the current tower camera, `duel` reuses 1,485 images and `castle` reuses 1,623. A change to these counts now fails the ROM test before timing a release build.
+The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images and `castle` reuses 1,625. A change to these counts now fails the ROM test before timing a release build.
 
 Both benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
@@ -477,7 +479,7 @@ The verification commands accept `--scale 1` through `--scale 12` after the ROM 
 
 The Python command alternates incremental rendering and `--full-redraw` in one executable. Full redraw sends all 768 terrain tiles for each submitted frame and refreshes the whole 4:3 viewport. Both modes use the same actor cache, simulation and input sequence. Add `--window-height 720` to include presentation. Unpaced runs submit every tick. In paced runs both modes can skip identical images.
 
-With the corrected tower camera and tighter actor bounds, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,338,485 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 61.0% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 57.7%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
+Before the pipe clock adjustment, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,338,485 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 61.0% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 57.7%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
 
 The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,066,725 of 6,338,485 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 301,131 of 593,837 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
 
@@ -678,13 +680,25 @@ build/linux/course/g3_course_tests --verify-hall "$rom" --scale 4
 python3 renderer/course/benchmark.py --rom "$rom" --route hall --gpu low-power --scale 1 --runs 5
 ```
 
+For a longer run from the hall entrance, include the bonus room and both pipe transfers.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route castle-stars --window-height 1080 --scale 4
+build/linux/course/g3_course_tests --verify-castle-stars "$rom" --scale 4
+python3 renderer/course/benchmark.py --rom "$rom" --route castle-stars --compare-actor-clears bounds,retained --runs 2
+```
+
+The 3,189-tick route reaches the boss door at (4278, 432) with 20 coins, all three Star Coins, two stomps, 438 seconds and no deaths. The Vulkan check compares every pixel of the incremental image with a full native redraw, including frames where the renderer reuses the previous result. At 1× and 4× it reused 165 frames and dispatched 1,279,735 terrain workgroups instead of 2,449,152. This counts workgroups and does not measure power use.
+
+The optional `g3_course_core_tests "$rom"` run carries 41 regular coins from World 1-5. It checks the player’s fixed-point position, velocity, form, coin counts and clock against the USA game for all 3,189 ticks (checksum `246c73ca`). The camera check covers the 3,103 visible ticks (`d062abbb`). The two cameras switch rooms one tick apart during the first blackout. Timing comes from a clean save. Resuming from an emulator snapshot can change pipe loading times. The checks cover this input sequence only.
+
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
 
 ### Compare with the original game
 
 The [paired benchmark](../play/README.md#benchmark-on-a-linux-gpu) replays the same inputs in both programs. To inspect one active-low 12-bit DS button mask per tick without loading the ROM or starting Vulkan, use `g3_course --print-inputs --route finish`.
 
-Use `--native-route hall` in the paired benchmark to measure the castle hall separately. The DS player still replays the preceding courses before timing starts at DS frame 30,229. The native player starts at the hall entrance with fresh counters.
+Use `--native-route hall` or `--native-route castle-stars` in the paired benchmark to measure the castle hall separately. The DS player still replays the preceding courses before timing starts at DS frame 30,229. The native player starts at the hall entrance with fresh counters.
 
 | Route | Ticks | Final position | Form | Regular coins | Stomps | State checksum |
 | --- | ---: | --- | --- | ---: | ---: | --- |

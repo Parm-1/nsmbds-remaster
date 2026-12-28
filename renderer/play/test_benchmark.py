@@ -21,6 +21,7 @@ class CourseBenchmark(unittest.TestCase):
             'sky': 19161,
             'castle': 21149,
             'hall': 1988,
+            'castle-stars': 3189,
             'walls': 4540,
         }.get(route, 450)
         # Seconds left, Star Coins, bonus lives, doors reached.
@@ -33,13 +34,14 @@ class CourseBenchmark(unittest.TestCase):
             'sky': (0, 12, 2, 0),
             'castle': (456, 13, 2, 0),
             'hall': (456, 1, 0, 0),
+            'castle-stars': (438, 3, 0, 0),
             'spire': (406, 10, 2, 2),
             'walls': (406, 3, 0, 2),
         }
         tower = route in tower_results
         segments = [(4200, ticks)]
-        if route == 'hall':
-            segments = [(30229, 1988)]
+        if route in ('hall', 'castle-stars'):
+            segments = [(30229, ticks)]
         elif route == 'walls':
             segments = [(15657, 4540)]
         elif tower or route in ('relay', 'canopy', 'summit'):
@@ -84,7 +86,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'walls': '1-7'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'walls': '1-7'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -117,6 +119,7 @@ class CourseBenchmark(unittest.TestCase):
                         'sky': ('6376,752', 41, 'small', 4, 3, 0, 17600),
                         'castle': ('4280,432', 57, 'small', 2, 2, 0, 0),
                         'hall': ('4280,432', 16, 'small', 2, 2, 0, 0),
+                        'castle-stars': ('4278,432', 20, 'small', 2, 7, 2, 0),
                         'spire': ('327,224', 17, 'small', 1, 7, 0, 0),
                         'walls': ('327,224', 39, 'small', 1, 7, 0, 0),
                         'vault': ('472,1344', 7, 'small', 1, 3, 0, 0),
@@ -134,7 +137,7 @@ class CourseBenchmark(unittest.TestCase):
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = 0
-                    end = ('final_course=1-8 final_area=1 goal_points=0' if route in ('castle', 'hall') else
+                    end = ('final_course=1-8 final_area=1 goal_points=0' if route in ('castle', 'hall', 'castle-stars') else
                            'final_course=1-5 final_area=1 goal_points=1000' if route == 'sky' else
                            'final_course=1-4 final_area=1 goal_points=8000' if route == 'ridge' else
                            'final_course=1-7 final_area=2 goal_points=0' if route == 'duel' else
@@ -287,6 +290,21 @@ class CourseBenchmark(unittest.TestCase):
         with patch.object(benchmark, 'course_inputs', side_effect=[hall, castle]):
             with self.assertRaisesRegex(SystemExit, 'hall inputs'):
                 benchmark.course_movie('course', 'hall')
+
+    def test_castle_stars(self):
+        self.compare(route='castle-stars')
+        self.compare(route='castle-stars', window=720)
+        for fault in ('checkpoint', 'view', 'state', 'star', 'one_up'):
+            with self.subTest(fault=fault), self.assertRaises(SystemExit):
+                self.compare(fault, 'castle-stars')
+
+        stars = [2030, 2031, 2047] * 1063
+        sky = [4095] * 19161
+        with patch.object(benchmark, 'course_inputs', side_effect=[stars, sky]) as inputs:
+            movie = benchmark.course_movie('course', 'castle-stars')
+            inputs.assert_called_with('course', 'sky')
+        self.assertEqual(movie, benchmark.relay_movie(sky + stars))
+        self.assertEqual(movie[30229 - 4200:], stars)
 
     def test_castle_bonus(self):
         for route in ('finish', 'stars', 'relay', 'canopy', 'summit'):

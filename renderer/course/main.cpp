@@ -49,6 +49,7 @@ constexpr Route routes[] = {
     {"sky", Controls::sky, Controls::skyTicks, "1-1", 5},
     {"castle", Controls::castle, Controls::castleTicks, "1-1", 6},
     {"hall", Controls::hall, Controls::hallTicks, "1-8"},
+    {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
 struct Options {
@@ -95,7 +96,7 @@ struct Options {
                 if (route == std::end(routes)) {
                     throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
                                                 "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "walls, duel, ridge, sky, castle or hall");
+                                                "walls, duel, ridge, sky, castle, hall or castle-stars");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -218,7 +219,7 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
-                       "spire|walls|duel|ridge|sky|castle|hall]"
+                       "spire|walls|duel|ridge|sky|castle|hall|castle-stars]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"

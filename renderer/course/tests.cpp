@@ -1959,11 +1959,12 @@ static void pipeRoute(const Cartridge &rom) {
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
 static void verifyTiles(const char *path, std::string_view mode, unsigned scale) {
-    bool hall = mode == "--verify-hall";
+    bool stars = mode == "--verify-castle-stars";
+    bool hall = mode == "--verify-hall" || stars;
     bool walls = mode == "--verify-walls";
     bool isolated = hall || walls;
-    bool retained = mode == "--verify-retained";
-    bool castle = retained || mode == "--verify-castle";
+    bool retained = mode == "--verify-retained" || stars;
+    bool castle = mode == "--verify-retained" || mode == "--verify-castle";
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -1993,7 +1994,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = hall     ? Controls::hallTicks
+    auto ticks = stars    ? Controls::castleStarTicks
+                 : hall   ? Controls::hallTicks
                  : walls  ? Controls::wallsTicks
                  : castle ? Controls::castleTicks
                  : sky    ? Controls::skyTicks
@@ -2006,7 +2008,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit ? Controls::summitTicks
                  : third  ? Controls::canopyTicks
                           : Controls::relayTicks;
-    auto controls = hall     ? Controls::hall
+    auto controls = stars    ? Controls::castleStars
+                    : hall   ? Controls::hall
                     : walls  ? Controls::walls
                     : vault  ? Controls::castle
                     : summit ? Controls::ascent
@@ -2060,9 +2063,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
-    // Every frame of the hall changes the phase of the surface mesh.
-    CHECK(hall ? skipped == 0 : skipped > 0);
-    if (castle || hall) {
+    // Only the direct hall route stays above animated lava for its entire run.
+    CHECK(hall && !stars ? skipped == 0 : skipped > 0);
+    if (stars) {
+        CHECK(!stage.cleared() && stage.atCheckpoint() && stage.transfers == 2 && stage.starCoinMask == 7);
+        CHECK(stage.room().address.area == 1 && stage.coins == 20 && stage.stomps == 2 && stage.seconds() == 438);
+        CHECK(stage.player.column() == 4278 && stage.player.row() == 432 && !stage.player.vx);
+        CHECK(stats.reusedActorMasks && stats.partialActorPasses && stats.retainedActors);
+    } else if (castle || hall) {
         CHECK(!stage.cleared() && stage.room().address.course == 8 && stage.atCheckpoint() && stage.starCoinMask == 2 &&
               stage.stomps == 2 && stage.player.column() == 4280 && stage.player.row() == 432 && !stage.player.vx &&
               stage.seconds() == 456);
@@ -2111,7 +2119,7 @@ int main(int argc, char **argv) {
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
          mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge" || mode == "--verify-sky" ||
          mode == "--verify-castle" || mode == "--verify-retained" || mode == "--verify-hall" ||
-         mode == "--verify-walls")) {
+         mode == "--verify-walls" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2125,10 +2133,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument(
-            "Expected [ROM] or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,castle,retained,hall} ROM "
-            "[--scale N]");
+        throw std::invalid_argument("Expected [ROM] or "
+                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+                                    "castle,retained,hall,castle-stars} ROM "
+                                    "[--scale N]");
     }
     parser();
     movement();
