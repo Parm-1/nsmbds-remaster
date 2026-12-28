@@ -42,6 +42,14 @@ unsigned indexAt(unsigned x, unsigned y, unsigned frame) {
         (frame == 11 && ((x == 4 && v == 1) || (x == 12 && v == 3)))) {
         index ^= 128;
     }
+    // The short rectangle spans rows 2 through 6. Its interior
+    // can cover row 4 of the neighbor. Frame 14 stops at row 1.
+    if ((frame == 13 && ((x == 0 && (v == 0 || v == 7)) || (x == 7 && v == 4) || (x == 8 && (v == 2 || v == 6)))) ||
+        (frame == 14 && ((x == 15 && (v == 0 || v == 7)) || (x == 8 && v == 4) || (x == 10 && v == 1) ||
+                         (x == 7 && (v == 2 || v == 6)))) ||
+        (frame == 15 && (((u == 0 || u == 7) && v == 3) || (x == 3 && (v == 0 || v == 7))))) {
+        index = index == 128 ? 1 : index ^ 128;
+    }
     return index;
 }
 
@@ -243,8 +251,26 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
         split(6, edge(1) * pitch + (pitch - edge(7)) * (edge(7) - edge(1)), 1536);
         split(7, pitch * (edge(3) - edge(2) + edge(6) - edge(5)), 192);
     }
+    bool shift = height >= 1080 && !joined && !splitting;
+    if (shift) {
+        terrain = pattern(12);
+        gpu.loadTerrain(*terrain);
+        auto boundary = [&](unsigned frame, uint64_t pixels) {
+            auto initial = show(12);
+            auto final = show(frame);
+            checkBounds(initial, final, 768, pixels);
+        };
+        auto band = edge(7) - edge(2);
+        // Three columns move left, then two move right.
+        boundary(13, 384 * (edge(5) * pitch + (edge(9) - edge(5)) * band));
+        boundary(14, 384 * ((edge(16) - edge(10)) * pitch + (edge(10) - edge(7)) * band));
+        // A tall tile can give up both ends. Each eight-tile group
+        // has four right edges and three left edges next to short tiles.
+        auto tall = 4 * edge(5) - 3 * edge(3);
+        boundary(15, 96 * (tall * pitch + (8 * pitch - tall) * (edge(4) - edge(3))));
+    }
     std::printf("window_verified=%ux%u pixels=%u changed_area=%llu\n", width, height,
-                width * height * (splitting || halves ? 12 : 6), static_cast<unsigned long long>(area));
+                width * height * (splitting || halves || shift ? 12 : 6), static_cast<unsigned long long>(area));
 }
 
 // Exercise the separate actor attachment through the swapchain.
@@ -342,8 +368,24 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     gpu.wait();
     Square revealed[] = {{0, 64, 0x0000fb}};
     verify(window.handle(), width, height, 0, revealed);
+    bool restore = height >= 1080 && mode == g3::WindowTileMode::Auto;
+    if (restore) {
+        // Frame 13 would normally shift the first boundary left. The
+        // green square covered all eight rows of tile zero, including
+        // pixels outside the short neighbor's changed row interval.
+        terrain = pattern(12);
+        gpu.loadTerrain(*terrain);
+        for (unsigned i = 0; i < 12; ++i) {
+            gpu.presentTerrain({0, 0, i}, std::span(actors).first(1), g3::TerrainDamage::full());
+        }
+        gpu.wait();
+        verify(window.handle(), width, height, 12, std::span(squares).first(1));
+        gpu.presentTerrain({0, 0, 12, 2}, {}, g3::TerrainDamage::full());
+        gpu.wait();
+        verify(window.handle(), width, height, 13);
+    }
     std::printf("actors_verified=%ux%u scale=%u pixels=%u partial=%llu retained=%llu actor_only=%llu\n", width, height,
-                scale, width * height * 13, static_cast<unsigned long long>(stats.partialActorPasses),
+                scale, width * height * (restore ? 15 : 13), static_cast<unsigned long long>(stats.partialActorPasses),
                 static_cast<unsigned long long>(stats.retainedActors), static_cast<unsigned long long>(fast));
 }
 } // namespace

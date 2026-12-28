@@ -476,9 +476,25 @@ These 720p results cover the first 450 ticks of each route at 4× actor resoluti
 | World 2-3 (`drain`) | 14,080,770 | 13,510,390 | 4.05% | 6,106 | 8,146 |
 | World 3-1 (`coast`) | 31,036,428 | 29,323,186 | 5.52% | 8,286 | 11,047 |
 
-On `run`, the new rule saves about 27,842 background pixels per rendered frame at the cost of 46 extra quads in the same draw. The 1080p and 2160p runs kept their previous counts.
+On `run`, the 720p rule saves about 27,842 background pixels per rendered frame at the cost of 46 extra quads in the same draw.
 
 In four alternating pairs on this shared host, the median paired window time changed by −2.5% and scene plus window time by +3.4%. With timestamps off, paired process CPU time fell by 2.2% and main thread CPU time by 4.3%. Both CPU numbers were lower in three of four pairs. Comparing the two groups of runs by their separate medians instead gives +3.0% and +8.9%. The pixel counts were repeatable. Measure time and energy on the target GPU before drawing conclusions about speed or battery use.
+
+#### Share columns between adjacent rectangles at 1080p and above
+
+In `auto` and `on` modes, two adjacent rectangles can have different heights. Suppose the left rectangle spans all eight rows and the right one spans rows 2 through 6. If only row 4 changed in the last column on the left, the shorter rectangle can draw that column and skip three rows. Both rectangles move their shared edge by the same amount.
+
+The [comparison shader](../shaders/changes.comp) checks up to three native columns from each end of a run. It stops at the first changed pixel outside the shorter rectangle’s rows. The two ends cannot meet even on a single eight-column tile. An actor leaving a tile requires complete restoration, so those boundaries stay fixed. The shader uses the column masks already in shared memory. It needs no additional barrier, draw, upload or readback.
+
+These counts compare the first 450 ticks of each route against [66f6031](https://github.com/Parm-1/nsmbds-remaster/commit/66f6031cebbf41847a723851922f1ed5fa26f5f5) at 4× actor scale on Linux with Xvfb and Mesa lavapipe. The 720p control uses the existing half-tile rule. The number of quads stayed the same in both builds. The extra checks run on the GPU, so pixel savings alone cannot predict frame time or power.
+
+| World | Window | Background pixels before | After | Saved | Reduction | Quads per replay |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1-1 | 1280 × 720 | 113,387,185 | 113,387,185 | 0 | 0.00% | 50,175 |
+| 1-1 | 1920 × 1080 | 239,483,506 | 236,333,616 | 3,149,890 | 1.32% | 83,925 |
+| 1-1 | 3840 × 2160 | 960,719,826 | 948,311,920 | 12,407,906 | 1.29% | 83,925 |
+| 2-3 | 1920 × 1080 | 29,681,451 | 29,505,162 | 176,289 | 0.59% | 10,514 |
+| 3-1 | 1920 × 1080 | 64,574,543 | 64,177,476 | 397,067 | 0.61% | 15,037 |
 
 #### Test split background rectangles
 
@@ -488,7 +504,7 @@ With `--window-tiles split`, the [compute shader](../shaders/changes.comp) can d
 python3 renderer/course/benchmark.py --rom "$rom" --route run --scale 4 --window-height 1080 --compare-window-splits --runs 4 --timestamps
 ```
 
-The benchmark alternates `on` and `split` and checks the final player state and offscreen image. Repeat at `--window-height 2160` on a 4K display. The following counts come from the 450-tick route on Linux with Xvfb and lavapipe. The actor draw is separate.
+The benchmark alternates `on` and `split` and checks the final player state and offscreen image. Repeat at `--window-height 2160` on a 4K display. The following historical counts predate the column sharing above. They come from the 450-tick route on Linux with Xvfb and lavapipe. The actor draw is separate.
 
 | Output | Background pixels with `on` | Background pixels with `split` | Reduction |
 | --- | ---: | ---: | ---: |

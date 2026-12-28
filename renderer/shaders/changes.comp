@@ -40,7 +40,10 @@ shared uint dirty[8];
 uint edges(uint box) {
     if (box==0u) return 0u;
     uint rows=box&255u;
-    return (box&0xff00u)|(rows&(0u-rows))|(1u<<uint(findMSB(rows)));
+    // Fill the interval so a neighboring column can test every row
+    // against the rectangle, including gaps between changed pixels.
+    uint first=rows&(0u-rows), last=1u<<uint(findMSB(rows));
+    return (box&0xff00u)|(2u*last-first);
 }
 
 #ifdef SPLIT_SCENERY
@@ -86,6 +89,32 @@ bool joined(uint a,uint b) {
     // and have identical top and bottom bounds.
     return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&255u)==0u;
 }
+
+#ifndef SPLIT_SCENERY
+// Both runs compute the same horizontal adjustment at a shared edge.
+// Columns in the taller run can move to the shorter one when every
+// changed pixel fits inside its row interval. Keep the two ends of an
+// eight-column tile disjoint even if both neighbors can take columns.
+int shiftEdge(uint boundary) {
+    uint left=dirty[boundary-1u], right=dirty[boundary];
+    // Restoring the previous actor image needs the entire tile even
+    // where the LCD comparison found no difference.
+    if ((left&0x8000u)==0u || (right&0x100u)==0u ||
+        (former&(3u<<(boundary-1u)))!=0u) return 0;
+    uint a=left&255u, b=right&255u;
+    int delta=bitCount(a)-bitCount(b);
+    if (delta==0) return 0;
+    int step=delta>0 ? -1 : 1;
+    uint outside=255u^(delta>0 ? b : a);
+    int x=int(boundary*8u)-(delta>0 ? 1 : 0);
+    int shift=0;
+    for (int j=0;j<3;j++) {
+        if ((changes[x+shift]&outside)!=0u) break;
+        shift+=step;
+    }
+    return shift;
+}
+#endif
 
 // One indirect quad per contiguous run. The fragment shader also
 // samples the scenery through any transparent part of the overlay.
@@ -168,7 +197,7 @@ void main() {
                 actorRun(row*32u+first+lane,covered,lane);
             } else if (mode.reset!=0u || (former&bit)!=0u) {
                 // Removing an overlay always restores the whole tile.
-                boxes.x=0xff81u;
+                boxes.x=0xffffu;
             } else {
 #ifdef SPLIT_SCENERY
                 uint left=0u, right=0u;
@@ -205,6 +234,13 @@ void main() {
     rows&=255u;
     uvec2 lo=uvec2((first+cell)*8u+uint(findLSB(head>>8)),y+uint(findLSB(rows)));
     uvec2 hi=uvec2((first+end-1u)*8u+uint(findMSB(tail>>8)),y+uint(findMSB(rows)));
+#ifndef SPLIT_SCENERY
+    // Only whole, unsplit tiles have one owner for each column.
+    if (mode.grouping==exactRuns && mode.reset==0u) {
+        if (cell>0u) lo.x=uint(int(lo.x)+shiftEdge(cell));
+        if (end<8u) hi.x=uint(int(hi.x)+shiftEdge(end));
+    }
+#endif
     // Inclusive native coordinates fit four bytes, even at (255,191).
     uint at=atomicAdd(prev.count,1u);
     prev.runs[at]=lo.x|(lo.y<<8)|(hi.x<<16)|(hi.y<<24);
