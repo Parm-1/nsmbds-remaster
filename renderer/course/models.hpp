@@ -100,6 +100,12 @@ class Models {
         g3::Actor pose(const CastleBoss &) const;
     };
     std::unique_ptr<Bridge> bridge;
+    struct Mummy {
+        std::array<std::vector<g3::Actor>, 7> poses;
+        std::array<unsigned, 4> defeatCounts{};
+        g3::Actor key{}, rock{};
+    };
+    std::unique_ptr<Mummy> mummy;
     std::array<g3::Actor, 8> springs{};
     struct StoneSet {
         const Course *room;

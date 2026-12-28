@@ -128,6 +128,25 @@ struct Course {
         int floor, trigger;
     };
     std::optional<Bridge> bridge;
+    struct SandArena {
+        Spawn home, marker;
+        int trigger;
+        // Local fixed12 displacements, positive Y down. Each contact
+        // follows a joint of the cartridge animation, even without a GPU.
+        struct Point {
+            int right, y, left;
+            int x(int facing) const {
+                return facing < 0 ? left : right;
+            }
+        };
+        struct Joints {
+            std::array<Point, 4> parts;
+            Point head;
+        };
+        Point mouth{}, keyStart{};
+        std::array<std::vector<Joints>, 5> clips;
+    };
+    std::optional<SandArena> sandArena;
     struct WalkerSpawn {
         int x, y;
         bool winged = false;
@@ -368,6 +387,7 @@ class Cartridge {
     std::array<std::uint8_t, 128 * 128> iris;
     void readWipe();
     void readPlantHeads(Course &room) const;
+    void readSandWorm(Course::SandArena &room) const;
 
 public:
     explicit Cartridge(const char *path);

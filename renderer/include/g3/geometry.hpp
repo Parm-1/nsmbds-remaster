@@ -52,6 +52,9 @@ public:
     const Matrix &modelMatrix() const {
         return model.position;
     }
+    const Matrix &directionMatrix() const {
+        return model.direction;
+    }
     void nextFrame();
 
 private:

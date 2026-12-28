@@ -273,6 +273,11 @@ void Stage::place(const Course::Entrance *entry) {
     player = {at.x * unit, at.y * unit};
     boss = {};
     castle = {};
+    worm = {};
+    if (const auto &arena = course->sandArena) {
+        worm.start(SandWorm::Approach);
+        worm.body = {(arena->home.x + 160) * unit, (arena->home.y + 89) * unit};
+    }
     if (auto room = course->bridge) {
         castle.start(CastleBoss::Approach);
         castle.body = {room->boss.x * unit, room->boss.y * unit};
@@ -1087,6 +1092,9 @@ void Stage::transfer() {
 }
 g3::Camera Stage::camera(bool collision) const {
     auto view = course->camera(cameraX, cameraY, ticks, collision);
+    // Apply vibration after the arena clamps the normal follow camera.
+    view.x += worm.shakeX;
+    view.y += worm.shakeY;
     if ((door.arena || door.passage) && door.entering && door.age >= door.closing() + 43) {
         // A World 2 area change latches its camera one tick before the
         // player changes rooms, while the iris is completely closed.
@@ -4556,6 +4564,15 @@ void Stage::step(Controls input) {
         finishTower();
         return;
     }
+    if (!deathTicks && worm.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        wormSequence();
+        if (worm.phase == SandWorm::Victory && worm.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return;
+    }
     if (!deathTicks && (castle.phase == CastleBoss::Intro || castle.pressed())) {
         held = input.jump;
         runHeld = input.run;
@@ -4571,7 +4588,7 @@ void Stage::step(Controls input) {
         thrower.contact = false;
         hitHazard();
     }
-    if (!firstStep && !deathTicks && remaining && !boss.holdsClock() &&
+    if (!firstStep && !deathTicks && remaining && !worm.holdsClock() && !boss.holdsClock() &&
         !(boss.phase == TowerBoss::Intro && player.grounded)) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
@@ -5331,6 +5348,12 @@ void Stage::step(Controls input) {
     if (spin.active) {
         cameraX = std::clamp(old.x, p.column() - 120, p.column() - 80);
         cameraY = std::clamp(old.y, p.row() - 105, p.row() - 75);
+    }
+    if (worm.phase != SandWorm::Absent) {
+        advanceWorm(before, diving);
+        if (deathTicks || transform || worm.locksPlayer()) {
+            return;
+        }
     }
     // Skip the second pass unless a flier or possible landing needs it.
     if (pendingKoopas) {

@@ -863,6 +863,20 @@ struct Controls {
     static Controls tombRun(unsigned tick) {
         return tick < driftRunTicks ? driftRun(tick) : tomb(tick - driftRunTicks);
     }
+    // Keep the running approach, stomp the head, then turn at the
+    // wall and ground pound the shorter rise. Collect the key on foot.
+    static constexpr unsigned mummyTicks = 5268, mummyRunTicks = driftRunTicks + mummyTicks;
+    static Controls mummy(unsigned tick) {
+        if (tick < tombTicks) {
+            return tomb(tick);
+        }
+        static constexpr Run inputs[] = {{462, 1}, {26, 1, true}, {115, 1}, {23, -1}, {20, -1, true},
+                                         {39, 0, false, 1}, {296, 0, false, 0, false}, {649, 1}};
+        return sprint<inputs>(tick - tombTicks);
+    }
+    static Controls mummyRun(unsigned tick) {
+        return tick < driftRunTicks ? driftRun(tick) : mummy(tick - driftRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1275,6 +1289,41 @@ struct CastleBoss {
     }
 };
 
+struct SandWorm {
+    enum Phase { Absent, Approach, Intro, Ready, Aim, Hold, Sink, Hidden, Rise, Peek, Full, Hurt, Defeat, Key, Victory };
+    enum Clip { Idle, Attack, Appear, Damage, Hide, Carry, Dead };
+    // UpdateDefeatParts starts at animation frame 59 (half speed).
+    // The first segment disappears after the 81-tick countdown.
+    static constexpr unsigned firstBreak = 59 * 2 + 81, breakPeriod = 8;
+    static constexpr unsigned dropFrame = firstBreak + 4 * breakPeriod;
+    Phase phase = Absent;
+    Body body, key, shot;
+    int facing = -1;
+    unsigned frame = 0, damage = 0, cycle = 0, position = 0, kind = 0, oscillation = 0;
+    bool fire = false, stomped = false, pounded = false, pendingPound = false;
+    // Local stream, seeded at arena entry from the clean USA run.
+    // The rest of the game does not yet share the DS global generator.
+    unsigned random = 0x87d43af8;
+    int shake = 0, shakeX = 0, shakeY = 0;
+    unsigned choose(unsigned count);
+    void shakeView(bool active);
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    bool locksPlayer() const {
+        return phase == Intro || phase == Victory;
+    }
+    bool holdsClock() const {
+        return (phase == Defeat && frame) || phase == Key;
+    }
+    struct Pose {
+        Clip clip;
+        unsigned frame;
+    };
+    Pose pose() const;
+};
+
 class Stage {
     Course *home;
     Course *course;
@@ -1343,6 +1392,8 @@ class Stage {
     void advanceDoor();
     void advanceBridge(const Body &before);
     void bridgeSequence();
+    void wormSequence();
+    void advanceWorm(const Body &before, bool diving);
     void advanceBoss(int oldX, int oldY, bool diving);
     void finishTower();
     unsigned doorFall = 0;
@@ -1481,6 +1532,7 @@ public:
     Body player;
     TowerBoss boss;
     CastleBoss castle;
+    SandWorm worm;
     GoalState goal;
     GroundPound pound;
     int remainingFixed() const {

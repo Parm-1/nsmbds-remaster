@@ -106,7 +106,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route relay --runs 3
 ```
 
-The relay compares 6,072 gameplay inputs. The DS movie includes 990 extra ticks of course transitions and map navigation between levels. The harness starts a clean replay for each DS measurement, timing 3,116 frames from frame 4,200 and 2,956 from frame 8,306. It weights the two means by frame count before computing medians. The second seek replays the entire first course and the map to preserve progress. The native program runs continuously with an automatic course change. Its timing includes the World 1-2 terrain upload.
+The relay compares 6,072 gameplay inputs. The DS movie includes 990 extra ticks of course transitions and map navigation between levels. The harness times 3,116 frames from frame 4,200 and 2,956 from frame 8,306. It weights the two means by frame count before computing medians. The headless player keeps the same DS instance running through the map, with timing paused. The native program runs continuously with an automatic course change. Its timing includes the World 1-2 terrain upload.
 
 Use the canopy preset to add the moving platforms in World 1-3.
 
@@ -115,7 +115,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route canopy --runs 3
 ```
 
-The third segment starts at DS frame 12,251 and runs for 1,801 ticks. It carries the first two clears through another 989 map ticks. The comparison weights all 7,873 gameplay inputs by tick count and excludes the 1,979 map ticks. The native run includes both course changes. Replaying the DS prefix from a fresh save for each segment takes extra time outside the measured intervals.
+The third segment starts at DS frame 12,251 and runs for 1,801 ticks. It carries the first two clears through another 989 map ticks. The comparison weights all 7,873 gameplay inputs by tick count and excludes the 1,979 map ticks. The native run includes both course changes. Each headless repetition starts from a clean save and visits each frame once. Paced window tests seek separately for each section.
 
 This headless test alternates run order and reports median main-thread CPU, process CPU and elapsed microseconds per tick. Both runs exclude startup, warmup and final file output. The standalone run checks the final position, coin count, form, deaths and frame count. Repeated runs must reproduce the same settings and pixels within each program and the same DS main RAM checksum. The ROM-backed course tests separately check player movement against reference runs from the USA game. The [pipe and castle checks](../course/README.md#compare-with-the-original-game) compare position, velocity, form, both coin counts and the level clock for every tick with a player object. The DS unloads the player for one tick per World 1-1 transfer. The `stars` test also checks for 32 regular coins, three Star Coins and a 17,600-point time bonus.
 
@@ -351,6 +351,21 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 `tomb` starts at DS frame 72,079. It covers the second chain, the rolling balls, both sand switches and the large door to area 3. The native replay ends at (599, 464) with 17 coins. `tomb-run` reaches the same position with 78 coins after 55,540 gameplay ticks from World 1-1. Neither route includes the boss fight.
 
 The clean DS replay covers frames 72,079–75,571 and 75,573–75,717 inclusive. Frame 75,572 repeats the previous gameplay state after the entrance drop. The recording holds the same button through that frame and the benchmark excludes it from timing. The two measured segments contain 3,493 and 145 frames. The earlier sand switch also repeats one display sample, but the following frame advances twice. Both frames count toward the total. The reference state for that intermediate tick was sampled between display frames.
+
+#### World 2 castle boss and key
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route mummy --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route mummy-run --runs 2
+```
+
+The 5,268 updates in `mummy` cover the castle entrance, both switches, the doors, Mummipokey and the key exit. The DS measurements start at frame 72,079 for 3,493 frames and frame 75,573 for 1,775 frames. The standalone run finishes at (1012, 464) with 17 coins and a 21,200-point time bonus.
+
+The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,170 gameplay updates across 15 clears. The DS runs 77,348 frames including startup, 15,977 map and entry frames, and one repeated display frame. The headless benchmark passes each interval as `--segment SKIP FRAMES` to one software replay. Each skip is an absolute frame index from boot. The player checks ordered, non-overlapping ranges, restarts both CPU clocks for each range and reports RAM and LCD checksums outside the timed intervals. The harness checks every segment and weights results by measured frame count.
+
+Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
 #### World 2-3 main exit
 

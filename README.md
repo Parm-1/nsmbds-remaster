@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**14 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-corridor) clears seven courses in World 1 and seven in World 2 through 2-6. It then passes both sand switches and the large door in the World 2 castle, stopping in the corridor before Mummipokey.
+**15 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-and-key) clears seven courses in World 1 and eight in World 2. It finishes the World 2 castle by defeating Mummipokey, collecting the key and walking out of the arena.
 
-The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. The castle boss, later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
+The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -102,15 +102,15 @@ The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds t
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route tomb --runs 2
+  --native-course build/linux/course/g3_course --native-route mummy --runs 2
 ```
 
 | Route | Measured gameplay | Updates |
 | --- | --- | ---: |
-| [`tomb`](renderer/play/README.md#world-2-castle-boss-corridor) | World 2 castle entrance to the boss corridor | 3,638 |
-| [`tomb-run`](renderer/course/README.md#world-2-castle-boss-corridor) | World 1-1 through 14 clears and the same corridor | 55,540 |
+| [`mummy`](renderer/play/README.md#world-2-castle-boss-and-key) | World 2 castle entrance through the boss fight and exit | 5,268 |
+| [`mummy-run`](renderer/course/README.md#world-2-castle-boss-and-key) | World 1-1 through 15 consecutive clears | 57,170 |
 
-The reference player boots the game and travels to the course before timing begins. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
+The headless reference player boots once per run. Its timer excludes startup, map travel and a repeated display frame in the castle. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 
@@ -128,7 +128,7 @@ Choose the build directory and tests for the component you change. The original 
 
 | Task | Source entry points | Verification |
 | --- | --- | --- |
-| Load cartridge data and port gameplay | [Course loader](renderer/course/course.cpp), [controls and state](renderer/course/movement.hpp), [simulation](renderer/course/movement.cpp), [source adapter](renderer/course/port.py) | [Core tests](renderer/course/core_tests.cpp) and `--coverage` |
+| Load cartridge data and port gameplay | [Course loader](renderer/course/course.cpp), [controls and state](renderer/course/movement.hpp), [simulation](renderer/course/movement.cpp), [castle boss](renderer/course/sand_worm.cpp), [source adapter](renderer/course/port.py) | [Core tests](renderer/course/core_tests.cpp) and `--coverage` |
 | Animate models and reduce redraws | [Models](renderer/course/models.cpp), [actor history](renderer/include/g3/actor_history.hpp), [terrain](renderer/include/g3/terrain.hpp) | [Rendering tests](renderer/course/tests.cpp) |
 | Change Vulkan rendering or presentation | [Backend](renderer/src/vulkan.cpp), [shaders](renderer/shaders/), [frame layout](renderer/include/g3/geometry.hpp) | [Linux CI](.github/workflows/linux-vulkan.yml) and [window tests](renderer/course/README.md#test-the-displayed-window-without-a-rom) |
 | Compare gameplay with the DS | [ROM player](renderer/play/), [paired benchmark](renderer/play/benchmark.py), [input tests](renderer/course/test_routes.py) | `ctest --test-dir build/play` and the paired replay |
@@ -149,8 +149,8 @@ Reproduce the course counts on the CPU. With the Vulkan build, verify the castle
 
 ```sh
 build/core/course/g3_course_core_tests --coverage "$rom"
-build/linux/course/g3_course_tests --verify-tomb "$rom" --scale 1
-build/linux/course/g3_course_tests --verify-tomb "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 1
+build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 4
 ```
 
 ## Nintendo DS decompilation

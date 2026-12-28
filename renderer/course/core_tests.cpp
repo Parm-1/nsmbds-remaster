@@ -1357,7 +1357,7 @@ static void boards() {
 
 // Validate the resources a graphics backend receives without creating a
 // device. Keep only the data needed for visibility checks after upload.
-struct Resources final : g3::ActorUpload {
+struct Resources : g3::ActorUpload {
     g3::ActorCoverage coverage;
     unsigned vertexCount = 0, indexCount = 0;
     struct Range {
@@ -2426,6 +2426,66 @@ static void coveredScroll() {
         CHECK(moving.sceneryDamage().tiles[1] == edge);
         checkProjection(t, moving.projection(), {0, 0, tick});
     }
+}
+
+static void irisDamage() {
+    auto terrain = std::make_unique<g3::Terrain>();
+    // Test a lopsided aperture with translucent edges and a hole in
+    // the center. Every changed sample must have its tile dispatched.
+    for (int y = 0; y < 128; ++y) {
+        for (int x = 0; x < 128; ++x) {
+            int r = (x - 60) * (x - 60) + (y - 69) * (y - 69);
+            terrain->iris[y][x] = r < 46 * 46 ? 255 : r < 52 * 52 ? 87 : 0;
+        }
+    }
+    terrain->iris[65][62] = 0;
+    terrain->iris[0][127] = 1;
+    FrameChanges changes(*terrain);
+    auto sample = [&](g3::Camera view, int x, int y) -> int {
+        if (!view.wipePhase()) {
+            return 255;
+        }
+        if (!view.irisRadius()) {
+            return 0;
+        }
+        float scale = 64.f / view.irisRadius();
+        float u = (x - 127.5f) * scale + 64, v = (y - 95.5f) * scale + 64;
+        if (u < 0 || u >= 128 || v < 0 || v >= 128) {
+            return 0;
+        }
+        return terrain->iris[int(v)][int(u)];
+    };
+    g3::Camera before{};
+    before.setIris(0);
+    CHECK(changes.updateScene(before, {}, false));
+    auto step = [&](unsigned phase) {
+        g3::Camera after{};
+        after.setIris(phase);
+        CHECK(changes.updateScene(after, {}, false));
+        const auto &rows = changes.sceneryDamage().tiles;
+        for (int y = 0; y < 192; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                if (!(rows[y / 8] & (1u << (x / 8)))) {
+                    CHECK(sample(before, x, y) == sample(after, x, y));
+                }
+            }
+        }
+        if (phase == 16) {
+            CHECK(!(rows[12] & (1u << 20))); // open on both frames
+            CHECK(!(rows[2] & (1u << 7)));   // black on both frames
+        }
+        before = after;
+    };
+    for (unsigned p = 1; p <= 29; ++p) {
+        step(p);
+    }
+    for (unsigned p = 29; p; --p) {
+        step(p - 1);
+    }
+    step(18);
+    step(3);
+    step(29);
+    step(28);
 }
 
 static void counterDamage() {
@@ -3826,12 +3886,27 @@ static std::vector<Address> driftRun(const Cartridge &cart) {
     return clears;
 }
 
-// The first door of the World 2 castle leads to a checkpoint, not a
-// course exit. Keep this replay separate from the list of verified clears.
-static void ironRun(const Cartridge &cart) {
+// Replay the linked prefix once. Each milestone ends at a different
+// point in the castle and only the walk out of the arena counts as a clear.
+static Address mummyRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 14);
-    Resources gpu;
+    struct SandResources final : Resources {
+        void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
+                        std::span<const g3::ActorPose> poses) override {
+            Resources::loadActors(vertices, indices, poses);
+            // Unlike the iron ball, these 16x16 reflections are baked
+            // into every joint pose. Stale UVs leave the spikes dark.
+            float low = 16, high = 0;
+            for (const auto &v : vertices) {
+                if (v.texture >> 30 == 2 && ((v.texture >> 20) & 63) == 9) {
+                    low = std::min(low, v.s);
+                    high = std::max(high, v.s);
+                }
+            }
+            CHECK(low < 4 && high > 12);
+        }
+    } gpu;
     Models models(cart, gpu, level);
     auto textures = gpu.textures.size(), palettes = gpu.palettes.size();
     Stage s(level);
@@ -3992,6 +4067,73 @@ static void ironRun(const Cartridge &cart) {
     std::cout << "tomb_run_frames=" << Controls::tombRunTicks << " tomb_hash=" << std::hex << hash
               << " scroll=" << scroll << std::dec << " doors=" << s.doors << '\n';
 
+    // Compare fixed-point player state against the USA replay. The DS
+    // zoom starts at key pickup, so stop hashing the scroll just before it.
+    for (unsigned t = Controls::tombTicks; t < Controls::mummyTicks; ++t) {
+        s.step(Controls::mummyRun(Controls::driftRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        if (t < 4647) {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        CHECK(!s.deaths && s.cleared() == (t + 1 == Controls::mummyTicks));
+        CHECK(s.atCheckpoint() && !s.transfers && s.doors == 2 && s.room().mummyRoom());
+        const auto &walls = s.room().terrain.cells;
+        // Four pairs at eight-tick intervals. The last one also caps the
+        // taller left wall. Check actual panels, independent of physics.
+        if (t >= 3822 && t <= 3847) {
+            for (unsigned row = 0; row < 4; ++row) {
+                bool closed = t >= 3823 + row * 8;
+                CHECK((walls[28 - row][32] == 0x66) == closed);
+                CHECK((walls[28 - row][47] == 0x66) == closed);
+            }
+            CHECK((walls[24][32] == 0x66) == (t == 3847));
+        }
+        if (t == 3638) {
+            CHECK(s.worm.phase == SandWorm::Intro);
+        } else if (t == 4066) {
+            CHECK(s.worm.phase == SandWorm::Ready);
+        } else if (t == 4128) {
+            CHECK(s.worm.phase == SandWorm::Hurt && s.worm.damage == 50 && s.worm.stomped);
+            CHECK(hash == 0x0a18fe07u && scroll == 0x6a42b48du);
+        } else if (t == 4318) {
+            CHECK(s.worm.phase == SandWorm::Defeat && s.worm.damage == 150 && s.worm.pounded);
+        } else if (t == 4549) {
+            CHECK(s.worm.phase == SandWorm::Key && s.worm.key.vx < 0);
+            CHECK(hash == 0xc19a6175u && scroll == 0x79ed9636u);
+        } else if (t == 4647) {
+            CHECK(s.worm.phase == SandWorm::Victory && !s.worm.key.vx && !s.worm.key.vy);
+            CHECK(hash == 0x7cd19721u && scroll == 0xb5fa8eb6u);
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    for (unsigned y = 25; y <= 28; ++y) {
+        CHECK(s.room().terrain.cells[y][32] == 0x66);
+        CHECK(s.room().terrain.cells[y][47] == 0);
+    }
+    CHECK(hash == 0x2f2aa655u && s.ticks == 4728 && !s.seconds() && s.goal.timeBonus == 21200);
+    CHECK(s.stomps == 2 && s.coins == 78 && s.completedStars == 14 && s.extraLives == 3);
+    // The 40 integer steps leave the key ten fixed12 units right of
+    // its marker. The walk retains this subpixel remainder.
+    CHECK(s.worm.key.x == 2981898 && s.player.x == 4145162 && s.player.y == 1900544);
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
+    auto exitAddress = s.room().address;
+    std::cout << "mummy_run_frames=" << Controls::mummyRunTicks << " mummy_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << " time_bonus=" << s.goal.timeBonus << '\n';
+
+    // Jump eleven ticks too early and hit a body segment from the side.
+    s.restart();
+    CHECK(s.worm.phase == SandWorm::Absent && !s.worm.damage);
+    for (unsigned t = 0; t <= 4128; ++t) {
+        s.step(t < 4089 ? Controls::mummy(t) : Controls{1, true, t < 4115});
+        CHECK(s.dying() == (t == 4128));
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && s.player.x == 2839456 && s.player.y == 1655936 && !s.worm.damage);
+
     // A short hop back from the second switch lands on the rolling ball.
     s.restart();
     for (unsigned t = 0; t <= 3147; ++t) {
@@ -4027,13 +4169,14 @@ static void ironRun(const Cartridge &cart) {
         s.dirty.clear();
     }
     CHECK(s.player.x == 4714383 && s.player.y == 2023424 && s.remainingFixed() == 1998964);
+    return exitAddress;
 }
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
-    ironRun(cart);
+    clears.push_back(mummyRun(cart));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -4055,7 +4198,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=drift-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=mummy-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -4704,25 +4847,23 @@ struct CpuRoute {
     std::string_view name;
     unsigned count;
     Controls (*input)(unsigned);
+    // Castle workloads share a prefix but finish at different points.
+    unsigned finish = 0;
+    std::string_view lastSection{};
     unsigned end(unsigned part) const {
-        if (name == "tomb-run" && part == count) {
-            return Controls::tombRunTicks;
-        }
-        if (name == "barrage-run" && part == count) {
-            return Controls::barrageRunTicks;
-        }
-        // The older castle workload stops in the hall before the boss.
-        return name == "castle" && part == count ? Controls::castleTicks : boundaries[part];
+        return finish && part == count ? finish : boundaries[part];
     }
 };
 
 constexpr CpuRoute duelReplay{"duel", 4, Controls::duel};
-constexpr CpuRoute castleReplay{"castle", 7, Controls::castle};
+constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleTicks};
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr CpuRoute tombReplay{"tomb-run", std::size(sections), Controls::tombRun};
-constexpr CpuRoute barrageReplay{"barrage-run", std::size(sections), Controls::barrageRun};
+constexpr CpuRoute mummyReplay{"mummy-run", std::size(sections), Controls::mummyRun, Controls::mummyRunTicks, "mummy"};
+constexpr CpuRoute tombReplay{"tomb-run", std::size(sections), Controls::tombRun, Controls::tombRunTicks, "tomb"};
+constexpr CpuRoute barrageReplay{"barrage-run", std::size(sections), Controls::barrageRun, Controls::barrageRunTicks,
+                                 "barrage"};
 constexpr CpuRoute ironReplay{"iron-run", std::size(sections), Controls::ironRun};
 
 template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
@@ -4760,7 +4901,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "tomb-run") {
+    if (route.name == "mummy-run") {
+        CHECK(skipped == (prepare ? 5114u : 0u));
+        CHECK(stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 2 &&
+              stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 4728 && stage.doors == 2 &&
+              stage.goal.timeBonus == 21200 && stage.player.column() == 1012);
+    } else if (route.name == "tomb-run") {
         CHECK(skipped == (prepare ? 4382u : 0u));
         CHECK(!stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 1 &&
               stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 3137 && stage.doors == 2 &&
@@ -4825,9 +4971,7 @@ static void benchmarkCore(const Cartridge &cart, CpuRoute route) {
         std::cout << "route=" << route.name;
         if (last == first + 1) {
             std::cout << " section="
-                      << (route.name == "tomb-run" && last == route.count      ? "tomb"
-                          : route.name == "barrage-run" && last == route.count ? "barrage"
-                                                                               : sections[first]);
+                      << (last == route.count && !route.lastSection.empty() ? route.lastSection : sections[first]);
         }
         std::cout << " ticks=" << ticks << " runs=" << runs << " median_simulation_ns=" << median(simulation)
                   << " median_simulation_and_scene_ns=" << median(prepared) << '\n';
@@ -4948,9 +5092,10 @@ int main(int argc, char **argv) {
     }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-                     option == "--benchmark-barrage" || option == "--benchmark-tomb";
+                     option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-tomb"      ? tombReplay
+        CpuRoute route = option == "--benchmark-mummy"     ? mummyReplay
+                         : option == "--benchmark-tomb"     ? tombReplay
                          : option == "--benchmark-barrage" ? barrageReplay
                          : option == "--benchmark-iron"    ? ironReplay
                          : option == "--benchmark-drift"   ? driftReplay
@@ -4964,7 +5109,7 @@ int main(int argc, char **argv) {
     if (argc > 2 || benchmark || option == "--coverage") {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb] ROM]\n";
+                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy] ROM]\n";
         return 2;
     }
     pacing();
@@ -5015,6 +5160,7 @@ int main(int argc, char **argv) {
     retainedBackdrop();
     stationaryParallax();
     coveredScroll();
+    irisDamage();
     counterDamage();
     coinContacts();
     coinProbeOrder();

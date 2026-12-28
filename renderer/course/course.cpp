@@ -363,6 +363,30 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.goal.reset();
     c.towerBoss.reset();
     c.bridge.reset();
+    c.sandArena.reset();
+    if (c.mummyRoom()) {
+        auto &arena = c.sandArena.emplace();
+        unsigned signal = 0, listener = 0;
+        for (size_t i = 0; i < c.objects; ++i) {
+            auto entry = actors.subspan(i * 12, 12);
+            int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+            switch (word(entry, 0)) {
+                case 0x127:
+                    arena.trigger = x + 56;
+                    arena.home = {x, y + 8};
+                    signal = word(entry, 6);
+                    break;
+                case 0x27:
+                    listener = word(entry, 6);
+                    break;
+                case 0x81:
+                    arena.marker = {x - 8, y + 16};
+                    break;
+            }
+        }
+        require(signal && signal == listener && arena.marker.x, "Missing sand arena actors");
+        readSandWorm(arena);
+    }
     // In the first castle the liquid surface and the boss originate
     // outside the visible rectangle. Resolve their event links at load.
     if (address.world == 1 && address.course == 8 && address.area == 3) {

@@ -58,21 +58,13 @@ drift_report = ''.join(f'route=drift-run section={name} ticks={n} {timings}\n' f
 drift_report += f'route=drift-run ticks=51902 {timings}\n'
 drift_samples = parse_replay(drift_report, 'drift-run')
 assert drift_samples['drift']['ticks'] == 8756 and drift_samples['total']['ticks'] == 51902
-barrage_sections = drift_sections + [('barrage', 2279)]
-barrage_report = ''.join(f'route=barrage-run section={name} ticks={n} {timings}\n' for name, n in barrage_sections)
-barrage_report += f'route=barrage-run ticks=54181 {timings}\n'
-barrage_samples = parse_replay(barrage_report, 'barrage-run')
-assert barrage_samples['barrage']['ticks'] == 2279 and barrage_samples['total']['ticks'] == 54181
-tomb_sections = drift_sections + [('tomb', 3638)]
-tomb_report = ''.join(f'route=tomb-run section={name} ticks={n} {timings}\n' for name, n in tomb_sections)
-tomb_report += f'route=tomb-run ticks=55540 {timings}\n'
-tomb_samples = parse_replay(tomb_report, 'tomb-run')
-assert tomb_samples['tomb']['ticks'] == 3638 and tomb_samples['total']['ticks'] == 55540
-iron_sections = drift_sections + [('iron', 1601)]
-iron_report = ''.join(f'route=iron-run section={name} ticks={n} {timings}\n' for name, n in iron_sections)
-iron_report += f'route=iron-run ticks=53503 {timings}\n'
-iron_samples = parse_replay(iron_report, 'iron-run')
-assert iron_samples['iron']['ticks'] == 1601 and iron_samples['total']['ticks'] == 53503
+for checkpoint, length, total in (('iron', 1601, 53503), ('barrage', 2279, 54181),
+                                  ('tomb', 3638, 55540), ('mummy', 5268, 57170)):
+    sections = drift_sections + [(checkpoint, length)]
+    report = ''.join(f'route={checkpoint}-run section={name} ticks={n} {timings}\n' for name, n in sections)
+    report += f'route={checkpoint}-run ticks={total} {timings}\n'
+    samples = parse_replay(report, checkpoint + '-run')
+    assert samples[checkpoint]['ticks'] == length and samples['total']['ticks'] == total
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -196,6 +188,9 @@ assert barrage[:len(iron)] == iron and barrage_run == drift_run + barrage and le
 tomb = route('tomb')
 tomb_run = route('tomb-run')
 assert tomb[:len(barrage)] == barrage and tomb_run == drift_run + tomb and len(tomb_run) == 55540
+mummy = route('mummy')
+mummy_run = route('mummy-run')
+assert mummy[:len(tomb)] == tomb and mummy_run == drift_run + mummy and len(mummy_run) == 57170
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -217,6 +212,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('iron', '2-9', 1601, iron),
                                     ('barrage', '2-9', 2279, barrage),
                                     ('tomb', '2-9', 3638, tomb),
+                                    ('mummy', '2-9', 5268, mummy),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -255,7 +251,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (drift, 0x9ed2b4ae), (drift_run, 0x9bfc8aab),
                        (iron, 0x058a23ac), (iron_run, 0x7e2dcefa),
                        (barrage, 0xc36673ea), (barrage_run, 0x3e18a408),
-                       (tomb, 0x6a38037c), (tomb_run, 0x10632c32)):
+                       (tomb, 0x6a38037c), (tomb_run, 0x10632c32),
+                       (mummy, 0xd8d98dd0), (mummy_run, 0x710809f6)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

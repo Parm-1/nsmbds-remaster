@@ -86,6 +86,21 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as work:
     run('--headless', '--frames', '8', '--record-input', recording, fail=True)
     data = recording.read_bytes()
     recording.write_bytes(data[:-16] + struct.pack('<HBB', 0xFFE, 0, 255) * 4)
+    replay = ['--headless', '--renderer', 'software', '--replay-input', recording]
+    # Compare fresh seeks with adjacent sections and a skipped frame.
+    segments = [(0, 2), (2, 1), (4, 4)]
+    selected = [s for start, count in segments for s in ('--segment', str(start), str(count))]
+    def signatures(text):
+        rows = [dict(item.split('=', 1) for item in line.split())
+                for line in text.splitlines() if line.startswith('main_cpu_us=')]
+        return [tuple(row[k] for k in ('skip', 'frames', 'software_frames', 'ram', 'top', 'bottom')) for row in rows]
+    grouped = signatures(run(*replay, *selected))
+    separate = [signatures(run(*replay, '--skip', str(start), '--frames', str(count)))[0]
+                for start, count in segments]
+    assert grouped == separate, (grouped, separate)
+    for extra in (['--segment', '7', '2'], ['--segment', '8', '1'], ['--segment', '9', '0'],
+                  ['--frames', '8'], ['--skip', '3'], ['--dump', 'invalid.ppm'], ['--renderer', 'vulkan']):
+        run(*replay, *selected, *extra, fail=True)
     for mode in ['software', 'vulkan']:
         stats = run('--headless', '--renderer', mode, '--replay-input', recording,
                     '--skip', '4', '--dump', mode + '.ppm')

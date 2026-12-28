@@ -23,6 +23,15 @@ def tables(source, names):
         parts.append('constexpr ' + select(source, rf'^u\d+ {name}\[\d+\] = \{{[^}}]+\}};'))
 
 
+# Keep the attack order and hold times in sync with the DS overlay.
+worm = (root / 'src/ov016/sand_worm.cpp').read_text()
+tracks = []
+for name in ('PartialRiseHoldTimers', 'PartialKindHoldTimers', 'SubmergeHoldTimers',
+             'RiseChoiceLevel1', 'RiseChoiceAboveLevel1'):
+    row = select(worm, rf'^const u(?:8|16) gSandWorm{name}\[\d+\] = (\{{[^}}]+\}});')
+    tracks.append(f'constexpr unsigned {name}[] = {row};')
+Path(sys.argv[1]).with_name('worm.inc').write_text('\n'.join(tracks) + '\n')
+
 entries = (root / 'src/main/course_entries.cpp').read_text()
 scene = (root / 'src/ov000/course_scene.cpp').read_text()
 parts.append('constexpr ' + select(scene, r'^(u32 gExtendedPaletteFileIds\[2\]\[4\] = .*?;)'))

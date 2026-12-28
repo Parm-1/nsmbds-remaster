@@ -17,6 +17,71 @@ class FrameChanges {
     bool valid = false;
     unsigned rows = 192, scenery = 192;
     g3::TerrainDamage damage, empty;
+    // Project eight source lines at a time. The outer interval includes
+    // every nonblack sample. The inner interval contains only alpha 255
+    // on all eight lines, even when the iris is asymmetric or has holes.
+    struct Band {
+        int first = 128, end = 0, left = 0, right = 128;
+    };
+    std::array<Band, 16> irisBands;
+    bool haveIris = false;
+
+    struct Iris {
+        g3::TerrainDamage visible, attenuated;
+    };
+    Iris projectIris(int radius) const {
+        Iris out;
+        if (!radius) {
+            out.attenuated = g3::TerrainDamage::full();
+            return out;
+        }
+        out.attenuated.add(0, 0, 256, 96 - radius);
+        out.attenuated.add(0, 96 + radius, 256, 192);
+        // Round outwards for possible transmission and inwards for
+        // full transmission. Pixel centers exactly on an edge are safe
+        // on either side of the shader's floating-point projection.
+        auto x0 = [&](int u) { return 128 - radius + (u * radius) / 64; };
+        auto x1 = [&](int u) { return 128 - radius + (u * radius + 63) / 64; };
+        int y = 0;
+        for (const auto &band : irisBands) {
+            int top = 96 - radius + y / 8;
+            y += radius;
+            int bottom = 96 - radius + (y + 7) / 8;
+            out.visible.add(x0(band.first), top, x1(band.end), bottom);
+            out.attenuated.add(0, top, x1(band.left), bottom);
+            out.attenuated.add(x0(band.right), top, 256, bottom);
+        }
+        return out;
+    }
+    void changeIris(int before, int after) {
+        if (!haveIris) {
+            for (int y = 0; y < 128; ++y) {
+                auto &b = irisBands[y / 8];
+                for (int x = 0; x < 128; ++x) {
+                    unsigned alpha = terrain.iris[y][x];
+                    if (alpha) {
+                        b.first = std::min(b.first, x);
+                        b.end = std::max(b.end, x + 1);
+                    }
+                    if (alpha < 255) {
+                        if (x < 64) {
+                            b.left = std::max(b.left, x + 1);
+                        } else {
+                            b.right = std::min(b.right, x);
+                        }
+                    }
+                }
+            }
+            haveIris = true;
+        }
+        auto a = projectIris(before), b = projectIris(after);
+        for (unsigned row = 0; row < damage.tiles.size(); ++row) {
+            // Preserve existing animation and parallax damage, including
+            // through the clear center. Actor damage is added by Vulkan.
+            damage.tiles[row] |= (a.visible.tiles[row] | b.visible.tiles[row]) &
+                                 (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
+        }
+    }
     // Both rows of the 16-pixel HUD use the same tile columns.
     std::array<std::uint32_t, 5> digits{};
     std::uint32_t hudColumns = 0;
@@ -182,9 +247,13 @@ public:
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
                 unsigned bottom = 16;
                 if (next.iris()) {
-                    // Outside both projected quads the screen stays black.
                     int r = std::max(last.irisRadius(), next.irisRadius());
-                    damage.add(128 - r, 96 - r, 128 + r, 96 + r);
+                    if (!next.wipePhase() || !last.wipePhase()) {
+                        // Phase zero disables the transition pipeline.
+                        damage = g3::TerrainDamage::full();
+                    } else {
+                        changeIris(last.irisRadius(), next.irisRadius());
+                    }
                     bottom = std::min(192, 96 + r);
                 } else if (next.options & g3::Camera::wipeMask) {
                     // transmission() changes only across the moving edge.

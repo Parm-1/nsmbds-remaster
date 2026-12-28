@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-6) clears 14 of 86 main-world course slots through World 2-6. Seven clears are in World 1 and seven in World 2. The [World 2 castle](#world-2-castle-boss-corridor) is playable through the second door and the approach to the boss in area 3. It is one of the 72 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-castle-boss-and-key) clears 15 of 86 main-world course slots, seven in World 1 and eight in World 2. It finishes at the World 2 castle exit. The other 71 slots have no verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1039,11 +1039,39 @@ build/linux/course/g3_course_core_tests --benchmark-tomb "$rom"
 | `tomb` | World 2 castle | 3,638 | 17 | 0 | 0 |
 | `tomb-run` | World 1-1 | 55,540 | 78 | 14 | 3 |
 
-Both stop at (599, 464) in area 3, with two doors, one stomp, no deaths and 430 seconds left. The next step starts the boss introduction on DS. Mummipokey and the castle clear remain outside this replay. The verified clear count stays at 14.
+Both stop at (599, 464) in area 3, with two doors, one stomp, no deaths and 430 seconds left. The next step starts the boss introduction. Keep these routes for comparisons with earlier builds.
 
 Each chain takes its length, swing period and signed acceleration from the cartridge settings. Simulation and Vulkan share the resulting segment positions. The short chain uses the same three curved spans as the long chain. The large door uses the resident two-leaf model and animation. The far switch keeps its lowered collision surface while the first one retracts.
 
 The linked castle segment checks 3,638 updates against a clean USA ROM replay. Its state hash is `c73102bd` and its camera hash is `fd9a8242`. The state sample includes position, form, coins, Star Coin mask, velocity and remaining time. A shorter return jump also checks the lethal ball contact. See the [paired benchmark](../play/README.md#world-2-castle-boss-corridor) for the DS frame alignment. These checks cover one path and the standalone runtime still renders a single 4:3 view.
+
+### World 2 castle boss and key
+
+Start with `--play --course 2-9` and follow the [castle corridor route](#world-2-castle-boss-corridor). Run right as control returns. Jump onto Mummipokey’s head, turn back at the wall and ground pound the sand above the shorter rise. After the last hit, walk into the key. The clock pays out 21,200 points on the replay and the player walks through the right-hand exit.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mummy
+build/linux/course/g3_course --rom "$rom" --play --route mummy-run --headless
+build/linux/course/g3_course_core_tests --benchmark-mummy "$rom"
+build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 1
+build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-mummy-run "$rom" --scale 1
+```
+
+| Replay | Start | Updates | Course clears | Regular coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `mummy` | World 2 castle | 5,268 | 1 | 17 | 0 | 0 |
+| `mummy-run` | World 1-1 | 57,170 | 15 | 78 | 14 | 3 |
+
+Both finish at (1012, 464) in area 3 with two doors, two stomps and no deaths. The [CPU test](core_tests.cpp) also checks an early jump that collides with the boss’s body and a restart that clears the fight state. See [paired timing with melonDS](../play/README.md#world-2-castle-boss-and-key) for the original DS inputs.
+
+The [native fight](sand_worm.cpp) follows the [DS actor](../../src/ov016/sand_worm.cpp) and [key movement](../../src/ov040/koopa_key.cpp). It reads the arena trigger and key marker from the level. The [model loader](models.cpp) computes contact points from the cartridge’s joint animation once, using fixed-point matrix products for both facing directions. The simulation works without a graphics device. At load time the port calculates the reflections on the spikes from each joint’s orientation. Vulkan reuses the resident model and shortens its indexed draw as each segment disappears, following the visibility animation.
+
+The linked replay matches the clean USA reference for player position, velocity, form, coins, Star Coin count and timer through the exit (hash `2f2aa655` for the castle). The camera matches through the last tick before key pickup (hash `b5fa8eb6`). During the victory sequence the port retains the full view while the DS zooms. The fight uses a local random sequence initialized from the reference run. Other attack patterns, effects and alternate exits still need verification.
+
+#### Door transition cost
+
+The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
 
 ### Compare with the original game
 

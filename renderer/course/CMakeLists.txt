@@ -4,7 +4,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
-add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
+add_custom_command(OUTPUT worm.inc matching.inc movement.inc spin.inc koopa.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
     DEPENDS port.py "${root}/src/ov010/quad_grid.cpp" "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/main/course_entries.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
         "${root}/src/ov000/tile_map_view_display_layers.cpp" "${root}/include/ov000/tile_map_view_ov000.h"
@@ -20,7 +20,7 @@ add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov090/rocking_mushroom.cpp"
         "${root}/src/ov010/rotating_platform.cpp" "${root}/src/ov090/spring_mushroom.cpp"
         "${root}/src/ov020/damaging_edge_mover.cpp" "${root}/src/ov024/karon.cpp"
-        "${root}/src/ov028/koopa_jr.cpp"
+        "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
         "${root}/src/autoload_2/arctangent_table.cpp" "${root}/src/ov097/suna_surface.cpp" "${root}/src/ov088/a_jiku.cpp"
         "${root}/src/ov010/curve_weight.cpp"
@@ -29,7 +29,7 @@ add_custom_command(OUTPUT matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp desert.cpp cloud.cpp sewer.cpp models.cpp matching.inc movement.inc spin.inc koopa.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp desert.cpp cloud.cpp sewer.cpp models.cpp worm.inc matching.inc movement.inc spin.inc koopa.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

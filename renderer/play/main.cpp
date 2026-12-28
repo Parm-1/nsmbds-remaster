@@ -5,6 +5,7 @@
 #include <thread>
 #include <iostream>
 #include <ctime>
+#include <vector>
 
 namespace player {
 struct Options {
@@ -16,6 +17,10 @@ struct Options {
     std::optional<bool> fullscreen;
     g3::WindowSize size;
     unsigned scale = 1, frames = 0, skip = 0;
+    struct Segment {
+        unsigned skip, frames;
+    };
+    std::vector<Segment> segments;
     Options(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -39,6 +44,11 @@ struct Options {
                 replay = value();
             } else if (arg == "--dump") {
                 dump = value();
+            } else if (arg == "--segment") {
+                Segment next{number(0, 10000000), number(1, 10000000)};
+                check(segments.empty() || next.skip >= segments.back().skip + segments.back().frames,
+                      "Expected ordered, non-overlapping segments");
+                segments.push_back(next);
             } else if (arg == "--frames") {
                 frames = number(1, 10000000);
             } else if (arg == "--skip") {
@@ -92,7 +102,8 @@ struct Options {
                        "[--mute] [--unlimited] "
                        "[--interpreter]\n"
                        "  [--record-input NEW.g3input | --replay-input FILE.g3input [--take-over | --fast-seek]]\n"
-                       "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n";
+                       "  [--headless] [--sync] [--timestamps] [--skip N] [--frames N] [--dump NEW.ppm]\n"
+                       "  Headless software replay also accepts repeated --segment SKIP FRAMES\n";
                 std::exit(0);
             } else {
                 throw std::runtime_error("Unknown option " + arg);
@@ -110,6 +121,8 @@ struct Options {
               "--take-over requires --replay-input, --skip N and a window");
         check(!fastSeek || (!replay.empty() && !headless && skip && !takeover && !unlimited),
               "--fast-seek requires a paced window replay with --skip N and no takeover");
+        check(segments.empty() || (headless && !vulkan && !replay.empty() && !skip && !frames && dump.empty()),
+              "--segment requires headless software replay without --skip, --frames or --dump");
         check(!headless || frames || !replay.empty(), "Headless runs need --frames or --replay-input");
     }
 };
@@ -158,7 +171,7 @@ double cpuMicros(clockid_t id) {
     }
     return value.tv_sec * 1e6 + value.tv_nsec / 1000.;
 }
-int play(const Options &opt) {
+int play(Options opt) {
     Session session;
     // Keep the window alive until its Vulkan surface has been released.
     std::unique_ptr<Frontend> ui;
@@ -189,7 +202,12 @@ int play(const Options &opt) {
     auto nds = std::make_unique<melonDS::NDS>(std::move(args));
     video.attach(*nds);
     session.boot(*nds, opt.rom, opt.record, opt.replay, opt.headless, opt.fresh);
-    if (!opt.replay.empty()) {
+    if (!opt.segments.empty()) {
+        auto last = opt.segments.back();
+        check(session.remaining >= last.skip + last.frames, "Recording too short for requested segments");
+        opt.skip = opt.segments.front().skip;
+        opt.frames = opt.segments.front().frames;
+    } else if (!opt.replay.empty()) {
         check(session.remaining >= uint64_t(opt.skip) + (opt.takeover ? 0 : (opt.frames ? opt.frames : 1)),
               "Recording too short for requested frame range");
     }
@@ -212,6 +230,42 @@ int play(const Options &opt) {
     uint64_t frame = 0;
     unsigned lowerFrames = 0;
     double mainStart = 0, processStart = 0;
+    size_t segment = 0;
+    auto finishMeasurement = [&](bool final) {
+        // Include outstanding GPU work in the measurement.
+        auto drainStart = Clock::now();
+        double gpuUs = video.drain();
+        if (!times.empty()) {
+            times.back() += std::chrono::duration<double, std::micro>(Clock::now() - drainStart).count();
+        }
+        auto mainCpu = cpuMicros(CLOCK_THREAD_CPUTIME_ID) - mainStart;
+        auto processCpu = cpuMicros(CLOCK_PROCESS_CPUTIME_ID) - processStart;
+        double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - measuredAt).count();
+        if (final) {
+            session.finish(*nds);
+        }
+        if (opt.headless) {
+            check(!opt.frames || times.size() == opt.frames, "Console stopped before benchmark completed");
+        }
+        if (ui && times.empty()) {
+            return;
+        }
+        check(!times.empty(), "No measured frames");
+        std::cout << "main_cpu_us=" << mainCpu / times.size() << " process_cpu_us=" << processCpu / times.size() << " ";
+        if (ui && !opt.unlimited) {
+            // The original mean_us only times active frame processing. This
+            // wall clock also includes event handling and the pacing sleeps.
+            std::cout << "paced_us=" << elapsed / times.size() << " ";
+            if (opt.followMain) {
+                std::cout << "lower_frames=" << lowerFrames << " ";
+            }
+        }
+        if (opt.timestamps && video.vulkanFrames) {
+            std::cout << "gpu_mean_us=" << gpuUs << " ";
+        }
+        std::cout << "ram=" << std::hex << checksum({nds->MainRAM, nds->MainRAMMask + 1u}) << std::dec << " ";
+        report(video, opt, times);
+    };
     while (nds->IsRunning() && (!opt.frames || times.size() < opt.frames) &&
            (opt.replay.empty() || session.remaining || opt.takeover)) {
         // Engine A carries the 3D scene. Sample the LCD assignment before
@@ -274,38 +328,18 @@ int play(const Options &opt) {
             }
             std::this_thread::sleep_until(deadline);
         }
-    }
-    // Include outstanding GPU work in the measurement.
-    auto drainStart = Clock::now();
-    double gpuUs = video.drain();
-    if (!times.empty()) {
-        times.back() += std::chrono::duration<double, std::micro>(Clock::now() - drainStart).count();
-    }
-    auto mainCpu = cpuMicros(CLOCK_THREAD_CPUTIME_ID) - mainStart;
-    auto processCpu = cpuMicros(CLOCK_PROCESS_CPUTIME_ID) - processStart;
-    double elapsed = std::chrono::duration<double, std::micro>(Clock::now() - measuredAt).count();
-    session.finish(*nds);
-    if (opt.headless) {
-        check(!opt.frames || times.size() == opt.frames, "Console stopped before benchmark completed");
-    }
-    if (ui && times.empty()) {
-        return 0;
-    }
-    check(!times.empty(), "No measured frames");
-    std::cout << "main_cpu_us=" << mainCpu / times.size() << " process_cpu_us=" << processCpu / times.size() << " ";
-    if (ui && !opt.unlimited) {
-        // The original mean_us only times active frame processing. This
-        // wall clock also includes event handling and the pacing sleeps.
-        std::cout << "paced_us=" << elapsed / times.size() << " ";
-        if (opt.followMain) {
-            std::cout << "lower_frames=" << lowerFrames << " ";
+        if (times.size() == opt.frames && segment + 1 < opt.segments.size()) {
+            // Stop both CPU clocks before hashing RAM and both screens.
+            // Emulate the intervening map or repeated frame exactly once.
+            finishMeasurement(false);
+            auto next = opt.segments[++segment];
+            opt.skip = next.skip;
+            opt.frames = next.frames;
+            times.clear();
         }
     }
-    if (opt.timestamps && video.vulkanFrames) {
-        std::cout << "gpu_mean_us=" << gpuUs << " ";
-    }
-    std::cout << "ram=" << std::hex << checksum({nds->MainRAM, nds->MainRAMMask + 1u}) << std::dec << " ";
-    report(video, opt, times);
+    check(opt.segments.empty() || segment + 1 == opt.segments.size(), "Console stopped before last segment");
+    finishMeasurement(true);
     return 0;
 }
 } // namespace player

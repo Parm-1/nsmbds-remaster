@@ -4,7 +4,7 @@ The [native ports and remaster](../README.md#native-ports-and-remaster-options) 
 
 For live gameplay, build [g3_play](play/README.md). It boots a local DS ROM using the melonDS 1.1 core and supports real-time Vulkan rendering, keyboard and stylus input, audio, saves and repeatable gameplay benchmarks. For a single view that follows the 3D scene across screen changes, use `--mode main`. The complete campaign has yet to be tested.
 
-The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2-6 replay](course/README.md#world-2-6) verifies 14 consecutive main paths across 86 main-world course slots. Use `--play --route drift-run` for those clears. The [longer castle replay](course/README.md#world-2-castle-boss-corridor) continues through both sand switches and the second door to the end of the corridor in area 3. The boss fight and castle exit remain unverified.
+The standalone [g3_course](course/README.md) port combines selected decompiled routines with a portable C++ simulation. Start World 1-1 with `--play` and press Enter after each clear to continue. The [World 2 castle replay](course/README.md#world-2-castle-boss-and-key) verifies 15 consecutive clears across 86 main-world course slots. Use `--play --route mummy-run` for the full route or `--play --route mummy` for the castle alone.
 
 | Practice area | Direct start | Replay |
 | --- | --- | --- |
@@ -20,8 +20,9 @@ The standalone [g3_course](course/README.md) port combines selected decompiled r
 | [World 2 castle checkpoint](course/README.md#world-2-castle-checkpoint) | `--course 2-9` | `--route iron` |
 | [Castle cannons and sand](course/README.md#world-2-castle-cannons-and-sand) | `--course 2-9` | `--route barrage` |
 | [Castle boss corridor](course/README.md#world-2-castle-boss-corridor) | `--course 2-9` | `--route tomb` |
+| [Mummipokey and castle exit](course/README.md#world-2-castle-boss-and-key) | `--course 2-9` | `--route mummy` |
 
-The World 1 tower and castle replays include their preceding courses. Append `-run` to `cloud`, `drain`, `oasis`, `wheels`, `blocks`, `drift`, `iron`, `barrage` or `tomb` to replay from World 1-1. Use `--route dunes` for the sequence through 2-1. Later levels, alternate routes, enemies, cutscenes, menus, map navigation, audio and saving remain incomplete in the standalone port.
+The World 1 tower and castle replays include their preceding courses. Append `-run` to `cloud`, `drain`, `oasis`, `wheels`, `blocks`, `drift`, `iron`, `barrage`, `tomb` or `mummy` to replay from World 1-1. Use `--route dunes` for the sequence through 2-1. Later levels, alternate routes, enemies, cutscenes, menus, map navigation, audio and saving remain incomplete in the standalone port.
 
 Vulkan shades changed 8 × 8 tiles and composites the original coin and clock graphics over scrolling terrain. The vertex shader rotates platforms, bends stems and ropes and animates the lava surface. For large windows Vulkan [checks which native pixels changed](course/README.md#reduce-window-shading-during-camera-movement) before scaling the view. A compute shader groups adjacent tiles, trims unchanged background pixels and builds indirect draws for both the background and detailed characters. The [pixel test](course/README.md#verify-incremental-rendering) compares incremental rendering with full redraws, including all 21,149 ticks of the `castle` route. The [paired benchmark](play/README.md#benchmark-on-a-linux-gpu) compares the standalone run with the melonDS software core, either headless or [in matching windows](play/README.md#compare-the-two-players-in-a-window). The standalone Vulkan player also runs on [Linux ARM64](course/README.md#linux-arm64). The [portable core](course/README.md#portable-core) builds without Vulkan or SDL.
 

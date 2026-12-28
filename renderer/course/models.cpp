@@ -13,7 +13,7 @@ using g3::Word;
 #include "koopa.inc"
 
 // The cartridge digest is checked before decoding. These readers cover the
-// MDL0, TEX0 and JNT0 records used by the resident character models.
+// MDL0, TEX0, JNT0 and VIS0 records used by the resident character models.
 struct Resource {
     Bytes bytes;
     Bytes range(size_t pos, size_t size) const {
@@ -85,6 +85,99 @@ std::array<int, 9> rotation(Resource anim, unsigned index) {
     return m;
 }
 
+// Render meshes and gameplay contacts use the same compressed JNT0 keys.
+using JointVector = std::array<int, 3>;
+struct JointKey {
+    std::optional<JointVector> translation, scale;
+    std::optional<std::array<int, 9>> rotation;
+};
+JointKey sampleJoint(Resource clip, unsigned frame, unsigned i) {
+    unsigned pos = clip.u16(20 + i * 2);
+    auto take = [&]() {
+        auto w = clip.word(pos);
+        pos += 4;
+        return w;
+    };
+    auto flags = take();
+    auto sample = [&](bool rot, bool scale = false) -> int {
+        unsigned desc = take(), offset = take();
+        unsigned key = frame >> (desc >> 30);
+        if (scale) {
+            key *= 2;
+        }
+        if (rot) {
+            return clip.u16(offset + 2 * key);
+        }
+        if (desc & 0x20000000) {
+            return std::int16_t(clip.u16(offset + 2 * key));
+        }
+        return std::int32_t(clip.word(offset + 4 * key));
+    };
+    JointKey key;
+    if (!(flags & 7)) {
+        auto &v = key.translation.emplace();
+        for (int j = 0; j < 3; ++j) {
+            v[j] = (flags & (8 << j)) ? std::int32_t(take()) : sample(false);
+        }
+    }
+    if (!(flags & 0xc1)) {
+        key.rotation = rotation(clip, flags & 256 ? take() : sample(true));
+    }
+    if (!(flags & 0x601)) {
+        auto &v = key.scale.emplace();
+        for (int j = 0; j < 3; ++j) {
+            if (flags & (0x800 << j)) {
+                v[j] = std::int32_t(take());
+                take(); // inverse scale
+            } else {
+                v[j] = sample(false, true);
+            }
+        }
+    }
+    return key;
+}
+
+// The DS truncates each matrix product to fixed12. Keep the two
+// facing directions in separate columns since negation after a shift
+// would round the left-facing contact in the opposite direction.
+struct ContactTransform {
+    JointVector origin{};
+    std::array<JointVector, 3> basis{{{2896, 0, 2896}, {0, 4096, 0}, {2896, 0, -2896}}};
+
+    JointVector project(JointVector v) const {
+        JointVector out;
+        for (unsigned i = 0; i < 3; ++i) {
+            auto sum = std::int64_t(v[0]) * basis[0][i] + std::int64_t(v[1]) * basis[1][i] +
+                       std::int64_t(v[2]) * basis[2][i];
+            out[i] = int(sum >> 12);
+        }
+        return out;
+    }
+    void apply(const JointKey &key) {
+        if (key.translation) {
+            auto offset = project(*key.translation);
+            for (unsigned i = 0; i < 3; ++i) {
+                origin[i] += offset[i];
+            }
+        }
+        if (key.rotation) {
+            const auto &r = *key.rotation;
+            basis = {project({r[0], r[1], r[2]}), project({r[3], r[4], r[5]}), project({r[6], r[7], r[8]})};
+        }
+        if (key.scale) {
+            for (unsigned i = 0; i < 3; ++i) {
+                for (int &v : basis[i]) {
+                    v = int((std::int64_t(v) * (*key.scale)[i]) >> 12);
+                }
+            }
+        }
+    }
+    Course::SandArena::Point point(JointVector local = {0xa000, 0x2000, 0}) const {
+        auto d = project(local);
+        return {origin[0] + d[0], -(origin[1] + d[1]), origin[2] + d[2]};
+    }
+};
+
 struct Pose {
     g3::Geometry geometry;
     void send(unsigned op, Word w) {
@@ -116,6 +209,24 @@ struct Pose {
         }
     }
 
+    // NNS_G3D_SBC_ENVMAP uses the joint direction matrix without
+    // translation or scale. Bake the reflected UVs alongside the pose.
+    void environmentMap(int size) {
+        const auto &dir = geometry.directionMatrix();
+        int radius = size * 8; // half the width in 12.4 texel coordinates
+        send(0x22, radius | (radius << 16));
+        send(0x10, 3);
+        for (unsigned i = 0; i < 3; ++i) {
+            send(0x17, int(dir[i][0] * radius * 4096));
+            send(0x17, int(dir[i][1] * -radius * 4096));
+            send(0x17, 0);
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            send(0x17, 0);
+        }
+        send(0x10, 2);
+    }
+
     // Sample integral keyframes once. All chosen clips have the same
     // parent and matrix-stack numbering as the corresponding model.
     void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false) {
@@ -125,46 +236,20 @@ struct Pose {
         send(0x13, 0);
         for (unsigned i = animateRoot ? 0 : 1; i < parent.size(); ++i) {
             send(0x14, parent[i]);
-            unsigned pos = clip.u16(20 + i * 2);
-            auto take = [&]() {
-                auto w = clip.word(pos);
-                pos += 4;
-                return w;
-            };
-            auto flags = take();
-            auto sample = [&](bool rot, bool scale = false) -> int {
-                unsigned desc = take(), offset = take();
-                unsigned key = frame >> (desc >> 30);
-                if (scale) {
-                    key *= 2;
-                }
-                if (rot) {
-                    return clip.u16(offset + 2 * key);
-                }
-                if (desc & 0x20000000) {
-                    return std::int16_t(clip.u16(offset + 2 * key));
-                }
-                return std::int32_t(clip.word(offset + 4 * key));
-            };
-            if (!(flags & 7)) {
-                for (int j = 0; j < 3; ++j) {
-                    send(0x1c, (flags & (8 << j)) ? take() : sample(false));
+            auto key = sampleJoint(clip, frame, i);
+            if (key.translation) {
+                for (int v : *key.translation) {
+                    send(0x1c, v);
                 }
             }
-            if (!(flags & 0xc1)) {
-                auto index = flags & 256 ? take() : sample(true);
-                for (int v : rotation(clip, index)) {
+            if (key.rotation) {
+                for (int v : *key.rotation) {
                     send(0x1a, v);
                 }
             }
-            if (!(flags & 0x601)) {
-                for (int j = 0; j < 3; ++j) {
-                    if (flags & (0x800 << j)) {
-                        send(0x1b, take());
-                        take(); // inverse scale
-                    } else {
-                        send(0x1b, sample(false, true));
-                    }
+            if (key.scale) {
+                for (int v : *key.scale) {
+                    send(0x1b, v);
                 }
             }
             send(0x13, i);
@@ -172,6 +257,7 @@ struct Pose {
     }
 };
 
+constexpr unsigned wormParents[]{0, 0, 1, 2, 3, 4, 4, 6, 6, 6, 3, 2, 1};
 constexpr unsigned plantParents[]{0, 0, 0, 0, 3, 4, 5, 5};
 
 struct Material {
@@ -760,6 +846,45 @@ struct Cache {
 };
 } // namespace
 
+// SandWorm::RefreshNodePositionsAfterDraw samples joints 1-4, 6
+// and 8. Keep these small tracks in the portable core so collision
+// never depends on rendering, resolution or a GPU readback.
+void Cartridge::readSandWorm(Course::SandArena &room) const {
+    auto clips = Resource{file(FILE_ENEMY_SAND_WORM_NSBCA)}.at(20);
+    // Joints 1-4, 6 and 8 form one chain. Skip the mesh-only branches
+    // and the damage clips, which have no active collision tests.
+    using W = SandWorm;
+    auto sample = [&](Resource clip, unsigned frame, Course::SandArena::Joints &parts, bool launch) {
+        if (frame >= clip.u16(4) || clip.u16(6) != std::size(wormParents)) {
+            throw std::runtime_error("Invalid sand worm joint track");
+        }
+        ContactTransform transform;
+        transform.apply(sampleJoint(clip, frame, 0));
+        for (unsigned i = 0; i < parts.parts.size(); ++i) {
+            transform.apply(sampleJoint(clip, frame, i + 1));
+            parts.parts[i] = transform.point();
+        }
+        transform.apply(sampleJoint(clip, frame, 6));
+        parts.head = transform.point();
+        if (launch) {
+            transform.apply(sampleJoint(clip, frame, 8));
+            room.mouth = transform.point({});
+        }
+    };
+    for (auto index : {W::Idle, W::Attack, W::Appear, W::Hide}) {
+        auto clip = clips.item(index);
+        auto &track = room.clips[index];
+        track.resize(clip.u16(4));
+        for (unsigned i = 0; i < track.size(); ++i) {
+            sample(clip, i, track[i], index == W::Attack && i == 11);
+        }
+    }
+    auto dead = clips.item(W::Dead);
+    Course::SandArena::Joints final;
+    sample(dead, dead.u16(4) - 1, final, false);
+    room.keyStart = final.head;
+}
+
 // PakkunWithBubble::RefreshNodeOffsetPosition attaches the bite to
 // joint six. Bake the local offsets once, including for CPU-only play.
 void Cartridge::readPlantHeads(Course &room) const {
@@ -818,6 +943,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool paragoombas = false, batteries = false;
+    bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr, *pool = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false, groundPlants = false;
@@ -845,6 +971,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 pool = room.get();
             }
             fight |= room->towerBoss.has_value();
+            wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall();
             if (room->bridge) {
                 bridgeFight = true;
@@ -1086,7 +1213,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || bossDoor) {
+    if (fight || bridgeFight || bossDoor || wormFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -1109,7 +1236,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight) {
+    if (fight || bridgeFight || wormFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         auto sample = [&](unsigned clip, unsigned key) {
@@ -1140,6 +1267,77 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bake(arena->launch, 15);
             arena->flight = sample(16, 12);
         }
+    }
+    if (wormFight) {
+        mummy = std::make_unique<Mummy>();
+        auto clips = Resource{cart.file(FILE_ENEMY_SAND_WORM_NSBCA)}.at(20);
+        Model worm(gpu, cart.file(FILE_ENEMY_SAND_WORM_NSBMD), 0, 0x5c400, 0x16c00);
+        // Use the model's stored joint slots. A pose combines all visible
+        // shapes into one indexed actor. The attack and damage clips can
+        // reuse the same compressed selectors, textures and palettes.
+        for (auto index : {SandWorm::Idle, SandWorm::Attack, SandWorm::Appear,
+                           SandWorm::Damage, SandWorm::Hide, SandWorm::Dead}) {
+            auto clip = clips.item(index);
+            auto &poses = mummy->poses[index];
+            unsigned length = clip.u16(4);
+            poses.reserve(length);
+            for (unsigned i = 0; i < length; ++i) {
+                Pose p(Pose::View::Walker);
+                p.animate(clip, i, wormParents, true);
+                worm.shape(p, 6, 0, 3, 0, 2);
+                worm.shape(p, 6, 1, 2, 0, 0);
+                // Put the trailing segments last so VIS0 can trim the
+                // final pose without a second mesh or another draw.
+                constexpr unsigned joints[]{5, 10, 11, 12};
+                std::array<unsigned, 5> ends;
+                bool finalPose = index == SandWorm::Dead && i + 1 == length;
+                if (finalPose) {
+                    ends[0] = p.geometry.frame().indices.size();
+                }
+                for (unsigned j = 0; j < std::size(joints); ++j) {
+                    unsigned joint = joints[j];
+                    unsigned shape = j == 0 ? 2 : j * 2 + 3;
+                    worm.shape(p, joint, shape, 0, 0x30000, 1);
+                    p.environmentMap(16);
+                    worm.shape(p, joint, shape + 1, 1, 0x80030000, 3);
+                    if (!j) {
+                        worm.shape(p, 5, 4, 3, 0, 2);
+                    }
+                    if (finalPose) {
+                        ends[j + 1] = p.geometry.frame().indices.size();
+                    }
+                }
+                if (finalPose) {
+                    auto vis = Resource{cart.file(FILE_ENEMY_SAND_WORM_NSBVA)}.at(20).item(0);
+                    if (vis.u16(4) != 6 || vis.u16(6) != std::size(wormParents)) {
+                        throw std::runtime_error("Invalid sand worm visibility track");
+                    }
+                    for (unsigned f = 1; f <= mummy->defeatCounts.size(); ++f) {
+                        auto visible = [&](unsigned joint) {
+                            unsigned bit = f * vis.u16(6) + joint;
+                            return vis.range(12 + bit / 8, 1)[0] & (1u << (bit % 8));
+                        };
+                        unsigned parts = 0;
+                        for (unsigned joint : joints) {
+                            parts += bool(visible(joint));
+                        }
+                        mummy->defeatCounts[f - 1] = ends[parts];
+                    }
+                }
+                poses.push_back(cache.append(p, 1.f));
+            }
+        }
+        Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
+        Pose drop(Pose::View::Front);
+        drop.send(0x13, 0);
+        key.shape(drop, 0, 0, 0);
+        mummy->key = cache.append(drop, 4.5f);
+        mummy->key.yaw = true;
+        Model rock(gpu, cart.file(FILE_ENEMY_I_SANDOBOSS_ISHI_NSBMD), 0, 0x5cf00, 0x17700);
+        Pose shot(Pose::View::Front);
+        shot.send(0x13, 0);
+        rock.shape(shot, 0, 0, 0);
+        mummy->rock = cache.append(shot, 1.f);
     }
     if (bridgeFight) {
         bridge = std::make_unique<Bridge>();
@@ -2104,6 +2302,38 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
         if (boss.phase == TowerBoss::Rest) {
             pose = character.celebrate[std::min(4u, boss.frame / 30)];
+        }
+    }
+    if (const auto &room = stage.room().sandArena) {
+        using W = SandWorm;
+        const auto &w = stage.worm;
+        unsigned t = w.frame;
+        if (w.phase == W::Approach || (w.phase == W::Intro && t < 183)) {
+            int jump = w.phase == W::Intro ? std::max(0, int(t) - 163) : 0;
+            Body visitor{(room->marker.x + 3 * jump) * Body::unit, room->marker.y * Body::unit};
+            visitor.y += jump * (-0x4c00 + (jump + 1) * 0x180);
+            add(arena->run[(t / 6) % arena->run.size()], visitor, jump ? 1 : -1, 0.45f, 32);
+        }
+        if (w.phase == W::Key || (w.phase == W::Victory && t < 16)) {
+            auto key = mummy->key;
+            key.turn = fixedTurn(t * 0x800);
+            add(key, w.key, 1, 0.39f);
+        } else if (w.phase == W::Victory) {
+            if (t < 170) {
+                pose = character.celebrate[std::min(4u, t / 30)];
+            }
+        } else if (w.phase != W::Hidden && w.body.row() < room->marker.y + 81) {
+            auto [clip, frame] = w.pose();
+            auto &poses = mummy->poses[clip];
+            auto draw = poses[std::min<size_t>(frame, poses.size() - 1)];
+            if (w.phase == W::Defeat && t >= W::firstBreak) {
+                draw.count = mummy->defeatCounts[(t - W::firstBreak) / W::breakPeriod];
+            }
+            draw.clip.bottom = std::clamp(room->marker.y - int(view.y), 0, 192);
+            add(draw, w.body, w.facing, 0.46f, 96);
+        }
+        if (w.fire) {
+            add(mummy->rock, w.shot, 1, 0.4f);
         }
     }
     if (auto &boss = stage.castle; boss.phase != CastleBoss::Absent) {

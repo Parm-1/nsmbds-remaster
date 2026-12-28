@@ -13,18 +13,6 @@ SECTIONS = ('1-1', '1-2', '1-3', 'tower', '1-4', '1-5', 'castle')
 CHECKPOINTS = ('stars', 'relay', 'summit', 'duel', 'ridge', 'sky', 'castle')
 ROUTES = {
     'castle': (SECTIONS, CHECKPOINTS, '--benchmark-castle'),
-    'tomb-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift', 'tomb'),
-                 CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
-                                      'blocks-run', 'drift-run', 'tomb-run'),
-                 '--benchmark-tomb'),
-    'barrage-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift', 'barrage'),
-                 CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
-                                      'blocks-run', 'drift-run', 'barrage-run'),
-                 '--benchmark-barrage'),
-    'iron-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift', 'iron'),
-                 CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
-                                      'blocks-run', 'drift-run', 'iron-run'),
-                 '--benchmark-iron'),
     'drift-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift'),
                   CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
                                        'blocks-run', 'drift-run'),
@@ -37,6 +25,11 @@ ROUTES = {
                    CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run'),
                    '--benchmark-wheels'),
 }
+# Each castle checkpoint extends the same 14-course replay.
+for name in ('iron', 'barrage', 'tomb', 'mummy'):
+    sections, checkpoints, _ = ROUTES['drift-run']
+    ROUTES[name + '-run'] = (sections + (name,), checkpoints + (name + '-run',), '--benchmark-' + name)
+
 METRICS = ('median_simulation_ns', 'median_simulation_and_scene_ns')
 
 

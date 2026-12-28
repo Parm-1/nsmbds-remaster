@@ -17,12 +17,14 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747, 'flood': 3424, 'flood-run': 31061,
                 'drain': 5305, 'drain-run': 32942, 'oasis': 3382, 'oasis-run': 36324,
                 'wheels': 4575, 'wheels-run': 40899, 'blocks': 2247, 'blocks-run': 43146, 'drift': 8756, 'drift-run': 51902,
-                'iron': 1601, 'iron-run': 53503, 'barrage': 2279, 'barrage-run': 54181, 'tomb': 3638, 'tomb-run': 55540}
+                'iron': 1601, 'iron-run': 53503, 'barrage': 2279, 'barrage-run': 54181, 'tomb': 3638, 'tomb-run': 55540,
+                'mummy': 5268, 'mummy-run': 57170}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
             'chute': ('chute-run', 'cloud-run', '2-3'),
             'drain': ('drain-run', 'cloud-run', '2-3'),
+            'mummy': ('mummy-run', 'drift-run', '2-9'),
             'tomb': ('tomb-run', 'drift-run', '2-9'),
             'barrage': ('barrage-run', 'drift-run', '2-9'),
             'iron': ('iron-run', 'drift-run', '2-9'),
@@ -153,21 +155,22 @@ def course_movie(course, route):
             raise SystemExit(f'Standalone {route} inputs differ from the {parent} replay')
         inputs = full
     movie = relay_movie(inputs)
-    if route in ('tomb', 'tomb-run'):
+    if route in CASTLE_DROP:
         # The DS repeats one display frame after the castle drop.
         # Keep holding the same input through it without advancing
         # the native simulation or counting a second gameplay tick.
-        index = len(movie) - COURSE_TICKS['tomb'] + TOMB_REPEAT
+        index = len(movie) - CASTLE_DROP[route] + TOMB_REPEAT
         movie.insert(index, movie[index - 1])
     return movie
 
 
 TOMB_REPEAT = 3493
+CASTLE_DROP = {route: COURSE_TICKS[route.split('-')[0]] for route in ('tomb', 'tomb-run', 'mummy', 'mummy-run')}
 
 
 def gameplay_segments(route):
     for skip, length in course_segments(route):
-        if route in ('tomb', 'tomb-run') and length == COURSE_TICKS['tomb']:
+        if length == CASTLE_DROP.get(route):
             yield skip, TOMB_REPEAT
             yield skip + TOMB_REPEAT + 1, length - TOMB_REPEAT
         else:
@@ -253,18 +256,36 @@ def drawable(output):
     return match[1]
 
 
-def measure_ds(player, movie, common, route, window):
-    # Each seek replays all earlier courses and maps from the clean save.
-    signatures = []
-    size = None
-    options = ['--mode', 'main', '--mute', '--fast-seek'] if window else []
-    totals = dict.fromkeys(('main_cpu_us', 'process_cpu_us', 'mean_us'), 0.)
-    for skip, length in gameplay_segments(route):
-        output = subprocess.check_output([player, '--renderer', 'software', '--replay-input', movie,
-                                          '--skip', str(skip), '--frames', str(length), *options, *common], text=True)
+def ds_reports(player, movie, common, route, window):
+    # A headless replay runs all measured sections in one boot. Paced
+    # windows still seek separately so each section starts a new deadline.
+    segments = list(gameplay_segments(route))
+    jobs = [[segment] for segment in segments] if window else [segments]
+    for sections in jobs:
+        cmd = [player, '--renderer', 'software', '--replay-input', movie]
+        if len(sections) > 1:
+            for skip, length in sections:
+                cmd.extend(['--segment', str(skip), str(length)])
+        else:
+            skip, length = sections[0]
+            cmd.extend(['--skip', str(skip), '--frames', str(length)])
+        if window:
+            cmd.extend(['--mode', 'main', '--mute', '--fast-seek'])
+        output = subprocess.check_output([*cmd, *common], text=True)
         print(output, end='', flush=True)
         info = next(line for line in output.splitlines() if line.startswith('device='))
-        fields = dict(pair.split('=', 1) for pair in output.strip().splitlines()[-1].split())
+        lines = [line for line in output.splitlines() if line.startswith('main_cpu_us=')]
+        if len(lines) != len(sections):
+            raise SystemExit('Unexpected number of DS measurements')
+        for (skip, length), line in zip(sections, lines):
+            yield skip, length, output, info, dict(pair.split('=', 1) for pair in line.split())
+
+
+def measure_ds(player, movie, common, route, window):
+    signatures = []
+    size = None
+    totals = dict.fromkeys(('main_cpu_us', 'process_cpu_us', 'mean_us'), 0.)
+    for skip, length, output, info, fields in ds_reports(player, movie, common, route, window):
         if (fields['software_frames'] != str(length) or fields['frames'] != str(length)
                 or fields['skip'] != str(skip)):
             raise SystemExit('Unexpected DS frame selection or renderer')
@@ -303,6 +324,8 @@ def compare_course(args, player, movie):
               'dunes': 'World 1-1 through World 2-1',
               'drain': 'World 2-3 through the flagpole exit',
               'drain-run': 'World 1-1 through World 2-3',
+              'mummy': 'World 2 castle through Mummipokey and the key exit',
+              'mummy-run': 'World 1-1 through the World 2 castle clear',
               'tomb': 'World 2 castle through the second door and corridor',
               'tomb-run': 'World 1-1 to the World 2 boss corridor',
               'barrage': 'World 2 castle through the first sand switch',
@@ -341,7 +364,7 @@ def compare_course(args, player, movie):
         print(f'DS timing excludes the first {skip} frames. The standalone route starts with fresh counters.')
     elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
-    if route in ('tomb', 'tomb-run'):
+    if route in CASTLE_DROP:
         print('DS timings exclude the repeated display frame after the castle drop.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
@@ -413,6 +436,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'mummy': ('1012,464', '17', '0', 'small', '2', '0', '0'),
+                    'mummy-run': ('1012,464', '78', '0', 'small', '2', '0', '0'),
                     'tomb': ('599,464', '17', '0', 'small', '1', '0', '0'),
                     'tomb-run': ('599,464', '78', '0', 'small', '1', '0', '0'),
                     'barrage': ('954,409', '14', '0', 'small', '1', '0', '0'),
@@ -466,6 +491,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'mummy': ('1', '2-9', '3', '0', '0', '21200', '0', '0', '0'),
+                        'mummy-run': ('1', '2-9', '3', '14', '3', '21200', '0', '0', '0'),
                         'tomb': ('0', '2-9', '3', '0', '0', '0', '0', '0', '430'),
                         'tomb-run': ('0', '2-9', '3', '14', '3', '0', '0', '0', '430'),
                         'barrage': ('0', '2-9', '2', '0', '0', '0', '0', '0', '455'),
@@ -504,10 +531,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('1', '2', '0', '0') if route.startswith('tomb') else
+                    expected_room = (('1', '2', '0', '0') if route in CASTLE_DROP else
                                      ('1', '1', '0', '0') if route.startswith(('iron', 'barrage')) else
                                      ('0', '0', '2', '0') if route.startswith('drift') else
                                      ('1', '1', '0', '0') if route.startswith('wheels') else
