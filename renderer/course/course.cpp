@@ -330,6 +330,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.manholes.clear();
     c.swoopers.clear();
     c.fish.clear();
+    c.fishZones.clear();
     c.rightSign.reset();
     c.groundPlants.clear();
     c.plantHeads.clear();
@@ -678,6 +679,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
             return {};
         };
+        // PukupukuCreator, rectangular mode. A missing zone (including
+        // zone 2 in World 3-1) has no usable activation bounds.
+        if (c.coastCourse() && address.area == 2 && kind == 0xb9 && !word(entry, 6) && !(dword(entry, 8) & 0xf0)) {
+            if (auto zone = spawnZone((dword(entry, 8) >> 8) & 255, 0)) {
+                c.fishZones.push_back(*zone);
+            }
+        }
         if (c.batteryHall() && kind == 0x37 && !word(entry, 6) && (dword(entry, 8) & 255) == 2) {
             // KillerCreator, fixed height, one pixel spread (always zero).
             c.barrage = spawnZone(dword(entry, 8) >> 8, y + 8);

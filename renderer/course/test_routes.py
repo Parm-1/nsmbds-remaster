@@ -93,10 +93,11 @@ for checkpoint, length, total in (('iron', 1601, 53503), ('barrage', 2279, 54181
     report += f'route={checkpoint}-run ticks={total} {timings}\n'
     samples = parse_replay(report, checkpoint + '-run')
     assert samples[checkpoint]['ticks'] == length and samples['total']['ticks'] == total
-shore_sections = drift_sections + [('mummy', 5268), ('shore', 600)]
-shore_report = ''.join(f'route=shore-run section={name} ticks={n} {timings}\n' for name, n in shore_sections)
-shore_report += f'route=shore-run ticks=57770 {timings}\n'
-assert parse_replay(shore_report, 'shore-run')['shore']['ticks'] == 600
+for section, ticks in [('shore', 600), ('shoal', 1800)]:
+    coast_sections = drift_sections + [('mummy', 5268), (section, ticks)]
+    report = ''.join(f'route={section}-run section={name} ticks={n} {timings}\n' for name, n in coast_sections)
+    report += f'route={section}-run ticks={57170 + ticks} {timings}\n'
+    assert parse_replay(report, section + '-run')[section]['ticks'] == ticks
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -224,9 +225,12 @@ tomb_run = route('tomb-run')
 assert tomb[:len(barrage)] == barrage and tomb_run == drift_run + tomb and len(tomb_run) == 55540
 shore = route('shore')
 shore_run = route('shore-run')
+shoal = route('shoal')
+shoal_run = route('shoal-run')
 mummy = route('mummy')
 mummy_run = route('mummy-run')
 assert shore_run == mummy_run + shore and len(shore_run) == 57770
+assert shoal[:len(shore)] == shore and shoal_run == mummy_run + shoal and len(shoal_run) == 58970
 assert mummy[:len(tomb)] == tomb and mummy_run == drift_run + mummy and len(mummy_run) == 57170
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
@@ -251,6 +255,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('tomb', '2-9', 3638, tomb),
                                     ('mummy', '2-9', 5268, mummy),
                                     ('shore', '3-1', 600, shore),
+                                    ('shoal', '3-1', 1800, shoal),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -291,7 +296,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (barrage, 0xc36673ea), (barrage_run, 0x3e18a408),
                        (tomb, 0x6a38037c), (tomb_run, 0x10632c32),
                        (mummy, 0xd8d98dd0), (mummy_run, 0x710809f6),
-                       (shore, 0x14fb1174), (shore_run, 0xe00911d7)):
+                       (shore, 0x14fb1174), (shore_run, 0xe00911d7),
+                       (shoal, 0xf77e118e), (shoal_run, 0x16780f1d)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

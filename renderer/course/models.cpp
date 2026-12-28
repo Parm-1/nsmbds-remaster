@@ -976,6 +976,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 redRoom = room.get();
             }
             hasRightSign |= room->rightSign.has_value();
+            fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
             }
@@ -1029,7 +1030,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                room->rightSign.has_value() + room->fish.size() + room->walkers.size() + room->koopas.size() +
+                room->rightSign.has_value() + room->fishCapacity() + room->walkers.size() + room->koopas.size() +
                     room->mushrooms.size() + room->launchers.size() + room->springs.size() + room->seesaws.size() +
                     room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +

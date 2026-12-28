@@ -235,6 +235,11 @@ struct Course {
         bool large;
     };
     std::vector<FishSpawn> fish;
+    std::vector<SpawnZone> fishZones;
+    static constexpr unsigned fishPerZone = 2;
+    size_t fishCapacity() const {
+        return fish.size() + fishPerZone * fishZones.size();
+    }
     std::optional<Spawn> rightSign;
     struct PlantSpawn {
         int x, y;

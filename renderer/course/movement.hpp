@@ -894,6 +894,28 @@ struct Controls {
     static Controls shoreRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : shore(tick - mummyRunTicks);
     }
+    // Stay below the first school, then climb over the second one
+    // and cross the underwater checkpoint without touching the ceiling.
+    static constexpr unsigned shoalTicks = 1800, shoalRunTicks = mummyRunTicks + shoalTicks;
+    static Controls shoal(unsigned tick) {
+        if (tick < shoreTicks) {
+            return shore(tick);
+        }
+        static constexpr struct {
+            unsigned start, end;
+        } strokes[] = {{600, 606},   {614, 624},   {635, 649},   {657, 682},   {690, 710},   {1470, 1481},
+                       {1495, 1506}, {1514, 1524}, {1536, 1547}, {1556, 1567}, {1605, 1617}, {1630, 1640},
+                       {1670, 1683}, {1705, 1717}, {1744, 1754}, {1775, 1785}};
+        for (auto interval : strokes) {
+            if (tick < interval.end) {
+                return {1, false, tick >= interval.start};
+            }
+        }
+        return {1};
+    }
+    static Controls shoalRun(unsigned tick) {
+        return tick < mummyRunTicks ? mummyRun(tick) : shoal(tick - mummyRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1036,11 +1058,26 @@ struct CloudRider {
     Body held() const;
 };
 
+// AdvanceRandomState folds the carry and high half into the low word.
+struct CourseRandom {
+    unsigned state;
+    unsigned choose(unsigned count) {
+        std::uint64_t next = std::uint64_t(state) * 0x19660d + 0x3c6ef35f;
+        state = unsigned(next + (next >> 32));
+        return ((state & 0x7fff) * count) >> 15;
+    }
+};
+
+struct FishSchool {
+    unsigned timer = 8, previousRow = 0xff;
+};
+
 struct Fish {
     Body body;
     unsigned age = 0;
     int angle = 0;
-    bool large, rising = false;
+    bool large = false, rising = false;
+    unsigned school = 0; // One-based zone index. Placed fish have no owner.
     void advance(unsigned ticks);
 };
 struct Swooper {
@@ -1327,9 +1364,8 @@ struct SandWorm {
     bool fire = false, stomped = false, pounded = false, pendingPound = false;
     // Local stream, seeded at arena entry from the clean USA run.
     // The rest of the game does not yet share the DS global generator.
-    unsigned random = 0x87d43af8;
+    CourseRandom random{0x87d43af8};
     int shake = 0, shakeX = 0, shakeY = 0;
-    unsigned choose(unsigned count);
     void shakeView(bool active);
     void start(Phase next) {
         phase = next;
@@ -1474,7 +1510,8 @@ class Stage {
     void setRedTiles(bool solid);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void spawnFish(int left);
-    void advanceFish(int left);
+    void advanceFish(int left, int top);
+    void advanceSchools(int left, int top);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     bool touchBellows(int oldY, bool diving);
     void advanceLifts(int viewX, int oldY);
@@ -1640,6 +1677,8 @@ public:
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
     std::vector<Fish> fish;
+    std::vector<FishSchool> fishSchools;
+    CourseRandom fishRandom{};
     size_t nextFish = 0;
     std::vector<GroundPlant> groundPlants;
     static constexpr unsigned maxPlantShots = 12;

@@ -26,7 +26,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 **15 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-and-key) clears seven courses in World 1 and eight in World 2. It finishes the World 2 castle by defeating Mummipokey, collecting the key and walking out of the arena.
 
-The port continues into [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening). You can jump onto the beach pipe, enter the underwater area and swim past the first Cheep Cheeps. The replay stops during the swim, so this course remains outside the clear count.
+The port continues into [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening). The native replay enters the beach pipe, swims through two Cheep Cheep spawn zones and crosses the underwater checkpoint. The route ends before the flagpole, so World 3-1 remains outside the clear count.
 
 The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
@@ -113,6 +113,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`mummy-run`](renderer/course/README.md#world-2-castle-boss-and-key) | World 1-1 through 15 consecutive clears | 57,170 |
 | [`shore`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | Beach entrance through the first swim | 600 |
 | [`shore-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the opening of World 3-1 | 57,770 |
+| [`shoal`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | Beach entrance through the underwater checkpoint | 1,800 |
+| [`shoal-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 checkpoint | 58,970 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and a repeated display frame in the castle. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
@@ -149,13 +151,13 @@ build/core/course/g3_course_core_tests --benchmark-history
 
 ### Tests with a USA ROM
 
-Reproduce the course counts on the CPU. With the Vulkan build, verify the castle replay at native and higher internal resolution.
+Reproduce the course counts on the CPU. With the Vulkan build, check the castle replay at native and higher internal resolution, then verify the swim to the checkpoint.
 
 ```sh
 build/core/course/g3_course_core_tests --coverage "$rom"
 build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 1
 build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 4
-build/linux/course/g3_course_tests --verify-shore "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-shoal "$rom" --scale 4
 ```
 
 ## Nintendo DS decompilation

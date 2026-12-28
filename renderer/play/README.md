@@ -374,11 +374,15 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route shore --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route shore-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route shoal --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route shoal-run --runs 2
 ```
 
-The [standalone replay](../course/README.md#world-3-1-beach-and-underwater-opening) covers the first 600 updates of World 3-1. The DS boots from a fresh save and reaches the beach at frame 79,295. The `shore` comparison measures only that opening. The standalone player starts with fresh counters, while the DS carries 78 coins, 14 Star Coins and three extra lives.
+The DS boots from a fresh save and reaches the beach at frame 79,295. The [standalone replays](../course/README.md#world-3-1-beach-and-underwater-opening) share the same opening inputs. Choose `shore` for the first 600 updates or `shoal` for 1,800 updates through two fish schools and the underwater checkpoint. The standalone player starts with fresh counters, while the DS carries 78 coins, 14 Star Coins and three extra lives.
 
-The linked `shore-run` measures 57,770 updates in 17 gameplay intervals. A headless DS repetition runs 79,895 frames. Timing excludes 4,200 startup frames, 17,924 map and entry frames, and the single repeated frame in the World 2 castle. The final map transition takes 1,947 frames, including the save prompt and the turn north at the junction. Both replays stop during the swim.
+The linked runs each measure 17 gameplay intervals starting in World 1-1. The shorter `shore-run` measures 57,770 updates over 79,895 DS frames. The longer `shoal-run` measures 58,970 updates over 81,095 DS frames. Timing excludes 4,200 startup frames, 17,924 map and entry frames, and the single repeated frame in the World 2 castle. The final map transition takes 1,947 frames, including the save prompt and the turn north at the junction. The longer run ends in area 2 with the checkpoint active, 79 coins and 266 seconds left.
 
 #### World 2-3 main exit
 

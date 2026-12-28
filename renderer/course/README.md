@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-2-castle-boss-and-key) clears 15 of 86 main-world course slots, seven in World 1 and eight in World 2. The [extended replay](#world-3-1-beach-and-underwater-opening) continues into World 3-1 after the castle. The other 71 slots, including World 3-1, have no verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-2-castle-boss-and-key) clears 15 of 86 main-world course slots, seven in World 1 and eight in World 2. The [extended replay](#world-3-1-beach-and-underwater-opening) continues to the underwater checkpoint in World 3-1. The other 71 slots, including World 3-1, have no verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1103,16 +1103,26 @@ build/linux/course/g3_course_core_tests --benchmark-shore "$rom"
 build/linux/course/g3_course_tests --verify-shore "$rom" --scale 1
 build/linux/course/g3_course_tests --verify-shore "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-shore-run "$rom" --scale 1
+build/linux/course/g3_course --rom "$rom" --play --route shoal --headless
+build/linux/course/g3_course_core_tests --benchmark-shoal "$rom"
+build/linux/course/g3_course_tests --verify-shoal "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-shoal-run "$rom" --scale 1
 ```
 
 | Replay | Start | Updates | Clears | Coins | Star Coins | Extra lives |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `shore` | World 3-1 | 600 | 0 | 0 | 0 | 0 |
 | `shore-run` | World 1-1 | 57,770 | 15 | 78 | 14 | 3 |
+| `shoal` | World 3-1 | 1,800 | 0 | 1 | 0 | 0 |
+| `shoal-run` | World 1-1 | 58,970 | 15 | 79 | 14 | 3 |
 
-Both replays end mid-stroke at (328, 440) in area 2 with 293 seconds left. The [portable checks](core_tests.cpp) compare fixed-point player state, camera position and the first five fish against samples from the USA replay. A higher approach hits the large fish on update 445. Two additional movement tests run for 900 and 910 updates to exercise sliding past the ceiling and stepping off a submerged ledge. [Paired timing](../play/README.md#world-3-1-beach-and-underwater-opening) uses the same input sequence from a fresh save.
+The shorter replays end mid-stroke at (328, 440) in area 2 with 293 seconds left. The longer replays follow the same opening, sink below the first school and swim over the next one. They end at (1320, 392) with the checkpoint active and 266 seconds left.
+
+The [portable checks](core_tests.cpp) compare fixed-point player state and camera position over all 1,800 updates against the USA replay. They check the first five placed fish and all five generated spawns. Three alternate approaches hit a large fish on update 445, a replacement fish on update 991 or a large fish near the floor on update 1,665. [Paired timing](../play/README.md#world-3-1-beach-and-underwater-opening) uses the same input sequence from a fresh save.
 
 On room entry, the simulation selects the camera rules and collision probes for that view. It skips fish updates entirely in rooms without fish spawns. The beach has its own waterline and opacity. It shares a Vulkan wave mesh with the earlier pools. A texture offset selects the precomputed opacity and frame. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
+
+Each [rectangular generator](../../src/ov025/pukupuku_creator.cpp) counts eight updates inside its zone, then checks for a free slot every 31 updates. The native runtime reserves space for two children per generator on room entry. A child reuses the small fish poses. Leaving the active area or taking a hit frees its slot. Missing zone references are ignored. The generator uses a local random stream initialized from the clean USA replay at room entry. Other playthroughs can diverge because the port does not yet model every consumer of the shared DS random stream.
 
 The incremental Vulkan tests compare every pixel with a full redraw of the same native scene. These counts include the pipe transition. The 1× and 4× opening tests produced the same workgroup counts.
 
@@ -1120,10 +1130,12 @@ The incremental Vulkan tests compare every pixel with a full redraw of the same 
 | --- | ---: | ---: | ---: |
 | `shore` | 110 | 124,397 | 460,800 |
 | `shore-run` at 1× | 5,224 | 16,277,885 | 44,367,360 |
+| `shoal` | 110 | 554,588 | 1,382,400 |
+| `shoal-run` at 1× | 5,224 | 16,708,076 | 45,288,960 |
 
 Headless timing submits every frame. The window can skip unchanged frames while still running the simulation. The counts measure shading work and do not establish a speedup or energy saving on hardware.
 
-The verified route ends before the first generated school. The rest of the course, including the return to the beach and the flagpole, remains unverified. The underwater light patterns, plants, bubbles and some enemy behaviors are still missing.
+The route ends just past the checkpoint. Continuing along the same line, the DS player collects an additional coin on update 1,815. The native player misses it. The return to the beach and the flagpole remain unverified. The underwater light patterns, plants, bubbles and some enemy behaviors are still missing.
 
 ### Compare with the original game
 

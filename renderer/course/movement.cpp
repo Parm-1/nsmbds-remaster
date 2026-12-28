@@ -279,7 +279,7 @@ void Stage::place(const Course::Entrance *entry) {
     bool fixedHorizon = course->coastCourse() && (course->width == 256 || course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
     roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
-    roomRules.hasFish = !course->fish.empty();
+    roomRules.hasFish = course->fishCapacity() != 0;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -308,7 +308,10 @@ void Stage::place(const Course::Entrance *entry) {
     openManholes.assign(course->manholes.size(), false);
     fish.clear();
     nextFish = 0;
-    fish.reserve(course->fish.size());
+    fish.reserve(course->fishCapacity());
+    fishSchools.assign(course->fishZones.size(), {});
+    // Local stream at underwater room entry on the clean USA route.
+    fishRandom.state = 0xdec48d95;
     swoopers.clear();
     swoopers.reserve(course->swoopers.size());
     for (auto at : course->swoopers) {
@@ -1243,7 +1246,37 @@ void Stage::spawnFish(int left) {
     }
 }
 
-void Stage::advanceFish(int left) {
+void Stage::advanceSchools(int left, int top) {
+    for (unsigned i = 0; i < fishSchools.size(); ++i) {
+        const auto &zone = course->fishZones[i];
+        if (player.x < zone.left * unit || player.x > zone.right * unit || player.y < zone.top * unit ||
+            player.y > zone.bottom * unit) {
+            continue;
+        }
+        auto &school = fishSchools[i];
+        if (--school.timer) {
+            continue;
+        }
+        school.timer = 31;
+        // Check ownership only at a spawn attempt. Despawns, fireballs
+        // and star hits all return their slot by removing the child.
+        unsigned id = i + 1;
+        if (std::ranges::count(fish, id, &Fish::school) >= Course::fishPerZone) {
+            continue;
+        }
+        bool slow = player.vx > -0x800 && fishRandom.choose(2);
+        unsigned row = fishRandom.choose(8);
+        if (row == school.previousRow) {
+            row = (row + 2) & 7;
+        }
+        school.previousRow = row;
+        auto &child = fish.emplace_back();
+        child.school = id;
+        child.body = {(left + 264) * unit, (top + 32 + int(row) * 16) * unit, slow ? -0x400 : -0x800};
+    }
+}
+
+void Stage::advanceFish(int left, int top) {
     auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
@@ -1251,6 +1284,9 @@ void Stage::advanceFish(int left) {
     std::erase_if(fish, [&](Fish &f) {
         auto &b = f.body;
         int offset = b.column() - left;
+        if (f.school && (b.x < (left - 96) * unit || b.x > (left + 352) * unit)) {
+            return true;
+        }
         if (offset < -160 || offset > 416) {
             return true;
         }
@@ -1273,13 +1309,15 @@ void Stage::advanceFish(int left) {
         }
         int dx = std::abs(player.x - b.x);
         int dy = std::abs(player.y - box.y - y);
-        int range = radius + box.halfWidth;
-        if (dx >= range || dy >= (f.large ? range : box.halfHeight + 6 * unit)) {
-            return false;
-        }
-        // The large fish uses a centre-distance collider. Reject the
-        // rest of its bounding box before testing the squared radius.
-        if (f.large && std::int64_t(dx) * dx + std::int64_t(dy) * dy >= std::int64_t(range) * range) {
+        if (f.large) {
+            // IsCenterDistanceWithinSizes averages each collider's half
+            // extents. Reject distant fish before squaring, with no sqrt.
+            int range = radius + (box.halfWidth + box.halfHeight) / 2;
+            if (dx > range || dy > range ||
+                std::int64_t(dx) * dx + std::int64_t(dy) * dy > std::int64_t(range) * range) {
+                return false;
+            }
+        } else if (dx >= radius + box.halfWidth || dy >= box.halfHeight + 6 * unit) {
             return false;
         }
         if (star) {
@@ -1289,6 +1327,9 @@ void Stage::advanceFish(int left) {
         return false;
     });
     spawnFish(left);
+    if (!fishSchools.empty()) {
+        advanceSchools(left, top);
+    }
 }
 
 void Stage::spawn() {
@@ -5499,7 +5540,7 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.hasFish) {
-        advanceFish(old.x);
+        advanceFish(old.x, old.y);
         if (deathTicks || transform) {
             return;
         }

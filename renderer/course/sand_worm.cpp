@@ -35,13 +35,6 @@ void dropKey(W &w, const Course::SandArena &arena) {
 }
 } // namespace
 
-// AdvanceRandomState folds the carry and high half into the low word.
-unsigned SandWorm::choose(unsigned count) {
-    std::uint64_t next = std::uint64_t(random) * 0x19660d + 0x3c6ef35f;
-    random = unsigned(next + (next >> 32));
-    return ((random & 0x7fff) * count) >> 15;
-}
-
 void SandWorm::shakeView(bool active) {
     // Slot shake preset 7. The room is one screen high, so the
     // positive Y component is clipped by its lower edge.
@@ -51,7 +44,7 @@ void SandWorm::shakeView(bool active) {
     }
     static constexpr int dx[]{0, 1, 1, 1, 0, -1, -1, -1};
     static constexpr int dy[]{1, 1, 0, -1, -1, -1, 0, 1};
-    unsigned d = choose(8);
+    unsigned d = random.choose(8);
     shake = std::min(2 * unit, std::max(1, shake) + std::max(16, (2 * unit - shake) >> 6));
     shakeX = ((dx[d] * shake) / 2) >> 12;
     shakeY = std::min(0, (dy[d] * shake) >> 12);
@@ -208,7 +201,7 @@ void Stage::advanceWorm(const Body &before, bool diving) {
     switch (w.phase) {
         case W::Ready:
             if (t == 129) {
-                w.cycle = w.choose(6);
+                w.cycle = w.random.choose(6);
                 aim();
             }
             break;
@@ -244,12 +237,12 @@ void Stage::advanceWorm(const Body &before, bool diving) {
             b.y = std::min(b.y + b.vy, home + buried);
             if (b.y == home + buried && t >= (w.phase == W::Hurt ? 47u : 37u)) {
                 w.start(W::Hidden);
-                unsigned index = w.choose(10);
+                unsigned index = w.random.choose(10);
                 if (w.position == (1u << index)) {
-                    index = w.choose(5) + (index < 5 ? 5 : 0);
+                    index = w.random.choose(5) + (index < 5 ? 5 : 0);
                 }
                 w.position = 1u << index;
-                b.vx = int(index * 16 + w.choose(2) * 8 + 32) * unit;
+                b.vx = int(index * 16 + w.random.choose(2) * 8 + 32) * unit;
             }
             break;
         case W::Hidden:
@@ -259,7 +252,7 @@ void Stage::advanceWorm(const Body &before, bool diving) {
                 int target = room.home.x * unit + b.vx;
                 unsigned index = std::countr_zero(w.position);
                 for (int i = 0; i < 6 && std::abs(target - p.x) <= 32 * unit; ++i) {
-                    index = w.choose(6) + (index < 6 ? 6 : 0);
+                    index = w.random.choose(6) + (index < 6 ? 6 : 0);
                     if (w.position == (1u << index)) {
                         ++index;
                     }
