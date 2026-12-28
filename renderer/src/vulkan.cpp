@@ -1959,6 +1959,42 @@ TerrainStats Vulkan::terrainStats() const {
     return stats;
 }
 
+void Vulkan::startTerrain(const Camera &camera, std::span<const Actor> actors, bool transitions) {
+    bool software = impl->properties.deviceType == vk::PhysicalDeviceType::eCpu;
+    if (software && transitions) {
+        // Mesa can defer compilation until a pipeline's first dispatch.
+        // A pipe hides the player, wipes the scenery, then reveals actors.
+        // Request one tile per variant. Actor damage still applies, and
+        // the full scene below overwrites all of these offscreen draws.
+        TerrainDamage tile;
+        tile.tiles[0] = 1;
+        if (!impl->normal.background) {
+            submitTerrain(camera, false, {}, tile);
+        }
+        auto wipe = camera;
+        wipe.setWipe(false, 2);
+        submitTerrain(wipe, false, {}, tile);
+        // A layered window uses one background pipeline either way.
+        if (!impl->normal.background && !actors.empty()) {
+            submitTerrain(wipe, false, actors, tile);
+        }
+    }
+    if (!impl->swapchain) {
+        submitTerrain(camera, false, actors);
+        return;
+    }
+    presentTerrain(camera, actors);
+    if (software) {
+        // The tile comparison pipeline first runs on a recycled image.
+        // Show the same scene with no new damage until then, bounded
+        // even if a resize invalidates the swapchain during startup.
+        auto &window = *impl->swapchain;
+        for (auto left = window.terrainWarmupLimit(); left && !window.compared(); --left) {
+            presentTerrain(camera, actors, TerrainDamage{});
+        }
+    }
+}
+
 void Vulkan::submitTerrain(const Camera &camera, bool capture, std::span<const Actor> actors,
                            const TerrainDamage &scenery, const TerrainDamage &emptyForeground,
                            const TerrainScroll &scroll) {

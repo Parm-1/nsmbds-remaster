@@ -305,6 +305,12 @@ public:
     bool compared() const {
         return tiled;
     }
+    std::size_t terrainWarmupLimit() const {
+        if (!extent.width || !extent.height || rebuild) {
+            return 0;
+        }
+        return compareWindowTiles(firstLCD(extent.width, extent.height, 1), tileMode) ? images.size() : 0;
+    }
     void windowStats(TerrainStats &stats) const {
         stats.presentRegions = presentRegions;
         stats.presentRegionPixels = presentRegionPixels;

@@ -1088,6 +1088,12 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --window-height 
 
 One shared image saves two allocations and lets consecutive frames reuse a pose. Three images allow the next actor pass to overlap earlier sampling. Check `actor_passes`, `color_bytes`, frame time and energy per run on your target device. Total memory and timing depend on the GPU.
 
+### First room transition on software Vulkan
+
+Some CPU Vulkan drivers compile a pipeline on its first dispatch. In paced play with a linked room or course, the renderer exercises the scenery and wipe variants offscreen before the clock starts. A layered window uses a single wipe variant. Tiled windows also display the unchanged opening scene until the first swapchain image can be compared, with at most one extra presentation per swapchain image. Physical GPUs keep their original startup path. Uncapped headless benchmarks still use the same 32 opening frames.
+
+On Linux x86-64 with llvmpipe, a fresh Mesa shader cache and 4× rendering, the first 350 ticks of `chute` had nine late frames before this change and zero afterwards in a headless test. The full 1,007-tick paced run reused 125 images, missed three deadlines and matched the full redraw's final image. A 720p virtual window with Vulkan validation still missed deadlines. This moves compilation to startup, which can take longer on a cold cache. It does not measure physical GPU timing or power.
+
 ## Measure uncapped throughput
 
 ```sh

@@ -377,10 +377,10 @@ int main(int argc, char **argv) try {
         camera = stage->camera(opt.collision);
         actors = models->draw(*stage, camera);
     }
-    if (window) {
-        renderer.presentTerrain(camera, actors);
-    } else {
-        for (unsigned i = 0; i < 32; ++i) {
+    bool transitions = opt.realtime && stage && (level.size() > 1 || level.nextCourse());
+    renderer.startTerrain(camera, actors, transitions);
+    if (!window) {
+        for (unsigned i = 1; i < 32; ++i) {
             renderer.submitTerrain(camera, false, actors);
         }
     }

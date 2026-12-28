@@ -107,6 +107,9 @@ public:
     // With no pose table, all draws address one flat mesh at base vertex zero.
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,
                     std::span<const ActorPose> poses = {}) override;
+    // Submit the first full scene and present it if a window is attached.
+    // Software drivers can compile deferred variants before the game clock starts.
+    void startTerrain(const Camera &camera, std::span<const Actor> actors, bool transitions);
     // Scenery changes are relative to the previous submission. Omit the
     // mask for a full redraw. Actor damage is computed independently.
     // Each set bit in emptyForeground guarantees all 64 foreground

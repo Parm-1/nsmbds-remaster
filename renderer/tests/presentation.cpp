@@ -284,6 +284,12 @@ void checkSwapchain() {
     g3::Camera hud{};
     hud.setCounters(0, 400);
     gpu.loadActors(vertices, indices);
+    // Startup must present a normal scene even after offscreen wipes.
+    // Subsequent terrain loads still invalidate the per-image history.
+    gpu.loadTerrain(*terrain);
+    gpu.startTerrain(hud, actor, true);
+    gpu.wait();
+    CHECK(gpu.terrainStats().batchedPresents > 0 && gpu.terrainStats().overlayFrames > 0);
     for (int cycle = 0; cycle < 2; ++cycle) {
         gpu.loadTerrain(*terrain);
         expectError<std::invalid_argument>([&] { gpu.presentTerrain({}, actor, 0); });

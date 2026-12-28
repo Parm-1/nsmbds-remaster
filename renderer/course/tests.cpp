@@ -986,6 +986,9 @@ static void stonePixels() {
     g3::Index indices[] = {0, 1, 2, 2, 1, 3};
     gpu.loadActors(vertices, indices);
     g3::Actor wall{0, 6, {16, 32, 1, 0.08f}};
+    // The first real frame must overwrite the offscreen warmup,
+    // including an actor already resident with the same transform.
+    gpu.startTerrain({}, std::span(&wall, 1), true);
     gpu.submitTerrain({}, true, std::span(&wall, 1));
     auto pixels = gpu.pixels();
     for (unsigned y = 0; y < 48; ++y) {
