@@ -3,6 +3,7 @@
 // Course geometry lives in world coordinates, independent of the DS VRAM ring.
 #ifdef BUILD_ATLAS
 layout(local_size_x=8, local_size_y=8) in;
+layout(push_constant) uniform AtlasBand { uint firstY; } band;
 #else
 // Specialization 2 selects four or eight lanes per row of an 8x8 tile.
 layout(local_size_x=4, local_size_x_id=2, local_size_y=8) in;
@@ -109,6 +110,7 @@ uvec4 bake(uint tile, uvec2 p, uint base, uint slot) {
 void main() {
     // Coordinates count four-pixel words along X and single rows along Y.
     uvec2 p=gl_GlobalInvocationID.xy;
+    p.y+=band.firstY;
     if (p.y<1024u) {
         uint layer=p.y>>9;
         p.y &= 511u;

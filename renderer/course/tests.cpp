@@ -1156,6 +1156,70 @@ static void atlasPixels(g3::TerrainThreads threads) {
     }
 }
 
+static void atlasUpdates() {
+    // Character 513 is also backdrop character 1. A single byte edit
+    // must reach both maps and the last panel, in three disjoint bands.
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    t.cells[0][0] = 1535;
+    t.panels[1535][3] = 513;
+    t.distant[2 * 64 + 2] = 1;
+    t.near[3 * 64 + 3] = 1 | (1 << 12);
+    t.palette[8192 + 1] = 31;
+    t.palette[12288 + 1] = 31 << 5;
+    t.palette[12288 + 256 + 1] = 31 << 10;
+    g3::Vulkan gpu(1);
+    auto check = [&](unsigned rows, unsigned dispatches, g3::AtlasUpdate mode = g3::AtlasUpdate::ChangedRows) {
+        auto before = gpu.terrainStats();
+        gpu.loadTerrain(t, mode);
+        gpu.submitTerrain({}, true);
+        auto after = gpu.terrainStats();
+        CHECK(after.atlasBuilds - before.atlasBuilds == unsigned(rows != 0));
+        CHECK(after.atlasGroups - before.atlasGroups == 16 * rows);
+        CHECK(after.atlasDispatches - before.atlasDispatches == dispatches);
+    };
+    auto rgb = [&](unsigned x, unsigned y) {
+        auto p = gpu.pixels().subspan((y * 256 + x) * 4, 3);
+        return unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16);
+    };
+    check(224, 1);
+    CHECK(rgb(8, 8) == 0 && rgb(16, 16) == 0 && rgb(24, 24) == 0);
+    t.characters[513 * 64] = 1;
+    check(4, 3);
+    CHECK(rgb(8, 8) == 251 && rgb(16, 16) == (251 << 8) && rgb(24, 24) == (251 << 16));
+
+    // Accumulate a palette edit and a flipped map entry before submitting.
+    t.palette[12288 + 1] = 31;
+    gpu.loadTerrain(t);
+    t.near[3 * 64 + 3] |= 1024;
+    gpu.loadTerrain(t);
+    check(2, 2);
+    CHECK(rgb(8, 8) == 251 && rgb(16, 16) == 251);
+    CHECK(rgb(24, 24) == 0 && rgb(31, 24) == (251 << 16));
+
+    // Index zero, unreferenced graphics and a switch between blank
+    // backdrop characters cannot change the expanded atlas.
+    t.palette[12288] = 31;
+    t.characters[88 * 64] = 1;
+    t.distant[64] = 1023 | (15 << 12);
+    check(0, 0);
+    t.characters[32768 + 1023 * 64] = 1;
+    t.palette[12288 + 15 * 256 + 1] = 31 << 5;
+    check(1, 1);
+    CHECK(rgb(0, 8) == (251 << 8));
+    t.characters[32768 + 1023 * 64] = 0;
+    check(1, 1);
+    CHECK(rgb(0, 8) == 0);
+
+    t.palette[8192 + 1] = 31 << 10;
+    check(2, 1);
+    CHECK(rgb(8, 8) == (251 << 16) && rgb(16, 16) == 251);
+    t.palette[8192 + 1] = 31;
+    check(224, 1, g3::AtlasUpdate::Full);
+    CHECK(rgb(8, 8) == 251);
+    check(0, 0, g3::AtlasUpdate::Full);
+}
+
 static void animatedPixels(g3::TerrainThreads threads) {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
@@ -2257,7 +2321,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         if (!changes || room != &stage.room()) {
             room = &stage.room();
             changes.emplace(room->terrain);
-            full.loadTerrain(room->terrain);
+            // Keep an independent reference even if both renders use the
+            // same sequence of rooms and cartridge graphics.
+            full.loadTerrain(room->terrain, g3::AtlasUpdate::Full);
             sparse.loadTerrain(room->terrain);
         }
         for (auto p : stage.dirty) {
@@ -2292,6 +2358,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(stats.actorPasses && stats.rowClears == (retained ? 0 : stats.actorPasses));
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
+    CHECK(full.terrainStats().atlasGroups == full.terrainStats().atlasBuilds * 3584);
+    CHECK(stats.atlasGroups <= full.terrainStats().atlasGroups);
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
@@ -2438,12 +2506,58 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
               stage.completedStars == (third ? 4u : 3u));
     }
     std::cout << "verified_frames=" << ticks << " skipped=" << skipped << " terrain_groups=" << groups
+              << " atlas_groups=" << stats.atlasGroups << " full_atlas_groups=" << full.terrainStats().atlasGroups
               << " full_groups=" << full.terrainStats().terrainGroups << " retained_actors=" << stats.retainedActors
               << " partial_actor_passes=" << stats.partialActorPasses << '\n';
 }
 
+// Exercise resource changes outside the playable routes, including
+// transitions between different tilesets, palettes and map layouts.
+static void verifyAtlas(const char *path) {
+    Cartridge cart(path);
+    auto area = std::make_unique<Course>();
+    g3::Vulkan full(1), partial(1);
+    unsigned areas = 0, views = 0;
+    for (unsigned w = 1; w <= 8; ++w) {
+        for (unsigned c = 1; auto count = Address::areaCount(w, c); ++c) {
+            for (unsigned a = 1; a <= count; ++a) {
+                cart.load({w, c, a}, *area);
+                ++areas;
+                full.loadTerrain(area->terrain, g3::AtlasUpdate::Full);
+                partial.loadTerrain(area->terrain);
+                auto check = [&](int x, int y, unsigned tick) {
+                    auto view = area->camera(x, y, tick);
+                    full.submitTerrain(view, true);
+                    partial.submitTerrain(view, true);
+                    auto expected = full.pixels(), got = partial.pixels();
+                    CHECK(got.size() == 256 * 192 * 4);
+                    if (!std::ranges::equal(expected, got)) {
+                        throw std::runtime_error("Atlas differs in " + std::to_string(w) + "-" + std::to_string(c) +
+                                                 "-" + std::to_string(a) + " at tick " + std::to_string(tick));
+                    }
+                    ++views;
+                };
+                check(area->spawnX - 32, area->spawnY - 160, 0);
+                check(area->left, area->top, 10);
+                check(area->left + area->width / 2 - 128, area->top + area->height / 2 - 96, 11);
+                check(area->left + area->width - 256, area->top + area->height - 192, 47);
+            }
+        }
+    }
+    auto reference = full.terrainStats(), current = partial.terrainStats();
+    CHECK(areas == 176 && reference.atlasGroups == reference.atlasBuilds * 3584);
+    CHECK(current.atlasGroups < reference.atlasGroups);
+    std::cout << "verified_areas=" << areas << " views=" << views << " atlas_builds=" << current.atlasBuilds
+              << " atlas_dispatches=" << current.atlasDispatches << " atlas_groups=" << current.atlasGroups
+              << " full_atlas_groups=" << reference.atlasGroups << '\n';
+}
+
 int main(int argc, char **argv) {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (argc == 3 && mode == "--verify-atlas") {
+        verifyAtlas(argv[2]);
+        return 0;
+    }
     if ((argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--scale")) &&
         (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
@@ -2473,7 +2587,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM] or "
+        throw std::invalid_argument("Expected [ROM], --verify-atlas ROM or "
                                     "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
                                     "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
                                     "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
@@ -2488,6 +2602,7 @@ int main(int argc, char **argv) {
     surfacePixels(g3::ColorBuffering::PerSlot);
     surfacePixels(g3::ColorBuffering::Shared);
     stonePixels();
+    atlasUpdates();
     atlasPixels(g3::TerrainThreads::Single);
     atlasPixels(g3::TerrainThreads::Paired);
     animatedPixels(g3::TerrainThreads::Single);

@@ -34,6 +34,9 @@ enum class TerrainThreads { Auto, Paired, Single };
 // Auto skips transparent near tiles on GPU devices. CPU drivers keep
 // direct sampling unless explicitly selected for a comparison.
 enum class NearMask { Auto, On, Off };
+// Full refreshes the entire atlas when the resident graphics change.
+// Identical graphics and cell-only updates skip the bake in both modes.
+enum class AtlasUpdate { ChangedRows, Full };
 struct TerrainStats {
     unsigned terrainThreads = 0;
     bool nearMask = false;
@@ -59,7 +62,9 @@ struct TerrainStats {
     std::uint64_t actorUploadBytes = 0;
     // Per-draw CPU work on actor image misses, including offscreen draws.
     std::uint64_t actorProjections = 0, reusedActorBounds = 0;
-    std::uint64_t atlasBuilds = 0, terrainGroups = 0, terrainIdBytes = 0;
+    // One atlas update can dispatch several disjoint eight-pixel bands.
+    std::uint64_t atlasBuilds = 0, atlasDispatches = 0, atlasGroups = 0;
+    std::uint64_t terrainGroups = 0, terrainIdBytes = 0;
     std::uint64_t terrainProjectionBytes = 0, reusedProjectionBytes = 0;
     // Timed runs only. Tiles that can skip each layer's lookups.
     std::uint64_t emptyForegroundGroups = 0, emptyNearGroups = 0;
@@ -108,7 +113,7 @@ public:
                        const TilePages *tiles = nullptr);
     // Native single-screen path. Meshes and terrain stay resident across draws.
     // A submitScreens call replaces the resident terrain with DS display state.
-    void loadTerrain(const Terrain &terrain);
+    void loadTerrain(const Terrain &terrain, AtlasUpdate update = AtlasUpdate::ChangedRows);
     void updateCell(unsigned column, unsigned row, std::uint16_t value);
     // With no pose table, all draws address one flat mesh at base vertex zero.
     void loadActors(std::span<const Vertex> vertices, std::span<const Index> indices,

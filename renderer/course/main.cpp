@@ -92,6 +92,7 @@ struct Options {
     g3::ActorClears clears = g3::ActorClears::Bounds;
     g3::TerrainThreads threads = g3::TerrainThreads::Auto;
     g3::NearMask nearMask = g3::NearMask::Auto;
+    g3::AtlasUpdate atlas = g3::AtlasUpdate::ChangedRows;
     bool realtime = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
@@ -213,6 +214,8 @@ struct Options {
                 } else {
                     throw std::invalid_argument("Expected --window-tiles auto, on, joined, split or off");
                 }
+            } else if (key == "--full-atlas") {
+                atlas = g3::AtlasUpdate::Full;
             } else if (key == "--full-redraw") {
                 fullRedraw = true;
             } else if (key == "--realtime") {
@@ -260,7 +263,8 @@ struct Options {
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mummy-run]"
                        "\n"
-                       "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
+                       "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
+                       "[--dump "
                        "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n";
                 std::exit(0);
@@ -391,7 +395,7 @@ int main(int argc, char **argv) try {
                         opt.threads, opt.clears, opt.nearMask);
     const bool nearMask = renderer.terrainStats().nearMask;
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain, nearMask);
-    renderer.loadTerrain(course->terrain);
+    renderer.loadTerrain(course->terrain, opt.atlas);
     std::unique_ptr<native::Stage> stage;
     std::unique_ptr<native::Models> models;
     if (opt.play) {
@@ -542,7 +546,7 @@ int main(int argc, char **argv) try {
             }
             if (course != &stage->room()) {
                 course = &stage->room();
-                renderer.loadTerrain(course->terrain);
+                renderer.loadTerrain(course->terrain, opt.atlas);
                 changes.emplace(course->terrain, nearMask);
             }
             dirty = !stage->dirty.empty();
@@ -629,7 +633,10 @@ int main(int argc, char **argv) try {
                   << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
                   << " projection_bytes=" << stats.terrainProjectionBytes - warmup.terrainProjectionBytes
                   << " reused_projection_bytes=" << stats.reusedProjectionBytes - warmup.reusedProjectionBytes
-                  << " atlas_builds=" << builds;
+                  << " atlas_builds=" << builds
+                  << " atlas_dispatches=" << stats.atlasDispatches - warmup.atlasDispatches
+                  << " atlas_groups=" << stats.atlasGroups - warmup.atlasGroups
+                  << " full_atlas=" << (opt.atlas == g3::AtlasUpdate::Full);
         if (window) {
             std::cout << " batched_presents=" << stats.batchedPresents - warmup.batchedPresents
                       << " partial_presents=" << stats.partialPresents - warmup.partialPresents

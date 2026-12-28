@@ -490,7 +490,7 @@ These are window pixels for one synthetic pattern on Mesa software Vulkan. The e
 
 ### Verify incremental rendering
 
-Run the optional pixel test with a USA cartridge. It compares instanced draws, a shared actor image and incremental terrain updates against individual fixed-count draws, three independent actor images and a full terrain redraw. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-castle` for the first castle hall (21,149 ticks), `--verify-sky` for World 1-5 (19,161 ticks), `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
+Run the optional pixel test with a USA cartridge. It compares instanced draws, a shared actor image and incremental terrain updates against individual fixed-count draws, three independent actor images and a full terrain redraw. The reference also rebuilds the complete atlas whenever the source graphics change. The comparison covers every RGBA pixel on every tick, including frames reused on screen. Use `--verify-castle` for the first castle hall (21,149 ticks), `--verify-sky` for World 1-5 (19,161 ticks), `--verify-ridge` to continue through the World 1-4 castle (16,553 ticks), `--verify-duel` for the boss fight and escape (14,517 ticks), `--verify-spire` to cover the climb to the boss door (12,985 ticks), `--verify-vault` for the side room round trip (11,566 ticks), `--verify-ascent` for the high tower Star Coin (11,226 ticks), `--verify-tower` for the first tower Star Coin (10,176 ticks), `--verify-summit` for the high route (8,445 ticks), `--verify-canopy` for the lower route (7,873 ticks) or `--verify-tiles` for the two-course relay (6,072 ticks). It uses two Vulkan devices and readback, so keep it separate from timing runs.
 
 ```sh
 build/linux/course/g3_course_tests --verify-castle "$rom"
@@ -1180,7 +1180,10 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `actor_pixels` | Scaled pixels covered by all actor clears. Counts rectangles in bounds and retained modes and row spans in row mode. Excludes geometry overdraw, compression and attachment store costs |
 | `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
-| `atlas_builds` | Scene submissions that rebuilt the room graphics after warmup |
+| `atlas_builds` | Scene submissions that updated at least one atlas row after warmup |
+| `atlas_dispatches` | Compute dispatches for those updates. One dispatch covers one uninterrupted band |
+| `atlas_groups` | Atlas workgroups after warmup. Each uses 64 invocations to write 256 RGBA8 pixels, or 1 KiB |
+| `full_atlas` | 1 with `--full-atlas`, which refreshes all 3,584 groups whenever the room graphics change |
 | `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
 | `empty_foreground_groups` | With `--timestamps`, the number of dispatched tiles marked to skip foreground lookups. Divide by `terrain_groups` when nonzero. Pixels already covered by the HUD could skip those reads in either path |
 | `near_mask` | Actual mode after device selection, 1 for masked sampling and 0 for direct sampling |
@@ -1220,11 +1223,32 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `window_tail_us_per_tick` | Additional device time after scene completion through the batched window draw, averaged across all ticks |
 | `device_to_window_us_per_tick` | Scene time plus the window interval, averaged across all ticks |
 
-To measure room changes, run the `sky` route with `--timestamps`. The player groups the existing scene timestamps by whether each frame rebuilt the atlas. Both means exclude warmup, skipped ticks and the final window pass. They describe the work in two different sets of frames. Other scene costs can vary too, so subtracting the means cannot isolate shader time. Runs without rebuilds omit both fields. The benchmark checks that the weighted means reproduce the total scene time.
+### Measure terrain atlas updates
+
+The first load expands all 1,536 foreground panels and both scrolling maps. Subsequent loads [track changes in the source graphics](../src/atlas_damage.hpp) before overwriting the CPU copy. A tile can depend on a different map entry, character or palette bank. The character ranges overlap, so a single byte can affect the foreground and both maps. Transparent backdrop tiles keep their previous transparent pixels. An animated foreground tile can contain a reference even when its source character is blank.
+
+The tracker keeps changes from every load until a camera submission consumes them. The GPU refreshes affected rows in bands eight pixels high, keeping nearby bands together across gaps shorter than six rows. This saves one dispatch at the cost of up to five extra rows. Larger gaps skip at least 96 KiB of writes. Ordinary frames only check whether work is pending. The CPU never reads the device atlas.
+
+Use `--compare-atlas` to alternate full rebuilds and changed rows with one player. Choose a route that loads different graphics after warmup. Both modes skip identical graphics and cell-only edits. The benchmark checks the selected mode, dispatch bounds, terrain and actor work, final player state and offscreen pixels. To force the reference path in the player, pass `--full-atlas`. The separate `--full-redraw` option controls scenery rendering each tick.
 
 ```sh
-python3 renderer/course/benchmark.py --rom "$rom" --route sky --gpu low-power --scale 1 --timestamps --runs 3
+python3 renderer/course/benchmark.py --rom "$rom" --route sky --gpu low-power --scale 1 --compare-atlas --timestamps --runs 3
+build/linux/course/g3_course_tests --verify-atlas "$rom"
+build/linux/course/g3_course_tests --verify-mummy-run "$rom" --scale 1
 ```
+
+The following checks include the first full build. The benchmark excludes warmup. The area test compares the spawn view, top left, center and bottom right of each area in cartridge order. It covers 704 terrain images. Gameplay coverage is tracked separately.
+
+| Pixel comparison | Full atlas groups | Changed-row groups | Fewer groups |
+| --- | ---: | ---: | ---: |
+| 176 areas, four views each | 612,864 | 451,792 | 26.28% |
+| 15-course replay, 57,170 ticks | 107,520 | 77,136 | 28.26% |
+
+The replay avoided 1,944,576 compute invocations and 29.67 MiB of logical atlas writes. Both modes reserve the same 3.5 MiB atlas. The counters measure submitted work. Device timing, memory traffic and energy use also depend on hardware and the cost of extra dispatches.
+
+To measure room changes, run the `sky` route with `--timestamps`. The player groups the existing scene timestamps by whether each frame rebuilt the atlas. Both means exclude warmup, skipped ticks and the final window pass. They describe the work in two different sets of frames. Other scene costs can vary too, so subtracting the means cannot isolate shader time. Runs without rebuilds omit both fields. The benchmark checks that the weighted means reproduce the total scene time.
+
+### Measure the window pass
 
 With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands and the shaded background pixel count. The background statistics word packs the tile count into the low 16 bits and the split count into the high 16 bits. Its last word packs the actor tile count into the low 16 bits and the number of actor-only groups into the high 16 bits. One atomic addition per group with actors updates both counts. The frame limits of 768 tiles and 96 groups prevent overflow. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. A third timestamp after the batched window draw measures how long the graphics queue takes to finish that frame after the scene. This interval can include waits for the acquired image. Work that overlaps scene rendering contributes only once. The timestamps end before display scanout and exclude independent repaints. Headless runs retain their two scene timestamps.
 
@@ -1469,17 +1493,17 @@ All slots share a single transient D32 depth image. A render pass clears its reg
 
 The Star Coin uses a single mesh with 290 vertices and 864 indices. Storing the 64 angles separately would take 18,558 vertices and 55,296 indices. The host selects one pair of fixed-point values from the original sine table. The vertex shader uses the pair to rotate positions and normals, generate texture coordinates and evaluate the lighting. Coverage accounts for depth as the model turns.
 
-On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) expands the static panels and both scrolling layers into a 3.5 MiB device-local atlas. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
+On the first camera submission after a course load, [a compute shader](../shaders/terrain.comp) updates the [affected bands](#measure-terrain-atlas-updates) of the static panels and both scrolling layers in a 3.5 MiB device-local atlas. The mutable cell grid remains independent. Picking up a coin, hitting a block or switching between rooms with identical graphics keeps the atlas intact.
 
 For animated panels the same compute pass resolves both flips and records the palette bank and frame-zero byte offset in each existing 32-bit atlas entry. Four adjacent texels share the same source word. Each 1 KiB animation block holds two rows of four 128-byte frames. The block number selects the coin, brick or question-block animation bits in the camera options. At draw time the shader adds the current frame offset and reads the indexed color. Before tick 11 the question blocks still use the original contiguous characters 2 through 5. The atlas size, CPU uploads and number of Vulkan passes stay the same.
 
 The generated animation test checks all 16 animated character IDs across 16 palette banks, all four flip combinations and all four frames, including the switch at tick 11. A CPU reference reads the original character and palette arrays directly. The test checks 655,360 RGBA pixels across single- and paired-pixel Vulkan workgroups, including transparent texels showing the background.
 
-One invocation expands a 32-bit word holding four adjacent color indices. A horizontal flip swaps the two words of a tile row and reverses the four colors within each word. A zero word writes four transparent pixels without fetching the palette. This takes 229,376 invocations per rebuild, down from 917,504, with the same 917,504 output pixels.
+One invocation expands a 32-bit word holding four adjacent color indices. A horizontal flip swaps the two words of a tile row and reverses the four colors within each word. A zero word writes four transparent pixels without fetching the palette. A full update takes 229,376 invocations for 917,504 output pixels.
 
-For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × 224 groups of 8 × 8 threads. The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
+For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × N groups of 8 × 8 threads per band. Set the 32-bit unsigned `AtlasBand.firstY` constant to eight times the starting group row. It is a push constant in Vulkan. The generated iOS kernel takes the constant in buffer 1, between the terrain in buffer 0 and the atlas in buffer 2. A full build uses zero and 224 rows. The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
 
-The 19,161-tick headless `sky` replay rebuilds the atlas nine times after warmup. The new shader reduces those dispatches from 8,257,536 to 2,064,384 invocations in total. The ordinary terrain pass still issues 5,330,455 workgroups at 1×. The savings apply to loading and room changes. Overall frame time and energy use depend on the device and the rest of the scene.
+The 19,161-tick headless `sky` replay updates the atlas nine times after warmup. With changed rows the GPU executes 24,656 groups in 31 dispatches. Full rebuilds use 32,256 groups in nine dispatches. These savings apply to loading and room changes.
 
 The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. Updating one table leaves the other tables resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 

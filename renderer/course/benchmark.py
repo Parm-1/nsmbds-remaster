@@ -27,11 +27,27 @@ ROUTE_TICKS = {
 STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9'}
 
 
+def check_atlas(fields, compare, full):
+    if not compare and not any(k in fields for k in ('atlas_dispatches', 'atlas_groups', 'full_atlas')):
+        return  # Earlier players report only the number of builds.
+    builds = int(fields.get('atlas_builds', -1))
+    dispatches = int(fields.get('atlas_dispatches', -1))
+    groups = int(fields.get('atlas_groups', -1))
+    if (fields.get('full_atlas') != str(int(full)) or not 0 <= builds <= int(fields['rendered_frames'])
+            or groups % 16 or not builds <= dispatches <= groups // 16 <= 224 * builds
+            or (full and (dispatches != builds or groups != 3584 * builds))):
+        raise SystemExit('Inconsistent terrain atlas update counts or mode')
+    if compare and full and not builds:
+        raise SystemExit('No atlas refresh after warmup. Try --route sky or --route mummy-run.')
+
+
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
-            terrain_threads=None, actor_clears=None, near_mask=None):
+            terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
+    if full_atlas:
+        options.append('--full-atlas')
     if actor_images:
         options.extend(['--actor-images', actor_images])
     if actor_batches:
@@ -160,6 +176,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             if (not args.timestamps or not 0 <= empty <= int(fields.get('projected_near_groups', -1))
                     or (empty and fields.get('near_mask') != '1')):
                 raise SystemExit('Inconsistent near background coverage')
+    check_atlas(fields, args.compare_atlas, full_atlas)
     if 'atlas_frame_us' in fields:
         builds = int(fields['atlas_builds'])
         rendered = int(fields['rendered_frames'])
@@ -396,6 +413,8 @@ def compare(args, route):
         targets = {'previous': args.previous.resolve(), **targets}
     elif args.compare_redraw:
         targets = {'full': args.player.resolve(), **targets}
+    elif args.compare_atlas:
+        targets = {'full-atlas': args.player.resolve(), 'changed-rows': args.player.resolve()}
     elif args.compare_window_tiles:
         targets = {'off': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_window_runs:
@@ -425,11 +444,17 @@ def compare(args, route):
             count = {'per-slot': '3', 'shared': '1'}.get(name)
             tile_mode = name if args.compare_window_tiles or args.compare_window_runs or args.compare_window_splits else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
-                                     window_tiles=tile_mode, actor_images=count,
+                                     full_atlas=name == 'full-atlas', window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name),
                                      near_mask={'direct': 'off', 'masked': 'on'}.get(name, args.near_mask),
                                      actor_clears=name if args.compare_actor_clears else args.actor_clears)
+            if args.compare_atlas:
+                workload = tuple(fields[k] for k in ('rendered_frames', 'terrain_groups', 'terrain_threads',
+                                                     'terrain_id_bytes', 'actor_pixels', 'actor_draws', 'actor_instances'))
+                if terrain_workload is not None and workload != terrain_workload:
+                    raise SystemExit('Scene workloads differ between atlas modes. Discarding timing.')
+                terrain_workload = workload
             if args.compare_terrain_threads or args.compare_actor_clears or args.compare_near_mask:
                 workload = (fields['rendered_frames'], fields['terrain_groups'], fields['atlas_builds'],
                             fields.get('empty_foreground_groups'), fields.get('projected_distant_groups'),
@@ -490,7 +515,8 @@ def compare(args, route):
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
                 'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
-                'color_bytes', 'atlas_builds', 'terrain_groups', 'terrain_threads', 'terrain_invocations',
+                'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
+                'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
@@ -541,6 +567,8 @@ def main():
                             help='alternate direct and masked near background sampling in the same build')
     comparison.add_argument('--compare-redraw', action='store_true',
                             help='alternate full redraws and incremental rendering in the same build')
+    comparison.add_argument('--compare-atlas', action='store_true',
+                            help='alternate full and partial terrain atlas updates on a route with changing graphics')
     comparison.add_argument('--compare-window-tiles', action='store_true',
                             help='alternate direct and GPU tile presentation in an aligned window')
     comparison.add_argument('--compare-window-splits', action='store_true',

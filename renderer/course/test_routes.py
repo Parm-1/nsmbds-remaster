@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from benchmark import ROUTE_TICKS, paired_times
+from benchmark import ROUTE_TICKS, check_atlas, paired_times
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -15,6 +15,19 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# Count whole atlas rows, independently of the gameplay dispatch grid.
+atlas = dict(atlas_builds='2', atlas_dispatches='3', atlas_groups='96', rendered_frames='10', full_atlas='0')
+check_atlas(atlas, True, False)
+check_atlas(dict(atlas, atlas_groups='7168', atlas_dispatches='2', full_atlas='1'), True, True)
+check_atlas(dict(atlas_builds='1'), False, False)
+for edit in [dict(atlas_groups='95'), dict(atlas_groups='32'), dict(atlas_groups='7184'),
+             dict(atlas_dispatches='1'), dict(full_atlas='1'), dict(atlas_builds='-1')]:
+    try:
+        check_atlas(dict(atlas, **edit), True, False)
+    except SystemExit:
+        continue
+    raise AssertionError(edit)
 
 # The castle hall and the independently timed whole route have different
 # tick counts. Reject partial or incompatible runs before pairing them.
@@ -116,6 +129,7 @@ result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--actor-i
 assert result.returncode != 0 and '--actor-images' in result.stderr
 # The window selection cannot change simulation inputs. Reject
 # contradictory requests before reading a ROM or creating a window.
+assert route('run', '--full-atlas') == run
 for mode in ('auto', 'on', 'joined', 'split', 'off'):
     assert route('run', '--window-tiles', mode) == run
 for options in (['--window-tiles', 'unknown'], ['--window-tiles', 'on', '--headless'],

@@ -23,6 +23,7 @@
 #include "spanVertex.h"
 #include "clearFragment.h"
 #include "g3/terrain.hpp"
+#include "atlas_damage.hpp"
 #include "coverage.hpp"
 #include "swapchain.hpp"
 #include "vertex.h"
@@ -496,7 +497,8 @@ struct Vulkan::Impl {
     Target terrainLCD;
     Buffer atlas;
     vk::UniquePipeline atlasPipeline;
-    bool terrainLoaded = false, atlasDirty = false;
+    bool terrainLoaded = false;
+    AtlasDamage atlasDamage;
     void buildAtlas(Slot &slot);
     Coverage masks[2]{};
     std::uint16_t previousOam[2][128][4]{};
@@ -1163,8 +1165,15 @@ void Vulkan::Impl::buildAtlas(Slot &slot) {
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, order, {}, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *atlasPipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
-    // terrainAtlas expands one four-pixel character word per invocation.
-    cmd.dispatch((512 / 4) / 8, (1024 + 768) / 8, 1);
+    // Disjoint bands share the same pair of barriers. Keep the offset
+    // local to this kernel so the following scene dispatch starts at zero.
+    atlasDamage.visit([&](unsigned first, unsigned count) {
+        std::uint32_t y = first * 8;
+        cmd.pushConstants(*compositeLayout, Shader::eCompute, 0, sizeof(y), &y);
+        cmd.dispatch(AtlasDamage::width, count, 1);
+        stats.atlasGroups += AtlasDamage::width * count;
+        ++stats.atlasDispatches;
+    });
     vk::MemoryBarrier ready(Access::eShaderWrite, Access::eShaderRead);
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, ready, {}, {});
 }
@@ -1299,7 +1308,7 @@ void Vulkan::Impl::record(Slot &slot, const Frame &f, bool capture, bool dual, b
     }
     uploadVram(slot);
     if (camera) {
-        if (atlasDirty) {
+        if (atlasDamage.pending()) {
             buildAtlas(slot);
             ++stats.atlasBuilds;
         }
@@ -1468,7 +1477,8 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
     TerrainDamage windowDamage;
     if (camera) {
         const auto &last = ring[current];
-        bool reset = resetTerrain || atlasDirty || !last.terrain || (swapchain && (!present || !windowTracked));
+        bool reset =
+            resetTerrain || atlasDamage.pending() || !last.terrain || (swapchain && (!present || !windowTracked));
         windowDamage = reset ? TerrainDamage::full() : pass->scenery;
         if (!reset) {
             for (unsigned i = 0; i < cellCount; ++i) {
@@ -1573,7 +1583,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                            : rowPass       ? ActorClear(vk::Rect2D({}, extent))
                                            : ActorClear(region, last.output3D->region, scale, predictArea);
         unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
-        if (!endPage && !atlasDirty && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
+        if (!endPage && !atlasDamage.pending() && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
                 // The recorded command knows only the upper bound. Publish
                 // the live count and instances together after the slot fence.
@@ -1655,12 +1665,12 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
     if (queries) {
         // The timestamp pair is read when this slot retires, after the
         // next room may already have replaced the current terrain.
-        slot.builtAtlas = camera && atlasDirty;
+        slot.builtAtlas = camera && atlasDamage.pending();
         slot.queryCount = batched ? 3u : 2u;
     }
     if (camera) {
         previousCamera = *camera;
-        atlasDirty = false;
+        atlasDamage.clear();
     }
     if (dual) {
         slot.secondaryVersion = secondaryVersion;
@@ -1713,7 +1723,7 @@ void Vulkan::submitScreens(const Frame &frame, const Display &screen, bool captu
     impl->display(screen, tiles);
     impl->submit(frame, capture, true);
 }
-void Vulkan::loadTerrain(const Terrain &terrain) {
+void Vulkan::loadTerrain(const Terrain &terrain, AtlasUpdate update) {
     auto &v = *impl;
     if (!v.normal.scenery) {
         v.initCompositor(true);
@@ -1722,9 +1732,17 @@ void Vulkan::loadTerrain(const Terrain &terrain) {
     // the graphics, palettes and maps preceding cells feed the atlas pass.
     auto bytes = std::as_bytes(std::span(&terrain, 1));
     constexpr auto prefix = offsetof(Terrain, cells);
-    bool changed = v.update(0, bytes.first(prefix), sizeof(terrain), textureRegion);
+    auto previous = v.shadow.data() + textureRegion;
+    if (!v.terrainLoaded || std::memcmp(previous, bytes.data(), prefix)) {
+        if (!v.terrainLoaded || update == AtlasUpdate::Full) {
+            // The first load and a return from DS display share no valid history.
+            v.atlasDamage.full();
+        } else {
+            v.atlasDamage.include(previous, terrain);
+        }
+        v.update(0, bytes.first(prefix), sizeof(terrain), textureRegion);
+    }
     v.update(prefix, bytes.subspan(prefix), sizeof(terrain), textureRegion);
-    v.atlasDirty |= !v.terrainLoaded || changed;
     v.terrainLoaded = true;
 }
 void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
