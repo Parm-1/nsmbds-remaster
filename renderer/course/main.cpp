@@ -633,6 +633,7 @@ int main(int argc, char **argv) try {
                           << " background_tiles=" << stats.backgroundTiles - warmup.backgroundTiles
                           << " background_runs=" << stats.backgroundRuns - warmup.backgroundRuns
                           << " drawn_overlay_tiles=" << stats.drawnOverlayTiles - warmup.drawnOverlayTiles
+                          << " actor_only_groups=" << stats.actorOnlyGroups - warmup.actorOnlyGroups
                           << " overlay_runs=" << stats.overlayRuns - warmup.overlayRuns;
             }
         }

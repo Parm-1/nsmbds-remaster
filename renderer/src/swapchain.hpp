@@ -77,7 +77,7 @@ template <unsigned Slots> class Swapchain {
     WindowHistory history;
     WindowTileMode tileMode;
     bool tiled = false;
-    uint64_t groups = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
+    uint64_t groups = 0, actorOnly = 0, skipped = 0, tiles = 0, runs = 0, actorTiles = 0, actorRuns = 0;
     uint64_t presentRegions = 0, presentRegionPixels = 0, fineWindows = 0, workBytes = 0;
     vk::UniqueRenderPass pass, retain, split;
     bool incremental;
@@ -93,7 +93,7 @@ template <unsigned Slots> class Swapchain {
     vk::SurfaceFormatKHR format;
     bool rebuild = true;
 
-    void initPipeline() {
+    void initPipeline(unsigned scale) {
         using Stage = vk::ShaderStageFlagBits;
         using Type = vk::DescriptorType;
         vk::DescriptorSetLayoutBinding bindings[] = {
@@ -165,7 +165,13 @@ template <unsigned Slots> class Swapchain {
         input.setVertexBindingDescriptions(binding);
         input.setVertexAttributeDescriptions(attribute);
         assembly.topology = vk::PrimitiveTopology::eTriangleStrip;
+        // The actor attachment has one integer scale for its entire lifetime.
+        // Specialize only the overlay. Other draws sample the native LCD.
+        const vk::SpecializationMapEntry entry(0, 0, sizeof(scale));
+        const vk::SpecializationInfo actorScale(1, &entry, sizeof(scale), &scale);
+        stages[1].pSpecializationInfo = &actorScale;
         tilePipeline = device.createGraphicsPipelineUnique({}, info).value;
+        stages[1].pSpecializationInfo = nullptr;
         auto regions = device.createShaderModuleUnique({{}, sizeof(changedVertex), changedVertex});
         stages[0].module = *regions;
         stages[1].module = *fs;
@@ -220,7 +226,7 @@ template <unsigned Slots> class Swapchain {
 
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
-              vk::CommandPool pool, bool incremental, WindowTileMode mode)
+              vk::CommandPool pool, bool incremental, WindowTileMode mode, unsigned scale)
         : window(w), gpu(physical), device(d), queue(q), surface(s), tileMode(mode), incremental(incremental),
           pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
@@ -232,7 +238,7 @@ public:
             throw std::runtime_error("No Vulkan UNORM window format (use --present sdl)");
         }
         format = *selected;
-        initPipeline();
+        initPipeline(scale);
         for (auto &f : frames) {
             f.acquired = device.createSemaphoreUnique({});
             f.done = device.createFenceUnique({});
@@ -253,15 +259,18 @@ public:
             auto valid = [](uint32_t count, uint32_t runs, uint32_t limit) {
                 return runs <= limit && runs <= count && count <= 8 * runs;
             };
+            uint32_t drawn = batch.actorStats & 65535u, coveredGroups = batch.actorStats >> 16;
             if (!valid(batch.tiles, batch.draw.instanceCount, WindowHistory::maxRuns) ||
-                !valid(batch.actorTiles, batch.actors.instanceCount, WindowHistory::maxActorRuns) ||
-                batch.tiles + batch.actorTiles > 768 || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
+                !valid(drawn, batch.actors.instanceCount, WindowHistory::maxActorRuns) ||
+                coveredGroups > std::min(WindowWork::capacity, batch.actors.instanceCount) ||
+                batch.tiles + drawn > 768 || batch.shaded > uint64_t(batch.tiles) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
             skipped += uint64_t(768) * f.tilePixels - batch.shaded;
             tiles += batch.tiles;
             runs += batch.draw.instanceCount;
-            actorTiles += batch.actorTiles;
+            actorOnly += coveredGroups;
+            actorTiles += drawn;
             actorRuns += batch.actors.instanceCount;
             f.tilePixels = 0;
         }
@@ -317,6 +326,7 @@ public:
         stats.presentRegionPixels = presentRegionPixels;
         stats.fineWindows = fineWindows;
         stats.windowGroups = groups;
+        stats.actorOnlyGroups = actorOnly;
         stats.windowWorkBytes = workBytes;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;

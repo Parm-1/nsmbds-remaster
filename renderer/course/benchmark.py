@@ -227,7 +227,9 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 raise SystemExit('Inconsistent window tile or run count')
             if 'drawn_overlay_tiles' in fields:
                 drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
+                actor_only = int(fields.get('actor_only_groups', 0))
                 if (not 0 <= quads <= drawn <= 8 * quads or drawn > int(fields['overlay_tiles'])
+                        or not 0 <= actor_only <= min(quads, int(fields.get('window_groups', quads)))
                         or tiles + drawn > 768 * int(fields['compared_windows'])
                         or ('window_groups' in fields and tiles + drawn > 8 * int(fields['window_groups']))):
                     raise SystemExit('Inconsistent actor tile or run count')
@@ -472,7 +474,7 @@ def compare(args, route):
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_runs',
-                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs',
+                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',
                 'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us'):
         for name, group in samples.items():
             if key in group[0]:

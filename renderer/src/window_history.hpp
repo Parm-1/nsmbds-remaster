@@ -15,7 +15,8 @@ public:
     struct Batch {
         vk::DrawIndirectCommand draw{4, 0, 0, 0};
         vk::DrawIndirectCommand actors{4, 0, 0, 0};
-        uint32_t tiles = 0, shaded = 0, actorTiles = 0;
+        // The low half counts overlay tiles, the high half actor-only groups.
+        uint32_t tiles = 0, shaded = 0, actorStats = 0;
     };
     static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, tiles) == 32 && sizeof(Batch) == 44);
     static constexpr uint32_t maxRuns = WindowWork::capacity * 8;

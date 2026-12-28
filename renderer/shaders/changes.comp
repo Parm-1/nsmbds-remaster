@@ -12,7 +12,7 @@ layout(std140,binding=3) uniform Camera {
 layout(std430,set=1,binding=0) buffer History {
     uint vertices, count, first, instance;
     uint actorVertices, actorCount, actorFirst, actorInstance;
-    uint drawn, shaded, actorTiles;
+    uint drawn, shaded, actorStats;
     // Backgrounds may split at any tile edge. Actor runs still join
     // adjacent tiles, with at most four runs per eight-tile group.
     uint runs[768], actors[384];
@@ -31,6 +31,17 @@ shared uint dirty[8];
 bool joined(uint a,uint b) {
     if (mode.fine==0u) return a!=0u && b!=0u;
     return (a&0x8000u)!=0u && (b&0x0100u)!=0u && ((a^b)&255u)==0u;
+}
+
+// One indirect quad per contiguous run. The fragment shader also
+// samples the scenery through any transparent part of the overlay.
+void actorRun(uint id,uint covered,uint lane) {
+    if ((covered & ((1u<<lane)>>1))!=0u) return;
+    uint length=uint(findLSB(~(covered>>lane)));
+    bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
+    uint at=atomicAdd(prev.actorCount,1u);
+    uint blend=(camera.view.w>>7)&1u;
+    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13)|(blend<<14);
 }
 
 void main() {
@@ -54,6 +65,7 @@ void main() {
     uint row=group>>2, first=(group&3u)*8u;
     uint x=first*8u+lane;
     uint covered=mode.layered!=0u ? bits & (camera.rows[row>>2][row&3u]>>first) : 0u;
+    bool actorOnly=mode.reset==0u && covered==bits;
     // One owner per group. Keep the overlay state of undamaged tiles
     // until this particular swapchain image needs them again.
     if (lane==0u) {
@@ -61,6 +73,17 @@ void main() {
         former=old;
         uint next=(old&~bits)|covered;
         if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
+        if (mode.pitch!=0u && covered!=0u) {
+            // At most 768 tiles and 96 groups per frame. Count both
+            // with one atomic per group, including disjoint runs.
+            atomicAdd(prev.actorStats,uint(bitCount(covered))|(uint(actorOnly)<<16));
+        }
+    }
+    // A uniform exit before both workgroup barriers. New snapshots
+    // still seed the entire LCD, including the area behind actors.
+    if (actorOnly) {
+        if (lane<8u && (covered&(1u<<lane))!=0u) actorRun(row*32u+first+lane,covered,lane);
+        return;
     }
     uint y=row*8u;
     uint delta=0u;
@@ -86,16 +109,7 @@ void main() {
         if ((bits&bit)!=0u) {
             uint id=row*32u+first+lane;
             if ((covered&bit)!=0u) {
-                // The actor pass samples both layers, so it replaces
-                // the background pass over this entire horizontal run.
-                if ((covered&(bit>>1))==0u) {
-                    uint length=uint(findLSB(~(covered>>lane)));
-                    bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
-                    uint at=atomicAdd(prev.actorCount,1u);
-                    uint blend=(camera.view.w>>7)&1u;
-                    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13)|(blend<<14);
-                    if (mode.pitch!=0u) atomicAdd(prev.actorTiles,length);
-                }
+                actorRun(id,covered,lane);
             } else {
                 // An uncovered tile must be restored even if its
                 // current background happens to match the snapshot.

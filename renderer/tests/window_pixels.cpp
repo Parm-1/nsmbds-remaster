@@ -1,6 +1,7 @@
 #include "../src/sdl_window.hpp"
 #include "g3/vulkan.hpp"
 #include "check.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <span>
@@ -182,16 +183,21 @@ void checkWindow(unsigned height) {
                 static_cast<unsigned long long>(area));
 }
 
-// Exercise the separate 4x actor attachment through the swapchain.
+// Exercise the separate actor attachment through the swapchain.
 // The last square passes over the third one, leaves and returns.
-void checkRetained(unsigned height) {
+void checkRetained(unsigned height, unsigned scale) {
     unsigned width = height * 16 / 9;
-    g3::SDLWindow window("G3 retained actors", width, height, false, false, 4, false, g3::Presenter::Vulkan);
+    g3::SDLWindow window("G3 retained actors", width, height, false, false, scale, false, g3::Presenter::Vulkan);
     CHECK(window.drawable().width == width && window.drawable().height == height);
-    g3::Vulkan gpu(4, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto,
+    g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower, g3::WindowTileMode::Auto,
                    g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
                    g3::ActorClears::Retained);
     auto terrain = pattern();
+    // Panel one changes just its upper-left tile to solid blue.
+    std::copy_n(terrain->panels[0], 4, terrain->panels[1]);
+    terrain->panels[1][0] = (1u << 12) | 40u;
+    std::fill_n(terrain->characters + 40 * 64, 64, 1);
+    terrain->palette[8192 + 256 + 1] = 31u << 10;
     gpu.loadTerrain(*terrain);
     auto corner = [](float x, float y) { return g3::Vertex{{x, -y, 0, 1}, 0, 0, 0xff00ff00, 0, 0}; };
     g3::Vertex vertices[12] = {corner(0, 0), corner(8, 0), corner(0, 8), corner(8, 8)};
@@ -234,9 +240,40 @@ void checkRetained(unsigned height) {
     show(4, 40);
     show(4, 48);
     show(3, 48);
-    std::printf("actors_verified=%ux%u pixels=%u partial=%llu retained=%llu\n", width, height, width * height * 11,
-                static_cast<unsigned long long>(stats.partialActorPasses),
-                static_cast<unsigned long long>(stats.retainedActors));
+    // Change the scenery behind the first square. Keep touching only
+    // the four covered tiles until each acquired image has caught up.
+    // The first two join, while the third and last each start a run.
+    g3::TerrainDamage covered;
+    for (unsigned i = 0; i < 4; ++i) {
+        constexpr unsigned columns[] = {0, 1, 3, 7};
+        unsigned x = columns[i] * 8;
+        actors[i] = {0, 6, {float(x), 64, 1, .5f}};
+        squares[i] = {x, 64, 0x00ff00};
+        covered.add(x, 64, x + 8, 72);
+    }
+    gpu.presentTerrain({}, actors, g3::TerrainDamage::full());
+    gpu.updateCell(0, 4, 1);
+    gpu.presentTerrain({}, actors, covered);
+    gpu.wait();
+    auto before = gpu.terrainStats();
+    for (unsigned i = 0; i < 12; ++i) {
+        gpu.presentTerrain({}, actors, covered);
+    }
+    gpu.wait();
+    auto after = gpu.terrainStats();
+    auto fast = after.actorOnlyGroups - before.actorOnlyGroups;
+    CHECK(fast > 0 && fast <= 12);
+    CHECK(after.overlayRuns - before.overlayRuns == 12 * 3);
+    CHECK(after.drawnOverlayTiles - before.drawnOverlayTiles == 12 * 4);
+    verify(window.handle(), width, height, 0, squares);
+    // Removing the overlay must restore even the previously hidden edit.
+    gpu.presentTerrain({}, {}, g3::TerrainDamage{});
+    gpu.wait();
+    Square revealed[] = {{0, 64, 0x0000fb}};
+    verify(window.handle(), width, height, 0, revealed);
+    std::printf("actors_verified=%ux%u scale=%u pixels=%u partial=%llu retained=%llu actor_only=%llu\n", width, height,
+                scale, width * height * 13, static_cast<unsigned long long>(stats.partialActorPasses),
+                static_cast<unsigned long long>(stats.retainedActors), static_cast<unsigned long long>(fast));
 }
 } // namespace
 
@@ -244,7 +281,9 @@ int main() {
     CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
     for (unsigned height : {720, 1080, 1440, 2160}) {
         checkWindow(height);
-        checkRetained(height);
+        checkRetained(height, 4);
     }
+    // Non-power-of-two internal scale at a fractional presentation ratio.
+    checkRetained(1080, 3);
     SDL_Quit();
 }

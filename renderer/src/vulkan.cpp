@@ -676,8 +676,8 @@ Vulkan::Impl::Impl(unsigned factor, bool timestamps, Surface *window, DevicePref
     queue = device->getQueue(family, 0);
     pool = device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, family});
     if (window) {
-        swapchain =
-            std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental, mode);
+        swapchain = std::make_unique<Swapchain<slots>>(*window, selected, *device, queue, *surface, *pool, incremental,
+                                                       mode, scale);
     }
     initPass(clears);
     using Image = vk::ImageUsageFlagBits;

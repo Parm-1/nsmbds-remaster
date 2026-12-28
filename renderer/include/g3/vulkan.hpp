@@ -69,6 +69,8 @@ struct TerrainStats {
     // Pixels are measured before overlay. The optional skipped count
     // becomes available after a drain when timestamps are requested.
     std::uint64_t comparedWindows = 0, fineWindows = 0, windowGroups = 0, skippedWindowPixels = 0;
+    // Timed comparisons that needed only actor runs, counted per eight-tile group.
+    std::uint64_t actorOnlyGroups = 0;
     // Host writes for the window comparison dispatch and masks.
     std::uint64_t windowWorkBytes = 0;
     std::uint64_t backgroundTiles = 0, backgroundRuns = 0;
