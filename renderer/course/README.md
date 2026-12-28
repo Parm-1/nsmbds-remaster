@@ -304,9 +304,13 @@ When a room loads, the tracker stores the animation type of each panel in one by
 
 When the camera rests and a background scrolls, the tracker checks the edges of the sampled tiles in each moving layer. A flat strip of sky can stay on screen while a cloud moves across it. The tracker advances the scroll position even when every pixel stays the same, so the next check covers just the latest step. A jump of more than eight background pixels redraws the affected band. Foreground animations and map edits still mark their own tiles.
 
-For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and both foreground views. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. The tracker checks the ROM’s panel zero before treating empty cells as transparent. For each 16 × 16 panel, it records which of the four 8 × 8 characters can draw anything. A blank character in a partially visible panel can stay untouched. Animated characters always count as potentially visible. An unaligned step can cross three characters along either axis, so the test includes the middle character. The panel table takes 1,536 bytes. The nearby coverage cache takes 272 bytes and is invalidated on map edits. When rebuilding it, the tracker can skip four empty cells with one 64-bit test. Larger camera jumps, screen wipes and debug tinting during movement trigger a full update.
+For [camera steps](pan_damage.hpp) of up to eight pixels per axis, the tracker checks both parallax layers and the foreground. It accounts for the one-line delay in horizontal scrolling, map wrap and negative velocities. It checks panel zero in the ROM before treating empty cells as transparent. Larger camera jumps, screen wipes and debug tinting during movement trigger a full update.
 
-The same foreground check also helps when a background or actor changes. The tracker keeps a 96-byte mask of tiles with transparent foreground in both views. Each marked workgroup can skip the cell map and panel atlas for all 64 pixels. It still draws the scrolling layers, actors and counters. This mask remains valid while the camera rests. Editing cells invalidates it before the next draw, and a new camera step can rebuild it from the updated map. The collision view needs panel flags even on invisible tiles. It disables the shortcut, as does `--full-redraw`.
+Each 8 × 8 screen tile samples at most four foreground characters in each view. The tracker combines the old and new footprints to decide which tiles to redraw. On a diagonal step it can ignore corners that neither view samples. A tile filled with the same static, opaque colour in both views can stay on screen. Animated characters always count as potentially visible.
+
+The shader needs only the **current** foreground. For example, when a platform scrolls out of a tile, Vulkan restores the background there and skips the cell map and panel atlas reads. A 96-byte mask records where all 64 pixels can skip those reads. Actors, counters and scrolling layers still draw. The mask remains valid while the camera rests. Cell edits invalidate it. The collision view needs panel flags even on invisible tiles, so it disables the shortcut. The full redraw path disables it too.
+
+On room entry the CPU packs occupancy and opaque fill for each 16 × 16 panel into four bytes. The table uses 6 KiB per active tracker. Combining four adjacent panels gives eight columns of each mask at once. When rebuilding the nearby coverage cache after a camera move or map edit, the tracker can skip four empty cells with one 64-bit test. The two cached masks take 272 bytes each.
 
 The tracker shares a horizontal scroll offset with the [terrain shader](../shaders/terrain.comp) when it can prove that the same offset applies to all eight lines of a tile row. The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for each visible pixel. The first line precedes the first horizontal blank. It can share the offset for lines 1–7 when both phases land on the same whole pixel. Otherwise the shader computes each line separately.
 
@@ -516,7 +520,7 @@ The Python command alternates incremental rendering and `--full-redraw` in one e
 
 Before the pipe clock adjustment, `--verify-castle` matched every RGBA pixel of the 1× full redraw on all 21,149 ticks. It reused the previous image on 1,623 ticks. Incremental terrain rendering dispatched 6,338,485 workgroups. A redraw on every tick needs 16,242,432 groups, so this saves 61.0% of terrain workgroups. If the baseline also skips unchanged frames, the reduction is 57.7%. These are work counts. Both paths use the same game simulation and model loader. The [ROM trace checks](#compare-with-the-original-game) cover gameplay separately.
 
-The foreground mask reduces work inside the remaining groups. On the 1× headless `castle` replay, 4,066,725 of 6,338,485 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 301,131 of 593,837 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
+Before the [foreground mask update](#world-3-1-beach-and-underwater-opening), the 1× headless `castle` replay showed how much work the mask could save. In that run, 4,066,725 of 6,338,485 groups (64.2%) could bypass the foreground. The shorter `stars` replay marked 301,131 of 593,837 groups with either workgroup size. These fractions describe coverage. Actual time and energy savings depend on the device and scene.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route castle --timestamps --runs 1
@@ -1120,7 +1124,9 @@ The shorter replays end mid-stroke at (328, 440) in area 2 with 293 seconds left
 
 The [portable checks](core_tests.cpp) compare fixed-point player state and camera position over all 1,800 updates against the USA replay. They check the first five placed fish and all five generated spawns. Three alternate approaches hit a large fish on update 445, a replacement fish on update 991 or a large fish near the floor on update 1,665. [Paired timing](../play/README.md#world-3-1-beach-and-underwater-opening) uses the same input sequence from a fresh save.
 
-On room entry, the simulation selects the camera rules and collision probes for that view. It skips fish updates entirely in rooms without fish spawns. The beach has its own waterline and opacity. It shares a Vulkan wave mesh with the earlier pools. A texture offset selects the precomputed opacity and frame. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
+On room entry the simulation selects the camera rules and collision probes. It also checks which moving platforms and enemies the room can spawn, including lifts that first appear offscreen. During play it skips inactive groups. Actors advance once in contact order. If one disappears, later survivors move into the gap in that same pass. This preserves projectile hits, coin pickups and the order of random draws. Wall probes in the same tile share a lookup.
+
+The beach has its own waterline and opacity. It shares a Vulkan wave mesh with the earlier pools. A texture offset selects the precomputed opacity and frame. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
 
 Each [rectangular generator](../../src/ov025/pukupuku_creator.cpp) counts eight updates inside its zone, then checks for a free slot every 31 updates. The native runtime reserves space for two children per generator on room entry. A child reuses the small fish poses. Leaving the active area or taking a hit frees its slot. Missing zone references are ignored. Generators and moving coins share a local random stream initialized from the clean USA replay at room entry. Other playthroughs can diverge because the port does not yet model every consumer of the shared DS random stream.
 
@@ -1131,11 +1137,19 @@ The incremental Vulkan tests compare every pixel with a full redraw of the same 
 | Replay | Unchanged frames in paced play | Terrain workgroups | Full redraw workgroups |
 | --- | ---: | ---: | ---: |
 | `shore` | 110 | 124,397 | 460,800 |
-| `shore-run` at 1× | 5,224 | 16,277,885 | 44,367,360 |
+| `shore-run` at 1× | 5,224 | 16,276,703 | 44,367,360 |
 | `shoal` | 110 | 556,973 | 1,382,400 |
-| `shoal-run` at 1× | 5,224 | 16,710,461 | 45,288,960 |
+| `shoal-run` at 1× | 5,224 | 16,709,279 | 45,288,960 |
 
-Headless timing submits every frame. The window can skip unchanged frames while still running the simulation. The counts measure shading work and do not establish a speedup or energy saving on hardware.
+Headless timing submits every frame. The window can skip unchanged frames while still running the simulation.
+
+On the 1× headless `shoal-run` replay, [cb22d39](https://github.com/Parm-1/nsmbds-remaster/commit/cb22d391e1c93af324c1cb2368ab0c26d94679c4) sent 7,161,844 workgroups through the foreground path. Testing the two camera positions separately reduced that to 7,012,191, a 2.1% drop. The total number of terrain workgroups fell by 1,182. These counts measure shading work. Frame time and power use depend on the device.
+
+To reproduce the comparison, run this command on each build and subtract `empty_foreground_groups` from `terrain_groups`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route shoal-run --headless --scale 1 --timestamps
+```
 
 The timed route ends just past the checkpoint. Two simulation tests continue through update 2,040. Holding Right collects a moving coin on update 1,815. Two extra strokes pass above it. The return to the beach and the flagpole remain unverified. The underwater light patterns, plants, bubbles and some enemy behaviors are still missing.
 

@@ -5,6 +5,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace native {
 namespace {
@@ -80,6 +81,23 @@ constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
 constexpr unsigned solid = 0x190000, coin = 0x20000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
+constexpr int swimSpawnAhead = 256 + 56;
+
+// Advance each active actor exactly once, in contact order. Entries
+// only move after a removal. The callback may change the actor and
+// other lists, but must not resize its own list.
+template <class T, class Update> void advanceAndErase(std::vector<T> &actors, Update update) {
+    auto next = actors.begin();
+    for (auto it = next; it != actors.end(); ++it) {
+        if (!update(*it)) {
+            if (next != it) {
+                *next = std::move(*it);
+            }
+            ++next;
+        }
+    }
+    actors.erase(next, actors.end());
+}
 
 // The eight foot, head and side sensors often touch the same cell. All
 // offsets are whole pixels, so the pixel within the player's 16x16 cell
@@ -474,6 +492,12 @@ void Stage::place(const Course::Entrance *entry) {
             m.advance();
         }
     }
+    // These groups are fixed at placement. Include all lift spawns,
+    // even those still waiting to enter an autoscrolling view.
+    roomRules.movingPlatforms = !seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !course->lifts.empty() ||
+                                !ropes.empty() || !wheels.empty() || !squares.empty() || !hoppers.empty();
+    roomRules.contactEnemies = course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
+                               !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     ring = {};
     for (auto coin : course->starCoins) {
@@ -1243,7 +1267,7 @@ void Fish::advance(unsigned ticks) {
 
 void Stage::spawnAngledCoins(int left) {
     const auto &records = course->angledCoins;
-    while (nextAngledCoin < records.size() && records[nextAngledCoin].x <= left + 312) {
+    while (nextAngledCoin < records.size() && records[nextAngledCoin].x <= left + swimSpawnAhead) {
         auto at = records[nextAngledCoin++];
         if (at.x >= left - 56) {
             int vx = at.x * unit > player.x ? -at.speedX : at.speedX;
@@ -1258,7 +1282,7 @@ void Stage::advanceAngledCoins(int left) {
     // Use the same probes as coinContacts, translated into coin space
     // so fractional positions survive all the way to the contact test.
     auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
-    std::erase_if(angledCoins, [&](MovingCoin &coin) {
+    advanceAndErase(angledCoins, [&](MovingCoin &coin) {
         auto &b = coin.body;
         if (b.x < (left - 128) * unit || b.x > (left + 384) * unit ||
             b.y > (course->top + course->height + 64) * unit) {
@@ -1289,7 +1313,7 @@ void Stage::advanceAngledCoins(int left) {
 
 void Stage::spawnFish(int left) {
     auto &records = course->fish;
-    while (nextFish < records.size() && records[nextFish].x <= left + 312) {
+    while (nextFish < records.size() && records[nextFish].x <= left + swimSpawnAhead) {
         auto at = records[nextFish++];
         bool ahead = at.x * unit > player.x;
         if (at.x >= left - 56 && (ahead || !at.large)) {
@@ -1333,7 +1357,10 @@ void Stage::advanceFish(int left, int top) {
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
     }
-    std::erase_if(fish, [&](Fish &f) {
+    // Large fish have the widest reach. Reject on X before testing
+    // either shape, unless a projectile can still hit this fish.
+    int largeRange = 22 * unit + (box.halfWidth + box.halfHeight) / 2;
+    advanceAndErase(fish, [&](Fish &f) {
         auto &b = f.body;
         int offset = b.column() - left;
         if (f.school && (b.x < (left - 96) * unit || b.x > (left + 352) * unit)) {
@@ -1348,6 +1375,10 @@ void Stage::advanceFish(int left, int top) {
             return false;
         }
         f.advance(ticks);
+        int dx = std::abs(player.x - b.x);
+        if (dx > largeRange && shots.empty()) {
+            return false;
+        }
         int radius = (f.large ? 22 : 8) * unit;
         int y = b.y - (f.large ? 0 : 2 * unit);
         if (!shots.empty()) {
@@ -1359,14 +1390,12 @@ void Stage::advanceFish(int left, int top) {
                 return true;
             }
         }
-        int dx = std::abs(player.x - b.x);
         int dy = std::abs(player.y - box.y - y);
         if (f.large) {
             // IsCenterDistanceWithinSizes averages each collider's half
             // extents. Reject distant fish before squaring, with no sqrt.
-            int range = radius + (box.halfWidth + box.halfHeight) / 2;
-            if (dx > range || dy > range ||
-                std::int64_t(dx) * dx + std::int64_t(dy) * dy > std::int64_t(range) * range) {
+            if (dx > largeRange || dy > largeRange ||
+                std::int64_t(dx) * dx + std::int64_t(dy) * dy > std::int64_t(largeRange) * largeRange) {
                 return false;
             }
         } else if (dx >= radius + box.halfWidth || dy >= box.halfHeight + 6 * unit) {
@@ -1385,9 +1414,6 @@ void Stage::advanceFish(int left, int top) {
 }
 
 void Stage::spawn() {
-    if (!firstWalker && next == course->walkers.size() && nextKoopa == course->koopas.size()) {
-        return;
-    }
     auto view = viewOrigin();
     auto walker = [&](const auto &p) {
         if (p.x >= course->left && p.x < course->left + course->width && p.y >= course->top &&
@@ -1906,8 +1932,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         x += pushed;
     }
     int edge = x + probe;
-    bool lowerWall = flags(edge, y - 4 * unit) & solid;
-    bool upperWall = flags(edge, y - upper) & solid;
+    int lowerY = y - 4 * unit, upperY = y - upper;
+    bool lowerWall = flags(edge, lowerY) & solid;
+    bool upperWall = (upperY >> 16) == (lowerY >> 16) ? lowerWall : (flags(edge, upperY) & solid);
     // A slight overlap with a ledge belongs to the leading foot.
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
@@ -2044,9 +2071,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 b.grounded = true;
                 b.vy = 0;
             }
-        } else if (((centerFoot ? flags(x, y) : (support(x - foot) | support(x + 4 * unit))) &
-                    (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u))) &&
-                   (y & -tileSize) >= b.y - 4 * unit) {
+        } else if ((y & -tileSize) >= b.y - 4 * unit &&
+                   ((centerFoot ? flags(x, y) : (support(x - foot) | support(x + 4 * unit))) &
+                    (solid | ((y & -tileSize) >= b.y ? 0x80000000u : 0u)))) {
             y &= -tileSize;
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
@@ -3632,7 +3659,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
     bool pending = false;
     auto &p = player;
     const bool descending = !p.grounded && p.vy > 0;
-    std::erase_if(koopas, [&](Koopa &k) {
+    advanceAndErase(koopas, [&](Koopa &k) {
         auto &b = k.body;
         auto box = gKoopaTroopaColliderParams;
         bool winged = k.winged();
@@ -3888,11 +3915,8 @@ bool Stage::firePalette() const {
 }
 
 void Stage::updateRewards() {
-    if (items.empty() && bumps.empty()) {
-        return;
-    }
     auto &p = player;
-    std::erase_if(items, [&](Item &item) {
+    advanceAndErase(items, [&](Item &item) {
         auto &b = item.body;
         if (item.pending) {
             item.pending = false;
@@ -3957,7 +3981,7 @@ void Stage::updateRewards() {
         }
         return true;
     });
-    std::erase_if(bumps, [&](Bump &bump) {
+    advanceAndErase(bumps, [&](Bump &bump) {
         if (bump.entering) {
             bump.entering = false;
             return false;
@@ -3983,7 +4007,7 @@ void Stage::updateShots(bool fire) {
     }
     if (!shots.empty()) {
         auto view = viewOrigin();
-        std::erase_if(shots, [&](Body &b) {
+        advanceAndErase(shots, [&](Body &b) {
             b.x += b.vx;
             b.y += b.vy;
             b.vy = std::min(b.vy + 0x700, 4 * unit);
@@ -4032,7 +4056,7 @@ void Stage::updateStarCoins() {
     if (pound.phase != GroundPound::Phase::None) {
         body.y = body.halfHeight = form == Form::Small ? 0x5800 : body.halfHeight / 2;
     }
-    std::erase_if(starCoins, [&](StarCoin &coin) {
+    advanceAndErase(starCoins, [&](StarCoin &coin) {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
             coin.turn = ticks & 63;
@@ -4905,7 +4929,9 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    updateRewards();
+    if (!items.empty() || !bumps.empty()) {
+        updateRewards();
+    }
     bool pressed = input.jump && !held;
     bool guided = cannon.phase != Cannon::Free;
     if (guided) {
@@ -5301,8 +5327,7 @@ void Stage::step(Controls input) {
     if (!launchers.empty()) {
         advanceLaunchers(before.x, before.y);
     }
-    if (!seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !course->lifts.empty() || !ropes.empty() ||
-        !wheels.empty() || !squares.empty() || !hoppers.empty()) {
+    if (roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
         if (!seesaws.empty()) {
@@ -5448,7 +5473,8 @@ void Stage::step(Controls input) {
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
     const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
-    if (!course->angledCoins.empty()) {
+    if (!angledCoins.empty() || (nextAngledCoin < course->angledCoins.size() &&
+                                 course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
         advanceAngledCoins(old.x);
     }
     // Sprite coins use the same sensor offsets as tile coins. The top
@@ -5572,7 +5598,9 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    spawn();
+    if (firstWalker || next < course->walkers.size() || nextKoopa < course->koopas.size()) {
+        spawn();
+    }
     int bottom = (course->top + course->height + 24) * unit;
     if (!course->scrollPath.empty()) {
         bottom = std::min(bottom, scroll.y.pos + 264 * unit);
@@ -5606,8 +5634,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() || !swoopers.empty() ||
-        !groundPlants.empty()) {
+    if (roomRules.contactEnemies) {
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
         if (!swoopers.empty() || !groundPlants.empty()) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
@@ -5629,7 +5656,7 @@ void Stage::step(Controls input) {
         }
     }
     bool died = false;
-    std::erase_if(enemies, [&](Walker &e) {
+    advanceAndErase(enemies, [&](Walker &e) {
         bool dunes = course->duneCourse();
         // Backtracking past the active margin can release the newest
         // spawn. Re-arm its cursor so a second approach starts afresh.

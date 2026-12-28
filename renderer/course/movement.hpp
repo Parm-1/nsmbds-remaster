@@ -1458,7 +1458,7 @@ class Stage {
     bool skidding = false;
     bool wasGrounded = false;
     struct {
-        bool lead, walkingBounds, followHeight, insetProbes, hasFish;
+        bool lead, walkingBounds, followHeight, insetProbes, hasFish, movingPlatforms, contactEnemies;
     } roomRules{};
     bool enterPassage(Controls);
     void advanceDoor();

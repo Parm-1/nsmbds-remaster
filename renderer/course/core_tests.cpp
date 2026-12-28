@@ -645,6 +645,43 @@ static void underwaterContacts() {
     CHECK(s.dying());
 }
 
+static void underwaterUpdates() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->underwater = true;
+    room->fish = {{40, 96, false}, {44, 96, false}, {128, 96, false}, {184, 96, false}, {216, 96, false}};
+    room->angledCoins = {{313, 32, 1448, 1448}, {313, 48, 1892, 784}};
+    Stage s(*room);
+    auto capacity = s.fish.capacity();
+    auto random = s.underwaterRandom;
+    // The star removes the first two fish. The projectile still hits
+    // a distant fish, even though the player is beyond contact range.
+    s.star = 60;
+    s.shots.push_back({184 * u, 98 * u});
+    s.step({});
+    CHECK(s.fish.size() == 2 && s.shots.empty() && s.fish.capacity() == capacity);
+    CHECK(s.fish[0].age == 1 && s.fish[0].body.x == 128 * u - 0x800);
+    CHECK(s.fish[1].age == 1 && s.fish[1].body.x == 216 * u - 0x800);
+    // Spawn both coins on the first update with a qualifying camera
+    // position, without consuming randomness or advancing them early.
+    CHECK(s.camera().x == 0 && s.angledCoins.empty() && s.underwaterRandom.state == random.state);
+    s.player.x = 168 * u;
+    s.step({1});
+    CHECK(s.camera().x > 0 && s.angledCoins.empty() && s.underwaterRandom.state == random.state);
+    s.step({1});
+    CHECK(s.angledCoins.size() == 2 && s.angledCoins[0].age == 0 && s.angledCoins[1].age == 0);
+    for (const auto &c : s.angledCoins) {
+        CHECK(c.horizontalFirst == bool(random.choose(2)));
+    }
+    s.step({1});
+    CHECK(s.angledCoins[0].body.x == 313 * u - 1448 && s.angledCoins[1].body.x == 313 * u - 1892);
+    CHECK(s.underwaterRandom.state == random.state);
+}
+
 static void fishGenerators() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -1847,8 +1884,21 @@ static void cameraSteps() {
     t.panels[1][0] = 1;
     t.panels[1][3] = 14; // A currently blank animation can acquire ink.
     FrameChanges changes(t);
-    // Check a conservative bound independently for every tile crossing,
-    // including both directions and the edges of the wrapping cell map.
+    // Use the corners of each 8x8 tile to independently check every
+    // character it touches, including across the wrapping cell map.
+    auto occupied = [&](g3::Camera view, unsigned x, unsigned y) {
+        for (unsigned dy : {0, 7}) {
+            for (unsigned dx : {0, 7}) {
+                auto ty = ((view.y + 8 * y + dy) >> 3) & 511;
+                auto tx = ((view.x + 8 * x + dx) >> 3) & 1023;
+                auto cell = t.cells[ty / 2][tx / 2];
+                if (t.panels[cell][(ty & 1) * 2 + (tx & 1)]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
     unsigned kept = 0;
     for (unsigned i = 0; i < 512; ++i) {
         g3::Camera a{(i * 113 + 8185) & 8191, (i * 47 + 4091) & 4095, i * 2};
@@ -1863,24 +1913,14 @@ static void cameraSteps() {
         CHECK(changes.updateScene(b, {}, false));
         for (unsigned y = 0; y < 24; ++y) {
             auto row = changes.sceneryDamage().tiles[y];
-            // With static, transparent backdrops only the union of
-            // foreground coverage in the two views can cause damage.
-            CHECK(changes.emptyForeground().tiles[y] == ~row);
+            auto empty = changes.emptyForeground().tiles[y];
             kept += 32 - std::popcount(row);
             for (unsigned x = 0; x < 32; ++x) {
-                if (row & (1u << x)) {
-                    continue;
-                }
-                for (auto camera : {a, b}) {
-                    for (unsigned dy : {0, 7}) {
-                        for (unsigned dx : {0, 7}) {
-                            auto ty = ((camera.y + 8 * y + dy) >> 3) & 511;
-                            auto tx = ((camera.x + 8 * x + dx) >> 3) & 1023;
-                            auto cell = t.cells[ty / 2][tx / 2];
-                            CHECK(!t.panels[cell][(ty & 1) * 2 + (tx & 1)]);
-                        }
-                    }
-                }
+                // The old footprint needs restoring even if the shader
+                // can bypass the foreground in the new view.
+                bool before = occupied(a, x, y), after = occupied(b, x, y);
+                CHECK(bool(row & (1u << x)) == (before || after));
+                CHECK(bool(empty & (1u << x)) == !after);
             }
         }
     }
@@ -5455,6 +5495,7 @@ int main(int argc, char **argv) {
     blockContacts();
     cloudContacts();
     underwaterContacts();
+    underwaterUpdates();
     fishGenerators();
     chuteContacts();
     towerPlatforms();

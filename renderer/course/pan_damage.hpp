@@ -55,9 +55,10 @@ class PanDamage {
     Footprints opaque, blank;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
-    // Low nibble marks possible ink. High nibble marks characters
-    // entirely filled with the same static, opaque palette entry.
-    PanelMasks ink;
+    // The low two bits of each byte are a pair of characters. Pack
+    // four cells together to get one byte each of upper and lower
+    // occupancy followed by upper and lower opaque fill.
+    std::array<std::uint32_t, std::extent_v<decltype(terrain.panels)>> ink;
     unsigned cached = ~0u;
     bool hasFill = false;
     std::array<std::uint64_t, 34> occupancy, fillTiles;
@@ -425,6 +426,7 @@ class PanDamage {
     }
 
     void prepareInk(const PanelMasks &animations) {
+        constexpr unsigned quadrant[] = {1, 2, 256, 512};
         std::array<bool, 1024> visible;
         std::array<std::uint8_t, 1024> flat{};
         for (unsigned id = 0; id < visible.size(); ++id) {
@@ -445,9 +447,9 @@ class PanDamage {
                 unsigned tile = terrain.panels[id][i];
                 if ((animations[id] >> (2 * i)) & 3) {
                     // Even a blank animation frame can acquire ink.
-                    mask |= 1u << i;
+                    mask |= quadrant[i];
                 } else if (visible[tile & 1023]) {
-                    mask |= 1u << i;
+                    mask |= quadrant[i];
                     if (flat[tile & 1023]) {
                         auto colour = entry(tile);
                         ++count[colour];
@@ -463,7 +465,7 @@ class PanDamage {
             for (unsigned id = 0; id < ink.size(); ++id) {
                 for (unsigned i = 0; i < 4; ++i) {
                     if (!((animations[id] >> (2 * i)) & 3) && entry(terrain.panels[id][i]) == common) {
-                        ink[id] |= 16u << i;
+                        ink[id] |= quadrant[i] << 16;
                     }
                 }
             }
@@ -482,15 +484,13 @@ class PanDamage {
                 std::uint64_t four;
                 std::memcpy(&four, p, sizeof(four));
                 if (four) {
-                    for (unsigned j = 0; j < 4; ++j) {
-                        // Match the shader's clamp for malformed panel IDs.
-                        auto mask = ink[std::min<unsigned>(p[j], ink.size() - 1)];
-                        unsigned shift = 2 * (x + j);
-                        upper |= std::uint64_t(mask & 3) << shift;
-                        lower |= std::uint64_t((mask >> 2) & 3) << shift;
-                        topFill |= std::uint64_t((mask >> 4) & 3) << shift;
-                        bottomFill |= std::uint64_t(mask >> 6) << shift;
-                    }
+                    // Match the shader's clamp for malformed panel IDs.
+                    auto panel = [&](unsigned i) { return ink[std::min<unsigned>(p[i], ink.size() - 1)]; };
+                    unsigned block = panel(0) | (panel(1) << 2) | (panel(2) << 4) | (panel(3) << 6);
+                    upper |= std::uint64_t(std::uint8_t(block)) << (2 * x);
+                    lower |= std::uint64_t(std::uint8_t(block >> 8)) << (2 * x);
+                    topFill |= std::uint64_t(std::uint8_t(block >> 16)) << (2 * x);
+                    bottomFill |= std::uint64_t(block >> 24) << (2 * x);
                 }
             }
             occupancy[2 * y] = upper;
@@ -635,44 +635,40 @@ public:
             }
         }
 
-        // An unaligned step can touch three characters along either axis
-        // across the two views. Include the middle one in that case.
         unsigned x = (left & 8191) >> 7, y = (top & 4095) >> 6;
         unsigned key = x | (y << 6);
         if (key != cached) {
             fill(x * 8, y * 4);
             cached = key;
         }
-        unsigned x0 = (left & 127) >> 3, x1 = ((left & 127) + dx + 7) >> 3;
-        unsigned y0 = (top & 63) >> 3, y1 = ((top & 63) + dy + 7) >> 3;
+        // Each view samples at most two characters on each axis. A
+        // diagonal step can skip corners of the bounding rectangle.
+        struct View {
+            unsigned x0, x1, y0, y1;
+            View(unsigned x, unsigned y) : x0(x / 8), x1((x + 7) / 8), y0(y / 8), y1((y + 7) / 8) {}
+            std::uint32_t ink(const std::uint64_t *rows) const {
+                auto bits = rows[y0] | rows[y1];
+                return std::uint32_t((bits >> x0) | (bits >> x1));
+            }
+            std::uint32_t solid(const std::uint64_t *rows) const {
+                auto bits = rows[y0] & rows[y1];
+                return std::uint32_t((bits >> x0) & (bits >> x1));
+            }
+        };
+        unsigned originX = left & ~127u, originY = top & ~63u;
+        View prior(before.x - originX, before.y - originY), current(after.x - originX, after.y - originY);
         for (unsigned i = 0; i < 24; ++i) {
-            auto bits = occupancy[i + y0] | occupancy[i + y1];
-            if (y1 - y0 == 2) {
-                bits |= occupancy[i + y0 + 1];
-            }
-            auto columns = (bits >> x0) | (bits >> x1);
-            if (x1 - x0 == 2) {
-                columns |= bits >> (x0 + 1);
-            }
-            // The union over both views also proves which groups can
-            // bypass the foreground, even if an actor dirties them later.
-            empty.tiles[i] = ~std::uint32_t(columns);
-            damage.tiles[i] = changed.tiles[i] | std::uint32_t(columns);
+            auto row = occupancy.data() + i;
+            auto now = current.ink(row);
+            // Redraw tiles leaving the foreground, but skip the shader
+            // lookup whenever the new view alone proves them empty.
+            empty.tiles[i] = ~now;
+            damage.tiles[i] = changed.tiles[i] | now | prior.ink(row);
         }
-        // Intersect all characters in the swept footprint. The fill
-        // occludes both backdrop layers. Keep it marked as foreground
-        // so a vacated actor or a changed HUD digit restores the colour.
         if (hasFill) {
             for (unsigned i = 0; i < 24; ++i) {
-                auto bits = fillTiles[i + y0] & fillTiles[i + y1];
-                if (y1 - y0 == 2) {
-                    bits &= fillTiles[i + y0 + 1];
-                }
-                auto fixed = (bits >> x0) & (bits >> x1);
-                if (x1 - x0 == 2) {
-                    fixed &= bits >> (x0 + 1);
-                }
-                damage.tiles[i] &= ~std::uint32_t(fixed);
+                auto row = fillTiles.data() + i;
+                damage.tiles[i] &= ~(prior.solid(row) & current.solid(row));
             }
         }
     }
