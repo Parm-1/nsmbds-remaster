@@ -753,7 +753,7 @@ The [cloud encounter](cloud.cpp) runs on fixed simulation ticks. Models, animati
 
 This verifies one main path. A separate 1,582-tick test stops on the cannon rim, presses Down, then holds Up near the top of the shot. It checks the eleven coins, entry to the bonus room and the first steps after emerging. The view follows the shot at fixed scale during the original game's zoom. Completing the upper route and the bonus room, riding an empty cloud and collecting all three Star Coins in this course remain unverified or incomplete. Platform bumps from below, hand positions during throws, shell bounces and some enemy animations differ from the DS. The Vulkan tests compare two native render paths. They do not establish pixel identity with the DS.
 
-On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,278 terrain workgroups out of 1,456,128 and reused 136 frames. Across all nine courses at 1×, it dispatched 7,939,914 out of 21,225,216 and reused 2,126 frames. These counts measure the work skipped by the incremental renderer. Device power and frame time require hardware measurements.
+On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,170 terrain workgroups out of 1,456,128 and reused 136 frames. Across all nine courses at 1×, it dispatched 7,939,143 out of 21,225,216 and reused 2,126 frames. These counts measure the work skipped by the incremental renderer. Device power and frame time require hardware measurements.
 
 ### World 2-3
 
@@ -777,6 +777,21 @@ Both routes stop in area 2 after the first gate with 483 seconds left and zero d
 The [chute simulation](sewer.cpp) uses the room's cover positions, gate hinges and camera stop. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around the gate hinge and draws the signs from the ROM's sprite sheet.
 
 The cartridge test checks the last 1,007 gameplay ticks against USA frames 42,142 through 43,148 from a fresh save. It compares position, velocity, form, regular and Star Coin counts and the fixed-point clock (checksum `025a053e`), plus both camera axes (`e5c43305`). The two Vulkan tests compare incremental rendering against redrawing the native scene in full. The original game supplies the state reference. Visual differences from the DS remain.
+
+#### Reusing solid terrain during a pan
+
+The [damage tracker](pan_damage.hpp) selects the most frequent uniform, opaque palette entry in the panel definitions. A cached bit mask identifies 8×8 characters filled entirely with that entry. For each output tile, the tracker intersects the masks across both camera positions and the intervening characters. If the entire footprint matches, the foreground hides both backgrounds and Vulkan can skip the tile. A palette change, transparency or animation disqualifies the character. The tile stays marked as foreground so an actor moving away or a changing counter still exposes the correct colour.
+
+Across `chute` at 1× and 4×, this reduced terrain workgroups from 402,415 to 301,170 (25.2%). A full redraw uses 773,376. Both incremental runs reused 125 frames and matched every output pixel of the full redraw. On the 28,644-tick run at 1×, 2,251 frames were reused and 8,240,313 of 21,998,592 workgroups were dispatched.
+
+To isolate this change, build `g3_course` from `bc7d6b6` as the baseline. It has the same course, actors and controller sequences. Pass its executable to the new benchmark.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route chute --scale 1 \
+  --previous "$baseline" --actor-clears retained --runs 9
+```
+
+At 1× the sparser dispatches increased tile ID uploads from 13,831 to 249,580 bytes over the route. Two batches of nine alternating pairs on Linux x86-64 with llvmpipe and retained actors reduced median process CPU time from 705 to 597 µs per tick and from 790 to 688 µs per tick. This includes the software GPU workers. Main-thread time went from 15.55 to 15.42 µs and from 20.64 to 21.12 µs, so these runs do not establish a main-thread speedup. The second batch shared the VM with a DS replay. Physical GPU timing and energy use remain unmeasured.
 
 ### Compare with the original game
 

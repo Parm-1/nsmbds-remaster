@@ -10,8 +10,8 @@
 namespace native {
 using PanelMasks = std::array<std::uint8_t, std::extent_v<decltype(g3::Terrain::panels)>>;
 
-// During a pan, reuse only transparent foreground tiles whose visible
-// background layers preserve the sampled colors.
+// Reuse a tile during a pan if it stays under a uniform opaque fill,
+// or its foreground stays blank and its background samples match.
 class PanDamage {
     const g3::Terrain &terrain;
     bool enabled = false;
@@ -55,9 +55,12 @@ class PanDamage {
     Footprints opaque, blank;
     // A 128x64 camera region needs a 32x17-cell window. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
+    // Low nibble marks possible ink. High nibble marks characters
+    // entirely filled with the same static, opaque palette entry.
     PanelMasks ink;
     unsigned cached = ~0u;
-    std::array<std::uint64_t, 34> occupancy;
+    bool hasFill = false;
+    std::array<std::uint64_t, 34> occupancy, fillTiles;
 
     bool transparent(unsigned address) const {
         static constexpr std::uint8_t clear[64]{};
@@ -421,10 +424,57 @@ class PanDamage {
         }
     }
 
+    void prepareInk(const PanelMasks &animations) {
+        std::array<bool, 1024> visible;
+        std::array<std::uint8_t, 1024> flat{};
+        for (unsigned id = 0; id < visible.size(); ++id) {
+            auto p = terrain.characters + id * 64;
+            visible[id] = !transparent(id * 64);
+            if (*p && !std::memcmp(p, p + 1, 63)) {
+                flat[id] = *p;
+            }
+        }
+        // Track just one colour. Count references in the panel table
+        // once, without walking the much larger mutable level map.
+        std::array<std::uint16_t, 4096> count{};
+        unsigned common = 0;
+        auto entry = [&](unsigned tile) { return ((tile >> 12) << 8) | flat[tile & 1023]; };
+        for (unsigned id = 0; id < ink.size(); ++id) {
+            unsigned mask = 0;
+            for (unsigned i = 0; i < 4; ++i) {
+                unsigned tile = terrain.panels[id][i];
+                if ((animations[id] >> (2 * i)) & 3) {
+                    // Even a blank animation frame can acquire ink.
+                    mask |= 1u << i;
+                } else if (visible[tile & 1023]) {
+                    mask |= 1u << i;
+                    if (flat[tile & 1023]) {
+                        auto colour = entry(tile);
+                        ++count[colour];
+                        if (count[colour] > count[common]) {
+                            common = colour;
+                        }
+                    }
+                }
+            }
+            ink[id] = mask;
+        }
+        if (common) {
+            for (unsigned id = 0; id < ink.size(); ++id) {
+                for (unsigned i = 0; i < 4; ++i) {
+                    if (!((animations[id] >> (2 * i)) & 3) && entry(terrain.panels[id][i]) == common) {
+                        ink[id] |= 16u << i;
+                    }
+                }
+            }
+        }
+    }
+
     void fill(unsigned column, unsigned row) {
+        hasFill = false;
         for (unsigned y = 0; y < 17; ++y) {
             const auto &cells = terrain.cells[(row + y) & 255];
-            std::uint64_t upper = 0, lower = 0;
+            std::uint64_t upper = 0, lower = 0, topFill = 0, bottomFill = 0;
             // The cache starts on an eight-cell boundary, so a group
             // of four cannot straddle the right edge of the cell map.
             for (unsigned x = 0; x < 32; x += 4) {
@@ -435,13 +485,19 @@ class PanDamage {
                     for (unsigned j = 0; j < 4; ++j) {
                         // Match the shader's clamp for malformed panel IDs.
                         auto mask = ink[std::min<unsigned>(p[j], ink.size() - 1)];
-                        upper |= std::uint64_t(mask & 3) << (2 * (x + j));
-                        lower |= std::uint64_t(mask >> 2) << (2 * (x + j));
+                        unsigned shift = 2 * (x + j);
+                        upper |= std::uint64_t(mask & 3) << shift;
+                        lower |= std::uint64_t((mask >> 2) & 3) << shift;
+                        topFill |= std::uint64_t((mask >> 4) & 3) << shift;
+                        bottomFill |= std::uint64_t(mask >> 6) << shift;
                     }
                 }
             }
             occupancy[2 * y] = upper;
             occupancy[2 * y + 1] = lower;
+            fillTiles[2 * y] = topFill;
+            fillTiles[2 * y + 1] = bottomFill;
+            hasFill |= (topFill | bottomFill) != 0;
         }
     }
 
@@ -469,20 +525,7 @@ public:
             profiles[id] = classify(p);
         }
         if (enabled) {
-            std::array<bool, 1024> visible;
-            for (unsigned id = 0; id < 1024; ++id) {
-                visible[id] = !transparent(id * 64);
-            }
-            for (unsigned id = 0; id < ink.size(); ++id) {
-                unsigned mask = 0;
-                for (unsigned i = 0; i < 4; ++i) {
-                    // A transparent animation frame can acquire ink later.
-                    if (visible[terrain.panels[id][i] & 1023] || ((animations[id] >> (2 * i)) & 3)) {
-                        mask |= 1u << i;
-                    }
-                }
-                ink[id] = mask;
-            }
+            prepareInk(animations);
         }
         build<0>(terrain.distant, profiles);
         build<1>(terrain.near, profiles);
@@ -615,6 +658,22 @@ public:
             // bypass the foreground, even if an actor dirties them later.
             empty.tiles[i] = ~std::uint32_t(columns);
             damage.tiles[i] = changed.tiles[i] | std::uint32_t(columns);
+        }
+        // Intersect all characters in the swept footprint. The fill
+        // occludes both backdrop layers. Keep it marked as foreground
+        // so a vacated actor or a changed HUD digit restores the colour.
+        if (hasFill) {
+            for (unsigned i = 0; i < 24; ++i) {
+                auto bits = fillTiles[i + y0] & fillTiles[i + y1];
+                if (y1 - y0 == 2) {
+                    bits &= fillTiles[i + y0 + 1];
+                }
+                auto fixed = (bits >> x0) & (bits >> x1);
+                if (x1 - x0 == 2) {
+                    fixed &= bits >> (x0 + 1);
+                }
+                damage.tiles[i] &= ~std::uint32_t(fixed);
+            }
         }
     }
 };

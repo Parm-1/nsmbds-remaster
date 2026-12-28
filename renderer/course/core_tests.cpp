@@ -1369,6 +1369,54 @@ static void cameraOrigin() {
     check(100, 200, 48, 64);
 }
 
+static void opaquePan() {
+    auto map = std::make_unique<g3::Terrain>();
+    auto &t = *map;
+    // Identical texels across a flipped seam. A different palette,
+    // one transparent pixel or a future animation forbids reuse.
+    for (unsigned c : {40, 41, 14}) {
+        std::fill_n(t.characters + c * 64, 64, 48);
+    }
+    t.characters[41 * 64 + 63] = 0;
+    for (unsigned id : {1, 2, 3, 4}) {
+        std::fill_n(t.panels[id], 4, 0x2028);
+        t.panels[id][3] |= 0xc00;
+    }
+    t.panels[2][0] = 0x3028;
+    t.panels[3][0] = 0x2029;
+    t.panels[4][0] = 0x200e;
+    for (auto &row : t.cells) {
+        std::fill_n(row, 512, 1);
+    }
+    t.counters.columns[0] = 0x8000;
+    FrameChanges changes(t);
+    changes.updateScene({8185, 4089}, {}, false);
+    changes.updateScene({8193, 4097}, {}, false);
+    auto none = g3::TerrainDamage{}.tiles;
+    CHECK(changes.sceneryDamage().tiles == none && changes.emptyForeground().tiles == none);
+    // Sweep across three characters on each axis, including the wrapping
+    // cell at (0,0) in the middle. Rebuild the cached masks after edits.
+    for (unsigned id : {2, 3, 4}) {
+        t.cells[0][0] = id;
+        CHECK(changes.updateScene({8193, 4097}, {}, true));
+        changes.updateScene({8185, 4089}, {}, false);
+        CHECK(changes.sceneryDamage().tiles[0] == 3 && changes.sceneryDamage().tiles[1] == 3);
+        CHECK(changes.emptyForeground().tiles == none);
+        t.cells[0][0] = 1;
+        changes.updateScene({8193, 4097}, {}, true);
+        CHECK(changes.sceneryDamage().tiles == none);
+    }
+    g3::Camera hud{8194, 4097};
+    hud.setCounters(1, 400);
+    changes.updateScene(hud, {}, false);
+    CHECK(changes.sceneryDamage().tiles[0] == 1 && changes.sceneryDamage().tiles[1] == 1);
+    CHECK(changes.emptyForeground().tiles == none);
+    hud.setWipe(false, 5);
+    ++hud.x;
+    changes.updateScene(hud, {}, false);
+    CHECK(changes.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
+}
+
 static void cameraSteps() {
     auto map = std::make_unique<g3::Terrain>();
     auto &t = *map;
@@ -3824,6 +3872,7 @@ int main(int argc, char **argv) {
     panelDamage();
     cameraOrigin();
     cameraSteps();
+    opaquePan();
     hiddenBackground();
     parallaxSteps();
     verticalParallax();
