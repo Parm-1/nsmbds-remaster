@@ -1312,7 +1312,20 @@ struct MovingStone {
     int x = 0, y = 0; // current top left, fixed12
     int phase = -1, adjustment = 0, shift = 0;
     int pause = 0; // Remaining phases at this endpoint.
-    void advance(const Course::Stone &stone, unsigned tick);
+    void advance(const Course::Stone &stone, unsigned tick) {
+        // Keep collision live during a dwell without resampling the path.
+        // A stone re-entering the window must resynchronize first,
+        // even if it left while paused.
+        if (phase >= 0 && pause) {
+            --pause;
+            ++phase;
+        } else {
+            travel(stone, tick);
+        }
+    }
+
+private:
+    void travel(const Course::Stone &stone, unsigned tick);
 };
 
 struct DryBones {
@@ -1547,7 +1560,7 @@ class Stage {
     bool wasGrounded = false;
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
-            desert, encounter;
+            desert, encounter, passages;
     } roomRules{};
     bool enterPassage(Controls);
     bool advanceEncounter(Controls);
@@ -1698,7 +1711,8 @@ class Stage {
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
     // True when the descending foot caught a corner at the side probe.
-    bool move(Body &b, bool player, bool centerFoot = false);
+    enum class Probes { Player, BothFeet, CenterFoot };
+    template <Probes kind> bool move(Body &b);
     void replace(int x, int y, std::uint16_t tile);
     void spawn();
 

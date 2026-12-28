@@ -294,6 +294,12 @@ void Stage::place(const Course::Entrance *entry) {
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
     roomRules.encounter = course->towerBoss || course->bridge || course->sandArena || !course->chomps.empty();
+    // A side pipe can be tried every grounded tick. Only a source
+    // entrance in this view can resolve a pipe or a door. The level
+    // is attached after the first place() call.
+    roomRules.passages = std::any_of(course->entrances.begin(), course->entrances.end(), [this](const auto &e) {
+        return e.view == course->viewId && e.targetArea && (e.door() || e.pipe() != Pipe::None);
+    });
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
@@ -1250,14 +1256,14 @@ void Stage::advanceWinged(Walker &e) {
     }
     if (e.turn) {
         e.vy = std::min(e.vy + 0x300, 4 * unit);
-        move(e, false);
+        move<Probes::BothFeet>(e);
         if (!--e.turn) {
             e.facingFrames = e.wait = e.hops = 0;
         }
         return;
     }
     auto speed = e.vx;
-    move(e, false);
+    move<Probes::BothFeet>(e);
     ++e.facingFrames;
     if (e.grounded) {
         if (speed != e.vx || (!(e.facingFrames & 63) && (player.x < e.x) != (speed < 0))) {
@@ -2217,13 +2223,17 @@ void Stage::walkPokey(Body &b) {
     if (wall) {
         b.vx = 0;
     }
-    move(b, false, true);
+    move<Probes::CenterFoot>(b);
     b.vx = wall || ((b.vx < 0) != (vx < 0)) ? -vx : vx;
 }
 
 // Axis-separated tile probes. Normal speeds are below one tile per tick.
 // Side sensors leave room for the feet to clear a step during a jump.
-bool Stage::move(Body &b, bool controlled, bool centerFoot) {
+// The caller knows which sensors are present. Specialize the shared
+// collision rules so walkers and items never run player-only checks.
+template <Stage::Probes kind> bool Stage::move(Body &b) {
+    constexpr bool controlled = kind == Probes::Player;
+    constexpr bool centerFoot = kind == Probes::CenterFoot;
     const int side = (centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
     int upper = controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
@@ -2280,7 +2290,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     }
     // Leaving a ledge during a rise can bring the trailing shoulder
     // into the opposite wall. Preserve the velocity away from the wall.
-    if (controlled && (course->sewerRoom() || course->duneCourse()) && b.vy < 0 && b.vx < 0 &&
+    if (controlled && b.vy < 0 && b.vx < 0 && (course->sewerRoom() || course->duneCourse()) &&
         (flags(x + side, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
@@ -2289,7 +2299,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     // the ledge pushes right by at most two pixels. The leading
     // sensor still samples the position before that displacement.
     int pushed = 0;
-    if (controlled && (sandJump || course->ironHall() || course->batteryHall()) && b.vy < 0 && b.vx > 0 &&
+    if (controlled && b.vy < 0 && b.vx > 0 && (sandJump || course->ironHall() || course->batteryHall()) &&
         (flags(x - 8 * unit, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
         pushed = std::min(left, (x & -unit) + 2 * unit) - x;
@@ -2299,6 +2309,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     int lowerY = y - 4 * unit, upperY = y - upper;
     bool lowerWall = flags(edge, lowerY) & solid;
     bool upperWall = (upperY >> 16) == (lowerY >> 16) ? lowerWall : (flags(edge, upperY) & solid);
+    // Keep the raw result. A later corner correction can suppress
+    // a solid wall without changing the original terrain sample.
+    bool clearSide = !(lowerWall || upperWall);
     // A slight overlap with a ledge belongs to the leading foot.
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
@@ -2500,9 +2513,13 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         }
         int top = y - height;
         for (int probe : {x, x - 2 * unit, x + unit}) {
+            // Only a neighbouring column can differ from the centre.
+            if (probe != x && (probe >> 16) == (x >> 16)) {
+                continue;
+            }
             auto info = flags(probe, top);
             // The castle overhang occupies the upper half of its tile.
-            if (controlled && course->batteryHall() && info == 0x08000003 && (top & (tileSize - 1)) < 8 * unit) {
+            if (controlled && info == 0x08000003 && course->batteryHall() && (top & (tileSize - 1)) < 8 * unit) {
                 y = std::max(y, (top & -tileSize) + 7 * unit + height);
                 b.vy = 0;
                 break;
@@ -2530,6 +2547,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 // An underside strike sets the player's surface flag
                 // for the next swim update, even if the tile changes.
                 swimRebound = swimming;
+                clearSide = false; // A strike can replace a sampled tile.
                 strike(probe, top, info);
                 // A wide underside contact can break both plain bricks
                 // at a seam. A question block still gets only one strike.
@@ -2599,7 +2617,11 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
         // RefreshContactFlags resets horizontal speed within the side probe
         // even when no position correction is required.
         int sensor = x - pushed + (dx < 0 ? -9 : 8) * unit;
-        if (b.vx && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
+        // Reuse a clear pair only when the final sensors still touch
+        // the same two cells after movement and floor corrections.
+        bool sameWall = clearSide && (edge >> 16) == (sensor >> 16) && (lowerY >> 16) == ((y - 4 * unit) >> 16) &&
+                        (upperY >> 16) == ((y - upper) >> 16);
+        if (b.vx && !sameWall && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             b.vx = 0;
         }
         if (wall || b.vy < 0) {
@@ -2618,6 +2640,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     }
     return corner && depth < unit;
 }
+
+// The cloud and desert simulations also use the centre foot probe.
+template bool Stage::move<Stage::Probes::CenterFoot>(Body &);
 
 Course::Stone::Stone(int x, int y, unsigned settings) : x(x), y(y) {
     spikes = gDamagingEdgeQuadBits[(settings >> 24) & 7];
@@ -2644,14 +2669,7 @@ bool Course::Stone::intersects(int left, int top, int right, int bottom) const {
            y + std::max(0, dy) + height > top;
 }
 
-void MovingStone::advance(const Course::Stone &s, unsigned tick) {
-    // Keep the collision surface live during a dwell. A stone returning
-    // to the activation window must instead resync with the scene clock.
-    if (phase >= 0 && pause) {
-        --pause;
-        ++phase;
-        return;
-    }
+void MovingStone::travel(const Course::Stone &s, unsigned tick) {
     x = s.x * unit;
     y = s.y * unit;
     if (!s.dx && !s.dy) {
@@ -2728,14 +2746,15 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
     bool hurt = false, floor = p.grounded, carried = false, ceiling = false, left = false, right = false;
     int approach = p.x;
     int slide = 0;
+    // The entrance pass runs before scene tick zero. Actors created
+    // by scrolling start at the current scene tick instead.
+    const unsigned stoneTick = ticks && !entrancePass ? ticks - 1 : ticks;
     for (unsigned i : activeStones) {
         auto &m = stones[i];
         auto &s = course->stones[i];
         int prevX = m.phase < 0 ? s.x * unit : m.x;
         int prevY = m.phase < 0 ? s.y * unit : m.y;
-        // The entrance pass runs before scene tick zero. Actors created
-        // by scrolling start at the current scene tick instead.
-        m.advance(s, ticks && !entrancePass ? ticks - 1 : ticks);
+        m.advance(s, stoneTick);
         m.shift = m.x - prevX;
         int x0 = m.x + unit, x1 = m.x + (s.width - 2) * unit;
         int top = m.y, base = m.y + (s.height - 1) * unit;
@@ -2875,7 +2894,7 @@ void Stage::advanceBones(int viewY, bool diving) {
         }
         b.vx = k.turn || k.down ? 0 : gKaronVelocityXByFacing[k.direction < 0];
         b.vy = std::min(4 * unit, b.vy + 0x300);
-        move(b, false, true);
+        move<Probes::CenterFoot>(b);
         // Karon has a single floor sensor and turns in place when
         // the next step would take it off the supporting line.
         if (!b.grounded) {
@@ -3727,7 +3746,7 @@ void Stage::advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving
         b.x += b.vx;
     } else {
         b.vy = std::min(4 * unit, b.vy + 0x300);
-        move(b, false, true);
+        move<Probes::CenterFoot>(b);
     }
     if (timer % 320 == 50 || timer % 320 == 130) {
         unsigned hand = timer % 320 == 130;
@@ -3790,7 +3809,7 @@ void Stage::advanceHoppers(int viewX, const Body &before) {
             }
             if (!b.grounded) {
                 b.vy = std::min(b.vy + 0x400, 4 * unit);
-                move(b, false, true);
+                move<Probes::CenterFoot>(b);
                 if (b.grounded) {
                     b.vx = b.vy = 0;
                 }
@@ -4166,7 +4185,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     b.vx = scaled(b.vx, slopeSteps[shape].cosine);
                 }
             }
-            move(b, false, true);
+            move<Probes::CenterFoot>(b);
             if (course->slideChute && k.phase == Phase::Walk && b.vx && (b.vx < 0) == (old.vx < 0)) {
                 b.vx = old.vx;
             }
@@ -4379,7 +4398,7 @@ void Stage::updateRewards() {
         } else if (item.age > riseFrames + 1) {
             // AdvanceRun enters its first step without moving the object.
             b.vy = std::min(4 * unit, b.vy + 0x300);
-            move(b, false);
+            move<Probes::BothFeet>(b);
             if (item.kind == Reward::Star && b.grounded) {
                 b.vy = -0x4000;
             }
@@ -4735,7 +4754,7 @@ void Stage::advanceGoal(Controls input) {
         case Finish::Leap:
             p.vx = 0x1800;
             p.vy = std::min(0x4000, p.vy + 0x400);
-            move(p, true);
+            move<Probes::Player>(p);
             if (p.grounded) {
                 p.vx = 0;
                 p.vy = 0x4000;
@@ -4764,7 +4783,7 @@ void Stage::advanceGoal(Controls input) {
                 // Keep the side probes above the floor until the
                 // ground test has snapped the feet back onto it.
                 p.vy = p.grounded ? std::min(2 * unit, falling) : falling;
-                move(p, true);
+                move<Probes::Player>(p);
                 stride += p.vx;
                 if (p.grounded) {
                     p.vy = falling;
@@ -5336,7 +5355,7 @@ void Stage::step(Controls input) {
             // Only the grounded part stops the level clock.
             if (!p.grounded) {
                 p.vy = gravity(p.vy, false);
-                move(p, true);
+                move<Probes::Player>(p);
             } else {
                 p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
             }
@@ -5360,7 +5379,8 @@ void Stage::step(Controls input) {
     if (!starCoins.empty()) {
         updateStarCoins();
     }
-    if (cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None && enterPassage(input)) {
+    if (roomRules.passages && cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None &&
+        enterPassage(input)) {
         // On the large door's entry tick the player is already safe,
         // but the ball still completes its last step before the freeze.
         if (door.drop) {
@@ -5675,7 +5695,7 @@ void Stage::step(Controls input) {
     bool diving = pound.phase == GroundPound::Phase::Dive;
     int pipeSide = 0;
     if (!guided || (cannon.phase == Cannon::Launch && cannon.frame)) {
-        if (move(p, true)) {
+        if (move<Probes::Player>(p)) {
             // Resolving a fractional side overlap doesn't start a hard landing.
             falling = false;
         }
@@ -6118,7 +6138,7 @@ void Stage::step(Controls input) {
             if (e.turn) {
                 e.vx = 0;
             }
-            move(e, false);
+            move<Probes::BothFeet>(e);
             if (e.turn) {
                 --e.turn;
                 e.vx = speed;

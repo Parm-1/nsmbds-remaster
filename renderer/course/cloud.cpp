@@ -115,7 +115,7 @@ void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool divi
         ++egg.age;
         s.vy = std::min(s.vy + 0x300, 4 * unit);
         int speed = s.vy;
-        move(s, false, true);
+        move<Probes::CenterFoot>(s);
         if (s.grounded && egg.state == Shell::Thrown) {
             s.vy = -(speed >> 1);
             s.vx = s.vx * 7 / 8;

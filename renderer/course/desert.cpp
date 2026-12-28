@@ -377,7 +377,7 @@ void Stage::advanceSpiked(int viewX, int halfWidth, int halfHeight) {
         ++enemy.age;
         Body prev = b;
         if (a.segments == 1) {
-            move(b, false, true);
+            move<Probes::CenterFoot>(b);
         } else {
             walkPokey(b);
         }

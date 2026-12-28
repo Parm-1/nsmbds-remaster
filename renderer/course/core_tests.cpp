@@ -3214,6 +3214,62 @@ static void goals() {
     CHECK(stage.deaths == 1 && stage.goal.phase == Finish::Playing && !stage.ticks);
 }
 
+static void contactSeams() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 320;
+    room->spawnX = 128;
+    room->spawnY = 144;
+    auto &t = room->terrain;
+    t.flags[1] = 0x10000;
+    t.flags[2] = 0x20040000;
+    t.flags[0x18] = 0x10000;
+    Stage s(*room);
+    auto &p = s.player;
+    // Test each outer head probe on both sides of
+    // the seam, separated by one fixed-point unit. A hidden block
+    // must take exactly one hit even when two probes share its cell.
+    auto rise = [&](int column, int offset, bool hit) {
+        s.restart();
+        s.dirty.clear();
+        t.cells[6][7] = t.cells[6][8] = 0;
+        t.cells[6][column] = 2;
+        p = {128 * u + offset, 129 * u, 0, -4 * u, false};
+        s.step({});
+        CHECK(s.bumps.size() == unsigned(hit) && s.dirty.size() == unsigned(hit));
+        if (hit) {
+            CHECK(p.y == 128 * u && !p.vy && s.dirty[0].x == column && s.dirty[0].y == 6);
+        } else {
+            CHECK(p.y < 128 * u && p.vy < 0);
+        }
+    };
+    rise(7, 2 * u, false);
+    rise(7, 2 * u - 1, true);
+    rise(8, -u - 1, false);
+    rise(8, -u, true);
+    rise(8, 4 * u, true);
+
+    s.restart();
+    t.cells[6][7] = t.cells[6][8] = 0;
+    std::fill_n(t.cells[9], 32, 1);
+    // The final wall probe reaches one pixel farther than the first.
+    // It can cancel speed even though the position needed no correction.
+    for (int direction : {-1, 1}) {
+        t.cells[8][7] = direction < 0;
+        t.cells[8][8] = direction > 0;
+        for (int delta : {-1, 0}) {
+            s.restart();
+            int x = (direction > 0 ? 117 : 140) * u + delta;
+            p = {x, 144 * u, direction * 3 * u, 2 * u, true};
+            s.step({direction, true});
+            bool stopped = direction > 0 ? delta == 0 : delta < 0;
+            CHECK(p.x == x + direction * 3 * u && p.vx == (stopped ? 0 : direction * 3 * u));
+            CHECK(p.grounded && p.y == 144 * u);
+        }
+    }
+}
+
 static void slope() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -6170,6 +6226,7 @@ int main(int argc, char **argv) {
     pickupAreas();
     coinContacts();
     coinProbeOrder();
+    contactSeams();
     slope();
     goals();
     if (argc == 2) {
