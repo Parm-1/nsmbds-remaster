@@ -360,8 +360,9 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
     CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
     bool rows = clears != g3::ActorClears::Bounds;
+    bool rectangles = clears == g3::ActorClears::Rectangles;
     bool split = clears == g3::ActorClears::Spans;
-    CHECK(gpu.terrainStats().clearSpansPerRow == (split ? 4u : unsigned(rows)));
+    CHECK(gpu.terrainStats().clearSpansPerRow == (split ? 4u : unsigned(rows && !rectangles)));
     CHECK(gpu.terrainStats().rowClears == (rows ? 3u : 0u));
 
     // An A, B, C, A sequence must redraw A even though the upload slot
@@ -480,9 +481,26 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
             CHECK(rgb(0, 0) == 0xff0000 && rgb(250, y) == 0xff0000);
             CHECK(rgb(250, 186 - y) == 0 && rgb(128, 0) == 0 && rgb(32, 32) == 0);
             auto after = gpu.terrainStats();
-            CHECK(after.actorPixels - before.actorPixels == (y || split ? 2u : 32u) * 16 * 16);
+            CHECK(after.actorPixels - before.actorPixels == (y || split || rectangles ? 2u : 32u) * 16 * 16);
+            CHECK(after.clearInstances - before.clearInstances == (rectangles ? 2u : split ? 96u : 24u));
             CHECK(after.rowClears == after.actorPasses && after.rowClears == before.rowClears + 1);
             CHECK(after.reusedCommands == before.reusedCommands + 1);
+        }
+        if (rectangles) {
+            // Two runs in the same eight-tile span. Cycle all three slots
+            // with changing geometry but an identical occupancy mask.
+            for (int i = 0; i < 9; ++i) {
+                unsigned x = 48 + (i & 1);
+                auto before = gpu.terrainStats();
+                draws[1].anchor = {float(x), 0, 1, .5f};
+                gpu.submitTerrain({}, true, std::span(draws).first(2), g3::TerrainDamage::full());
+                CHECK(rgb(0, 0) == 0xff0000 && rgb(x, 0) == 0xff0000 && rgb(24, 0) == 0);
+                auto after = gpu.terrainStats();
+                CHECK(after.actorPixels - before.actorPixels == 2 * 16 * 16);
+                CHECK(after.clearInstances - before.clearInstances == 2);
+                CHECK(after.clearUploadBytes - before.clearUploadBytes == (i < 3 ? 24u : 0u));
+                CHECK(after.reusedClearLists - before.reusedClearLists == unsigned(i >= 3));
+            }
         }
         draws[0].anchor = {32, 32, 1, .5f};
     }
@@ -2143,7 +2161,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
-    bool shore = mode == "--verify-shore", shoreRun = mode == "--verify-shore-run";
+    bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
+    bool shore = mode == "--verify-shore" || mode == "--verify-rectangles";
+    bool shoreRun = mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
@@ -2174,7 +2194,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool isolated = hall || walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun ||
                     chute || chuteRun || oasis || oasisRun || wheels || wheelsRun || blocks || blocksRun || drift ||
-                    driftRun || iron || ironRun || shore || shoreRun;
+                    driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
     bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun ||
                   oasisRun || wheelsRun || blocksRun || driftRun || ironRun || shoreRun;
     bool sky = castle || mode == "--verify-sky";
@@ -2221,7 +2241,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto *room = &stage.room();
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                       g3::ColorBuffering::Shared, g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-                      retained ? g3::ActorClears::Retained : g3::ActorClears::Spans, g3::NearMask::On),
+                      rectangles ? g3::ActorClears::Rectangles
+                      : retained ? g3::ActorClears::Retained
+                                 : g3::ActorClears::Spans,
+                      g3::NearMask::On),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
              g3::NearMask::Off);
@@ -2364,6 +2387,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto groups = sparse.terrainStats().terrainGroups;
     auto stats = sparse.terrainStats();
     CHECK(stats.actorRetention == retained);
+    if (rectangles) {
+        CHECK(!stats.clearSpansPerRow && stats.clearInstances >= stats.actorPasses);
+        CHECK(stats.clearUploadBytes && stats.reusedClearLists);
+    }
     CHECK(stats.actorPasses && stats.rowClears == (retained ? 0 : stats.actorPasses));
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
@@ -2589,7 +2616,7 @@ int main(int argc, char **argv) {
          mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
          mode == "--verify-mummy-run" || mode == "--verify-shore" || mode == "--verify-shore-run" ||
-         mode == "--verify-castle-stars")) {
+         mode == "--verify-rectangles" || mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2603,13 +2630,14 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM], --verify-atlas ROM or "
-                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
-                                    "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run} ROM "
-                                    "[--scale N]");
+        throw std::invalid_argument(
+            "Expected [ROM], --verify-atlas ROM or "
+            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+            "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
+            "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,rectangles,rectangles-run} ROM "
+            "[--scale N]");
     }
     parser();
     movement();
@@ -2637,6 +2665,7 @@ int main(int argc, char **argv) {
     sharedActorPixels(g3::ActorBatching::Instanced);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Spans);
+    sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rectangles);
     if (argc == 2) {
         Cartridge rom(argv[1]);
         pipeContacts(rom);

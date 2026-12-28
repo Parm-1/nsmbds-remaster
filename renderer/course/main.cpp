@@ -166,10 +166,12 @@ struct Options {
                     clears = g3::ActorClears::Rows;
                 } else if (mode == "spans") {
                     clears = g3::ActorClears::Spans;
+                } else if (mode == "rectangles") {
+                    clears = g3::ActorClears::Rectangles;
                 } else if (mode == "retained") {
                     clears = g3::ActorClears::Retained;
                 } else {
-                    throw std::invalid_argument("Expected --actor-clears bounds, rows, spans or retained");
+                    throw std::invalid_argument("Expected --actor-clears bounds, rows, spans, rectangles or retained");
                 }
             } else if (key == "--near-mask") {
                 std::string_view mode = value();
@@ -257,7 +259,8 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
                        "[--actor-images 1|3]\n"
-                       "          [--actor-batches auto|fixed|instanced] [--actor-clears bounds|rows|spans|retained]\n"
+                       "          [--actor-batches auto|fixed|instanced] [--actor-clears "
+                       "bounds|rows|spans|rectangles|retained]\n"
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
@@ -620,6 +623,9 @@ int main(int argc, char **argv) try {
                   << " retained_actors=" << stats.retainedActors - warmup.retainedActors
                   << " row_clears=" << stats.rowClears - warmup.rowClears
                   << " clear_spans_per_row=" << stats.clearSpansPerRow
+                  << " clear_instances=" << stats.clearInstances - warmup.clearInstances
+                  << " clear_upload_bytes=" << stats.clearUploadBytes - warmup.clearUploadBytes
+                  << " reused_clear_lists=" << stats.reusedClearLists - warmup.reusedClearLists
                   << " actor_draws=" << stats.actorDraws - warmup.actorDraws
                   << " actor_instances=" << stats.actorInstances - warmup.actorInstances
                   << " actor_history_writes=" << stats.actorHistoryWrites - warmup.actorHistoryWrites

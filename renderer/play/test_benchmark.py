@@ -206,10 +206,14 @@ class CourseBenchmark(unittest.TestCase):
                     metrics += f' batched_presents={rendered - int(fault == "missed")}'
                 metrics += f' rendered_frames={rendered}'
                 if clears and fault != 'missing_clears':
-                    rows = rendered if clears in ('rows', 'spans') else 0
+                    rows = rendered if clears in ('rows', 'spans', 'rectangles') else 0
                     if fault != 'missing_retention':
                         metrics += f' actor_retention={int((clears == "retained") != (fault == "wrong_retention"))}'
                     metrics += f' actor_passes={rendered} row_clears={rows + int(fault == "wrong_clears")}'
+                    if clears == 'rectangles' and fault != 'missing_spans':
+                        metrics += ' clear_spans_per_row=' + ('4' if fault == 'wrong_spans' else '0')
+                        if fault != 'missing_instances':
+                            metrics += f' clear_instances={rendered * (385 if fault == "many_instances" else 2)}'
                     if clears == 'spans' and fault != 'missing_spans':
                         metrics += ' clear_spans_per_row=' + ('1' if fault == 'wrong_spans' else '4')
                 image = Path(command[command.index('--dump') + 1])
@@ -394,13 +398,16 @@ class CourseBenchmark(unittest.TestCase):
         self.compare(route='triple', gpu='performance')
 
     def test_actor_clears(self):
-        for clears in ('bounds', 'rows', 'spans', 'retained'):
+        for clears in ('bounds', 'rows', 'spans', 'retained', 'rectangles'):
             self.compare(route='hall', clears=clears, gpu='low-power', window=720)
             for fault in ('missing_clears', 'wrong_clears', 'wrong_retention'):
                 with self.subTest(fault=fault, clears=clears), self.assertRaisesRegex(SystemExit, 'actor clears'):
                     self.compare(fault, clears=clears)
         with self.assertRaisesRegex(SystemExit, 'actor clears'):
             self.compare('missing_retention', route='desert', clears='retained')
+        for fault in ('missing_spans', 'wrong_spans', 'missing_instances', 'many_instances'):
+            with self.subTest(fault=fault), self.assertRaisesRegex(SystemExit, 'actor clears'):
+                self.compare(fault, clears='rectangles')
         for fault in ('missing_spans', 'wrong_spans'):
             with self.subTest(fault=fault), self.assertRaisesRegex(SystemExit, 'actor clears'):
                 self.compare(fault, clears='spans')

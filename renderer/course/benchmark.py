@@ -42,6 +42,26 @@ def check_atlas(fields, compare, full):
         raise SystemExit('No atlas refresh after warmup. Try --route sky or --route mummy-run.')
 
 
+def check_clear_draws(fields, actor_clears, tiles):
+    if 'clear_instances' in fields or actor_clears == 'rectangles':
+        rows = int(fields.get('row_clears', 0))
+        spans = int(fields.get('clear_spans_per_row', 0))
+        instances = int(fields.get('clear_instances', -1))
+        reused = int(fields.get('reused_clear_lists', -1))
+        uploaded = int(fields.get('clear_upload_bytes', -1))
+        if rows and not spans:
+            # Each fresh list stores a draw and one word per rectangle.
+            # Both fresh and reused lists contain 1..384 rectangles.
+            fresh = rows - reused
+            written = (uploaded - 16 * fresh) // 4
+            if (not 0 <= reused <= rows or instances > tiles or uploaded % 4
+                    or not fresh <= written <= 384 * fresh
+                    or not reused <= instances - written <= 384 * reused):
+                raise SystemExit('Inconsistent actor clear rectangle list')
+        elif instances != rows * spans * 24 or uploaded or reused:
+            raise SystemExit('Inconsistent fixed actor clear count')
+
+
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
             terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False):
     scale = args.scale
@@ -131,8 +151,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         raise SystemExit('Player does not report row clears')
     # Older players only reported row_clears. That counter alone cannot
     # distinguish a split row from one full-width strip.
-    if actor_clears and ('clear_spans_per_row' in fields or actor_clears == 'spans'):
-        expected = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4'}[actor_clears]
+    if actor_clears and ('clear_spans_per_row' in fields or actor_clears in ('spans', 'rectangles')):
+        expected = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4', 'rectangles': '0'}[actor_clears]
         if fields.get('clear_spans_per_row') != expected:
             raise SystemExit('Player did not use the requested actor clears')
     if 'actor_pixels' in fields and 'actor_passes' in fields:
@@ -141,13 +161,14 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if 'row_clears' in fields:
             rows = int(fields['row_clears'])
             if (not 0 <= rows <= passes or (actor_clears in ('bounds', 'retained') and rows)
-                    or (actor_clears in ('rows', 'spans') and rows != passes)):
+                    or (actor_clears in ('rows', 'spans', 'rectangles') and rows != passes)):
                 raise SystemExit('Inconsistent actor row clear count')
         # Both the bounding box and the row spans contain whole, scaled 8x8 tiles.
         tile = (8 * scale) ** 2
         full = 768 * tile * passes
         if not 0 <= passes <= int(ticks) or not passes * tile <= cleared <= full or cleared % tile:
             raise SystemExit('Inconsistent actor clear area')
+        check_clear_draws(fields, actor_clears, cleared // tile)
         if passes:
             fields['actor_clear_pct'] = 100 * cleared / full
     if terrain_threads and fields.get('terrain_threads') != terrain_threads:
@@ -519,6 +540,7 @@ def compare(args, route):
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
                 'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
+                'clear_instances', 'clear_upload_bytes', 'reused_clear_lists',
                 'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
                 'terrain_groups', 'terrain_threads', 'terrain_invocations',
                 'terrain_id_bytes', 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
@@ -587,9 +609,10 @@ def main():
                             help='alternate three independent actor images and one shared image')
     comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
                             choices=('bounds,rows', 'bounds,spans', 'rows,spans', 'bounds,retained',
-                                     'rows,retained', 'spans,retained'),
+                                     'rows,retained', 'spans,retained', 'bounds,rectangles',
+                                     'rows,rectangles', 'spans,rectangles', 'retained,rectangles'),
                             help='alternate two clear modes on the same replay (default bounds,rows)')
-    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans', 'retained'),
+    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans', 'retained', 'rectangles'),
                         help='use the same actor clear mode in every run, including --previous')
     parser.add_argument('--near-mask', choices=('on', 'off'),
                         help='force near background masking in every run, including --previous')

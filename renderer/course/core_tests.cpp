@@ -302,6 +302,46 @@ static void retainedProjections() {
     }
 }
 
+static void clearRectangles() {
+    auto check = [](const g3::TerrainDamage &coverage) {
+        g3::ActorClearRects rects(coverage);
+        CHECK(rects.count <= rects.capacity);
+        g3::TerrainDamage decoded;
+        unsigned area = 0;
+        for (unsigned i = 0; i < rects.count; ++i) {
+            auto packed = rects.bounds[i];
+            unsigned l = packed & 255, t = (packed >> 8) & 255, r = (packed >> 16) & 255, b = packed >> 24;
+            CHECK(l < r && r <= 32 && t < b && b <= 24);
+            area += (r - l) * (b - t);
+            auto mask = (~0u << l) & (~0u >> (32 - r));
+            for (unsigned y = t; y < b; ++y) {
+                CHECK(!(decoded.tiles[y] & mask));
+                decoded.tiles[y] |= mask;
+            }
+        }
+        CHECK(decoded.tiles == coverage.tiles && area == rects.tiles);
+        return rects.count;
+    };
+    CHECK(check({}) == 0);
+    CHECK(check(g3::TerrainDamage::full()) == 1);
+    g3::TerrainDamage mask;
+    mask.tiles.fill(0xc000003fu);
+    CHECK(check(mask) == 2);
+    mask.tiles[12] = 0;
+    CHECK(check(mask) == 4);
+    for (unsigned y = 0; y < 24; ++y) {
+        mask.tiles[y] = y % 2 ? 0x55555555u : 0xaaaaaaaau;
+    }
+    CHECK(check(mask) == 384);
+    // Include every start and length, including a carry out of bit 31.
+    for (unsigned l = 0; l < 32; ++l) {
+        for (unsigned r = l + 1; r <= 32; ++r) {
+            mask.tiles.fill((~0u << l) & (~0u >> (32 - r)));
+            CHECK(check(mask) == 1);
+        }
+    }
+}
+
 static void actorHistory() {
     g3::Vertex mesh[] = {{{0, 0}}, {{8, 0}}, {{0, -8}}, {{8, -8}}};
     g3::Index indices[] = {0, 1, 2, 1, 2, 3};
@@ -5258,6 +5298,7 @@ int main(int argc, char **argv) {
     coverage();
     actorEdges();
     retainedProjections();
+    clearRectangles();
     actorHistory();
     boardCoverage();
     curvedCoverage();

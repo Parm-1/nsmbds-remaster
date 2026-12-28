@@ -1199,7 +1199,11 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `partial_actor_passes` | Passes that preserve actor color outside the update rectangle |
 | `retained_actors` | Visible instances preserved on a draw list change, including changes that require no actor pass |
 | `actor_passes` | Passes that clear and rasterize the actor layer, including replayed commands |
-| `row_clears` | Non-indexed instanced draws used to clear the actor layer. One per actor pass in row mode, zero in bounds mode |
+| `row_clears` | One clear draw per actor pass in rows, spans and rectangles modes. Zero with attachment clears |
+| `clear_spans_per_row` | Fixed strips per tile row. One for rows, four for spans and zero otherwise |
+| `clear_instances` | Number of clear quads submitted to Vulkan, including zero-width strips in fixed modes |
+| `clear_upload_bytes` | Bytes written for rectangle lists and their indirect draws. Separate from `actor_upload_bytes` |
+| `reused_clear_lists` | Rectangle draws that reused the current upload slot’s list without rewriting it |
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
 | `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
 | `actor_history_writes` | Actor records copied to the CPU history for a color image. A resized list counts every new record. This excludes GPU uploads and projected rectangles |
@@ -1210,7 +1214,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `culled_actors` | Instances omitted on an actor cache miss because their bounds miss the screen or scissor. Includes entirely empty passes |
 | `actor_batch_limit` | Maximum number of draws in a GPU-counted actor batch. Zero means counts are fixed when commands are recorded |
 | `counted_actor_passes` | Actor passes in which the GPU reads the draw count from the upload slot |
-| `actor_pixels` | Scaled pixels covered by all actor clears. Counts rectangles in bounds and retained modes and row spans in row mode. Excludes geometry overdraw, compression and attachment store costs |
+| `actor_pixels` | Scaled pixels covered by all actor clears. Includes empty gaps within attachment clears and fixed strips. Rectangle mode counts only occupied tiles. Excludes geometry overdraw, compression and attachment store costs |
 | `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that updated at least one atlas row after warmup |
@@ -1372,7 +1376,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route
 
 ### Compare actor clears
 
-The standalone player supports four ways to initialize color and depth before drawing actors.
+The standalone player supports five ways to initialize color and depth before drawing actors.
 
 | `--actor-clears` | Vulkan work per actor pass |
 |---|---|
@@ -1380,6 +1384,7 @@ The standalone player supports four ways to initialize color and depth before dr
 | `retained` | Clear only the rectangle containing changed actor tiles and redraw the actors that intersect it. |
 | `rows` | Draw one strip per tile row between the first and last occupied tiles. |
 | `spans` | Split each 32-tile row into four groups of eight. Draw one strip per group between its first and last occupied tiles. |
+| [`rectangles`](#clear-only-occupied-actor-tiles) | Draw exact runs of occupied tiles and merge consecutive rows with identical coverage. |
 
 With `retained`, the renderer compares each actor image with its own previous draw list. This also works with three rotating images. It intersects the old and new damage with the tiles that can still be sampled. The compositor restores any vacated tiles from the scenery. If the remaining damage is empty, the renderer skips the actor pass entirely. Otherwise it clears a rectangle aligned to the 8×8 tile grid. It preserves color outside this rectangle and draws every intersecting mesh in the original order, with scissors limited to the rectangle. Depth stays transient. The command cache can only reuse a partial pass with exactly the same rectangle. A fresh or invalidated attachment always starts with an ordinary clear.
 
@@ -1399,7 +1404,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --route stars --compare-actor-
 
 Without an explicit pair, `--compare-actor-clears` compares `bounds` with `rows`. The benchmark alternates run order, checks the requested mode and requires the same terrain work, final game state and final image. Pairs with `retained` compare candidate actors before filtering and allow the number of draws to change. Other pairs require identical actor work. The `--verify-retained` test compares every rendered frame on the 21,149-tick `castle` route against full redraws. `row_clears` counts passes with a clear draw. `clear_spans_per_row` reports 0, 1 or 4. The per-frame `--verify-hall` and `--verify-castle` tests compare `spans`, instancing and incremental compositing with fixed draws, attachment clears and a full redraw.
 
-Both variants of the [clear vertex shader](../shaders/clear.vert) consume the compositor’s 24 occupancy words. The split variant reads the current upload slot at binding 1 and extracts one byte per instance. Each strip writes transparent black and depth 1. The actor pass discards the previous attachment contents, so the compositor must only read covered tiles. Actors can move without a new command recording or a separate upload of strip positions. A cached actor image skips the clear and geometry draws. The DS renderer keeps its original render pass.
+The `rows` and `spans` variants of the [clear vertex shader](../shaders/clear.vert) consume the compositor’s 24 occupancy words. The split variant reads the current upload slot at binding 1 and extracts one byte per instance. Each strip writes transparent black and depth 1. The actor pass discards the previous attachment contents, so the compositor must only read covered tiles. Actors can move without a new command recording or a separate upload of strip positions. A cached actor image skips the clear and geometry draws. The DS renderer keeps its original render pass.
 
 On the 21,149-tick `castle` replay at 1×, the three configurations produced the same end image and game state. Splitting rows reduced the cleared area by 19.62% compared with `rows`. Both modes used 18,165 clear draws. Each pixel counts once for color and depth together.
 
@@ -1420,12 +1425,13 @@ The table below compares `spans` with the default `bounds` in the same build. Fo
 
 The software driver runs the strip draws on CPU workers. At 1×, `spans` took more process CPU time than either alternative in all four rounds. At 4× it used less process CPU time than `rows` in two rounds and more in two. Keep `bounds` as the starting point and check the target GPU before choosing a mode for power savings.
 
-For Metal, pair either vertex function below with `g3_clearFragment`. Disable blending and culling, and enable depth writes with comparison `always`. Draw four triangle-strip vertices per instance, starting at vertex and instance zero. Use the same viewport orientation as the actor geometry. The shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
+For Metal, pair the selected vertex function below with `g3_clearFragment`. Disable blending and culling, and enable depth writes with comparison `always`. Draw four triangle-strip vertices per instance, starting at vertex and instance zero. Use the same viewport orientation as the actor geometry. The shaders have been translated for iOS. The native Metal pipeline and hardware measurements are still pending.
 
 | Vertex function | Instances | Input |
 |---|---:|---|
 | `g3_clearVertex` | 24 | Attribute 0 reads 24 occupancy words at byte 16 of the camera upload. Use `MTLVertexFormatUInt`, stride 4 and step function `perInstance`. |
 | `g3_spanVertex` | 96 | Bind the 112-byte `Coverage` block at vertex buffer 0. It contains the 16-byte camera followed by 24 unsigned 32-bit occupancy words. |
+| `g3_rectVertex` | 1–384 | Attribute 0 reads one `MTLVertexFormatUInt` per instance at stride 4. Bind the rectangle words after the 16-byte indirect draw arguments. |
 
 Before the actor coverage change, four alternating pairs per case ran offscreen on a Linux x86-64 VM with Mesa llvmpipe, LLVM 19.1.7, two driver workers and three logical CPUs available to the process. The table shows the change from bounds to rows. Each time column gives the median of the four pairwise percentage changes. Negative values mean less time.
 
@@ -1437,6 +1443,37 @@ Before the actor coverage change, four alternating pairs per case ran offscreen 
 | `castle` 1× | 1,922 → 413 | 465,805,248 → 187,648,512 | −18.2% | +3.7% | +3.5% |
 
 The main thread spent less CPU time in three of four pairs in each case. At 1×, process CPU and elapsed time each improved in only two pairs per route. At 4×, the hall improved in three pairs on both metrics. This software renderer executes the extra clear draw on the CPU. Hardware fast clears and tile memory can change the tradeoff.
+
+#### Clear only occupied actor tiles
+
+`--actor-clears rectangles` uses the same 32 × 24 coverage mask as the compositor. Two actors at opposite edges of a tile row can share one draw while leaving every empty tile between them untouched. This helps when the actor attachment is large and most of the scene is scenery.
+
+The [portable code](../include/g3/actor_history.hpp) groups neighboring rows with identical masks and emits one rectangle for each contiguous run of set bits. Each 32-bit word holds the left, top, exclusive right and exclusive bottom tile coordinates in successive bytes, starting with the low byte. A checkerboard has the maximum 384 rectangles. A full screen needs one. The mask includes conservative bounds, so a covered tile can still contain transparent texels.
+
+The [Vulkan backend](../src/vulkan.cpp) reserves 1,552 extra bytes per upload slot only in this mode. The CPU writes a 16-byte indirect draw and four bytes per rectangle when that slot’s coverage changes. Vulkan reads the live count and uses the [vertex shader](../shaders/clear.vert) to place each quad. The clear writes transparent black and depth 1. A changed rectangle count can reuse an existing command buffer. A cached actor image skips the entire pass.
+
+The World 3-1 opening produced the following counts on Linux x86-64 with Mesa llvmpipe. Each headless run used 600 updates, 433 actor passes and 4× actor scale. The counts exclude 32 warm-up frames.
+
+| Mode | Cleared actor pixels | Clear instances | Scene command recordings |
+| --- | ---: | ---: | ---: |
+| `bounds` | 199,786,496 | 0 | 99 |
+| `rows` | 72,679,424 | 10,392 | 34 |
+| `spans` | 63,995,904 | 41,568 | 34 |
+| `rectangles` | 63,758,336 | 1,906 | 34 |
+
+Compared with `bounds`, the rectangle path cleared 68.1% fewer pixels. Compared with `spans`, it issued 95.4% fewer clear instances. It uploaded 12,212 extra bytes and reused 81 rectangle lists. On the 57,770-update `shore-run` at 1×, switching from `spans` to `rectangles` cut clear instances from 4,662,336 to 260,820. The two modes recorded 1,404 scene commands each. Cleared pixels fell from 374,840,256 to 370,523,520. The CPU wrote 1,588,544 extra bytes across 48,566 actor passes and reused 7,245 lists.
+
+These counts measure work submitted. In one paired run on a shared llvmpipe host, the new path used 0.1% more process CPU time and took 15.2% longer per update. Other checks ran concurrently. Hardware attachment clears, tile memory, extra uploads and the indirect draw can change the timing and power tradeoff. The default remains `bounds`.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-1 --scale 4 --actor-clears rectangles
+build/linux/course/g3_course_tests --verify-rectangles "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-rectangles-run "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route shore --scale 4 --compare-actor-clears bounds,rectangles --runs 5
+python3 renderer/course/benchmark.py --rom "$rom" --route shore-run --scale 1 --compare-actor-clears spans,rectangles --runs 3
+```
+
+The first verification compares the World 3-1 opening with a full redraw. The linked verification starts at World 1-1 and checks every pixel for 57,770 updates. Both use fixed actor draws and ordinary attachment clears for the reference.
 
 ### Compare actor image counts
 

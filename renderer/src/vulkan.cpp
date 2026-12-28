@@ -21,6 +21,7 @@
 #include "actorVertex.h"
 #include "clearVertex.h"
 #include "spanVertex.h"
+#include "rectVertex.h"
 #include "clearFragment.h"
 #include "g3/terrain.hpp"
 #include "atlas_damage.hpp"
@@ -394,7 +395,33 @@ struct RenderTarget {
     unsigned tileCount = 0;
 };
 
+// Only the rectangles path reserves this range, after the existing
+// upload data. Even DS geometry and presentation counters leave it intact.
+struct ClearUpload {
+    static constexpr unsigned capacity = sizeof(vk::DrawIndirectCommand) + ActorClearRects::capacity * sizeof(uint32_t);
+    unsigned offset, count = 0, tiles = 0;
+    TerrainDamage last;
+
+    explicit ClearUpload(unsigned at) : offset(at) {}
+
+    unsigned update(std::byte *mapped, const TerrainDamage &coverage) {
+        if (count && last.tiles == coverage.tiles) {
+            return 0;
+        }
+        ActorClearRects rects(coverage);
+        count = rects.count;
+        tiles = rects.tiles;
+        last = coverage;
+        vk::DrawIndirectCommand draw(4, count, 0, 0);
+        unsigned bytes = count * sizeof(uint32_t);
+        std::memcpy(mapped + offset, &draw, sizeof(draw));
+        std::memcpy(mapped + offset + sizeof(draw), rects.bounds.data(), bytes);
+        return sizeof(draw) + bytes;
+    }
+};
+
 struct Slot {
+    std::unique_ptr<ClearUpload> clear;
     RenderTarget *output3D = nullptr;
     Target lcd;
     vk::Extent2D lcdSize;
@@ -439,6 +466,7 @@ struct Vulkan::Impl {
     vk::Queue queue;
     vk::UniqueCommandPool pool;
     vk::UniqueRenderPass pass, rowPass, retainedPass;
+    bool rectangles = false;
     Target depth;
     vk::UniqueDescriptorSetLayout setLayout;
     vk::UniqueDescriptorPool descriptorPool;
@@ -845,7 +873,8 @@ void Vulkan::Impl::initPass(ActorClears clears) {
         attachments[0].initialLayout = Layout::eGeneral;
         retainedPass = device->createRenderPassUnique(info);
     } else if (clears != ActorClears::Bounds) {
-        stats.clearSpansPerRow = clears == ActorClears::Spans ? 4 : 1;
+        rectangles = clears == ActorClears::Rectangles;
+        stats.clearSpansPerRow = rectangles ? 0 : clears == ActorClears::Spans ? 4 : 1;
         // Only the load operations differ, so the geometry pipelines and
         // framebuffers remain compatible with the ordinary DS pass.
         attachments[0].loadOp = attachments[1].loadOp = Load::eDontCare;
@@ -869,7 +898,12 @@ void Vulkan::Impl::initSlot(Slot &slot) {
     // A timed window copies the draw counts to the end of the staging slot.
     // Interactive play needs neither the copy nor a GPU-to-host transfer.
     auto measure = swapchain && queries;
-    slot.upload = buffer(uploadBytes(swapchain && scale > 1) + (measure ? sizeof(WindowHistory::Batch) : 0),
+    unsigned bytes = uploadBytes(swapchain && scale > 1) + (measure ? sizeof(WindowHistory::Batch) : 0);
+    if (rectangles) {
+        slot.clear = std::make_unique<ClearUpload>(bytes);
+        bytes += ClearUpload::capacity;
+    }
+    slot.upload = buffer(bytes,
                          (measure ? vk::BufferUsageFlags(Usage::eTransferDst) : vk::BufferUsageFlags{}) |
                              Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
                              Usage::eUniformBuffer | Usage::eIndirectBuffer,
@@ -932,8 +966,9 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor) {
 
 void Vulkan::Impl::initRowClear() {
     bool split = stats.clearSpansPerRow == 4;
-    auto vs = split ? device->createShaderModuleUnique({{}, sizeof(spanVertex), spanVertex})
-                    : device->createShaderModuleUnique({{}, sizeof(clearVertex), clearVertex});
+    auto vs = rectangles ? device->createShaderModuleUnique({{}, sizeof(rectVertex), rectVertex})
+              : split    ? device->createShaderModuleUnique({{}, sizeof(spanVertex), spanVertex})
+                         : device->createShaderModuleUnique({{}, sizeof(clearVertex), clearVertex});
     auto fs = device->createShaderModuleUnique({{}, sizeof(clearFragment), clearFragment});
     vk::PipelineShaderStageCreateInfo stages[] = {{{}, Shader::eVertex, *vs, "main"},
                                                   {{}, Shader::eFragment, *fs, "main"}};
@@ -1557,7 +1592,14 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         static constexpr TerrainDamage unknown{};
         bool shading = prepareTiles(slot, layered ? sceneryDamage : windowDamage,
                                     (camera->options & 1u) ? unknown : pass->emptyForeground, pass->scroll);
-        if (!keep && !reuseMask) {
+        if (slot.clear && !keep && !actors.empty()) {
+            // The list belongs to the upload slot, even on command cache
+            // hits. Share its tile count with the layered window pass.
+            auto bytes = slot.clear->update(slot.upload.mapped, view.coverage);
+            stats.clearUploadBytes += bytes;
+            stats.reusedClearLists += bytes == 0;
+            output.tileCount = slot.clear->tiles;
+        } else if (!keep && !reuseMask) {
             output.tileCount = 0;
         }
         if (layered && !actors.empty()) {
@@ -1632,7 +1674,15 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         ++stats.actorPasses;
         if (rowPass) {
             ++stats.rowClears;
-            auto tiles = clearedTiles(slot.output3D->history.covered, stats.clearSpansPerRow);
+            const auto &coverage = slot.output3D->history.covered;
+            unsigned tiles;
+            if (auto &clear = slot.clear) {
+                stats.clearInstances += clear->count;
+                tiles = clear->tiles;
+            } else {
+                stats.clearInstances += coverage.tiles.size() * stats.clearSpansPerRow;
+                tiles = clearedTiles(coverage, stats.clearSpansPerRow);
+            }
             stats.actorPixels += tiles * 64 * scale * scale;
         } else {
             stats.actorPixels += pixelsIn(slot.area);
@@ -1943,10 +1993,17 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
         // Spans reads binding 1 directly. Rows uses one word per instance.
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *rowPipeline);
         cmd.setScissor(0, area);
-        if (stats.clearSpansPerRow == 1) {
-            cmd.bindVertexBuffers(0, *slot.upload.buffer, vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
+        if (auto &clear = slot.clear) {
+            cmd.bindVertexBuffers(0, *slot.upload.buffer,
+                                  vk::DeviceSize(clear->offset + sizeof(vk::DrawIndirectCommand)));
+            cmd.drawIndirect(*slot.upload.buffer, clear->offset, 1, sizeof(vk::DrawIndirectCommand));
+        } else {
+            if (stats.clearSpansPerRow == 1) {
+                cmd.bindVertexBuffers(0, *slot.upload.buffer,
+                                      vk::DeviceSize(vramSize + offsetof(TerrainView, coverage)));
+            }
+            cmd.draw(4, slot.output3D->history.covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
         }
-        cmd.draw(4, slot.output3D->history.covered.tiles.size() * stats.clearSpansPerRow, 0, 0);
     }
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
                      slot.blending ? pipeline({0, 0, 0, 3, true, true, false}, false, true) : *actorsPipeline);

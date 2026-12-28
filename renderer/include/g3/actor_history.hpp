@@ -2,6 +2,7 @@
 #include "actors.hpp"
 #include "terrain.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <span>
@@ -9,6 +10,35 @@
 #include <vector>
 
 namespace g3 {
+// Each 32-tile row has at most 16 runs (alternating occupied and empty
+// tiles). Pack exclusive bounds in four bytes for a single instanced draw.
+struct ActorClearRects {
+    static constexpr unsigned capacity = 24 * 16;
+    std::array<std::uint32_t, capacity> bounds;
+    unsigned count = 0, tiles = 0;
+
+    explicit ActorClearRects(const TerrainDamage &coverage) {
+        const auto &rows = coverage.tiles;
+        for (unsigned top = 0, bottom; top < rows.size(); top = bottom) {
+            auto mask = rows[top];
+            bottom = top + 1;
+            while (bottom < rows.size() && rows[bottom] == mask) {
+                ++bottom;
+            }
+            tiles += (bottom - top) * std::popcount(mask);
+            while (mask) {
+                unsigned left = std::countr_zero(mask);
+                // Carry past the lowest run. A carry out of bit 31 gives
+                // zero, whose trailing-zero count is the right edge, 32.
+                std::uint32_t next = mask + (1u << left);
+                unsigned right = std::countr_zero(next);
+                bounds[count++] = left | (top << 8) | (right << 16) | (bottom << 24);
+                mask &= next;
+            }
+        }
+    }
+};
+
 struct ActorEdits;
 
 // One history per color image. Keep the coverage after invalidating the

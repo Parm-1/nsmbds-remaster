@@ -218,12 +218,13 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
 
 // Exercise the separate actor attachment through the swapchain.
 // The last square passes over the third one, leaves and returns.
-void checkRetained(unsigned height, unsigned scale, g3::WindowTileMode mode) {
+void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
+                 g3::ActorClears clears = g3::ActorClears::Retained) {
     unsigned width = height * 16 / 9;
-    g3::SDLWindow window("G3 retained actors", width, height, false, false, scale, false, g3::Presenter::Vulkan);
+    g3::SDLWindow window("G3 actor layers", width, height, false, false, scale, false, g3::Presenter::Vulkan);
     CHECK(window.drawable().width == width && window.drawable().height == height);
     g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower, mode, g3::ColorBuffering::Shared,
-                   g3::ActorBatching::Instanced, g3::TerrainThreads::Paired, g3::ActorClears::Retained);
+                   g3::ActorBatching::Instanced, g3::TerrainThreads::Paired, clears);
     auto terrain = pattern();
     // Panel one changes just its upper-left tile to solid blue.
     std::copy_n(terrain->panels[0], 4, terrain->panels[1]);
@@ -260,9 +261,16 @@ void checkRetained(unsigned height, unsigned scale, g3::WindowTileMode mode) {
     show(4, 24, true);
     show(0, 24);
     auto stats = gpu.terrainStats();
-    CHECK(stats.overlayFrames == 6 && stats.actorPasses == 5);
-    CHECK(stats.partialActorPasses == 4 && stats.retainedActors == 13);
-    CHECK(stats.actorInstances == 10 && stats.reusedActors == 1);
+    CHECK(stats.overlayFrames == 6);
+    if (clears == g3::ActorClears::Rectangles) {
+        // Two isolated corner tiles in every pass. The two actors in
+        // row eight move apart, join, overlap, separate and reappear.
+        CHECK(stats.actorPasses == 6 && stats.rowClears == 6 && stats.actorInstances == 23);
+        CHECK(stats.clearInstances == 20 && stats.actorPixels == 22u * 64 * scale * scale);
+    } else {
+        CHECK(stats.actorPasses == 5 && stats.partialActorPasses == 4 && stats.retainedActors == 13);
+        CHECK(stats.actorInstances == 10 && stats.reusedActors == 1);
+    }
     // Move a translucent overlay from scenery onto a retained green
     // actor and back. Check both layer combinations at fractional zoom.
     actors[3].first = 12;
@@ -314,11 +322,14 @@ int main() {
     for (unsigned height : {720, 1080, 1440, 2160}) {
         checkWindow(height, g3::WindowTileMode::Auto);
         checkWindow(height, g3::WindowTileMode::Split);
-        checkRetained(height, 4, g3::WindowTileMode::Auto);
+        checkActors(height, 4, g3::WindowTileMode::Auto);
     }
     // Non-power-of-two internal scale at a fractional presentation ratio.
-    checkRetained(1080, 3, g3::WindowTileMode::Auto);
+    checkActors(1080, 3, g3::WindowTileMode::Auto);
     // The longer background list changes the offset of the actor list.
-    checkRetained(1080, 4, g3::WindowTileMode::Split);
+    checkActors(1080, 4, g3::WindowTileMode::Split);
+    // The indirect clear list follows both direct overlay IDs and GPU
+    // counters in the upload slot. Check it with fractional scaling.
+    checkActors(1080, 3, g3::WindowTileMode::Split, g3::ActorClears::Rectangles);
     SDL_Quit();
 }

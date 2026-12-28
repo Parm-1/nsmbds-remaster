@@ -28,7 +28,8 @@ enum class ActorBatching { Fixed, Auto, Instanced };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
 // Retained preserves color outside a tile-aligned update rectangle.
-enum class ActorClears { Bounds, Rows, Spans, Retained };
+// Rectangles packs occupied runs across identical rows into an indirect draw.
+enum class ActorClears { Bounds, Rows, Spans, Retained, Rectangles };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
 // Auto skips transparent near tiles on GPU devices. CPU drivers keep
@@ -53,6 +54,7 @@ struct TerrainStats {
     // Cleared scaled pixels, including replayed commands. Cached poses
     // issue no clear. Clear draws are separate from geometry draws.
     std::uint64_t actorPasses = 0, actorPixels = 0, rowClears = 0;
+    std::uint64_t clearInstances = 0, clearUploadBytes = 0, reusedClearLists = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     // Actor records copied into the CPU history of the target image.
     std::uint64_t actorHistoryWrites = 0;

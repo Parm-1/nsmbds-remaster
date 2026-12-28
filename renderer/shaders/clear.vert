@@ -7,11 +7,18 @@ layout(std430, binding=1) readonly buffer Coverage {
     uvec4 camera;
     uint rows[24];
 };
+#elif defined(RECTANGLES)
+layout(location=0) in uint bounds;
 #else
 // One full word per instance, supplied as a vertex attribute.
 layout(location=0) in uint mask;
 #endif
 void main() {
+#ifdef RECTANGLES
+    // Lower and upper tile coordinates are packed as x0,y0,x1,y1.
+    uint x = (bounds >> ((gl_VertexIndex & 1) * 16)) & 255u;
+    uint y = (bounds >> (8 + (gl_VertexIndex >> 1) * 16)) & 255u;
+#else
 #ifdef SPANS
     int row = gl_InstanceIndex >> 2;
     int column = (gl_InstanceIndex & 3) * 8;
@@ -25,5 +32,6 @@ void main() {
     int end = 1 + findMSB(mask);
     int x = column + ((gl_VertexIndex & 1) == 0 ? first : end);
     int y = row + (gl_VertexIndex >> 1);
+#endif
     gl_Position = vec4(vec2(x, y) / vec2(16, 12) - 1.0, 1.0, 1.0);
 }

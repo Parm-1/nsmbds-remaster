@@ -415,12 +415,15 @@ def compare_course(args, player, movie):
                 if args.native_actor_clears:
                     passes = int(fields.get('actor_passes', 0))
                     retained = args.native_actor_clears == 'retained'
-                    spans = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4'}[args.native_actor_clears]
-                    rows = passes if spans != '0' else 0
+                    rectangles = args.native_actor_clears == 'rectangles'
+                    spans = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4',
+                             'rectangles': '0'}[args.native_actor_clears]
+                    rows = passes if rectangles or spans != '0' else 0
                     reported = fields.get('clear_spans_per_row')
                     if (passes <= 0 or fields.get('row_clears') != str(rows)
                             or fields.get('actor_retention', '0') != str(int(retained))
-                            or ((reported is not None or spans == '4') and reported != spans)):
+                            or ((reported is not None or spans == '4' or rectangles) and reported != spans)
+                            or (rectangles and not passes <= int(fields.get('clear_instances', 0)) <= 384 * passes)):
                         raise SystemExit('Standalone player did not use the requested actor clears')
                 if not index and ('llvmpipe' in info.lower() or 'lavapipe' in info.lower()):
                     print('Software Vulkan. Process CPU includes software GPU workers.')
@@ -597,7 +600,7 @@ def main():
                         help='compare SDL readback and direct Vulkan in a native window')
     parser.add_argument('--native-gpu', choices=('low-power', 'performance'),
                         help='prefer an integrated or discrete GPU for the standalone course')
-    parser.add_argument('--native-actor-clears', choices=('bounds', 'rows', 'spans', 'retained'),
+    parser.add_argument('--native-actor-clears', choices=('bounds', 'rows', 'spans', 'retained', 'rectangles'),
                         help='select how the standalone player clears its actor layer')
     parser.add_argument('--native-route', choices=tuple(COURSE_TICKS),
                         help=f'replay up to {max(COURSE_TICKS.values())} ticks or isolate one of the later courses')
