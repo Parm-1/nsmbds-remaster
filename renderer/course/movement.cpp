@@ -120,6 +120,8 @@ consteval auto coinContacts(const TileBoundsRecord (&bounds)[3]) {
 }
 constexpr auto smallContacts = coinContacts(gPowerBoundsSetRow0);
 constexpr auto largeContacts = coinContacts(gPowerBoundsSetRows1256);
+constexpr auto swimContacts = coinContacts(gSwimBoundsSetRow0);
+static_assert(coinContacts(gSwimBoundsSetRows1256) == largeContacts);
 
 static_assert(std::size(slopeSteps) == std::size(gTopSlopeProfiles));
 constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
@@ -206,7 +208,7 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
 }
 bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
-           (boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory ||
+           (boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
             (course->goal && !course->goal->secret));
 }
 
@@ -269,6 +271,15 @@ void Stage::respawn(Form initial) {
 }
 
 void Stage::place(const Course::Entrance *entry) {
+    // These rules depend only on the view. Resolve them once on entry,
+    // including respawns and same-area transfers.
+    roomRules.lead = course->usesCameraLead();
+    roomRules.walkingBounds = course->usesWalkingBounds();
+    // The beach and submerged passage keep a fixed horizon.
+    bool fixedHorizon = course->coastCourse() && (course->width == 256 || course->underwater);
+    roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
+    roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
+    roomRules.hasFish = !course->fish.empty();
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -295,6 +306,9 @@ void Stage::place(const Course::Entrance *entry) {
     slideBoost = false;
     gateAges.assign(course->gates.size(), 0);
     openManholes.assign(course->manholes.size(), false);
+    fish.clear();
+    nextFish = 0;
+    fish.reserve(course->fish.size());
     swoopers.clear();
     swoopers.reserve(course->swoopers.size());
     for (auto at : course->swoopers) {
@@ -467,9 +481,8 @@ void Stage::place(const Course::Entrance *entry) {
     cameraX = at.x - 40;
     cameraY = at.y - 176;
     sinking = sandJump = false;
-    // The desert surface accepts input before the first clock tick.
-    entranceStep =
-        (course->desertLead() || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
+    // The surface entrance accepts input before the first clock tick.
+    entranceStep = (roomRules.lead || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
     if (entranceStep) {
         cameraLead = 32 * unit;
         cameraX = at.x - 96;
@@ -480,8 +493,10 @@ void Stage::place(const Course::Entrance *entry) {
         upperFollow = course->walking.upper * unit;
         lowerFollow = course->walking.lower * unit;
     }
-    if (course->ironHall()) {
+    if (course->ironHall() || (course->coastCourse() && entranceStep)) {
         cameraY = course->top + course->height - 192;
+    }
+    if (course->ironHall()) {
         ironBalls.reserve(course->ironBalls.size());
         advanceIronBalls(viewOrigin().x);
     }
@@ -590,6 +605,9 @@ void Stage::place(const Course::Entrance *entry) {
                                           [](const auto &p, int edge) { return p.x < edge; }) -
                          walkers.begin();
     spawn();
+    if (roomRules.hasFish) {
+        spawnFish(viewOrigin().x);
+    }
 }
 
 bool Stage::enterPassage(Controls input) {
@@ -1029,6 +1047,11 @@ void Stage::advancePipe() {
             player.vy = 2 * unit;
         }
         transit = {};
+        // The entry reveal advances visible fish once before the
+        // player regains control. The course clock is still paused.
+        for (auto &f : fish) {
+            f.advance(ticks);
+        }
         if (course->skyLiftCourse() && course->goal) {
             // The visible vertical platforms take their first step on
             // the last exit tick, before the player regains control.
@@ -1183,6 +1206,89 @@ void Stage::advanceWinged(Walker &e) {
         e.vy = std::min(e.vy + 0x300, 4 * unit);
     }
     e.animation = (e.animation + (e.wait ? 1 : 2)) % 32;
+}
+
+void Fish::advance(unsigned ticks) {
+    ++age;
+    body.x += body.vx;
+    if (!large) {
+        return;
+    }
+    // BigPukupuku::AdvanceVelocityYFromTablesAndMove uses the
+    // shared course clock, including fish activated mid-cycle.
+    if (!(ticks & 7)) {
+        body.vy += rising ? -0x100 : 0x100;
+        if (std::abs(body.vy) == 0x400) {
+            rising = !rising;
+        }
+    }
+    body.y += body.vy;
+    // At a fixed half pixel per step there are only nine possible
+    // slopes. Use the same turn table as the platform code.
+    int target = FX_AtanIdxTable_[std::abs(body.vy) >> 4];
+    if (body.vy < 0) {
+        target = -target;
+    }
+    angle += std::clamp(target - angle, -0x40, 0x40);
+}
+
+void Stage::spawnFish(int left) {
+    auto &records = course->fish;
+    while (nextFish < records.size() && records[nextFish].x <= left + 312) {
+        auto at = records[nextFish++];
+        bool ahead = at.x * unit > player.x;
+        if (at.x >= left - 56 && (ahead || !at.large)) {
+            fish.push_back({{at.x * unit, at.y * unit, ahead ? -0x800 : 0x800, 0}, 0, 0, at.large});
+        }
+    }
+}
+
+void Stage::advanceFish(int left) {
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (swimming) {
+        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+    }
+    std::erase_if(fish, [&](Fish &f) {
+        auto &b = f.body;
+        int offset = b.column() - left;
+        if (offset < -160 || offset > 416) {
+            return true;
+        }
+        // Keep recently passed fish available for backtracking but
+        // stop animating and probing them outside their update bounds.
+        if (offset < -(f.large ? 113 : 97)) {
+            return false;
+        }
+        f.advance(ticks);
+        int radius = (f.large ? 22 : 8) * unit;
+        int y = b.y - (f.large ? 0 : 2 * unit);
+        if (!shots.empty()) {
+            auto shot = std::ranges::find_if(shots, [&](const Body &s) {
+                return std::abs(s.x - b.x) < radius + 3 * unit && std::abs(s.y - 4 * unit - y) < radius + 3 * unit;
+            });
+            if (shot != shots.end()) {
+                shots.erase(shot);
+                return true;
+            }
+        }
+        int dx = std::abs(player.x - b.x);
+        int dy = std::abs(player.y - box.y - y);
+        int range = radius + box.halfWidth;
+        if (dx >= range || dy >= (f.large ? range : box.halfHeight + 6 * unit)) {
+            return false;
+        }
+        // The large fish uses a centre-distance collider. Reject the
+        // rest of its bounding box before testing the squared radius.
+        if (f.large && std::int64_t(dx) * dx + std::int64_t(dy) * dy >= std::int64_t(range) * range) {
+            return false;
+        }
+        if (star) {
+            return true;
+        }
+        hitHazard();
+        return false;
+    });
+    spawnFish(left);
 }
 
 void Stage::spawn() {
@@ -1637,7 +1743,9 @@ void Stage::walkPokey(Body &b) {
 bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     const int side = (centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
-    int upper = controlled && form != Form::Small ? 19 * unit : 11 * unit;
+    int upper = controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
+                : controlled && swimming          ? gSwimBoundsSetRow0[2].mSecond
+                                                  : gPowerBoundsSetRow0[2].mSecond;
     int dx = b.vx < 0 ? -1 : 1;
     // WorldObject::AdvancePosAlongAngle projects the step, preserving
     // the scalar speed for the next tick and for jump-speed selection.
@@ -1902,7 +2010,7 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
                 continue;
             }
             int stop = (top & -tileSize) + tileSize + height;
-            y = controlled && course->insetProbes() && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
+            y = controlled && roomRules.insetProbes && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
             b.vy = 0;
             if (controlled && course->wheelRoom() && (info & 0xf000) == 0x6000 &&
                 pound.phase == GroundPound::Phase::None) {
@@ -4133,7 +4241,7 @@ void Stage::advanceGoal(Controls input) {
         return;
     }
     auto view = viewOrigin();
-    if (course->desertLead()) {
+    if (roomRules.lead) {
         // AdvanceHorizontalLead widens the lead to 40 pixels on the
         // dismount. Keep the full view during the victory close-up and
         // let the player run off into the castle in the same framing.
@@ -4449,11 +4557,16 @@ void Stage::swim(Controls input, bool pressed) {
     if (input.direction) {
         facing = input.direction;
     }
+    if (course->underwater && startFall) {
+        p.vy = 0;
+    }
     skidding = jumping = startFall = false;
     turnTicks = turned = jumpChain = jumpStage = wallGrace = slideSide = 0;
     landing = -1;
     int limit = standing ? stats.mSpeedLimit : 0x1200;
-    bool entering = !submergedTicks && !p.grounded;
+    // Leaving an underwater pipe starts in the swim handler without
+    // the braking impulse caused by plunging through a surface.
+    bool entering = !course->underwater && !submergedTicks && !p.grounded;
     if (entering) {
         pound = {};
         // RefreshSurfaceFlags brakes a fast plunge on crossing the surface.
@@ -4473,7 +4586,9 @@ void Stage::swim(Controls input, bool pressed) {
     p.vx += std::clamp(target - p.vx, -step, step);
     if (standing) {
         enteringWater = false;
-        p.vy = 2 * unit;
+        // The floor restores the contact velocity after each step.
+        // Its damping is visible only when walking off a submerged ledge.
+        p.vy = 2 * unit + (course->underwater ? gVerticalAccelerationTables[0][6] : 0);
         return;
     }
     if (pressed) {
@@ -4711,7 +4826,7 @@ void Stage::step(Controls input) {
     // The swim and paddle poses halve the usual centre offset. Use
     // the preceding pose to test the surface before changing handlers.
     int centre = (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) >> (swimming ? 2 : 1);
-    bool submerged = course->water && p.y - centre >= course->water->level * unit - waterRise;
+    bool submerged = course->underwater || (course->water && p.y - centre >= course->water->level * unit - waterRise);
     bool surfacing = swimming && !submerged && p.vy <= 0;
     if (!submerged) {
         swimming = false;
@@ -5061,12 +5176,12 @@ void Stage::step(Controls input) {
         // enough. Brake only if the wall stopped the horizontal step.
         if (towardWall && !atFloor &&
             (p.vy >= -gVerticalTargetTables[0][2] ||
-             (course->insetProbes() && before.vx * input.direction > 0 && !p.vx))) {
+             (roomRules.insetProbes && before.vx * input.direction > 0 && !p.vx))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact =
                 before.vx * input.direction > 0 && (before.x + before.vx != p.x || (course->batteryHall() && !p.vx));
-            int upperProbe = course->insetProbes() ? (form == Form::Small ? 11 : 19) * unit : height();
+            int upperProbe = roomRules.insetProbes ? (form == Form::Small ? 11 : 19) * unit : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
                 wallGrace =
@@ -5200,7 +5315,7 @@ void Stage::step(Controls input) {
         }
     }
     if (course->goal && tryGoal()) {
-        if (course->desertLead()) {
+        if (roomRules.lead) {
             followHall(p.x, before.x, p.vx);
         }
         return;
@@ -5238,7 +5353,7 @@ void Stage::step(Controls input) {
     // wheel can lift the head into a coin one tick before its pickup.
     int contactX = stones.empty() && wheels.empty() && !liftSpeed ? p.x : tileX;
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
-    const auto &contacts = form == Form::Small ? smallContacts : largeContacts;
+    const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
@@ -5298,20 +5413,19 @@ void Stage::step(Controls input) {
         scroll.advance(*course);
         cameraX = scroll.x.pos >> 12;
         cameraY = scroll.y.pos >> 12;
-    } else if (course->desertLead()) {
+    } else if (roomRules.lead) {
         if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
             cameraX = old.x + std::clamp(target - old.x, -1, 1);
         } else if (!firstStep) {
             // Camera lead uses the horizontal step before the side
             // contact resets speed, including the switch collider.
-            followHall(pendulum.following ? pendulum.viewX : p.x, before.x,
-                       course->usesWalkingBounds() ? before.vx : p.vx);
+            followHall(pendulum.following ? pendulum.viewX : p.x, before.x, roomRules.walkingBounds ? before.vx : p.vx);
         }
         if (!course->sideExits.empty()) {
             crossSideExit(before);
         }
-        if (course->usesWalkingBounds()) {
+        if (roomRules.followHeight) {
             int row = pendulum.following ? pendulum.viewY >> 12 : p.row();
             cameraY = std::clamp(old.y, row - course->walking.lower, row - course->walking.upper);
             for (auto limit : course->scrollLimits) {
@@ -5380,6 +5494,12 @@ void Stage::step(Controls input) {
     }
     if (!batteries.empty()) {
         advanceBatteries(old.x, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (roomRules.hasFish) {
+        advanceFish(old.x);
         if (deathTicks || transform) {
             return;
         }

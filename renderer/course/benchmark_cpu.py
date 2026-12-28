@@ -30,6 +30,9 @@ for name in ('iron', 'barrage', 'tomb', 'mummy'):
     sections, checkpoints, _ = ROUTES['drift-run']
     ROUTES[name + '-run'] = (sections + (name,), checkpoints + (name + '-run',), '--benchmark-' + name)
 
+sections, checkpoints, _ = ROUTES['mummy-run']
+ROUTES['shore-run'] = (sections + ('shore',), checkpoints + ('shore-run',), '--benchmark-shore')
+
 METRICS = ('median_simulation_ns', 'median_simulation_and_scene_ns')
 
 

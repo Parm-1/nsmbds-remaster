@@ -208,17 +208,19 @@ parts.append(band.replace('player->mPos.y', 'playerY'))
 parts.append('return bandIndex; }')
 parts.append(select(contact, r'^static inline s32 ComputeTopSlopeDepth\(.*?^\}'))
 # Compile the original entry sensors with native tile and entrance lookups.
-# The first three records are the standing foot, head and side probes.
+# Each stance has its own foot, head and side probes. The swim
+# animation uses records 12..14 in SlotPlayer's bounds selection.
 for name in ['gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
     records = select(player, rf'^const PowerBoundsSet {name} = \{{\{{(.*?)^\}}\}};')
-    rows = re.findall(r'\{([^{}]+)\}', records)[:3]
-    if len(rows) != 3:
-        raise SystemExit(f'Missing pipe sensors for {name}')
-    parts.append(f'constexpr TileBoundsRecord {name}[] = {{')
-    for row in rows:
-        fields, third = row.rsplit(',', 1)
-        parts.append('{' + fields + ', {' + third + '}},')
-    parts.append('};')
+    rows = re.findall(r'\{([^{}]+)\}', records)
+    if len(rows) < 15:
+        raise SystemExit(f'Missing player sensors for {name}')
+    for label, first in ((name, 0), (name.replace('Power', 'Swim'), 12)):
+        parts.append(f'constexpr TileBoundsRecord {label}[] = {{')
+        for row in rows[first:first + 3]:
+            fields, third = row.rsplit(',', 1)
+            parts.append('{' + fields + ', {' + third + '}},')
+        parts.append('};')
 parts.append('constexpr ' + select(contact, r'^extern "C" const (s32 gOffsetXByTileValue\[6\] = .*?;)$'))
 parts.append('constexpr ' + select((root / 'src/ov000/tile_contact_tile_pairs.cpp').read_text(),
                                   r'^s32 gDoorEntranceResultByTileValue\[6\] = .*?;$'))

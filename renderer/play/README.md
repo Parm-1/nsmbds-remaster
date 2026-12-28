@@ -367,6 +367,19 @@ The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,
 
 Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
+#### World 3-1 beach and underwater opening
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route shore --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route shore-run --runs 2
+```
+
+The [standalone replay](../course/README.md#world-3-1-beach-and-underwater-opening) covers the first 600 updates of World 3-1. The DS boots from a fresh save and reaches the beach at frame 79,295. The `shore` comparison measures only that opening. The standalone player starts with fresh counters, while the DS carries 78 coins, 14 Star Coins and three extra lives.
+
+The linked `shore-run` measures 57,770 updates in 17 gameplay intervals. A headless DS repetition runs 79,895 frames. Timing excludes 4,200 startup frames, 17,924 map and entry frames, and the single repeated frame in the World 2 castle. The final map transition takes 1,947 frames, including the save prompt and the turn north at the junction. Both replays stop during the swim.
+
 #### World 2-3 main exit
 
 ```sh

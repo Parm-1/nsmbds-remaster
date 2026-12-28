@@ -329,6 +329,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.arrows.clear();
     c.manholes.clear();
     c.swoopers.clear();
+    c.fish.clear();
+    c.rightSign.reset();
     c.groundPlants.clear();
     c.plantHeads.clear();
     c.shootingPoses.clear();
@@ -428,6 +430,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.placedCoins.clear();
     c.cameraFence.reset();
     c.water.reset();
+    c.underwater = false;
     c.waterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
@@ -480,6 +483,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         int margin = c.skyLiftCourse() && (kind == 0x78 || kind == 0x7b) ? 48 : 0;
         if (x < c.left || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
+        }
+        // Unscaled Yajirusi, pointing right without a pivot offset.
+        if (c.coastCourse() && kind == 0x5d && !word(entry, 6) && dword(entry, 8) == 1) {
+            c.rightSign = {x + 8, y + 16};
+        }
+        // Ordinary Pukupuku and BigPukupuku. Chasers, trail fish
+        // and schools have different creation parameters.
+        if (c.coastCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6) &&
+            !dword(entry, 8)) {
+            c.fish.push_back({x + 8, y + 16, kind == 0xcf});
         }
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
             c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
@@ -623,7 +636,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
             c.waterSwitch = {x, y, word(entry, 6)};
         }
-        if ((c.sewerRoom() || c.duneCourse()) && kind == 0xe7) {
+        // ScrollingQuadGrid sets both surface heights to zero on
+        // creation of either sea layer. Resolve it once per view.
+        if (kind == 0x13c || kind == 0x13d) {
+            c.underwater = true;
+        }
+        if ((c.sewerRoom() || c.duneCourse() || (c.coastCourse() && address.area == 1)) && kind == 0xe7) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
@@ -824,7 +842,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
-        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || !c.ropes.empty()) {
+        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.coastCourse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -845,6 +863,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
     std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
+    std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
     std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
     auto image = [&](unsigned id, void *dest, size_t capacity) {
@@ -1032,6 +1051,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().ironHall()) {
+            following = std::make_unique<Level>(cart, Address{3, 1, 1});
         } else if (start().skyLiftCourse()) {
             following = std::make_unique<Level>(cart, Address{2, 9, 1});
         } else if (start().duneCourse()) {

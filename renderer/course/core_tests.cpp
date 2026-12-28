@@ -571,6 +571,40 @@ static void pulleys() {
     CHECK(lift.fall == 0x200);
 }
 
+static void underwaterContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->underwater = true;
+    room->fish = {{136, 96, true}, {168, 96, false}, {352, 96, false}};
+    Stage s(*room);
+    CHECK(!room->water && s.fish.size() == 2);
+    auto capacity = s.fish.capacity();
+    s.step({});
+    CHECK(s.swimming && !s.waterTicks && s.player.vy == 0xb0);
+    for (unsigned i = 1; i < 8; ++i) {
+        s.step({});
+    }
+    CHECK(s.fish[0].body.x == 132 * u && s.fish[0].body.y == 96 * u + 0x100 && s.fish[0].angle == 0x40);
+    CHECK(s.fish[1].body.x == 164 * u && s.fish[1].body.y == 96 * u);
+    s.step({1, false, true});
+    CHECK(s.stroking() && s.player.vy < 0 && s.player.vx > 0);
+
+    s.restart();
+    CHECK(!s.swimming && s.fish.size() == 2 && s.fish.capacity() == capacity && s.fish[0].age == 0);
+    // The corner of a large fish's bounding square is outside its
+    // circular collider. Move level with the fish and the next step hits.
+    s.player = {116 * u, 121 * u};
+    s.step({});
+    CHECK(!s.dying());
+    s.player = {116 * u, 100 * u};
+    s.step({});
+    CHECK(s.dying());
+}
+
 static void chuteContacts() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -3888,9 +3922,99 @@ static std::vector<Address> driftRun(const Cartridge &cart) {
 
 // Replay the linked prefix once. Each milestone ends at a different
 // point in the castle and only the walk out of the arena counts as a clear.
+static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
+    const auto deaths = s.deaths;
+    CHECK(Controls::startsNextCourse(Controls::mummyRunTicks) && s.advance());
+    CHECK(s.room().coastCourse() && s.room().viewId == 0 && !s.room().underwater);
+    CHECK(s.room().water && s.waterLevel() == 208 && s.room().water->alpha == 21);
+    CHECK(s.form == Form::Small && s.coins == 78 && s.completedStars == 14 && s.extraLives == 3);
+    CHECK(!s.atCheckpoint() && !s.transfers && !s.doors && s.seconds() == 300);
+    std::uint32_t hash = 2166136261u, scroll = hash, school = hash;
+    // Samples from a continuous clean-save USA replay. Include the
+    // frozen pipe ticks to catch both early and late transfers.
+    for (unsigned t = 0; t < Controls::shoreTicks; ++t) {
+        s.step(Controls::shoreRun(Controls::mummyRunTicks + t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(s.deaths == deaths && !s.cleared() && !s.canAdvance());
+        CHECK(s.room().underwater == (t >= 219) && s.transfers == unsigned(t >= 219));
+        if (t == 219) {
+            CHECK(!s.room().water && s.room().address.area == 2 && !s.room().viewId);
+            CHECK(s.room().fish.size() == 21 && s.fish.size() == 2);
+        }
+        if (t >= 322) {
+            for (const auto &f : s.fish) {
+                for (int v : {f.body.x, f.body.y, f.body.vx, f.body.vy}) {
+                    school = (school ^ std::uint32_t(v)) * 16777619u;
+                }
+            }
+        }
+        bool water = false;
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+            if (draw.effect == g3::Actor::Effect::Water) {
+                water = true;
+                CHECK(draw.paletteShift >= WaveTexture::coastShift);
+            }
+        }
+        CHECK(!water || t < 219);
+        if (!t) {
+            CHECK(water);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x42064e95u && scroll == 0x4ecf9eb9u && school == 0x94bd4185u);
+    CHECK(s.fish.size() == 5 && s.swimming && s.ticks == 356 && s.seconds() == 293);
+    std::cout << "shore_run_frames=" << Controls::shoreRunTicks << " shore_hash=" << std::hex << hash
+              << " scroll=" << scroll << " fish=" << school << std::dec << '\n';
+
+    // Exercise movement beyond the rendered checkpoint without counting
+    // the unported generated school as a verified encounter.
+    for (unsigned t = Controls::shoreTicks; t < 910; ++t) {
+        bool stroke =
+            t < 606 || (614 <= t && t < 624) || (635 <= t && t < 649) || (657 <= t && t < 682) || (690 <= t && t < 710);
+        s.step({1, false, stroke});
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x24fc5e09u && scroll == 0xacfe84bdu && s.coins == 79 && s.player.grounded);
+
+    // Hold against the ceiling. The swimming side probe releases one
+    // pixel earlier than the standing probe when falling past a corner.
+    s.restart();
+    hash = scroll = 2166136261u;
+    for (unsigned t = 0; t < 900; ++t) {
+        bool stroke = t >= 350 && t < 358;
+        for (unsigned start :
+             {366u, 380u, 395u, 408u, 423u, 438u, 455u, 471u, 488u, 505u, 521u, 539u, 557u, 575u, 593u, 610u}) {
+            stroke |= t >= start && t < start + 10;
+        }
+        s.step(t < 323 ? Controls::shore(t) : Controls{1, false, stroke});
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xde2bfefau && scroll == 0x1003f3aeu && s.deaths == deaths);
+
+    // A high line instead of the dive hits the first large fish.
+    s.restart();
+    CHECK(s.fish.empty() && !s.swimming && !s.transfers && !s.ticks);
+    for (unsigned t = 0; t <= 444; ++t) {
+        bool stroke = (337 <= t && t < 377) || (389 <= t && t < 395) || (417 <= t && t < 427) || t >= 444;
+        s.step(t < 323 ? Controls::shore(t) : Controls{1, false, stroke});
+        CHECK(s.dying() == (t == 444));
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == deaths + 1 && s.player.x == 731824 && s.player.y == 1625392 && s.remainingFixed() == 1210400);
+}
+
 static Address mummyRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 14);
+    level.preloadNext(cart, 15);
     struct SandResources final : Resources {
         void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
                         std::span<const g3::ActorPose> poses) override {
@@ -4169,6 +4293,14 @@ static Address mummyRun(const Cartridge &cart) {
         s.dirty.clear();
     }
     CHECK(s.player.x == 4714383 && s.player.y == 2023424 && s.remainingFixed() == 1998964);
+
+    s.restart();
+    for (unsigned t = 0; t < Controls::mummyTicks; ++t) {
+        s.step(Controls::mummy(t));
+        s.dirty.clear();
+    }
+    shoreOpening(s, models, gpu);
+    CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
     return exitAddress;
 }
 
@@ -4837,9 +4969,10 @@ constexpr unsigned boundaries[]{0,
                                 Controls::wheelsRunTicks,
                                 Controls::blocksRunTicks,
                                 Controls::driftRunTicks,
-                                Controls::ironRunTicks};
+                                Controls::mummyRunTicks,
+                                Controls::shoreRunTicks};
 constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower",  "1-4",    "1-5",   "castle", "2-1",
-                                      "2-2", "2-3", "2-4", "wheels", "blocks", "drift", "iron"};
+                                      "2-2", "2-3", "2-4", "wheels", "blocks", "drift", "mummy",  "shore"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -4860,11 +4993,11 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr CpuRoute mummyReplay{"mummy-run", std::size(sections), Controls::mummyRun, Controls::mummyRunTicks, "mummy"};
-constexpr CpuRoute tombReplay{"tomb-run", std::size(sections), Controls::tombRun, Controls::tombRunTicks, "tomb"};
-constexpr CpuRoute barrageReplay{"barrage-run", std::size(sections), Controls::barrageRun, Controls::barrageRunTicks,
-                                 "barrage"};
-constexpr CpuRoute ironReplay{"iron-run", std::size(sections), Controls::ironRun};
+constexpr CpuRoute shoreReplay{"shore-run", std::size(sections), Controls::shoreRun};
+constexpr CpuRoute mummyReplay{"mummy-run", 15, Controls::mummyRun};
+constexpr CpuRoute tombReplay{"tomb-run", 15, Controls::tombRun, Controls::tombRunTicks, "tomb"};
+constexpr CpuRoute barrageReplay{"barrage-run", 15, Controls::barrageRun, Controls::barrageRunTicks, "barrage"};
+constexpr CpuRoute ironReplay{"iron-run", 15, Controls::ironRun, Controls::ironRunTicks, "iron"};
 
 template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
     Level level(cart, {1, 1, 1});
@@ -4901,7 +5034,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "mummy-run") {
+    if (route.name == "shore-run") {
+        CHECK(skipped == (prepare ? 5224u : 0u));
+        CHECK(!stage.cleared() && stage.room().underwater && stage.swimming && stage.ticks == 356 &&
+              stage.transfers == 1);
+        CHECK(stage.player.x == 1345984 && stage.player.y == 1805456 && stage.completedStars == 14 &&
+              stage.coins == 78);
+    } else if (route.name == "mummy-run") {
         CHECK(skipped == (prepare ? 5114u : 0u));
         CHECK(stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 2 &&
               stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 4728 && stage.doors == 2 &&
@@ -5092,10 +5231,12 @@ int main(int argc, char **argv) {
     }
     bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-                     option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy";
+                     option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
+                     option == "--benchmark-shore";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-mummy"     ? mummyReplay
-                         : option == "--benchmark-tomb"     ? tombReplay
+        CpuRoute route = option == "--benchmark-shore"     ? shoreReplay
+                         : option == "--benchmark-mummy"   ? mummyReplay
+                         : option == "--benchmark-tomb"    ? tombReplay
                          : option == "--benchmark-barrage" ? barrageReplay
                          : option == "--benchmark-iron"    ? ironReplay
                          : option == "--benchmark-drift"   ? driftReplay
@@ -5109,7 +5250,7 @@ int main(int argc, char **argv) {
     if (argc > 2 || benchmark || option == "--coverage") {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy] ROM]\n";
+                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore] ROM]\n";
         return 2;
     }
     pacing();
@@ -5126,6 +5267,7 @@ int main(int argc, char **argv) {
     desertContacts();
     blockContacts();
     cloudContacts();
+    underwaterContacts();
     chuteContacts();
     towerPlatforms();
     springWindowAndRing();
@@ -5191,5 +5333,6 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, blocksReplay);
         cpuSample<true>(cart, driftReplay);
         cpuSample<true>(cart, ironReplay);
+        cpuSample<true>(cart, shoreReplay);
     }
 }

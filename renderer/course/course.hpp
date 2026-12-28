@@ -50,6 +50,9 @@ struct Course {
     bool mummyRoom() const {
         return address.world == 2 && address.course == 9 && address.area == 3;
     }
+    bool coastCourse() const {
+        return address.world == 3 && address.course == 1;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -62,9 +65,9 @@ struct Course {
     bool squareRoom() const {
         return secondTower() && address.area == 1 && viewId == 1;
     }
-    bool desertLead() const {
+    bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
+               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || coastCourse() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -72,10 +75,7 @@ struct Course {
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom();
-    }
-    bool insetProbes() const {
-        return sewerRoom() || usesWalkingBounds();
+               mummyRoom() || coastCourse();
     }
     bool slideChute = false;
     struct SideExit {
@@ -209,8 +209,14 @@ struct Course {
     struct Water {
         int level, rise, speed;
         unsigned event, alpha;
+        unsigned bank() const {
+            return alpha == 21;
+        }
     };
     std::optional<Water> water;
+    // Sea grids put the entire view below the surface. They have no
+    // moving waterline, switch or foreground wave strip.
+    bool underwater = false;
     struct Switch {
         int x, y;
         unsigned event;
@@ -224,6 +230,12 @@ struct Course {
     };
     std::vector<SandSwitch> sandSwitches;
     std::vector<Spawn> manholes, swoopers;
+    struct FishSpawn {
+        int x, y;
+        bool large;
+    };
+    std::vector<FishSpawn> fish;
+    std::optional<Spawn> rightSign;
     struct PlantSpawn {
         int x, y;
         bool giant = false, shooting = false;

@@ -372,7 +372,7 @@ struct Controls {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
-               tick == blocksRunTicks || tick == driftRunTicks;
+               tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -877,6 +877,23 @@ struct Controls {
     static Controls mummyRun(unsigned tick) {
         return tick < driftRunTicks ? driftRun(tick) : mummy(tick - driftRunTicks);
     }
+    // World 3-1 opening. Jump onto the beach pipe, dive beneath
+    // the first pair and resume stroking past the question blocks.
+    static constexpr unsigned shoreTicks = 600, shoreRunTicks = mummyRunTicks + shoreTicks;
+    static Controls shore(unsigned tick) {
+        if (tick < 78) {
+            return {1, true, tick >= 30 && tick < 49};
+        }
+        if (tick < 323) {
+            return {0, false, false, 1};
+        }
+        bool stroke = (tick >= 420 && tick < 434) || (tick >= 438 && tick < 450) || (tick >= 550 && tick < 564) ||
+                      (tick >= 570 && tick < 580) || (tick >= 592 && tick < shoreTicks);
+        return {1, false, stroke};
+    }
+    static Controls shoreRun(unsigned tick) {
+        return tick < mummyRunTicks ? mummyRun(tick) : shore(tick - mummyRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1019,6 +1036,13 @@ struct CloudRider {
     Body held() const;
 };
 
+struct Fish {
+    Body body;
+    unsigned age = 0;
+    int angle = 0;
+    bool large, rising = false;
+    void advance(unsigned ticks);
+};
 struct Swooper {
     enum Phase { Waiting, Dive, Turn, Rise, Gone } phase = Waiting;
     Body body;
@@ -1362,6 +1386,9 @@ class Stage {
                     return {65, 75};
                 }
             }
+            if (target.coastCourse() && target.underwater) {
+                return {94, 73};
+            }
             if (target.towerPipeExit()) {
                 // Same-area iris transition between the two tower views.
                 return {34, 34};
@@ -1388,6 +1415,9 @@ class Stage {
     unsigned turnTicks = 0, turned = 0;
     bool skidding = false;
     bool wasGrounded = false;
+    struct {
+        bool lead, walkingBounds, followHeight, insetProbes, hasFish;
+    } roomRules{};
     bool enterPassage(Controls);
     void advanceDoor();
     void advanceBridge(const Body &before);
@@ -1443,6 +1473,8 @@ class Stage {
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
+    void spawnFish(int left);
+    void advanceFish(int left);
     void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     bool touchBellows(int oldY, bool diving);
     void advanceLifts(int viewX, int oldY);
@@ -1607,6 +1639,8 @@ public:
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
+    std::vector<Fish> fish;
+    size_t nextFish = 0;
     std::vector<GroundPlant> groundPlants;
     static constexpr unsigned maxPlantShots = 12;
     std::vector<Body> plantShots;

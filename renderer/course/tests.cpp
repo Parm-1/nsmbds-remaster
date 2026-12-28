@@ -2143,6 +2143,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool dunes = mode == "--verify-dunes";
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
+    bool shore = mode == "--verify-shore", shoreRun = mode == "--verify-shore-run";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
@@ -2170,12 +2171,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
-    bool isolated = hall || walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron;
+    bool isolated = hall || walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud || cloudRun ||
                     chute || chuteRun || oasis || oasisRun || wheels || wheelsRun || blocks || blocksRun || drift ||
-                    driftRun || iron || ironRun;
+                    driftRun || iron || ironRun || shore || shoreRun;
     bool castle = mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes || cloudRun || chuteRun ||
-                  oasisRun || wheelsRun || blocksRun || driftRun || ironRun;
+                  oasisRun || wheelsRun || blocksRun || driftRun || ironRun || shoreRun;
     bool sky = castle || mode == "--verify-sky";
     bool ridge = sky || mode == "--verify-ridge";
     bool duel = ridge || mode == "--verify-duel";
@@ -2186,7 +2187,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u : 1u,
+    Level level(cart, {shore                                                                      ? 3u
+                       : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
+                                                                                                  : 1u,
                        iron             ? 9u
                        : hall || wheels ? 8u
                        : walls          ? 7u
@@ -2198,7 +2201,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                                         : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, ironRun     ? 14
+        level.preloadNext(cart, shoreRun    ? 15
+                                : ironRun   ? 14
                                 : driftRun  ? 13
                                 : blocksRun ? 12
                                 : wheelsRun ? 11
@@ -2228,7 +2232,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = mummy       ? (ironRun ? Controls::mummyRunTicks : Controls::mummyTicks)
+    auto ticks = shoreRun    ? Controls::shoreRunTicks
+                 : shore     ? Controls::shoreTicks
+                 : mummy     ? (ironRun ? Controls::mummyRunTicks : Controls::mummyTicks)
                  : tomb      ? (ironRun ? Controls::tombRunTicks : Controls::tombTicks)
                  : barrage   ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
                  : ironRun   ? Controls::ironRunTicks
@@ -2269,7 +2275,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = mummy       ? (ironRun ? Controls::mummyRun : Controls::mummy)
+    auto controls = shoreRun    ? Controls::shoreRun
+                    : shore     ? Controls::shore
+                    : mummy     ? (ironRun ? Controls::mummyRun : Controls::mummy)
                     : tomb      ? (ironRun ? Controls::tombRun : Controls::tomb)
                     : barrage   ? (ironRun ? Controls::barrageRun : Controls::barrage)
                     : ironRun   ? Controls::ironRun
@@ -2305,16 +2313,17 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     for (unsigned i = 0; i < ticks; ++i) {
         if (!isolated && Controls::startsNextCourse(i)) {
             CHECK(stage.cleared() &&
-                  stage.starCoinMask == ((i == Controls::driftRunTicks || i == Controls::blocksRunTicks ||
-                                          i == Controls::wheelsRunTicks || i == Controls::oasisRunTicks ||
-                                          i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
-                                             ? 0u
-                                         : i == Controls::dunesTicks       ? 1u
-                                         : i == Controls::castleClearTicks ? 2u
-                                         : i == Controls::skyTicks         ? 3u
-                                         : i == Controls::ridgeTicks       ? 0u
-                                         : i == Controls::relayTicks       ? 1u
-                                                                           : 7u));
+                  stage.starCoinMask ==
+                      ((i == Controls::mummyRunTicks || i == Controls::driftRunTicks || i == Controls::blocksRunTicks ||
+                        i == Controls::wheelsRunTicks || i == Controls::oasisRunTicks || i == Controls::drainRunTicks ||
+                        i == Controls::cloudRunTicks)
+                           ? 0u
+                       : i == Controls::dunesTicks       ? 1u
+                       : i == Controls::castleClearTicks ? 2u
+                       : i == Controls::skyTicks         ? 3u
+                       : i == Controls::ridgeTicks       ? 0u
+                       : i == Controls::relayTicks       ? 1u
+                                                         : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -2363,7 +2372,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(!stage.deaths && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
     CHECK(hall && !stars && !bridge ? skipped == 0 : skipped > 0);
-    if (mummy) {
+    if (shore || shoreRun) {
+        CHECK(!stage.cleared() && stage.room().underwater && stage.swimming && stage.transfers == 1);
+        CHECK(stage.room().coastCourse() && stage.ticks == 356 && stage.fish.size() == 5);
+        CHECK(stage.player.x == 1345984 && stage.player.y == 1805456 && !stage.starCoinMask);
+        CHECK(stage.completedStars == (shoreRun ? 14u : 0u) && stage.coins == (shoreRun ? 78u : 0u));
+        CHECK(stage.extraLives == (shoreRun ? 3u : 0u));
+    } else if (mummy) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.transfers && stage.doors == 2);
         CHECK(stage.room().mummyRoom() && stage.ticks == 4728 && !stage.seconds());
         CHECK(stage.goal.timeBonus == 21200 && !stage.goal.points && !stage.goal.oneUp);
@@ -2573,7 +2588,8 @@ int main(int argc, char **argv) {
          mode == "--verify-drift" || mode == "--verify-drift-run" || mode == "--verify-iron" ||
          mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
-         mode == "--verify-mummy-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-mummy-run" || mode == "--verify-shore" || mode == "--verify-shore-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2592,7 +2608,7 @@ int main(int argc, char **argv) {
                                     "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
                                     "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
-                                    "barrage-run,tomb,tomb-run,mummy,mummy-run} ROM "
+                                    "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run} ROM "
                                     "[--scale N]");
     }
     parser();

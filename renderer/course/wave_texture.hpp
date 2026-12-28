@@ -9,7 +9,8 @@ namespace native {
 // Eight resident 16x16 frames. The shader repeats X, clamps Y and reads
 // a single RGBA8 word. Texture addresses use the DS eight-byte units.
 struct WaveTexture {
-    static constexpr unsigned base = 0x70000, waterBase = 0x76000;
+    static constexpr unsigned base = 0x70000, waterBase = 0x76000, coastBase = 0x7e000;
+    static constexpr unsigned coastShift = (coastBase - waterBase) / 8;
     static constexpr unsigned material = 0x4000;
     static constexpr unsigned frames = 8, texels = 16 * 16;
     static constexpr unsigned stride = texels * sizeof(g3::Word) / 8;
@@ -61,5 +62,5 @@ struct WaveTexture {
         }
     }
 };
-static_assert(sizeof(WaveTexture) == 8192 && WaveTexture::waterBase + sizeof(WaveTexture) <= 0x80000);
+static_assert(sizeof(WaveTexture) == 8192 && WaveTexture::coastBase + sizeof(WaveTexture) <= 0x80000);
 } // namespace native

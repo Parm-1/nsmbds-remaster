@@ -31,10 +31,11 @@ class Models {
     std::array<g3::Actor, 4> coin{}, shot{}, question{};
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
-    g3::Actor pump{}, cork{};
+    g3::Actor pump{}, cork{}, rightSign{};
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
-        g3::Actor surface{}, submerged{};
+        g3::Actor surface{};
+        std::array<g3::Actor, 2> submerged{};
         std::array<g3::Actor, 4> dune{};
         std::array<g3::Actor, 3> button{}, redButton{};
         std::array<g3::Actor, 8> perch{}, bank{};
@@ -43,6 +44,7 @@ class Models {
         std::vector<g3::Actor> shooting;
     };
     std::unique_ptr<Sewer> sewer;
+    std::array<std::vector<g3::Actor>, 2> fish;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     std::array<g3::Actor, 2> toggle{};
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};

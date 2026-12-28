@@ -77,6 +77,8 @@ constexpr Route routes[] = {
     {"barrage-run", Controls::barrageRun, Controls::barrageRunTicks, "1-1", 14},
     {"mummy", Controls::mummy, Controls::mummyTicks, "2-9"},
     {"mummy-run", Controls::mummyRun, Controls::mummyRunTicks, "1-1", 14},
+    {"shore", Controls::shore, Controls::shoreTicks, "3-1"},
+    {"shore-run", Controls::shoreRun, Controls::shoreRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
     {"tomb-run", Controls::tombRun, Controls::tombRunTicks, "1-1", 14},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
@@ -125,13 +127,14 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
-                                                "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
-                                                "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
-                                                "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
-                                                "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy or mummy-run");
+                    throw std::invalid_argument(
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
+                        "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
+                        "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
+                        "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
+                        "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, shore or shore-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -261,7 +264,7 @@ struct Options {
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
-                       "tomb-run|mummy|mummy-run]"
+                       "tomb-run|mummy|mummy-run|shore|shore-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "
@@ -376,7 +379,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 14);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 15);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;
