@@ -21,10 +21,25 @@ build/play/g3_play --rom "/path/to/game.nds"
 | Program | What runs |
 | --- | --- |
 | [g3_play](renderer/play/README.md) | The original game with the melonDS 1.1 core, Vulkan graphics, dual screens, sound and saves. Compatibility across every level is unverified. |
-| [g3_course](renderer/course/README.md) | A partial standalone port. Play from World 1-1 through the first tower fight and on to the red door inside the World 1 castle. The castle boss fight is unfinished. Press Enter after each clear to skip the map. The world map, many enemies, audio and saving remain unfinished. |
+| [g3_course](renderer/course/README.md) | The standalone C++ port with one 4:3 Vulkan view. Play from World 1-1 into the World 2 castle. Press Enter after each clear to skip the map. |
 | [g3_linux](renderer/README.md) | Graphics samples and trace replay for renderer development. |
 
-The [standalone build](renderer/course/port.py) compiles selected DS routines into a portable C++ library with a Linux Vulkan player. It reads course data and artwork from your ROM and runs without an emulator. The [gameplay benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) replays the same gameplay inputs in the port and the melonDS software core. Run `g3_course --rom "$rom" --play --route castle` to watch the route to the first castle boss door. The replay collects thirteen Star Coins in 21,149 gameplay ticks. To take control, omit `--route castle`. Use `--course 1-7` to start at the tower lift or `--course 1-7-2` to practice the fight. Start at the castle tightropes with `--play --course 1-8`. The [linked native replay](renderer/course/README.md#world-2-6) now clears 14 of 86 main-world course slots through World 2-6. Use `--play --route drift-run` to watch it or `--play --course 2-6` to play the latest course. The rest of the campaign still needs the ROM player. In `g3_play`, the `native` display mode selects the two-screen layout. The melonDS core still runs the game.
+### Standalone port coverage
+
+The [standalone build](renderer/course/port.py) compiles selected routines from the decompilation and reads course data and artwork from your ROM. It runs without an emulator. In `g3_play`, the `native` display option selects the two-screen layout and the melonDS core still runs the game.
+
+The [linked replay](renderer/course/README.md#world-2-castle-boss-corridor) verifies **14 of 86 course slots** through World 2-6, then reaches the corridor before Mummipokey in the World 2 castle. The boss fight and castle exit remain unfinished. All 176 areas load, but each verified clear covers only one path. Alternate exits, enemy behavior, the world map, menus, saves, sound and the second display still need work.
+
+After [building the standalone player](renderer/course/README.md#build-and-run), use your USA ROM to play from the beginning, start at the World 2 castle or watch the linked replay.
+
+```sh
+rom="/path/to/game.nds"
+build/linux/course/g3_course --rom "$rom" --play --course 1-1
+build/linux/course/g3_course --rom "$rom" --play --course 2-9
+build/linux/course/g3_course --rom "$rom" --play --route tomb-run
+```
+
+Run `build/linux/course/g3_course_core_tests --coverage "$rom"` to reproduce the counts without a GPU. The [gameplay benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) compares the port and the melonDS software core using the same gameplay inputs.
 
 ## Progress
 
