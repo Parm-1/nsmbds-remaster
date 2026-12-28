@@ -151,11 +151,13 @@ inline unsigned ActorHistory::replace(std::span<const Actor> next, const Terrain
         draws.clear();
         return 0;
     }
-    if (!edits || draws.size() != next.size()) {
+    // A camera pan can move every actor. Use the ordinary whole-list
+    // copy immediately when there are no surviving records.
+    if (!edits || !edits->matches || draws.size() != next.size()) {
         draws.assign(next.begin(), next.end());
         return unsigned(next.size());
     }
-    // Bulk copy contiguous changes (e.g. a camera pan). With scattered
+    // Bulk copy a contiguous group of changes. With scattered
     // edits, keep the unchanged records between the first and last edit.
     if (edits->matches == edits->prefix + edits->suffix) {
         auto changed = next.subspan(edits->prefix, next.size() - edits->prefix - edits->suffix);
