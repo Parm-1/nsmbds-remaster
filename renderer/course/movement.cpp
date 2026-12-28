@@ -313,6 +313,12 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto lift : course->lifts) {
         lifts.push_back({lift});
     }
+    cloud = {};
+    plants.clear();
+    plants.reserve(course->pipePlants.size());
+    for (auto rim : course->pipePlants) {
+        plants.push_back({rim});
+    }
     spiked.clear();
     spiked.reserve(course->spiked.size());
     for (auto enemy : course->spiked) {
@@ -350,7 +356,7 @@ void Stage::place(const Course::Entrance *entry) {
         auto &m = mushrooms.emplace_back(spawn);
         // During the entrance the visible mushrooms advance once
         // before the first player-controlled frame.
-        if (m.inRange(viewX)) {
+        if (m.inRange(viewX, 0, false, course->cloudCourse() ? 304 : 320)) {
             m.active = true;
             m.advance();
         }
@@ -369,11 +375,16 @@ void Stage::place(const Course::Entrance *entry) {
     cameraY = at.y - 176;
     sinking = false;
     // The desert surface accepts input before the first clock tick.
-    entranceStep = course->firstDesertCourse() && course->address.area == 1 && entry && entry->type == 0;
+    entranceStep = course->desertLead() && course->address.area == 1 && entry && entry->type == 0;
     if (entranceStep) {
         cameraLead = 32 * unit;
         cameraX = at.x - 96;
         leadLimited = cameraX <= course->left;
+    }
+    if (course->cloudCourse()) {
+        cameraY = course->top + course->height - 192;
+        upperFollow = course->walking.upper * unit;
+        lowerFollow = course->walking.lower * unit;
     }
     if (course->bridge) {
         cameraX = course->left;
@@ -416,7 +427,7 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead = 0;
         leadLimited = true;
         cameraX = at.x - 128;
-        cameraY = entry->y - 144;
+        cameraY = entry->y - (course->cloudCourse() ? course->walking.lower : 144);
         switch (transit.mouth) {
             case Pipe::Up:
                 transit.targetY -= 32 * unit;
@@ -839,7 +850,7 @@ void Stage::walkPokey(Body &b) {
 
 // Axis-separated tile probes. Normal speeds are below one tile per tick.
 // Side sensors leave room for the feet to clear a step during a jump.
-void Stage::move(Body &b, bool controlled, bool centerFoot) {
+bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     const int side = (centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
     int upper = controlled && form != Form::Small ? 19 * unit : 11 * unit;
@@ -880,6 +891,13 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
     int edge = x + probe;
     bool lowerWall = flags(edge, y - 4 * unit) & solid;
     bool upperWall = flags(edge, y - upper) & solid;
+    // Within the first fractional pixel of a ledge the descending foot
+    // still owns the contact. Allow the landing before resolving the wall.
+    bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 && (b.y & (tileSize - 1)) < unit &&
+                  (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
+    if (corner) {
+        lowerWall = false;
+    }
     bool wall = lowerWall || upperWall;
     // A vertical dive can cross the four-pixel side probe before the foot
     // probe lands. Only horizontal movement needs a sideways correction.
@@ -975,6 +993,18 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             b.vy = controlled ? 0x2000 : 0;
             b.grounded = true;
         }
+        if (!b.grounded) {
+            for (auto &platform : course->platforms) {
+                int top = platform.y * unit;
+                int reach = (platform.halfWidth - 2 + (centerFoot ? 0 : 4)) * unit;
+                if (b.y <= top && y >= top && std::abs(x - platform.x * unit) <= reach) {
+                    y = top;
+                    b.vy = controlled ? 0x2000 : 0;
+                    b.grounded = true;
+                    break;
+                }
+            }
+        }
         // Only a player triggers the spring. Ground enemies and items
         // walk across its fixed attachment line, including joined caps.
         if (!controlled && !b.grounded && firstSpring != lastSpring) {
@@ -1003,6 +1033,12 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
             y = (top & -tileSize) + tileSize + height;
             b.vy = 0;
+            if (controlled && cannon.phase == Cannon::Launch) {
+                // The cannon stops on the last pixel inside the head sensor.
+                // Allow Up to enter an overhead pipe on the next tick.
+                y -= unit;
+                cannon = {};
+            }
             if (controlled && (info & (block | brick))) {
                 strike(probe, top, info);
                 // A wide underside contact can break both plain bricks
@@ -1043,6 +1079,7 @@ void Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
         }
     }
+    return corner;
 }
 
 Course::Stone::Stone(int x, int y, unsigned settings) : x(x), y(y) {
@@ -1618,8 +1655,11 @@ Line capLine(const RockingMushroom &m, int side) {
 
 void Stage::advanceMushrooms(int viewX, int viewY) {
     auto &p = player;
+    // On the desert approach these mushrooms start one tile later
+    // than in the forest. The first visible swing depends on this step.
+    int rightMargin = course->cloudCourse() ? 304 : 320;
     for (auto &m : mushrooms) {
-        if (!m.inRange(viewX, viewY, spin.active)) {
+        if (!m.inRange(viewX, viewY, spin.active, rightMargin)) {
             if (m.active) {
                 m.reset();
             }
@@ -1763,6 +1803,16 @@ unsigned Tightrope::advance(const Body *rider) {
     }
     loaded = rider != nullptr;
     return jump;
+}
+
+// StartPlayerStompJump sets the launch velocity. Holding jump changes
+// gravity on the following ticks.
+void Stage::bounceFromEnemy() {
+    startFall = false;
+    groundTimer = 0;
+    jumping = false;
+    player.vy = -(stats.mJumpSpeed + stompJumpAdd);
+    player.grounded = false;
 }
 
 // TileMapView::AdvanceHorizontalLead looks ahead by up to 32px.
@@ -2676,7 +2726,12 @@ void Stage::advanceGoal(Controls input) {
                 p.vx = accelerate(p.vx, input, false, flat, 0);
                 p.vy = gravity(p.vy, input.jump);
                 p.x += p.vx;
-                p.y = std::min(p.y + p.vy, (pole.y + 16) * unit);
+                p.y += p.vy;
+                if (p.y >= (pole.y + 16) * unit) {
+                    // A low grab can also land on the pedestal this tick.
+                    p.y = (pole.y + 16) * unit;
+                    p.vy = 2 * unit;
+                }
                 stopAtGoalBlocker();
             } else if (goal.frame == 2) {
                 p.x = pole.x * unit; // StartTreeStartAtTargetPosX
@@ -2770,7 +2825,7 @@ void Stage::advanceGoal(Controls input) {
         return;
     }
     auto view = viewOrigin();
-    if (course->firstDesertCourse()) {
+    if (course->desertLead()) {
         // AdvanceHorizontalLead widens the lead to 40 pixels on the
         // dismount. Keep the full view during the victory close-up and
         // let the player run off into the castle in the same framing.
@@ -3355,7 +3410,10 @@ void Stage::step(Controls input) {
     bool diving = pound.phase == GroundPound::Phase::Dive;
     int pipeSide = 0;
     if (!guided || (cannon.phase == Cannon::Launch && cannon.frame)) {
-        move(p, true);
+        if (move(p, true)) {
+            // Resolving a fractional side overlap doesn't start a hard landing.
+            falling = false;
+        }
         if (doorFall && !p.grounded) {
             // A free door exit takes four startup steps. Vertical speed
             // becomes visible to the motion handler on the third step.
@@ -3472,7 +3530,7 @@ void Stage::step(Controls input) {
         }
     }
     if (course->goal && tryGoal()) {
-        if (course->firstDesertCourse()) {
+        if (course->desertLead()) {
             followHall(p.x, before.x, p.vx);
         }
         return;
@@ -3527,8 +3585,24 @@ void Stage::step(Controls input) {
             }
         }
     }
-    if (course->firstDesertCourse()) {
-        followHall(p.x, before.x, p.vx);
+    // Preserve fractional camera motion for actors on moving platforms.
+    // Rendering and activation use the integer viewport origin.
+    int cloudView = old.x * unit;
+    if (course->cloudZone && !leadLimited) {
+        cloudView = before.x + cameraLead - 128 * unit;
+    }
+    if (course->desertLead()) {
+        if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
+            int target = cannon.pipe->x - 128 + (cameraLead >> 12);
+            cameraX = old.x + std::clamp(target - old.x, -1, 1);
+        } else if (!firstStep) {
+            followHall(p.x, before.x, p.vx);
+        }
+        // A ground-level jump leaves the horizon fixed. Track the launch
+        // to the high pipe and follow the descent until the view bottoms out.
+        if (course->cloudCourse() && (guided || old.y < course->top + course->height - 192 || p.row() < old.y)) {
+            followTower(old.y, guided);
+        }
     } else if (ropes.empty() && !course->bridge) {
         cameraX = std::clamp(old.x, p.column() - 112, p.column() - 64);
         if (course->towerShaft()) {
@@ -3569,9 +3643,17 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (!spiked.empty()) {
+    if (!spiked.empty() || course->cloudZone || !plants.empty()) {
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-        advanceSpiked(old.x, box.halfWidth, box.halfHeight);
+        if (course->cloudZone) {
+            advanceCloud(cloudView, box.halfWidth, box.halfHeight, diving);
+        }
+        if (!plants.empty()) {
+            advancePlants(old.x, box.halfWidth, box.halfHeight);
+        }
+        if (!spiked.empty()) {
+            advanceSpiked(old.x, box.halfWidth, box.halfHeight);
+        }
         if (deathTicks || transform) {
             return;
         }
@@ -3602,13 +3684,7 @@ void Stage::step(Controls input) {
         // vertical overlap with the falling row for an ordinary Goomba.
         if (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0]) {
             ++stomps;
-            startFall = false;
-            groundTimer = 0;
-            jumping = false;
-            // Goomba::StartPlayerStompJump sets the launch velocity.
-            // Holding jump changes gravity on the following ticks.
-            p.vy = -(stats.mJumpSpeed + stompJumpAdd);
-            p.grounded = false;
+            bounceFromEnemy();
             return true;
         }
         if (protection) {

@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -38,6 +39,62 @@ void copy(Bytes data, void *dest, size_t capacity) {
     require(data.size() <= capacity, "Course resource exceeds its destination");
     if (!data.empty()) {
         std::memcpy(dest, data.data(), data.size());
+    }
+}
+// Static QuadGrid pipes have collision cells but no BG2 panels. Decode the
+// shared IDokan tiles into unused character slots once. They then participate
+// in the ordinary terrain bake, scroll and damage masks with no actor draws.
+void bakePipes(g3::Terrain &t, Bytes bank, const std::bitset<0x600> &panels) {
+    constexpr unsigned characters = 0xc000 / 64;
+    std::bitset<characters> used;
+    // Reserve every referenced panel and the shared replacement tiles
+    // used by coins, switches and bumps. Unused tilesets can alias slots.
+    for (unsigned id = 0; id < panels.size(); ++id) {
+        if (id >= 0x100 && !panels[id]) {
+            continue;
+        }
+        for (unsigned tile : t.panels[id]) {
+            unsigned index = tile & 1023;
+            if (index < characters) {
+                used.set(index);
+            }
+        }
+    }
+    // IDokan contains 28 contiguous 16x16 indexed textures and three
+    // palettes. Colour variants share the same four 8x8 characters.
+    auto header = slice(bank, dword(bank, 16), 60);
+    auto pixels = slice(bank, dword(bank, 16) + dword(header, 20), 28 * 256);
+    auto colors = slice(bank, dword(bank, 16) + dword(header, 56), 3 * 512);
+    // The normal layer palettes occupy banks 0..5. BG2 banks 10..12
+    // are free across all four shared palette sets.
+    copy(colors, t.palette + 0x2a00, 3 * 512);
+    std::array<std::array<unsigned, 4>, 28> atlas{};
+    unsigned next = 38; // skip animated characters, including blank phases
+    for (unsigned i = 0; i < std::size(gQuadGridValuesTile70); ++i) {
+        auto id = gQuadGridValuesTile70[i];
+        if (!id || !panels[0x70 + i]) {
+            continue;
+        }
+        const auto &src = gTextureSourceTable[id - 1];
+        if ((src.file & 0xffff) != 0x6f9) {
+            continue;
+        }
+        require(src.texture < atlas.size() && src.palette <= 0x40, "Unknown static pipe tile");
+        auto &tiles = atlas[src.texture];
+        for (unsigned q = 0; q < 4; ++q) {
+            if (!tiles[q]) {
+                while (next < characters && used[next]) {
+                    ++next;
+                }
+                require(next < characters, "Static pipe characters exceed BG2 capacity");
+                unsigned offset = src.texture * 256 + (q / 2) * 128 + (q % 2) * 8;
+                for (unsigned y = 0; y < 8; ++y) {
+                    std::memcpy(t.characters + next * 64 + y * 8, pixels.data() + offset + 16 * y, 8);
+                }
+                tiles[q] = next++;
+            }
+            t.panels[0x70 + i][q] = u16(tiles[q] | ((10 + src.palette / 0x20) << 12));
+        }
     }
 }
 // The coin, block and quarter cycles repeat after lcm(32, 68, 36) ticks.
@@ -235,6 +292,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.launchers.clear();
     c.springs.clear();
     c.pulleys.clear();
+    c.platforms.clear();
+    c.cloudZone.reset();
+    c.pipePlants.clear();
     c.lifts.clear();
     c.spiked.clear();
     c.ropes.clear();
@@ -305,6 +365,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
+        if (c.cloudCourse() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0x93) {
+                c.platforms.push_back({x, y, (int(param & 15) + 1) * 8});
+            } else if (kind == 0x17 && !param) {
+                c.pipePlants.push_back({x + 16, y});
+            } else if (kind == 0xb7) {
+                // JugemCreator uses the referenced zone, including its vertical
+                // extent, independently of the creator's own draw position.
+                auto zones = block(8);
+                for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
+                    if (zones[i + 8] == (param & 255)) {
+                        int left = word(zones, i), top = word(zones, i + 2);
+                        c.cloudZone = {left, top, left + word(zones, i + 4), top + word(zones, i + 6), y};
+                        break;
+                    }
+                }
+                require(c.cloudZone.has_value(), "Missing cloud spawn zone");
+            }
+        }
         // World 2-1 uses the free-running variants of these actors.
         // The same IDs can be event-controlled in other courses.
         if (c.firstDesertCourse() && !word(entry, 6)) {
@@ -429,7 +509,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || !c.ropes.empty()) {
+    if (c.towerShaft() || c.cloudCourse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -585,18 +665,24 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             writer.WriteRectFromRowEntries(&w);
         }
     }
+    bakePipes(t, file(0x6f9), writer.used);
 }
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     auto address = start().address;
     // Towers and castles have separate slots in the cartridge's course table.
     constexpr unsigned exits[]{0, 2, 3, 7, 5, 8, 0, 4, 1};
-    if (!count || address.world != 1 || address.course >= std::size(exits) || !exits[address.course]) {
+    if (!count) {
         return;
     }
     if (!following) {
-        unsigned next = exits[address.course];
-        following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, next, 1});
+        if (start().firstDesertCourse()) {
+            following = std::make_unique<Level>(cart, Address{2, 2, 1});
+        } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
+            following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});
+        } else {
+            return;
+        }
     }
     following->preloadNext(cart, count - 1);
 }

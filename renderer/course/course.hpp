@@ -24,6 +24,12 @@ struct Course {
     bool firstDesertCourse() const {
         return address.world == 2 && address.course == 1;
     }
+    bool cloudCourse() const {
+        return address.world == 2 && address.course == 2;
+    }
+    bool desertLead() const {
+        return firstDesertCourse() || cloudCourse();
+    }
     unsigned viewId = 0, spawnId = 0;
     unsigned paletteIndex = 0, enemyPalette = 0;
     struct Spawn {
@@ -77,6 +83,15 @@ struct Course {
         int x, y, spacing, left, right; // wheel origin and hanging lengths in pixels
     };
     std::vector<Pulley> pulleys;
+    struct BumpPlatform {
+        int x, y, halfWidth;
+    };
+    std::vector<BumpPlatform> platforms;
+    struct CloudZone {
+        int left, top, right, bottom, altitude;
+    };
+    std::optional<CloudZone> cloudZone;
+    std::vector<Spawn> pipePlants;
     struct Lift {
         enum Axis { Vertical, Horizontal, Stream } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels

@@ -42,7 +42,7 @@ The [native encounter](bridge.cpp) uses the room's actors, the switch event link
 
 **All three castle Star Coins** — The `castle-stars` replay starts at the hall entrance. For the first coin, wait for the moving stones to separate, jump into the gap and hold Right against the smooth side of the right stone. Press Jump again to kick left. The checkpoint banks this coin. Cross the moving platforms to the second coin. Let the last rope sag, jump and hold Up under the hanging pipe. Collect the third coin on the right side of the bonus room. Return to the pipe on the left and hold Down to rejoin the hall.
 
-**World 2-1** — Start with `--play --course 2-1` or continue from the first castle. Jump over Pokeys and the Spiny, ride the moving platforms and wall kick onto the ledge beyond the checkpoint. If you land in quicksand, jump promptly. Once your centre sinks below the surface, the jump is shorter. Take the horizontal pipe on the right to the flagpole area. The native route currently ends at this castle.
+**World 2-1** — Start with `--play --course 2-1` or continue from the first castle. Jump over Pokeys and the Spiny, ride the moving platforms and wall kick onto the ledge beyond the checkpoint. If you land in quicksand, jump promptly. Once your centre sinks below the surface, the jump is shorter. Take the horizontal pipe on the right to the flagpole area. Press Enter after the clear to continue into World 2-2.
 
 The [desert simulation](desert.cpp) reads the enemies and platform paths from the cartridge. The player and enemies use the same moving surfaces. Each Pokey has a separate collision box for each swaying segment. All sizes share two resident meshes. The Vulkan vertex shader rotates each segment, and the platforms share the pulley lift textures. The tested route uses Small form, collects the first Star Coin and takes the normal exit. The Mini pipe, bonus room, some block rewards and attacks that break off individual segments are unfinished.
 
@@ -180,7 +180,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -730,6 +730,30 @@ python3 renderer/course/benchmark.py --rom "$rom" --route desert --compare-actor
 The optional cartridge test compares the player position, velocity, form, coins, Star Coin count and remaining time with a clean USA replay across all 2,357 ticks. It checks the integer camera position outside the room switch under black and the final close-up. The native view keeps its full 4:3 framing during the salute. Separate checks cover a missed opening jump and a fall into quicksand.
 
 The Vulkan tests compare every pixel of the incremental renderer with a full native redraw at the selected scale. The [paired benchmark](../play/README.md#world-2-1) times the original game and the native port on the same controller sequence.
+
+### World 2-2
+
+Press Enter after World 2-1 or start with `--play --course 2-2`. Run under the first group of Koopas. After the second group, jump across the pipe and use the next jump to stomp Lakitu above the red pipe. Cross the checkpoint, jump from the cannon rim and ride both rocking mushrooms. The native progression currently ends at the flagpole exit.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-2 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route cloud-run --headless
+build/linux/course/g3_course_tests --verify-cloud "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-cloud-run "$rom" --scale 1
+```
+
+| Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
+|---|---|---:|---:|---:|---:|
+| `cloud` | 2-2 | 1,896 | 6 | 0 | 0 |
+| `cloud-run` | 1-1 | 27,637 | 87 | 14 | 2 |
+
+Both clear World 2-2 with one stomp, the checkpoint, 100 flagpole points, 18,400 time bonus points and zero deaths. The cartridge test compares fixed-point position, velocity, form, both coin counts and the clock against a clean USA replay for every tick in World 2-2 (checksum `4bc94868`). It checks Lakitu's movement on both approaches and checks the camera outside the victory zoom. The native view keeps the full 4:3 frame during that zoom.
+
+The [cloud encounter](cloud.cpp) runs on fixed simulation ticks. Models, animation poses and the two platform widths are prepared once. Spinies reuse four slots. The loader maps static pipe graphics from the ROM into unused terrain characters. Vulkan bakes the pipe tiles with the rest of the terrain, so scrolling past a pipe requires no separate draw. The [paired benchmark](../play/README.md#world-2-2) uses the same inputs in both runtimes.
+
+This verifies one main path. A separate 1,582-tick test stops on the cannon rim, presses Down, then holds Up near the top of the shot. It checks the eleven coins, entry to the bonus room and the first steps after emerging. The view follows the shot at fixed scale during the original game's zoom. Completing the upper route and the bonus room, riding an empty cloud and collecting all three Star Coins in this course remain unverified or incomplete. Platform bumps from below, hand positions during throws, shell bounces and some enemy animations differ from the DS. The Vulkan tests compare two native render paths. They do not establish pixel identity with the DS.
+
+On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,278 terrain workgroups out of 1,456,128 and reused 136 frames. Across all nine courses at 1×, it dispatched 7,939,914 out of 21,225,216 and reused 2,126 frames. These counts measure the work skipped by the incremental renderer. Device power and frame time require hardware measurements.
 
 ### Compare with the original game
 

@@ -517,6 +517,48 @@ static void pulleys() {
     CHECK(lift.fall == 0x200);
 }
 
+static void cloudContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 72;
+    room->spawnY = 104;
+    room->platforms.push_back({72, 120, 32});
+    room->cloudZone = {128, 0, 400, 192, 48};
+    room->pipePlants.push_back({200, 160});
+    Stage s(*room);
+    s.player = {72 * u, 119 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.player.grounded && s.player.y == 120 * u);
+    CHECK(s.cloud.phase == CloudRider::Absent);
+    s.player = {128 * u, 128 * u};
+    s.step({});
+    CHECK(s.cloud.phase == CloudRider::Growing && s.cloud.body.y == 48 * u);
+    // The entrance can be stomped, but a side contact is harmless.
+    s.cloud.age = 150;
+    s.player = {s.cloud.body.x, 46 * u};
+    s.step({});
+    CHECK(!s.dying() && !s.stomps);
+    s.cloud.phase = CloudRider::Following;
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    CHECK(s.cloud.phase == CloudRider::Absent && !s.plants.front().extension());
+    s.player = {200 * u, 151 * u};
+    s.plants.front().cycle = 32;
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    s.player = {128 * u, 122 * u};
+    auto &egg = s.cloud.shells.front();
+    egg = {{128 * u, 125 * u}, CloudRider::Shell::Thrown};
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    CHECK(egg.state == CloudRider::Shell::Inactive);
+}
+
 static void desertContacts() {
     constexpr int u = Body::unit;
     using L = Course::Lift;
@@ -3188,6 +3230,100 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
+static void cloudRun(const Cartridge &cart) {
+    Level level(cart, {1, 1, 1});
+    level.preloadNext(cart, 8);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned t = 0; t < Controls::dunesTicks; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::cloudRun(t));
+        s.dirty.clear();
+    }
+    CHECK(s.cleared() && s.canAdvance() && s.advance());
+    const auto &room = s.room();
+    CHECK(room.cloudCourse() && room.address.area == 1 && room.platforms.size() == 6);
+    CHECK(s.plants.size() == 2 && room.cloudZone && room.cloudZone->left == 1008 && room.cloudZone->right == 4320);
+    CHECK(s.mushrooms.size() == 2 && room.cannons.size() == 1);
+    CHECK(s.completedStars == 14 && s.coins == 81 && s.extraLives == 2 && !s.starCoinMask);
+    // The red pipe is solid in the collision map but its BG2 panel on
+    // disk is blank. Its rim and shaft must survive the terrain bake.
+    CHECK(room.terrain.cells[56][180] == 0xc8 && room.terrain.panels[0xc8][0] >> 12 == 11);
+    CHECK(room.terrain.panels[0xde][0] && room.terrain.panels[0xde][0] != room.terrain.panels[0xc8][0]);
+
+    // USA clean boot, frames 39348..41243. The camera stays at the
+    // original 4:3 framing during the DS victory zoom.
+    std::uint32_t hash = 2166136261u, scroll = 2166136261u, rider = 2166136261u;
+    for (unsigned t = 0; t < Controls::cloudTicks; ++t) {
+        CHECK(!s.cleared());
+        s.step(Controls::cloudRun(Controls::dunesTicks + t));
+        CHECK(!s.deaths);
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        if (t >= 1639 && t < 1823) {
+            CHECK(view.x == 4804 && view.y == 768);
+        } else {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        if ((t >= 176 && t <= 807) || (t >= 1256 && t <= 1446)) {
+            auto &b = s.cloud.body;
+            for (int v : {b.x, b.y, b.vx}) {
+                rider = (rider ^ std::uint32_t(v)) * 16777619u;
+            }
+        }
+        if (t == 90) {
+            CHECK(s.koopas.size() == 3);
+            for (auto &enemy : s.koopas) {
+                CHECK(enemy.body.grounded);
+            }
+        } else if (t == 609) {
+            CHECK(s.cloud.shells[0].state == CloudRider::Shell::Thrown);
+            CHECK(s.cloud.shells[0].body.vx == 4096 && s.cloud.shells[0].body.vy == -12288);
+        } else if (t == 807) {
+            CHECK(s.cloud.phase == CloudRider::Falling && s.stomps == 1 && s.player.vy == -16128);
+            CHECK(s.plants[1].extension() == 32);
+        } else if (t == 1201 || t == 1359) {
+            CHECK(s.onBoard() && s.player.y == (t == 1201 ? 3634746 : 3714430));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x4bc94868u && scroll == 0x337f2407u && rider == 0xc039e425u);
+    CHECK(s.cleared() && !s.canAdvance() && s.atCheckpoint() && s.goal.timeBonus == 18400 && s.goal.points == 100);
+    CHECK(!s.transfers && !s.starCoinMask && s.coins == 87 && s.completedStars == 14 && s.extraLives == 2);
+    s.restart();
+    CHECK(s.coins == 81 && s.completedStars == 14 && !s.stomps && !s.atCheckpoint());
+    // Stop on the vertical cannon, launch through the eleven coins and
+    // hold Up at the high pipe. Check the transfer and first free steps.
+    std::uint32_t bonusHash = 2166136261u;
+    for (unsigned t = 0; t <= 1581; ++t) {
+        auto input = t < 1138 ? Controls::cloud(t) : Controls{};
+        if (t >= 1138 && t < 1190) {
+            input.vertical = 1;
+        } else if (t >= 1310 && t < 1375) {
+            input.vertical = -1;
+        }
+        s.step(input);
+        bonusHash = towerSample(bonusHash, s);
+        if (t == 1313) {
+            CHECK(s.cannon.phase == Stage::Cannon::Launch && s.camera().y == 570);
+        } else if (t == 1349) {
+            CHECK(s.camera().y == 352 && s.player.row() == 415 && !s.player.vy);
+        } else if (t == 1454) {
+            CHECK(s.transfers == 1 && s.room().address.area == 2 && s.camera().y == 560);
+        }
+        s.dirty.clear();
+    }
+    CHECK(bonusHash == 0xa06f0193u && s.coins == 98 && !s.deaths && s.player.grounded && s.ticks == 1359);
+    std::cout << "cloud_run_frames=" << Controls::cloudRunTicks << " cloud_hash=" << std::hex << hash
+              << " bonus_pipe_hash=" << bonusHash << std::dec << '\n';
+}
+
 static void desert(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 7);
@@ -3571,6 +3707,7 @@ int main(int argc, char **argv) {
     mushrooms();
     pulleys();
     desertContacts();
+    cloudContacts();
     springWindowAndRing();
     launchers();
     movingStones();
@@ -3618,6 +3755,7 @@ int main(int argc, char **argv) {
         thirdCourse(cart, true);
         tower(cart);
         desert(cart);
+        cloudRun(cart);
         // Exercise both benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
         cpuSample<true>(cart, false);

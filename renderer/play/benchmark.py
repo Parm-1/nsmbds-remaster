@@ -13,16 +13,17 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'relay': 6072, 'canopy': 7873, 'summit': 8445,
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
-                'walls': 4540, 'desert': 2357, 'dunes': 25741}
+                'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
+            'cloud': ('cloud-run', 'dunes', '2-2'),
             'desert': ('dunes', 'castle-clear', '2-1'),
             'walls': ('spire', 'summit', '1-7')}
 # Native tick and number of intervening DS world-map ticks at each exit.
 HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['summit'], 1033), (COURSE_TICKS['duel'], 1526), (COURSE_TICKS['ridge'], 1106),
-            (COURSE_TICKS['sky'], 1224), (COURSE_TICKS['castle-clear'], 1659))
+            (COURSE_TICKS['sky'], 1224), (COURSE_TICKS['castle-clear'], 1659), (COURSE_TICKS['dunes'], 880))
 
 
 def course_inputs(course, route):
@@ -44,7 +45,14 @@ def relay_movie(inputs):
         if len(inputs) <= tick:
             continue
         bridge = [4095] * length
-        if tick == COURSE_TICKS['castle-clear']:
+        if tick == COURSE_TICKS['dunes']:
+            # After the 2-1 exit, walk right and confirm on the map.
+            # The first controllable tick of 2-2 is DS frame 39348.
+            bridge[460:620] = [4095 ^ 16] * 160
+            for start in range(550, 751, 50):
+                for i in range(start, start + 6):
+                    bridge[i] ^= 1
+        elif tick == COURSE_TICKS['castle-clear']:
             # Advance through the castle exit and the next world's map.
             # A clean boot releases control at DS frame 36111.
             for i in range(1550):
@@ -221,6 +229,8 @@ def compare_course(args, player, movie):
               'hall': 'First castle hall to the boss door',
               'desert': 'World 2-1 through the flagpole exit',
               'dunes': 'World 1-1 through World 2-1',
+              'cloud': 'World 2-2 through the flagpole exit',
+              'cloud-run': 'World 1-1 through World 2-2',
               'bridge': 'First castle through the bridge switch and exit',
               'castle-stars': 'First castle via all three Star Coins to the boss door',
               'duel': 'World 1-1 through the first tower fight',
@@ -307,6 +317,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'cloud': ('5048,944', '6', '0', 'small', '1', '0', '0'),
+                    'cloud-run': ('5048,944', '87', '0', 'small', '1', '0', '0'),
                     'dunes': ('1016,496', '81', '0', 'small', '0', '1', '1'),
                     'bridge': ('1288,464', '16', '0', 'small', '2', '2', '0'),
                     'castle-stars': ('4278,432', '20', '0', 'small', '2', '7', '2'),
@@ -336,6 +348,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'cloud': ('1', '2-2', '1', '0', '0', '18400', '100', '0', '0'),
+                        'cloud-run': ('1', '2-2', '1', '14', '2', '18400', '100', '0', '0'),
                         'dunes': ('1', '2-1', '2', '14', '2', '13100', '800', '0', '0'),
                         'bridge': ('1', '1-8', '3', '1', '0', '22350', '0', '0', '0'),
                         'castle-stars': ('0', '1-8', '1', '3', '0', '0', '0', '0', '438'),
@@ -350,10 +364,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes') and fields.get('checkpoint') != '1':
+                if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
-                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes'):
-                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0', 'castle-stars': '0', 'bridge': '1', 'castle-clear': '1', 'desert': '0', 'dunes': '0'}.get(route, '2')
+                if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run'):
+                    doors = {'duel': '3', 'ridge': '0', 'sky': '0', 'castle': '0', 'hall': '0', 'castle-stars': '0', 'bridge': '1', 'castle-clear': '1', 'desert': '0', 'dunes': '0', 'cloud': '0', 'cloud-run': '0'}.get(route, '2')
                     if (fields.get('doors'), fields.get('final_view')) != (doors, '0'):
                         raise SystemExit('Unexpected final room or door count')
                 pixels = image.read_bytes()

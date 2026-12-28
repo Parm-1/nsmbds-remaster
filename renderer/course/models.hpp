@@ -38,9 +38,16 @@ class Models {
         g3::Actor head{}, body{};
         std::array<g3::Actor, 6> spiny{};
         // Width in 16-pixel quads, including the two end caps.
-        std::array<g3::Actor, 17> lifts{};
+        std::array<g3::Actor, 17> lifts{}, platforms{};
     };
     std::unique_ptr<Desert> desert;
+    struct CloudModels {
+        g3::Actor egg{};
+        std::array<g3::Actor, 8> plant{}, emerge{}, cloud{}, idle{};
+        std::array<g3::Actor, 16> throwing{};
+        std::array<g3::Actor, 4> falling{};
+    };
+    std::unique_ptr<CloudModels> sky;
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
     struct Arena {
         std::array<g3::Actor, Stage::Door::opening> open{}, close{};

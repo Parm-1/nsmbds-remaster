@@ -248,6 +248,19 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 The `dunes` benchmark times all eight segments, excluding 8,527 frames between courses. The native clear requires 81 coins, fourteen Star Coins, two bonus lives and zero deaths. Both native routes finish in area 2 at the end of the flagpole sequence. The original game still runs both DS screens and additional systems. Compare the reported timings as different workloads.
 
+#### World 2-2
+
+```sh
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route cloud --runs 2
+python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route cloud-run --runs 2
+```
+
+`cloud` measures 1,896 gameplay ticks starting at DS frame 39,348. A clean DS save reaches this point by clearing the first eight courses and spending another 880 frames exiting World 2-1 and entering World 2-2. The standalone run starts in World 2-2 with an empty coin counter. The measured inputs match the last segment of `cloud-run` exactly.
+
+`cloud-run` measures all 27,637 gameplay ticks in nine segments. It excludes 9,407 DS frames between courses as well as the boot sequence. The native run finishes with 87 coins, fourteen Star Coins, two bonus lives and no deaths. Both routes check the checkpoint, Lakitu stomp, 100 flagpole points and 18,400 time bonus points. The DS runtime also runs the second screen and systems that the standalone port still lacks.
+
 #### Earlier courses
 
 To stop at World 1-5, run

@@ -676,8 +676,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     const Course *hall = nullptr;
-    bool desertActors = false;
-    unsigned liftWidths = 0;
+    bool desertActors = false, cloudActors = false;
+    unsigned liftWidths = 0, platformWidths = 0;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -695,6 +695,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             pulleys |= !room->pulleys.empty();
             desertActors |= !room->spiked.empty();
+            cloudActors |= room->cloudZone.has_value() || !room->pipePlants.empty();
+            for (auto &platform : room->platforms) {
+                platformWidths |= 1u << (platform.halfWidth / 8);
+            }
             for (auto &lift : room->lifts) {
                 liftWidths |= 1u << (lift.width / 16);
             }
@@ -712,7 +716,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                                               room->stones.size() + room->dryBones.size() + room->cannons.size() +
                                               7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                                               4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                                              3 * room->lifts.size());
+                                              3 * room->lifts.size() + room->platforms.size() +
+                                              room->pipePlants.size() + (room->cloudZone ? 6 : 0));
         }
     }
     visible.reserve(capacity + 16);
@@ -1020,7 +1025,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         ring = cache.append(p, 2.f);
         ring.yaw = true;
     }
-    if (desertActors || liftWidths) {
+    if (desertActors || cloudActors || liftWidths || platformWidths) {
         desert = std::make_unique<Desert>();
     }
     if (desertActors) {
@@ -1044,6 +1049,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             part = cache.append(p, 0x1200 / 4096.f);
             part.yaw = true;
         }
+    }
+    if (desertActors || cloudActors) {
         auto data = unpack(cart.file(0x5eb).subspan(4));
         auto motionData = unpack(cart.file(0x5ea).subspan(4));
         Model spiny(gpu, data, 0, 0x5ac00, 0x14500);
@@ -1054,6 +1061,82 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             p.animate(clip, 29 * i / desert->spiny.size(), parent);
             spiny.shape(p, 0, 0, 0);
             desert->spiny[i] = cache.append(p, 1.f);
+        }
+    }
+    if (cloudActors) {
+        sky = std::make_unique<CloudModels>();
+        // The four compressed banks follow the 640 bytes of height-band
+        // textures. Their selectors are uploaded once with the models.
+        Model rider(gpu, cart.file(FILE_ENEMY_JUGEM_BODY_NSBMD), 0, 0x5b280, 0x148a0);
+        Model cloud(gpu, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBMD), 0, 0x5b6a0, 0x14a40);
+        auto plantModel = unpack(cart.file(0x5f1).subspan(4));
+        Model plant(gpu, plantModel, 0, 0x5baa0, 0x14bc0);
+        auto data = unpack(cart.file(0x5b0).subspan(4));
+        Model egg(gpu, data, 0, 0x5bea0, 0x14cc0);
+        Pose ball(Pose::View::Front);
+        ball.send(0x13, 0);
+        egg.shape(ball, 0, 0, 0);
+        sky->egg = cache.append(ball, 0x1b00 / 4096.f);
+        auto animate = [&](auto &poses, Bytes motion, unsigned index, auto draw) {
+            auto clip = Resource{motion}.at(20).item(index);
+            for (unsigned i = 0; i < poses.size(); ++i) {
+                Pose p(Pose::View::Front);
+                unsigned frame = i * clip.u16(4) / poses.size();
+                poses[i] = draw(p, clip, frame);
+                poses[i].yaw = true;
+            }
+        };
+        auto driver = [&](Pose &p, Resource clip, unsigned frame) {
+            constexpr unsigned parent[]{0, 0, 1, 0, 3, 0};
+            p.animate(clip, frame, parent, true);
+            rider.shape(p, 0, 1, 1);
+            rider.shape(p, 0, 0, 0);
+            return cache.append(p, 1.f);
+        };
+        animate(sky->idle, cart.file(FILE_ENEMY_JUGEM_NSBCA), 0, driver);
+        animate(sky->throwing, cart.file(FILE_ENEMY_JUGEM_NSBCA), 1, driver);
+        animate(sky->falling, cart.file(FILE_ENEMY_JUGEM_NSBCA), 2, driver);
+        animate(sky->cloud, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBCA), 0, [&](Pose &p, Resource clip, unsigned frame) {
+            constexpr unsigned parent[]{0};
+            p.animate(clip, frame, parent, true);
+            cloud.shape(p, 0, 0, 0);
+            return cache.append(p, 1.f);
+        });
+        auto motion = unpack(cart.file(0x5f0).subspan(4));
+        auto vertical = [&](Pose &p, Resource clip, unsigned frame) {
+            constexpr unsigned parent[]{0, 0, 1, 1, 1, 4, 5, 6, 6};
+            p.animate(clip, frame, parent, true);
+            plant.shape(p, 5, 0, 0);
+            return cache.append(p, 1.f);
+        };
+        animate(sky->plant, motion, 0, vertical);
+        animate(sky->emerge, motion, 1, vertical);
+    }
+    if (platformWidths) {
+        // ThreePartHeightBand. The middle repeats between the two 16px caps.
+        // Keep one mesh per distinct width across all preloaded areas.
+        auto material = [&](unsigned file, unsigned offset) {
+            Resource root{cart.file(file)};
+            return TextureBank(gpu, root.at(root.word(16)), 0x5b000 + offset, 0x14800 + offset / 4)
+                .material(0, 0x10000);
+        };
+        auto left = material(FILE_ENEMY_I_M_YUKA_HIDARI_NSBTX, 0);
+        auto right = material(FILE_ENEMY_I_M_YUKA_MIGI_NSBTX, 256);
+        auto middle = material(FILE_ENEMY_I_M_YUKA_NSBTX, 512);
+        while (platformWidths) {
+            int tiles = std::countr_zero(platformWidths);
+            int half = tiles * 8;
+            unsigned base = cache.vertices.size();
+            unsigned first = cache.indices.size();
+            cache.rectangle(base, left, -half, -1, 16 - half, 15);
+            if (tiles > 2) {
+                cache.rectangle(base, middle, 16 - half, -1, half - 16, 15);
+            }
+            if (tiles > 1) {
+                cache.rectangle(base, right, half - 16, -1, half, 15);
+            }
+            desert->platforms[tiles] = cache.finish({first, 0, {}}, base);
+            platformWidths &= platformWidths - 1;
         }
     }
     if (pulleys || liftWidths) {
@@ -1520,7 +1603,61 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.scaleY = -pad.depression / 4096.f;
         visible.push_back(draw);
     }
+    if (sky && (stage.room().cloudZone || !stage.plants.empty())) {
+        for (auto &plant : stage.plants) {
+            int extent = plant.extension();
+            if (!extent) {
+                continue;
+            }
+            auto pose = extent == 32 ? sky->plant[(plant.cycle - 32) / 5 % sky->plant.size()] : sky->emerge[extent / 4];
+            pose.clip.bottom = std::clamp(plant.rim.y - int(view.y), 0, 192);
+            pose.turn = fixedTurn(plant.yaw);
+            add(pose, {plant.rim.x * Body::unit, (plant.rim.y + 32 - extent) * Body::unit}, 1, 0.44f);
+        }
+        auto egg = [&](Body b) {
+            b.y -= 6 * Body::unit;
+            add(sky->egg, b, 1, 0.39f);
+        };
+        const auto &r = stage.cloud;
+        if (r.phase != CloudRider::Absent) {
+            float scale = r.scale() / float(Body::unit);
+            auto part = [&](g3::Actor pose, float depth) {
+                float x = float(r.body.x) / Body::unit - view.x;
+                float y = float(r.body.y) / Body::unit - view.y;
+                if (x >= -20 && x <= 276 && y >= -16 && y <= 224) {
+                    pose.anchor = {x, y, scale, depth};
+                    pose.scaleY = scale;
+                    pose.turn = fixedTurn(r.yaw);
+                    visible.push_back(pose);
+                }
+            };
+            if (r.phase == CloudRider::Falling) {
+                part(sky->falling[std::min(size_t(r.animation / 5), sky->falling.size() - 1)], 0.41f);
+            } else {
+                part(sky->cloud[r.age / 20 % sky->cloud.size()], 0.43f);
+                if (r.throwing) {
+                    part(sky->throwing[std::min(size_t(r.animation / 10), sky->throwing.size() - 1)], 0.41f);
+                    if (r.animation < 119) {
+                        egg(r.held());
+                    }
+                } else {
+                    part(sky->idle[r.animation / 20 % sky->idle.size()], 0.41f);
+                }
+            }
+        }
+        for (auto &s : r.shells) {
+            if (s.state == CloudRider::Shell::Thrown) {
+                egg(s.body);
+            } else if (s.state == CloudRider::Shell::Walking) {
+                add(desert->spiny[s.age / 5 % desert->spiny.size()], s.body, s.body.vx < 0 ? -1 : 1, 0.42f);
+            }
+        }
+    }
     if (desert) {
+        for (const auto &platform : stage.room().platforms) {
+            add(desert->platforms[platform.halfWidth / 8], {platform.x * Body::unit, platform.y * Body::unit}, 1, 0.45f,
+                platform.halfWidth);
+        }
         for (const auto &lift : stage.lifts) {
             if (!lift.active) {
                 continue;

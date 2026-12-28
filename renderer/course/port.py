@@ -33,6 +33,10 @@ tables(layers, ['gBg1CharFileIds', 'gBg2CharFileIds', 'gBg3CharFileIds', 'gBg1Sc
                 'gBg2ScreenFileIds', 'gBg3ScreenFileIds', 'gFirstPaletteFileIds',
                 'gCyclePaletteFileIds', 'gSecondPaletteFileIds'])
 tables(tiles, ['gEntryOffsetsFileIds', 'gEntryDataFileIds', 'gTileFlagsBelow100', 'gTileFlagFileIds'])
+tables(tiles, ['gQuadGridValuesTile70'])
+grid = (root / 'src/ov010/quad_grid.cpp').read_text()
+parts.append('struct TextureSource { u32 file, texture, palette; };')
+parts.append('constexpr ' + select(grid, r'^const TextureSource gTextureSourceTable\[142\] = \{.*?^\};'))
 tables(tiles, ['gBg1LineScrollRowListIndices', 'gBg3LineScrollRowListIndices'])
 parts.append('constexpr ' + select(tiles, r'^s32 gParallaxFactors\[16\] = \{[^}]+\};'))
 parts.append(select(header, r'^struct LineScrollRow \{.*?^\};'))
@@ -53,13 +57,17 @@ for name in ['TileEntryBlock', 'TileRectWriter']:
 # hardcoded 32-bit object offsets. Bind it to native world coordinates instead.
 parts.append('''struct TileMapView {
     g3::Terrain &map;
+    std::bitset<0x600> used{};
     void GetOrCreateTilePage(TileRectWriter *w) {
         w->mPageIndex = w->mColumn < RECT_WRITER_COLUMN_LIMIT && w->mRow < RECT_WRITER_ROW_LIMIT
                             ? 0 : RECT_WRITER_NO_PAGE;
     }
     void StoreDecodedTile(TileRectWriter *w) {
-        if (w->mTileValue == 0 || w->mTileValue > RECT_WRITER_ATTRIBUTE_TILE_LAST)
+        if (w->mTileValue == 0 || w->mTileValue > RECT_WRITER_ATTRIBUTE_TILE_LAST) {
             map.cells[w->mRow][w->mColumn] = w->mTileValue;
+            if (w->mTileValue < used.size())
+                used.set(w->mTileValue);
+        }
     }
 ''')
 bodies = []

@@ -179,14 +179,7 @@ void Stage::advanceSpiked(int viewX, int halfWidth, int halfHeight) {
             if (star) {
                 enemy.defeated = true;
                 enemy.active = false;
-            } else if (!exitProtection && !transform && !protection) {
-                if (form == Form::Small) {
-                    die();
-                } else {
-                    pound = {};
-                    changeForm(Form::Small);
-                    protection = 60;
-                }
+            } else if (hitHazard()) {
                 return;
             }
             break;

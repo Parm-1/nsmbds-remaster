@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "movement.hpp"
+#include <algorithm>
+#include <cstdlib>
+
+namespace native {
+namespace {
+constexpr int unit = Body::unit;
+using Shell = CloudRider::Shell;
+constexpr int rise = 32, exposed = 62, wait = 56;
+} // namespace
+
+bool Stage::hitHazard() {
+    if (exitProtection || transform || protection || deathTicks) {
+        return false;
+    }
+    if (form == Form::Small) {
+        die();
+    } else {
+        pound = {};
+        changeForm(Form::Small);
+        protection = 60;
+    }
+    return true;
+}
+
+int PipePlant::extension() const {
+    return std::clamp(std::min(cycle, 2 * rise + exposed - cycle), 0, rise);
+}
+
+void Stage::advancePlants(int viewX, int halfWidth, int halfHeight) {
+    for (auto &plant : plants) {
+        int x = plant.rim.x;
+        if (plant.defeated || x > viewX + 320 || x < viewX - 64) {
+            plant.cycle = -2;
+            continue;
+        }
+        int dx = player.x - x * unit;
+        int target = dx < 0 ? -0x4000 : 0x4000;
+        if (plant.cycle < 0) {
+            ++plant.cycle;
+            plant.yaw = target;
+            continue;
+        }
+        plant.yaw += std::clamp(target - plant.yaw, -0x600, 0x600);
+        // A pipe stays closed under the player. Finish turning before
+        // playing the retraction clip in reverse.
+        if ((plant.cycle || std::abs(dx) >= 28 * unit) && (plant.cycle != rise + exposed || plant.yaw == target)) {
+            plant.cycle = (plant.cycle + 1) % (2 * rise + exposed + wait);
+        }
+        int top = plant.rim.y - plant.extension();
+        if (top == plant.rim.y || player.y <= top * unit || player.y - 2 * halfHeight >= plant.rim.y * unit ||
+            std::abs(player.x - x * unit) >= halfWidth + 8 * unit) {
+            continue;
+        }
+        if (star) {
+            plant.defeated = true;
+        } else if (hitHazard()) {
+            return;
+        }
+    }
+}
+
+Body CloudRider::held() const {
+    // Move the egg from behind the cloud to the raised hand during wind-up.
+    int height = std::clamp(animation - 40, 0, 8) + 8;
+    auto turn = fixedTurn(yaw);
+    return {body.x - 8 * turn[0] + 10 * turn[1], body.y - height * unit};
+}
+
+void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving) {
+    int viewX = viewFixed >> 12;
+    auto &r = cloud;
+    auto &b = r.body;
+    auto &zone = *course->cloudZone;
+    bool inside = player.x >= zone.left * unit && player.x <= zone.right * unit && player.y >= zone.top * unit &&
+                  player.y <= zone.bottom * unit;
+    for (auto &egg : r.shells) {
+        if (egg.state == Shell::Inactive) {
+            continue;
+        }
+        auto &s = egg.body;
+        if (s.column() < viewX - 64 || s.column() > viewX + 320 || s.row() > course->top + course->height + 32) {
+            egg.state = Shell::Inactive;
+            continue;
+        }
+        ++egg.age;
+        s.vy = std::min(s.vy + 0x300, 4 * unit);
+        int speed = s.vy;
+        move(s, false, true);
+        if (s.grounded && egg.state == Shell::Thrown) {
+            s.vy = -(speed >> 1);
+            s.vx = s.vx * 7 / 8;
+            if (std::abs(s.vx) <= 0x800 && speed < 0x800) {
+                egg.state = Shell::Walking;
+                s.vx = player.x < s.x ? -0x800 : 0x800;
+                s.vy = 0;
+            }
+        }
+        if (std::abs(player.x - s.x) < halfWidth + 8 * unit && player.y > s.y - 14 * unit &&
+            player.y - 2 * halfHeight < s.y - 2 * unit) {
+            if (star) {
+                egg.state = Shell::Inactive;
+            } else if (hitHazard()) {
+                return;
+            }
+        }
+    }
+
+    if (r.phase == CloudRider::Absent) {
+        if (r.delay) {
+            --r.delay;
+        } else if (inside) {
+            r.phase = CloudRider::Growing;
+            b = {(viewX + 128) * unit, zone.altitude * unit, -0x2000};
+            r.viewX = viewFixed;
+            r.age = r.turns = r.animation = r.yaw = 0;
+            r.target = 0x2000;
+            r.acceleration = 0x120;
+        }
+        return;
+    }
+    if (r.phase == CloudRider::Falling) {
+        b.vy = std::min(b.vy + 0x300, 4 * unit);
+        b.y += b.vy;
+        ++r.animation;
+        if (b.row() > course->top + course->height + 48) {
+            r.phase = CloudRider::Absent;
+            // End notification starts the creator lockout, then its per-child
+            // timer resumes. The first lockout tick runs on removal.
+            r.delay = 0xff - 1 + 0x80;
+        }
+        return;
+    }
+    // Jugem applies the previous camera displacement after its own step.
+    // Re-evaluate steering only when it reaches a target velocity.
+    int angle = std::clamp((player.x - b.x) / 64, -0x4000, 0x4000);
+    r.yaw += std::clamp((angle - r.yaw) / 16, -0x200, 0x200);
+    Body previousHand = r.animation == 118 ? r.held() : Body{};
+    b.vx += std::clamp(r.target - b.vx, -r.acceleration, r.acceleration);
+    b.x += b.vx + viewFixed - r.viewX;
+    r.viewX = viewFixed;
+    ++r.age;
+    ++r.animation;
+    bool growing = r.phase == CloudRider::Growing;
+    if (r.phase == CloudRider::Leaving) {
+        if (b.column() > viewX + 288) {
+            r.phase = CloudRider::Absent;
+            r.delay = 0x80;
+        }
+        return;
+    }
+    if (b.vx == r.target) {
+        if (growing) {
+            r.acceleration = std::max(0x60, r.acceleration - 0x60);
+            if (++r.turns >= 3 && r.scale() == unit) {
+                r.phase = CloudRider::Following;
+                r.animation = 0;
+            }
+        }
+        int center = (viewX + 128) * unit;
+        if (r.phase == CloudRider::Following) {
+            if (player.x <= center - 24 * unit) {
+                center += 24 * unit;
+            } else if (player.x >= center + 24 * unit) {
+                center -= 24 * unit;
+            }
+        }
+        r.target = b.x > center ? -0x2000 : 0x2000;
+    }
+
+    if (!growing) {
+        if (!inside) {
+            r.phase = CloudRider::Leaving;
+            r.target = 0x2000;
+            r.throwing = false;
+            return;
+        }
+        // The 80-frame throw plays at half speed. Release on animation
+        // frame 59. Keep the four slots alive independently of the rider.
+        if (!r.throwing) {
+            if (std::ranges::any_of(r.shells, [](const auto &s) { return s.state == Shell::Inactive; })) {
+                r.throwing = true;
+                r.animation = 0;
+            }
+        } else if (r.animation == 119) {
+            // Only the rider allocates slots. One was free at wind-up
+            // and none can be taken until this release.
+            auto slot = std::ranges::find(r.shells, Shell::Inactive, &Shell::state);
+            auto s = previousHand;
+            int dx = player.x - b.x;
+            int bias = std::abs(dx) < 32 * unit ? 0x200 : 0x800;
+            s.vx = std::clamp((player.vx >> 1) + (dx < 0 ? -bias : bias), -0x2000, 0x2000);
+            s.vy = -0x3000;
+            *slot = {s, Shell::Thrown};
+        } else if (r.animation >= 161) {
+            r.throwing = false;
+            r.animation = 0;
+        }
+    }
+    int extent = r.scale() * 8;
+    int top = b.y - 2 * extent;
+    if (r.scale() > unit / 2 && std::abs(b.x - player.x) < extent + halfWidth && player.y > top &&
+        player.y - 2 * halfHeight < b.y) {
+        if (star || diving || (!player.grounded && player.vy > 0 && player.y - top < 8 * unit)) {
+            if (!star && !diving) {
+                ++stomps;
+                bounceFromEnemy();
+            }
+            r.phase = CloudRider::Falling;
+            r.animation = 0;
+            r.throwing = false;
+            b.vy = -unit;
+        } else if (!growing) {
+            // Grow-in accepts stomps but does no side damage.
+            hitHazard();
+        }
+    }
+}
+} // namespace native

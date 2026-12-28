@@ -353,7 +353,24 @@ struct Controls {
     // clear. Keep that input in the castle, even when 2-1 is resident.
     static constexpr bool startsNextCourse(unsigned tick) {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
-               tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks;
+               tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks;
+    }
+    // World 2-2. Stomp the cloud rider, then cross the cannon and both
+    // rocking mushrooms. Release the controls on the pole.
+    static constexpr unsigned cloudTicks = 1896;
+    static Controls cloud(unsigned tick) {
+        if (tick >= 1450) {
+            return {};
+        }
+        static constexpr unsigned edges[] = {158,  182,  289,  323,  372,  395,  457,  493,  533,  553,
+                                             674,  707,  772,  806,  923,  932,  970,  1001, 1029, 1049,
+                                             1082, 1109, 1141, 1178, 1212, 1249, 1310, 1347, 1382, 1419};
+        auto first = std::begin(edges);
+        return {1, true, bool((std::upper_bound(first, std::end(edges), tick) - first) & 1)};
+    }
+    static constexpr unsigned cloudRunTicks = dunesTicks + cloudTicks;
+    static Controls cloudRun(unsigned tick) {
+        return tick < dunesTicks ? dunes(tick) : cloud(tick - dunesTicks);
     }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
@@ -388,6 +405,34 @@ struct MovingLift {
         return origin.axis == Course::Lift::Stream ? 3 : 1;
     }
     int advance();
+};
+
+struct PipePlant {
+    Course::Spawn rim;
+    int cycle = -2, yaw = -0x4000;
+    bool defeated = false;
+    int extension() const;
+};
+
+struct CloudRider {
+    enum Phase { Absent, Growing, Following, Leaving, Falling };
+    Phase phase = Absent;
+    Body body{};
+    int target = 0x2000, acceleration = 0x120;
+    int turns = 0, age = 0, animation = 0, delay = 0, viewX = 0;
+    int yaw = 0;
+    bool throwing = false;
+    // JugemCreator limits the number of simultaneous Spinies.
+    struct Shell {
+        Body body{};
+        enum State { Inactive, Thrown, Walking } state = Inactive;
+        unsigned age = 0;
+    };
+    std::array<Shell, 4> shells{};
+    int scale() const {
+        return std::min(Body::unit, 1 + age * 0x20);
+    }
+    Body held() const;
 };
 
 struct SpikedEnemy {
@@ -503,14 +548,14 @@ struct RockingMushroom {
     std::array<std::int16_t, 2> turn{4096, 0};
     int angle = 0;
     bool active = false;
-    bool inRange(int viewX, int viewY = 0, bool gliding = false) const {
+    bool inRange(int viewX, int viewY = 0, bool gliding = false, int rightMargin = 320) const {
         int offset = (x >> 12) - viewX;
         if (gliding) {
             // Alternate camera follow widens the actor creation area.
             // Test the course object row, not the moving cap.
             return offset >= -320 && offset <= 624 && (active || spawnY <= viewY + 400);
         }
-        return offset >= -320 && offset <= 256 + 320;
+        return offset >= -320 && offset <= 256 + rightMargin;
     }
     void advance(bool occupied = false);
     void reset();
@@ -701,6 +746,10 @@ class Stage {
     bool entranceStep = false, sinking = false;
     void advanceLifts(int viewX, int oldY);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
+    bool hitHazard();
+    void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
+    void advancePlants(int viewX, int halfWidth, int halfHeight);
+    void bounceFromEnemy();
     void walkPokey(Body &b);
     bool landOnLift(Body &b, int oldY, bool controlled);
     unsigned ropeJump = 0;
@@ -763,7 +812,8 @@ class Stage {
     void followTower(int previous, bool guided);
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
-    void move(Body &b, bool player, bool centerFoot = false);
+    // True when the descending foot caught a corner at the side probe.
+    bool move(Body &b, bool player, bool centerFoot = false);
     void replace(int x, int y, std::uint16_t tile);
     void spawn();
 
@@ -789,6 +839,8 @@ public:
     std::vector<StarCoin> starCoins;
     std::vector<MovingLift> lifts;
     std::vector<SpikedEnemy> spiked;
+    std::vector<PipePlant> plants;
+    CloudRider cloud{};
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
     std::vector<LaunchPad> launchers;
