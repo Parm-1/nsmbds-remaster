@@ -729,6 +729,33 @@ static void currentBubbles() {
     }
 }
 
+static void waterlineDeath() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 384;
+    room->spawnX = 80;
+    room->spawnY = 98;
+    room->water = Course::Water{64, 0, 0, 0, 21};
+    for (int offset : {-1, 0}) {
+        Stage s(*room);
+        // The first swim update lifts the player by 0xb0, then
+        // StartDeadPose lifts by two pixels before the depth test.
+        s.player.y = 98 * u + 0xb0 + offset;
+        s.enemies.push_back({s.player.x, s.player.y});
+        s.step({});
+        CHECK(s.dying() && s.player.y == 96 * u + offset);
+        CHECK(s.swimDeathTick() == unsigned(offset == 0));
+        for (unsigned i = 0; i < 31; ++i) {
+            CHECK(!s.player.vy);
+            s.step({});
+        }
+        CHECK(s.player.vy == (offset ? -0x3400 : -0x3000));
+        s.restart();
+        CHECK(!s.dying() && !s.swimDeathTick());
+    }
+}
+
 static void currentContacts() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -4139,7 +4166,7 @@ static std::vector<Address> driftRun(const Cartridge &cart) {
 // Replay the linked prefix once. Each milestone ends at a different
 // point in the castle and only the walk out of the arena counts as a clear.
 static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
-    const auto deaths = s.deaths;
+    auto deaths = s.deaths;
     CHECK(Controls::startsNextCourse(Controls::mummyRunTicks) && s.advance());
     CHECK(s.room().coastCourse() && s.room().viewId == 0 && !s.room().underwater);
     CHECK(s.room().water && s.waterLevel() == 208 && s.room().water->alpha == 21);
@@ -4296,6 +4323,47 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     CHECK(shown == 4155 && bubbles == 0x7579019eu);
     std::cout << "jets_run_frames=" << Controls::jetsRunTicks << " jets_hash=" << std::hex << hash
               << " scroll=" << scroll << " bubbles=" << bubbles << std::dec << " visible=" << shown << '\n';
+
+    // The USA trace continues into a fish on update 3032. Compare
+    // through the life deduction, before the DS returns to the map.
+    hash = scroll = 2166136261u;
+    unsigned hitPose = 0, risePose = 0;
+    for (unsigned t = Controls::jetsTicks; t < Controls::swimHitTicks - 1; ++t) {
+        s.step(Controls::swimHit(t));
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        CHECK(s.swimDeathTick() == (t < 3032 ? 0 : t - 3031));
+        if (s.dying()) {
+            auto draw = models.draw(s, view);
+            CHECK(!draw.empty() && gpu.coverage.valid(draw.front()));
+            auto &player = draw.front();
+            CHECK(player.anchor[3] == 0.25f && player.anchor[2] == 1);
+            if (t == 3032) {
+                hitPose = player.pose;
+                CHECK(s.player.y == 2007552 && !s.player.vy);
+            } else if (t == 3063) {
+                risePose = player.pose;
+                CHECK(s.player.y == 2007552 && s.player.vy == -0x3000 && risePose != hitPose);
+            } else if (t < 3067 && t > 3063) {
+                CHECK(player.pose == risePose);
+            } else if (t == 3067 || t == 3140) {
+                CHECK(player.pose != risePose);
+            }
+            if (t == 3140) {
+                CHECK(s.player.vy == Body::unit);
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x2a20b085u && scroll == 0x009e5698u);
+    CHECK(s.ticks == 2790 && s.player.x == 10936192 && s.player.y == 2019776);
+    CHECK(s.atCheckpoint() && s.deaths == deaths + 1 && s.coins == 80);
+    ++deaths;
+    s.step({});
+    CHECK(s.atCheckpoint() && !s.dying() && !s.swimDeathTick() && !s.ticks);
+    CHECK(s.room().address.area == 2 && s.player.x == 5341184 && s.player.y == 2031616);
+    CHECK(s.coins == 80 && s.seconds() == 300 && s.completedStars == 14);
 
     // Hold against the ceiling. The swimming side probe releases one
     // pixel earlier than the standing probe when falling past a corner.
@@ -5625,6 +5693,7 @@ int main(int argc, char **argv) {
     underwaterContacts();
     underwaterUpdates();
     currentBubbles();
+    waterlineDeath();
     currentContacts();
     fishGenerators();
     chuteContacts();

@@ -26,6 +26,7 @@ class Models {
         std::array<g3::Actor, 5> celebrate{};
         g3::Actor slide{}, slip{}, wait{};
     } small, large;
+    std::vector<g3::Actor> swimDeath;
     using Rising = std::array<g3::Actor, 16>;
     Rising mushroom{}, flower{}, star{}, life{};
     std::array<g3::Actor, 4> coin{}, shot{}, question{};

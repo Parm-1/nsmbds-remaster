@@ -931,6 +931,15 @@ struct Controls {
     static Controls jetsRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : jets(tick - mummyRunTicks);
     }
+    // Extend the last stroke pattern through a fish hit, then wait
+    // for the native checkpoint retry in the same room.
+    static constexpr unsigned swimHitTicks = 3142;
+    static Controls swimHit(unsigned tick) {
+        if (tick < jetsTicks) {
+            return jets(tick);
+        }
+        return tick <= 3032 ? Controls{1, false, (tick - 2560) % 36 < 13} : Controls{};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -1620,6 +1629,7 @@ class Stage {
         return (form == Form::Small ? 16 : 27) * Body::unit;
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
+    bool submergedDeath = false;
     int cameraX, cameraY;
     PathScroll scroll;
     Bellows bellows;
@@ -1857,6 +1867,11 @@ public:
     }
     int pipeEdge() const {
         return transit.edge;
+    }
+    // StartDeadPose, then StartDeathRise at the end of the pause.
+    static constexpr unsigned deathPause = 31, deathFlight = 77;
+    unsigned swimDeathTick() const {
+        return submergedDeath ? deathTicks : 0;
     }
     bool dying() const {
         return deathTicks != 0;

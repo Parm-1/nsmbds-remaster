@@ -26,7 +26,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 **15 of 86 main-world course slots have a verified clear.** A [continuous replay](renderer/course/README.md#world-2-castle-boss-and-key) clears seven courses in World 1 and eight in World 2. It finishes the World 2 castle by defeating Mummipokey, collecting the key and walking out of the arena.
 
-The port continues into [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening). The native replay enters the beach pipe, swims through two schools of Cheep Cheeps, crosses the checkpoint and navigates the currents above and below seven underwater pipes. The route ends before the flagpole, so World 3-1 remains outside the clear count.
+The port continues into [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening). The native replay enters the beach pipe, swims through two schools of Cheep Cheeps, crosses the checkpoint and navigates the currents above and below seven underwater pipes. A separate replay follows a fish collision through the underwater death animation and a direct checkpoint retry. World 3-1 remains outside the clear count because the route ends before the flagpole.
 
 The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 

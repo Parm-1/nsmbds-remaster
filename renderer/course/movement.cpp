@@ -378,6 +378,7 @@ void Stage::place(const Course::Entrance *entry) {
     fireDelay = horizontalFrames = 0;
     floorShape = flat;
     stride = groundTimer = deathTicks = exitProtection = 0;
+    submergedDeath = false;
     enemies.clear();
     koopas.clear();
     koopas.reserve(course->koopas.size());
@@ -4508,6 +4509,10 @@ void Stage::die() {
     ++deaths;
     deathTicks = 1;
     player.y -= 2 * unit;
+    // StartDeathRise tests the shifted pose against the surface. Keep
+    // the result even when the rising player crosses the waterline.
+    submergedDeath =
+        course->underwater || (course->water && player.y >= (course->water->level + 32) * unit - waterRise);
     player.vx = player.vy = 0;
     player.grounded = false;
 }
@@ -4936,16 +4941,19 @@ void Stage::step(Controls input) {
         // StartDeadPose pauses the player, then StartDeathRise launches
         // vertically before relinquishing the current attempt.
         ++deathTicks;
-        if (deathTicks == 32) {
-            p.vy = -0x3400;
-        }
-        if (deathTicks > 32) {
+        if (deathTicks == deathPause + 1) {
+            p.vy = submergedDeath ? -0x3000 : -0x3400;
+        } else if (submergedDeath && deathTicks > deathPause + 1 + deathFlight) {
+            // The DS removes a life at the end of this timer. The port
+            // resumes at the checkpoint without going through the map.
+            respawn();
+        } else if (deathTicks > deathPause + 1) {
             // SlotPlayer::AdvanceDeathRiseAndFall applies the previous
             // speed before selecting the next band, including the slow apex.
             int acceleration = p.vy < -0x2800 ? 0x100 : p.vy < -0x800 ? 0x400 : p.vy < 0x800 ? 0xc0 : 0x580;
             p.y += p.vy;
-            p.vy = std::min(4 * unit, p.vy + acceleration);
-            if (p.row() > viewOrigin().y + 216) {
+            p.vy = std::min(submergedDeath ? unit : 4 * unit, p.vy + acceleration);
+            if (!submergedDeath && p.row() > viewOrigin().y + 216) {
                 respawn();
             }
         }

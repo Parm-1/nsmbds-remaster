@@ -178,6 +178,10 @@ struct ContactTransform {
     }
 };
 
+// In the USA player clips DEAD_POSE has 24 distinct keys. All 18
+// animated channels of SWIM_DEAD store one key per four updates.
+constexpr unsigned deathPoseKeys = 24, swimDeathStep = 4;
+
 struct Pose {
     g3::Geometry geometry;
     void send(unsigned op, Word w) {
@@ -1097,6 +1101,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
         if (swimming) {
+            // StartDeath clears the power state and faces the camera.
+            // Only water levels need these poses, and only the small mesh.
+            if (!big) {
+                auto hit = unpack(cart.file(FILE_PLAYER_PL2_LZ_BIN));
+                swimDeath.reserve(deathPoseKeys + 1 + Stage::deathFlight / swimDeathStep);
+                for (unsigned i = 0; i < deathPoseKeys; ++i) {
+                    swimDeath.push_back(player(hit, 21, i, Pose::View::Front));
+                }
+                for (unsigned i = 0; i <= Stage::deathFlight; i += swimDeathStep) {
+                    swimDeath.push_back(player(finishing, 68, i, Pose::View::Front));
+                }
+            }
             // SWIM_WAIT, SWIM and PADDLE_TWO share the player skeleton.
             character.floatPose = player(finishing, 58, 0);
             for (unsigned i = 0; i < character.swim.size(); ++i) {
@@ -2460,7 +2476,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (!hidden &&
         (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0)) {
-        add(pose, p, pose.yaw ? 1 : stage.facing, 0.25f);
+        if (auto tick = stage.swimDeathTick()) {
+            unsigned key = tick <= Stage::deathPause ? std::min(tick, deathPoseKeys) - 1
+                                                     : deathPoseKeys + (tick - Stage::deathPause - 1) / swimDeathStep;
+            add(swimDeath.at(key), p, 1, 0.25f);
+        } else {
+            add(pose, p, pose.yaw ? 1 : stage.facing, 0.25f);
+        }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
         const auto &wave = flag[goal->secret];

@@ -1117,6 +1117,7 @@ build/linux/course/g3_course --rom "$rom" --play --route jets --headless
 build/linux/course/g3_course_core_tests --benchmark-jets "$rom"
 build/linux/course/g3_course_tests --verify-jets "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-jets-run "$rom" --scale 1
+build/linux/course/g3_course_tests --verify-swim-hit "$rom" --scale 4
 ```
 
 | Replay | Start | Updates | Clears | Coins | Star Coins | Extra lives |
@@ -1131,6 +1132,10 @@ build/linux/course/g3_course_tests --verify-jets-run "$rom" --scale 1
 The `shore` route ends mid-stroke at (328, 440) in area 2 with 293 seconds left. The `shoal` route follows the same opening, sinks below the first school and passes over the next one. It ends at (1320, 392) with the checkpoint active and 266 seconds left. The `jets` route then collects a second moving coin and swims through the currents. It ends at (2632, 490) with 239 seconds left.
 
 The [portable checks](core_tests.cpp) compare fixed-point player state and camera position over all 3,000 updates against the USA replay. They also check the random stream and 4,155 visible bubble placements after the checkpoint. They check the first five placed fish and all five generated spawns. Three alternate approaches hit a large fish on update 445, a replacement fish on update 991 or a large fish near the floor on update 1,665. [Paired timing](../play/README.md#world-3-1-beach-and-underwater-opening) uses the same input sequence from a fresh save.
+
+The separate `--verify-swim-hit` test continues the last stroke pattern into a fish on update 3,033. The player pauses for 31 updates, rises and sinks. The [DS player code](../../src/ov010/slot_player.cpp) checks depth after moving the player two pixels up. At least 32 pixels below the surface, the launch speed is three pixels per update and the fall speed caps at one. The portable tests compare movement and camera coordinates through the update where the DS deducts a life. The native player retries directly at the underwater checkpoint on update 3,142. It skips the return to the world map.
+
+Only courses with water load the two extra player clips. The player holds the first clip’s last key until launch. All animated channels of the second clip advance once every four updates. The renderer bakes the 44 distinct poses once and selects the corresponding mesh during play. The test compares automatic Vulkan draws with a full redraw through the checkpoint reset.
 
 On room entry the simulation selects the camera rules and collision probes. It also checks which moving platforms and enemies the room can spawn, including lifts that first appear offscreen. During play it skips inactive groups. Actors advance once in contact order. If one disappears, later survivors move into the gap in that same pass. This preserves projectile hits, coin pickups and the order of random draws. Wall probes in the same tile share a lookup.
 
@@ -1161,6 +1166,7 @@ The incremental Vulkan tests compare every pixel with a full redraw of the same 
 | `shoal-run` at 1× | 5,224 | 16,709,279 | 45,288,960 |
 | `jets` | 110 | 1,048,240 | 2,304,000 |
 | `jets-run` at 1× | 5,224 | 17,200,547 | 46,210,560 |
+| `--verify-swim-hit` | 117 | 1,062,991 | 2,413,056 |
 
 Headless timing submits every frame. The window can skip unchanged frames while still running the simulation.
 
