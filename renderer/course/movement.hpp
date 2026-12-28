@@ -1546,7 +1546,8 @@ class Stage {
     bool skidding = false;
     bool wasGrounded = false;
     struct {
-        bool lead, walkingBounds, followHeight, insetProbes, hasFish, movingPlatforms, contactEnemies;
+        bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
+            desert;
     } roomRules{};
     bool enterPassage(Controls);
     void advanceDoor();
@@ -1779,6 +1780,15 @@ public:
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
     std::vector<WaterCurrent> currents;
+    bool hasDesertActors() const {
+        return roomRules.desert;
+    }
+    bool hasMechanisms() const {
+        return roomRules.mechanisms;
+    }
+    bool hasAquaticActors() const {
+        return roomRules.aquatic;
+    }
     auto activeCurrents() const {
         return std::span(currents).subspan(firstCurrent, lastCurrent - firstCurrent);
     }

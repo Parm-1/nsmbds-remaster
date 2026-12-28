@@ -129,6 +129,7 @@ class Models {
     std::unique_ptr<std::array<g3::Actor, 12>> wings;
     std::unique_ptr<std::array<g3::Actor, 16>> flyingWalk;
     std::vector<g3::Actor> visible;
+    void drawMechanisms(const Stage &, g3::Camera);
 
 public:
     Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level);

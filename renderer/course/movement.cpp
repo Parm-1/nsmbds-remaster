@@ -297,7 +297,8 @@ void Stage::place(const Course::Entrance *entry) {
     bool fixedHorizon = course->coastCourse() && (course->address.area == 1 || course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
     roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
-    roomRules.hasFish = course->fishCapacity() != 0 || !course->chomps.empty();
+    roomRules.aquatic =
+        course->fishCapacity() || !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty();
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -504,6 +505,13 @@ void Stage::place(const Course::Entrance *entry) {
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms = !seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !course->lifts.empty() ||
                                 !ropes.empty() || !wheels.empty() || !squares.empty() || !hoppers.empty();
+    // Models may be resident for the entire replay. Skip whole groups
+    // of draws based on this room's spawns, including delayed ones.
+    roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
+                       !hoppers.empty() || !spiked.empty();
+    roomRules.mechanisms = course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
+                           !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
+                           !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
                                !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
@@ -655,7 +663,7 @@ void Stage::place(const Course::Entrance *entry) {
     if (!course->angledCoins.empty()) {
         spawnAngledCoins(viewOrigin().x);
     }
-    if (roomRules.hasFish) {
+    if (roomRules.aquatic) {
         spawnFish(viewOrigin().x);
     }
 }
@@ -5850,12 +5858,20 @@ void Stage::step(Controls input) {
     int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
     const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
-    if (!currents.empty()) {
-        advanceCurrents(old.x, before, centre);
-    }
-    if (!angledCoins.empty() || (nextAngledCoin < course->angledCoins.size() &&
-                                 course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
-        advanceAngledCoins(old.x);
+    if (roomRules.aquatic) {
+        if (!currents.empty()) {
+            advanceCurrents(old.x, before, centre);
+        }
+        if (!angledCoins.empty() || (nextAngledCoin < course->angledCoins.size() &&
+                                     course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
+            advanceAngledCoins(old.x);
+        }
+        if (!course->chomps.empty()) {
+            advanceChomp(old.x);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
     }
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
@@ -5899,12 +5915,6 @@ void Stage::step(Controls input) {
     }
     if (course->pendulum) {
         advancePendulum(old.x, before, input);
-    }
-    if (!course->chomps.empty()) {
-        advanceChomp(old.x);
-        if (deathTicks || transform) {
-            return;
-        }
     }
     // Preserve fractional camera motion for actors on moving platforms.
     // Rendering and activation use the integer viewport origin.
@@ -6008,7 +6018,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (roomRules.hasFish && !chomp.caught) {
+    if (roomRules.aquatic && !chomp.caught) {
         advanceFish(old.x, old.y);
         if (deathTicks || transform) {
             return;
