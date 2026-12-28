@@ -873,6 +873,21 @@ The extra tile IDs replace some full rectangular dispatches with smaller lists o
 
 For a [paired gameplay benchmark](../play/README.md#world-2-3-main-exit), use `--native-route drain` or `--native-route drain-run`.
 
+#### Drawing deep water with a flat color
+
+The [model loader](models.cpp) checks the bottom row of all eight animation frames after applying each pool's opacity. When those pixels have one RGBA value per pool, the moving strip ends 17 native pixels below the waterline. A pair of triangles fills the rest of the original 480-pixel depth with that color. The same vertex and fragment shaders draw both parts. If a loaded bank needs more than one color on its bottom row, the mesh keeps the full textured strip.
+
+World 2-3 and World 3-1 use different opacities. Loading both adds eight vertices and twelve indices to one shared mesh. The pool quad comes before the animated strip in the index buffer and the beach quad comes after it. Each draw selects the strip and its own quad. This keeps one draw per surface and requires no extra per-frame uploads. Lava keeps its original 32-pixel strip because its texture coordinates advance at a different rate.
+
+A diagnostic build counted calls to the [fragment shader's](../shaders/g3.frag) RGBA8 water texture lookup on Mesa llvmpipe. Both players ran headless at 1× with the default attachment clears.
+
+| Replay | Updates | Lookups in [21a5bfb](https://github.com/Parm-1/nsmbds-remaster/commit/21a5bfb96b09ee4876d58443826cfb4f88b81163) | Lookups with the flat quad | Reduction |
+|---|---:|---:|---:|---:|
+| World 2-3 `drain` | 5,305 | 26,732,294 | 3,461,894 | 87.05% |
+| World 3-1 `coast` | 4,828 | 3,508,473 | 2,338,809 | 33.34% |
+
+These counts cover water sampling only. The GPU still rasterizes and blends the tinted pixels. Driver optimizations, texture caches and other work affect frame time and power. The regular player omits the diagnostic counters.
+
 #### Reusing solid terrain during a pan
 
 The [damage tracker](pan_damage.hpp) selects the most frequent uniform, opaque palette entry in the panel definitions. A cached bit mask identifies 8×8 characters filled entirely with that entry. For each output tile, the tracker intersects the masks across both camera positions and the intervening characters. If the entire footprint matches, the foreground hides both backgrounds and Vulkan can skip the tile. A palette change, transparency or animation disqualifies the character. The tile stays marked as foreground so an actor moving away or a changing counter still exposes the correct colour.
@@ -1172,7 +1187,7 @@ Only courses with water load the two extra player clips. The player holds the fi
 
 On room entry the simulation selects the camera rules and collision probes. It also checks which moving platforms and enemies the room can spawn, including lifts that first appear offscreen. During play it skips inactive groups. Actors advance once in contact order. If one disappears, later survivors move into the gap in that same pass. This preserves projectile hits, coin pickups and the order of random draws. Wall probes in the same tile share a lookup.
 
-The beach has its own waterline and opacity. It shares a Vulkan wave mesh with the earlier pools. A texture offset selects the precomputed opacity and frame. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
+The beach has its own waterline and opacity. It [shares the animated strip](#drawing-deep-water-with-a-flat-color) with the earlier pools. A texture offset selects the precomputed opacity and frame, and the index range selects the matching tint. The [sea layers](../../src/ov010/scrolling_quad_grid.cpp) set the entire cave underwater. The port skips surface physics and wave draws there. [Small](../../src/ov025/pukupuku.cpp) and [large](../../src/ov067/big_pukupuku.cpp) Cheep Cheeps share resident animation poses within each size. Only nearby fish advance and test for collisions.
 
 Each [rectangular generator](../../src/ov025/pukupuku_creator.cpp) counts eight updates inside its zone, then checks for a free slot every 31 updates. The native runtime reserves space for two children per generator on room entry. A child reuses the small fish poses. Leaving the active area or taking a hit frees its slot. Missing zone references are ignored. Generators and moving coins share a local random stream initialized from the clean USA replay at room entry. Other playthroughs can diverge because the port does not yet model every consumer of the shared DS random stream.
 

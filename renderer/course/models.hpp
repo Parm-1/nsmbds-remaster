@@ -37,8 +37,7 @@ class Models {
     g3::Actor pump{}, cork{}, rightSign{};
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
-        g3::Actor surface{};
-        std::array<g3::Actor, 2> submerged{};
+        std::array<g3::Actor, 2> surface{}, submerged{};
         std::array<g3::Actor, 4> dune{};
         std::array<g3::Actor, 3> button{}, redButton{};
         std::array<g3::Actor, 8> perch{}, bank{};

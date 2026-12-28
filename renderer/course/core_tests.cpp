@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 #include <ctime>
 #include <iostream>
 #include <optional>
@@ -1722,8 +1723,13 @@ static void surfaceColors() {
         unsigned a = ((value / 8 + 1) * 21 - 1) / 32;
         CHECK(water.pixels[i] == (expand(c) | (expand(31 - c) << 8) | (expand(c + 1) << 16) | ((8 * a + a / 4) << 24)));
     }
-    indices.fill(255);
+    // Only the clamped row must match across all eight animation frames.
+    for (unsigned f = 0; f < WaveTexture::frames; ++f) {
+        std::fill_n(indices.begin() + f * WaveTexture::texels + 15 * 16, 16, 255);
+    }
     CHECK(WaveTexture(indices, small, 20).flatBottom());
+    indices[6 * WaveTexture::texels + 15 * 16] = 0;
+    CHECK(!WaveTexture(indices, small, 20).flatBottom());
     expectError<std::runtime_error>([&] { WaveTexture bad(indices, small, 32); });
 }
 
@@ -4011,7 +4017,10 @@ static void sideRoom(Stage &s, Models &models, const Resources &gpu) {
         scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
         for (auto &actor : models.draw(s, view)) {
             CHECK(gpu.coverage.valid(actor));
-            waves += actor.effect == g3::Actor::Effect::Lava;
+            if (actor.effect == g3::Actor::Effect::Lava) {
+                CHECK(actor.count == 136 * 6);
+                ++waves;
+            }
             loaded += actor.effect == g3::Actor::Effect::Rope && actor.turn[0] != 0;
         }
         for (auto &bubble : s.bubbles) {
@@ -4392,6 +4401,7 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
             if (draw.effect == g3::Actor::Effect::Water) {
                 water = true;
                 CHECK(draw.paletteShift >= WaveTexture::coastShift);
+                CHECK(draw.count == 137 * 6);
             }
         }
         CHECK(!water || t < 219);
@@ -4717,9 +4727,40 @@ static std::array<Address, 2> coastRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 15);
     struct SandResources final : Resources {
+        std::array<g3::Word, 2> tints{};
+        void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
+            Resources::writeTexture(offset, bytes);
+            if (offset == WaveTexture::waterBase || offset == WaveTexture::coastBase) {
+                CHECK(bytes.size() == sizeof(WaveTexture));
+                auto &color = tints[offset == WaveTexture::coastBase];
+                std::memcpy(&color, bytes.last(sizeof(color)).data(), sizeof(color));
+            }
+        }
         void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
                         std::span<const g3::ActorPose> poses) override {
             Resources::loadActors(vertices, indices, poses);
+            // The continuous route loads both opacities at once. Verify
+            // the two index ranges meet the shared strip without a gap.
+            CHECK(tints[0] && tints[1] && tints[0] != tints[1]);
+            unsigned water = 0;
+            for (auto pose : poses) {
+                auto at = [&](unsigned i) -> const g3::Vertex & {
+                    return vertices[pose.baseVertex + indices[pose.first + i]];
+                };
+                if (pose.count != 138 * 6 || at(6).texture != WaveTexture::waterBase / 8) {
+                    continue;
+                }
+                ++water;
+                CHECK(at(6).position[1] == 4 && at(7).position[1] == -17);
+                for (unsigned i : {0u, 137u * 6}) {
+                    CHECK(at(i).position[0] == 0 && at(i + 5).position[0] == 272);
+                    CHECK(at(i).position[1] == -17 && at(i + 5).position[1] == -480);
+                    for (unsigned j = i; j < i + 6; ++j) {
+                        CHECK(!at(j).texture && !at(j).paletteMode && at(j).rgba == tints[i != 0]);
+                    }
+                }
+            }
+            CHECK(water == 1);
             // Unlike the iron ball, these 16x16 reflections are baked
             // into every joint pose. Stale UVs leave the spikes dark.
             float low = 16, high = 0;
@@ -5371,7 +5412,7 @@ static void chuteRun(const Cartridge &cart) {
             } else if (t == 2742 || t == 2813 || t == 2965) {
                 CHECK(s.waterLevel() == 672 - int(t - 2741));
                 CHECK(!draws.empty() && draws.back().effect == g3::Actor::Effect::Water);
-                CHECK(draws.back().count == (!cadence && t == 2965 ? 6u : 136u * 6));
+                CHECK(draws.back().count == (!cadence && t == 2965 ? 6u : 137u * 6));
                 if (t == 2813 && cadence == 26) {
                     CHECK(draws.back().flatWaterRows == 9);
                 }

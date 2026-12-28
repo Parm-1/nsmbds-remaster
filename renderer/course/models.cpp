@@ -12,6 +12,11 @@ namespace {
 using g3::Word;
 #include "koopa.inc"
 
+// With one texel per pixel and a two-pixel trough, even the lowest
+// crest samples the clamped final texture row from here down.
+constexpr int waterBand = 15 + 2, waterDepth = 480;
+static_assert(waterWave.scale == 4096 && waterWave.firstHeight + waterWave.secondHeight <= 2 * 4096);
+
 // The cartridge digest is checked before decoding. These readers cover the
 // MDL0, TEX0, JNT0 and VIS0 records used by the resident character models.
 struct Resource {
@@ -572,10 +577,8 @@ struct Cache {
         return finish(a, base);
     }
 
-    // One immutable strip spans the viewport plus a 16px alignment
-    // margin. Each pair of vertices carries its two angular offsets.
-    g3::Actor wave(g3::ActorUpload &gpu, Bytes bytes, const WaveParameters &params, unsigned alpha,
-                   g3::Actor *submerged = nullptr, bool reuseStrip = false) {
+    static std::optional<Word> uploadWave(g3::ActorUpload &gpu, Bytes bytes, const WaveParameters &params,
+                                          unsigned alpha) {
         static_assert(StoneTextures::base + sizeof(StoneTextures) <= WaveTexture::waterBase);
         static_assert(lavaWave.scale == 0xc00 && waterWave.scale == 0x1000);
         bool water = params.scale == 0x1000;
@@ -596,35 +599,46 @@ struct Cache {
         WaveTexture surface(tex.range(tex.word(20), tex.u16(12) * 8), tex.range(tex.word(56), tex.u16(48) * 8), alpha);
         unsigned address = !water ? WaveTexture::base : alpha == 21 ? WaveTexture::coastBase : WaveTexture::waterBase;
         gpu.writeTexture(address, std::as_bytes(std::span(surface.pixels)));
-        // Under the last texture row the sampler clamps. If the whole
-        // row is constant across all frames, bake that color into a
-        // screen quad so submerged views can reuse it without sampling.
-        if (submerged && surface.flatBottom()) {
-            unsigned first = vertices.size();
-            g3::Actor tint{unsigned(indices.size()), 0, {0, 0, 1, 0.08f}};
-            tint.effect = g3::Actor::Effect::Water;
-            rectangle(first, {}, 0, 0, 256, 192);
-            for (unsigned i = first; i < vertices.size(); ++i) {
-                vertices[i].rgba = surface.pixels.back();
-            }
-            *submerged = finish(tint, first);
+        return water && surface.flatBottom() ? std::optional{surface.pixels.back()} : std::nullopt;
+    }
+
+    void tint(unsigned base, Word color, int width, int top, int bottom) {
+        auto first = vertices.size();
+        rectangle(base, {}, 0, top, width, bottom);
+        for (auto &v : std::span(vertices).subspan(first)) {
+            v.rgba = color;
         }
-        // Both opacities use the same vertices and displacement. The
-        // instance selects the pre-modulated bank together with its frame.
-        if (reuseStrip) {
-            return {};
-        }
+    }
+
+    g3::Actor submerged(Word color) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {0, 0, 1, 0.08f}};
+        a.effect = g3::Actor::Effect::Water;
+        tint(base, color, 256, 0, 192);
+        return finish(a, base);
+    }
+
+    // One immutable strip spans the viewport plus a 16px alignment
+    // margin. Each pair of vertices carries its two angular offsets.
+    using Tints = std::array<std::optional<Word>, 2>;
+    g3::Actor wave(const WaveParameters &params, Tints colors = {}) {
+        bool water = params.scale == 0x1000;
+        int band = !water ? 32 : colors[0] || colors[1] ? waterBand : waterDepth;
         Material m{(water ? WaveTexture::waterBase : WaveTexture::base) / 8, WaveTexture::material};
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         a.effect = water ? g3::Actor::Effect::Water : g3::Actor::Effect::Lava;
+        if (colors[0]) {
+            tint(base, *colors[0], 272, waterBand, waterDepth);
+        }
+        int strip = int(vertices.size() - base);
         for (int i = 0; i <= 136; ++i) {
             if (i) {
                 for (int offset : {-2, -1, 0, 0, -1, 1}) {
-                    indices.push_back(g3::Index(i * 2 + offset));
+                    indices.push_back(g3::Index(strip + i * 2 + offset));
                 }
             }
-            for (float y : {4.f, water ? -480.f : -32.f}) {
+            for (float y : {4.f, -float(band)}) {
                 vertices.push_back(
                     {{float(i * 2), y, float((i * params.firstStep) & 65535), float((i * params.secondStep) & 65535)},
                      params.firstHeight / 4096.f,
@@ -634,7 +648,38 @@ struct Cache {
                      m.palette});
             }
         }
+        if (colors[1]) {
+            tint(base, *colors[1], 272, waterBand, waterDepth);
+        }
         return finish(a, base);
+    }
+
+    std::array<g3::Actor, 2> water(g3::ActorUpload &gpu, Bytes bytes, const std::array<const Course::Water *, 2> &pools,
+                                   std::array<g3::Actor, 2> &submergedViews) {
+        Tints colors;
+        bool flat = true;
+        for (unsigned i = 0; i < pools.size(); ++i) {
+            if (pools[i]) {
+                colors[i] = uploadWave(gpu, bytes, waterWave, pools[i]->alpha);
+                if (colors[i]) {
+                    submergedViews[i] = submerged(*colors[i]);
+                } else {
+                    flat = false;
+                }
+            }
+        }
+        // Both opacities share the strip. Keep it full height if any
+        // loaded bank needs per-pixel sampling below the waterline.
+        auto pose = wave(waterWave, flat ? colors : Tints{});
+        std::array<g3::Actor, 2> ranges{pose, pose};
+        if (colors[0] && colors[1]) {
+            // [pool quad][animated strip][coast quad]. Each draw
+            // selects the strip and only its own six extra indices.
+            ranges[0].count -= 6;
+            ranges[1].first += 6;
+            ranges[1].count -= 6;
+        }
+        return ranges;
     }
 
     // SunaSurface draws two strips with shared endpoints. Store the
@@ -1565,15 +1610,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
         }
-        for (auto *water : surfaces) {
-            if (water) {
-                bool reuse = sewer->surface.count != 0;
-                auto strip = cache.wave(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), waterWave, water->alpha,
-                                        &sewer->submerged[water->bank()], reuse);
-                if (!reuse) {
-                    sewer->surface = strip;
-                }
-            }
+        if (surfaces[0] || surfaces[1]) {
+            sewer->surface = cache.water(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), surfaces, sewer->submerged);
         }
         // The castle can load on its own without a water room.
         if (auto *switchRoom = waterSwitch ? waterSwitch : sandRoom ? sandRoom : redRoom) {
@@ -1715,7 +1753,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     if (hall) {
         castle = std::make_unique<Castle>();
-        castle->surface = cache.wave(gpu, cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX), lavaWave, 31);
+        Cache::uploadWave(gpu, cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX), lavaWave, 31);
+        castle->surface = cache.wave(lavaWave);
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
             TextureBank rope(gpu, cord.at(cord.word(16)), 0x5d800, 0x6640);
@@ -3272,22 +3311,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         // DrawIfSetAndNotBelowBound raises the visual waterline by two
         // pixels without moving the simulation's centre sensor.
         int y = stage.waterLevel() - 2 - int(view.y);
-        // A crest can dip two pixels. Below it the sampler clamps
-        // to row 15, checked across all eight frames at upload time.
-        constexpr int flat = 15 + 2;
-        static_assert(waterWave.firstHeight + waterWave.secondHeight <= 2 * 4096);
-        // Only claim a full-width lower band if the 480-pixel strip
-        // reaches the bottom of the display. Keep the original mesh.
+        // Only claim a full-width tint if the quad reaches the bottom.
         unsigned bank = stage.room().water->bank();
         auto &submerged = sewer->submerged[bank];
-        bool reachesBottom = submerged.count && y >= 192 - 480;
-        if (reachesBottom && y <= -flat) {
+        bool reachesBottom = submerged.count && y >= 192 - waterDepth;
+        if (reachesBottom && y <= -waterBand) {
             visible.push_back(submerged);
-        } else if (y < 196 && y >= -480) {
-            auto surface = sewer->surface;
+        } else if (y < 196 && y >= -waterDepth) {
+            auto surface = sewer->surface[bank];
             surface.paletteShift = bank * WaveTexture::coastShift;
-            if (reachesBottom && y + flat < 192) {
-                surface.flatWaterRows = (192 - y - flat) / 8;
+            if (reachesBottom && y + waterBand < 192) {
+                surface.flatWaterRows = (192 - y - waterBand) / 8;
             }
             wave(surface, waterWave, y, stage.waterTicks + 1);
         }
