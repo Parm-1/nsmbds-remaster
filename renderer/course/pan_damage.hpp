@@ -328,11 +328,20 @@ class PanDamage {
     // A subpixel step may leave all samples unchanged. When the
     // texel changes but the same characters cover each tile, publish
     // the new offset and retain the near-layer transparency mask.
-    unsigned panUniform(unsigned i, unsigned top, unsigned x, g3::TerrainDamage &damage,
-                        g3::TerrainScroll &scroll) const {
+    unsigned panUniform(unsigned i, unsigned x, g3::TerrainDamage &damage, g3::TerrainScroll &scroll,
+                        bool maskDistant = false) const {
         const auto &layer = terrain.layers[i];
+        unsigned top = scroll.top[i];
         unsigned left = scroll.rows[i][0] - 1;
         unsigned next = (((x - layer.left) * layer.rows[top].horizontalRate) >> 12) & 511u;
+        // Even a subpixel near step can hide changes on the distant
+        // layer. Clip those first, then add the near layer's own damage.
+        if (maskDistant) {
+            Coverage solid(opaque, next, top);
+            for (unsigned r = 0; r < 24; ++r) {
+                damage.tiles[r] &= ~solid(r);
+            }
+        }
         if (left == next) {
             return 0;
         }
@@ -564,6 +573,33 @@ class PanDamage {
         }
     }
 
+    void panBands(g3::Camera before, g3::Camera after, unsigned dx, unsigned dy, g3::TerrainDamage &changed,
+                  g3::TerrainScroll &scroll) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto &layer = terrain.layers[i];
+            unsigned line = firstLine(layer, after.y);
+            unsigned touched;
+            if (!dy && (uniformLayers & (1u << i))) {
+                touched = panUniform(i, after.x, changed, scroll);
+            } else if (dy && firstLine(layer, before.y) != line) {
+                uniformLayers &= ~(1u << i);
+                touched = project<false, true>(i, line, before, after, changed, scroll);
+            } else if (dx || (scrolling & (1u << i))) {
+                if (uniformBand(i, line)) {
+                    uniformLayers |= 1u << i;
+                }
+                touched = project<false, false>(i, line, before, after, changed, scroll);
+            } else {
+                // The camera moved vertically but this layer stayed
+                // on its previous map lines. Its offsets still apply.
+                continue;
+            }
+            if (i == 0 && touched && hasOpaque) {
+                hideDistant(after, changed, (touched + 7) / 8);
+            }
+        }
+    }
+
 public:
     PanDamage(const g3::Terrain &t, bool nearMask) : terrain(t), maskNear(nearMask) {}
 
@@ -693,28 +729,13 @@ public:
         }
         cover = Cover::Unknown;
         g3::TerrainDamage changed;
-        for (unsigned i = 0; i < 2; ++i) {
-            const auto &layer = terrain.layers[i];
-            unsigned line = firstLine(layer, after.y);
-            unsigned touched;
-            if (!dy && (uniformLayers & (1u << i))) {
-                touched = panUniform(i, line, after.x, changed, scroll);
-            } else if (dy && firstLine(layer, before.y) != line) {
-                uniformLayers &= ~(1u << i);
-                touched = project<false, true>(i, line, before, after, changed, scroll);
-            } else if (dx || (scrolling & (1u << i))) {
-                if (uniformBand(i, line)) {
-                    uniformLayers |= 1u << i;
-                }
-                touched = project<false, false>(i, line, before, after, changed, scroll);
-            } else {
-                // The camera moved vertically but this layer stayed
-                // on its previous map lines. Its offsets still apply.
-                continue;
-            }
-            if (i == 0 && touched && hasOpaque) {
-                hideDistant(after, changed, (touched + 7) / 8);
-            }
+        if (!dy && uniformLayers == 3) {
+            // Both layers still cover the LCD with one static rate each.
+            // Use their published map lines and project each X only once.
+            auto distant = panUniform(0, after.x, changed, scroll);
+            panUniform(1, after.x, changed, scroll, distant && hasOpaque);
+        } else {
+            panBands(before, after, dx, dy, changed, scroll);
         }
 
         unsigned x = (left & 8191) >> 7, y = (top & 4095) >> 6;

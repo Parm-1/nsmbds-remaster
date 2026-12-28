@@ -2507,6 +2507,44 @@ static void consecutivePans() {
     CHECK(changes.emptyForeground().tiles[0] == ~24u);
 }
 
+static void uniformPanOcclusion() {
+    auto t = std::make_unique<g3::Terrain>();
+    // Every horizontal step changes the striped distant map. The only
+    // near cover wraps across the top of the map at half the X rate.
+    for (auto &rate : t->layers[0].rows) {
+        rate.horizontalRate = 4096;
+    }
+    t->layers[1].offset = 511;
+    for (auto &rate : t->layers[1].rows) {
+        rate.horizontalRate = 2048;
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+        t->characters[32768 + 64 + i] = 1 + (i & 1);
+        t->characters[32768 + 128 + i] = 3;
+    }
+    std::fill_n(t->distant, 4096, 1);
+    t->near[63 * 64] = t->near[0] = 2;
+    for (bool mask : {false, true}) {
+        FrameChanges changes(*t, mask);
+        auto check = [&](unsigned x, bool covered) {
+            g3::Camera camera{x, 0};
+            CHECK(changes.updateScene(camera, {}, false));
+            checkProjection(*t, changes.projection(), camera);
+            auto wanted = g3::TerrainDamage::full();
+            if (covered) {
+                wanted.tiles[0] &= ~1u;
+            }
+            CHECK(changes.sceneryDamage().tiles == wanted.tiles);
+        };
+        check(1023, false);
+        check(1024, false); // Near movement puts new pixels over the distant map.
+        check(1025, true);  // Only the distant layer moves.
+        check(1026, false); // One uncovered column requires the whole tile.
+        check(1025, false);
+        check(1024, true);
+    }
+}
+
 static void hiddenPanOffsets() {
     auto t = std::make_unique<g3::Terrain>();
     // The distant layer scrolls only outside the visible lines. A
@@ -6212,6 +6250,7 @@ int main(int argc, char **argv) {
     scrollOffsets();
     nearCoverage();
     consecutivePans();
+    uniformPanOcclusion();
     hiddenPanOffsets();
     nearFootprints();
     trackedActors();
