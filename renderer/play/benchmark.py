@@ -14,11 +14,12 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'tower': 10176, 'ascent': 11226, 'vault': 11566, 'spire': 12985, 'duel': 14517, 'ridge': 16553,
                 'sky': 19161, 'castle': 21149, 'castle-clear': 23384, 'hall': 1988, 'castle-stars': 3189, 'bridge': 4223,
                 'walls': 4540, 'desert': 2357, 'dunes': 25741, 'cloud': 1896, 'cloud-run': 27637,
-                'chute': 1007, 'chute-run': 28644}
+                'chute': 1007, 'chute-run': 28644, 'sewer': 2110, 'sewer-run': 29747}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
             'chute': ('chute-run', 'cloud-run', '2-3'),
+            'sewer': ('sewer-run', 'cloud-run', '2-3'),
             'cloud': ('cloud-run', 'dunes', '2-2'),
             'desert': ('dunes', 'castle-clear', '2-1'),
             'walls': ('spire', 'summit', '1-7')}
@@ -239,6 +240,8 @@ def compare_course(args, player, movie):
               'hall': 'First castle hall to the boss door',
               'desert': 'World 2-1 through the flagpole exit',
               'dunes': 'World 1-1 through World 2-1',
+              'sewer': 'World 2-3 through the checkpoint',
+              'sewer-run': 'World 1-1 through the checkpoint in World 2-3',
               'chute': 'World 2-3 through the first one-way gate',
               'chute-run': 'World 1-1 through the first gate of World 2-3',
               'cloud': 'World 2-2 through the flagpole exit',
@@ -329,6 +332,8 @@ def compare_course(args, player, movie):
                     'hall': ('4280,432', '16', '0', 'small', '2', '2', '0'),
                     'castle-clear': ('1288,464', '57', '0', 'small', '2', '2', '0'),
                     'desert': ('1016,496', '24', '0', 'small', '0', '1', '1'),
+                    'sewer': ('1858,304', '0', '0', 'small', '0', '0', '1'),
+                    'sewer-run': ('1858,304', '87', '0', 'small', '0', '0', '1'),
                     'chute': ('692,928', '0', '0', 'small', '0', '0', '1'),
                     'chute-run': ('692,928', '87', '0', 'small', '0', '0', '1'),
                     'cloud': ('5048,944', '6', '0', 'small', '1', '0', '0'),
@@ -362,6 +367,8 @@ def compare_course(args, player, movie):
                         'hall': ('0', '1-8', '1', '1', '0', '0', '0', '0', '456'),
                         'castle-clear': ('1', '1-8', '3', '13', '2', '22350', '0', '0', '0'),
                         'desert': ('1', '2-1', '2', '1', '0', '13100', '800', '0', '0'),
+                        'sewer': ('0', '2-3', '2', '0', '0', '0', '0', '0', '460'),
+                        'sewer-run': ('0', '2-3', '2', '14', '2', '0', '0', '0', '460'),
                         'chute': ('0', '2-3', '2', '0', '0', '0', '0', '0', '483'),
                         'chute-run': ('0', '2-3', '2', '14', '2', '0', '0', '0', '483'),
                         'cloud': ('1', '2-2', '1', '0', '0', '18400', '100', '0', '0'),
@@ -380,8 +387,12 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run') and any(fields.get(k) != '0' for k in ('checkpoint', 'doors', 'final_view')):
-                    raise SystemExit('Unexpected checkpoint, door or view in the chute')
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run'):
+                    room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
+                    room += (fields.get('side_exits', '0'),)
+                    expected_room = ('1', '0', '1', '1') if route.startswith('sewer') else ('0', '0', '0', '0')
+                    if room != expected_room:
+                        raise SystemExit('Unexpected World 2-3 checkpoint, door, exit or view')
                 if route in ('ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run') and fields.get('checkpoint') != '1':
                     raise SystemExit('Missing course checkpoint')
                 if route in ('vault', 'spire', 'walls', 'duel', 'ridge', 'sky', 'castle', 'hall', 'castle-stars', 'bridge', 'castle-clear', 'desert', 'dunes', 'cloud', 'cloud-run'):

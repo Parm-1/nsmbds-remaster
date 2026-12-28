@@ -180,7 +180,7 @@ The [Linux checks](../../.github/workflows/linux-vulkan.yml) run on the runtime 
 
 ### Native route coverage
 
-The optional ROM run checks the World 2-3 slides and first gate, both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
+The optional ROM run checks World 2-3 through the checkpoint and back, both desert clears, the cannon shot into the World 2-2 bonus room, all five tower routes, the boss positions, fireball damage, a loss in the arena, complete runs of World 1-4 and World 1-5, the castle approach and camera, a lava death and checkpoint retry, the pulley controls, red coin timer, spring activation when backtracking, texture and palette overlap checks, a separate wall jump, a held Down input through the second launch, checkpoint retries, the two-course relay, both three-course routes, two World 1-1 castle routes, two ways through the first Koopa encounter and four shorter slope sequences. Linux x86-64 and Linux ARM64 under QEMU produced the same results. The checksum covers position, form, regular coins, area and camera. Separate assertions check Star Coins, ground-pound phases, brick removal, restart, the clock and goal bonuses. Tile counts exclude warmup.
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -759,24 +759,42 @@ On the 1,896-tick replay at 1× and 4×, Vulkan dispatched 677,170 terrain workg
 
 Press Enter after clearing World 2-2, or start at the surface with `--play --course 2-3`. Run right, jump onto the pipe and press Down. Release the controls as you enter. The slope carries the player through five green Koopas. Run right at the bottom, jump above the manhole cover and press Down in midair. The ground pound breaks the cover and starts the second slide. Hold Left to pass through the first swinging gate.
 
+Jump past the diving bat. Jump left again and stop above the stack of three covers. Jump and press Down to break through all three in one dive. Follow the slide to the right and wait for the yellow gate to swing down. It forms a bridge. Jump before the plant, turn back left and jump through the upward gate. Run right above the plant and drop through the two downward gates. Continue right through the side passage to reach the checkpoint. If you backtrack, the covers reset. A subsequent death still returns you to the checkpoint.
+
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 2-3 --window-height 1080 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route chute --headless
 build/linux/course/g3_course --rom "$rom" --play --route chute-run --headless
 build/linux/course/g3_course_tests --verify-chute "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-chute-run "$rom" --scale 1
+build/linux/course/g3_course --rom "$rom" --play --route sewer --headless
+build/linux/course/g3_course --rom "$rom" --play --route sewer-run --headless
+build/linux/course/g3_course_tests --verify-sewer "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-sewer-run "$rom" --scale 1
 ```
 
 | Replay | Start | Gameplay ticks | Coins | Star Coins | Bonus lives |
 |---|---|---:|---:|---:|---:|
 | `chute` | 2-3 | 1,007 | 0 | 0 | 0 |
 | `chute-run` | 1-1 | 28,644 | 87 | 14 | 2 |
+| `sewer` | 2-3 | 2,110 | 0 | 0 | 0 |
+| `sewer-run` | 1-1 | 29,747 | 87 | 14 | 2 |
 
-Both routes stop in area 2 after the first gate with 483 seconds left and zero deaths. The combined route has nine verified clears across 86 main-world course slots. The loader can read all 176 main-world areas. World 2-3 remains partial. Later gates, the water puzzle, collectibles, checkpoint and exits still need gameplay work. Missing effects include the sliding dust and score popups.
+The two `chute` routes stop after the first gate with 483 seconds left. The two `sewer` routes finish just past the checkpoint, at (1858, 304) in area 2, view 1, with 460 seconds left. The trip uses one pipe and one side exit. All four replays have zero deaths.
 
-The [chute simulation](sewer.cpp) uses the room's cover positions, gate hinges and camera stop. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around the gate hinge and draws the signs from the ROM's sprite sheet.
+The combined replay verifies nine clears across 86 main-world course slots. The loader can read all 176 main-world areas. World 2-3 is still partial. The water puzzle, remaining collectibles and course exits need gameplay work. Missing effects include sliding dust and score popups. The replay does not cover every gate approach, enemy response or animation.
 
-The cartridge test checks the last 1,007 gameplay ticks against USA frames 42,142 through 43,148 from a fresh save. It compares position, velocity, form, regular and Star Coin counts and the fixed-point clock (checksum `025a053e`), plus both camera axes (`e5c43305`). The two Vulkan tests compare incremental rendering against redrawing the native scene in full. The original game supplies the state reference. Visual differences from the DS remain.
+The [sewer simulation](sewer.cpp) reads the cover positions, all eight gate orientations, camera stops and same-area side passages from the course. The loader orders enemies by height for the descent. Each tick advances the spawn list only as new enemies reach the camera margin. The movement code uses fixed-point slope and ceiling profiles from the decompilation. Vulkan rotates a shared mesh around each gate hinge and draws signs from the ROM's sprite sheet. Each gate needs one byte of mutable state. The loader bakes bat and plant poses into the actor buffers. The port builds `ComputeAngleFromComponents`, its angle table and `ApproachTargetAngleByDivisorNoMin` from the decompiled source. The plant uses a single ratio lookup per turn. Its 454 sampled angles from activation to the room exit match the DS replay (checksum `641769e1`). The vertex shader handles their facing angles. Collision uses a 90-frame table of jaw offsets derived from the original joint animation so the CPU can test the bite without rebuilding the model or reading GPU memory.
+
+The cartridge test compares the combined replay with the USA game from a fresh save. World 2-3 starts on DS frame 42,142. The state checksum covers position, velocity, form, regular and Star Coin counts and the fixed-point clock. The camera checksum covers both axes.
+
+| Segment | Last DS frame, inclusive | State | Camera |
+|---|---:|---|---|
+| First gate | 43,148 | `025a053e` | `e5c43305` |
+| Checkpoint | 44,251 | `83724955` | `5b96b35f` |
+| Backtrack from the checkpoint | 44,411 | `7c4b8c61` | `629c465f` |
+
+Two alternate inputs test the bat collision at tick 1,317 and plant collision at tick 1,664, including the start of the death animation. Tick numbers start at zero. On Mesa llvmpipe, `--verify-sewer` at 1× and 4× reused 152 frames and dispatched 787,859 of 1,620,480 terrain workgroups. Every frame matched a full Vulkan redraw of the native scene. This checks rendering consistency. Visual differences from the original game remain. For a [paired gameplay benchmark](../play/README.md#world-2-3-through-the-checkpoint), use `--native-route sewer`.
 
 #### Reusing solid terrain during a pan
 
@@ -784,7 +802,7 @@ The [damage tracker](pan_damage.hpp) selects the most frequent uniform, opaque p
 
 Across `chute` at 1× and 4×, this reduced terrain workgroups from 402,415 to 301,170 (25.2%). A full redraw uses 773,376. Both incremental runs reused 125 frames and matched every output pixel of the full redraw. On the 28,644-tick run at 1×, 2,251 frames were reused and 8,240,313 of 21,998,592 workgroups were dispatched.
 
-To isolate this change, build `g3_course` from `bc7d6b6` as the baseline. It has the same course, actors and controller sequences. Pass its executable to the new benchmark.
+To reproduce this historical comparison with the same actors and inputs, build `g3_course` from `bc7d6b6` as the baseline and use `12e27f6` for the benchmark and candidate executable.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route chute --scale 1 \

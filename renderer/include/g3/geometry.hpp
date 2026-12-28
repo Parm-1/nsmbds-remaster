@@ -48,6 +48,10 @@ public:
     void fifo(std::span<const Word> words);
     // Borrowed until the next write/reset. A swap seals the current frame.
     Frame frame() const;
+    // Pose baking reads joint transforms before submitting the next shape.
+    const Matrix &modelMatrix() const {
+        return model.position;
+    }
     void nextFrame();
 
 private:

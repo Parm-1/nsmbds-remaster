@@ -57,6 +57,8 @@ constexpr Route routes[] = {
     {"cloud-run", Controls::cloudRun, Controls::cloudRunTicks, "1-1", 8},
     {"chute", Controls::chute, Controls::chuteTicks, "2-3"},
     {"chute-run", Controls::chuteRun, Controls::chuteRunTicks, "1-1", 9},
+    {"sewer", Controls::sewer, Controls::sewerTicks, "2-3"},
+    {"sewer-run", Controls::sewerRun, Controls::sewerRunTicks, "1-1", 9},
     {"castle-stars", Controls::castleStars, Controls::castleStarTicks, "1-8"},
 };
 
@@ -102,10 +104,11 @@ struct Options {
             } else if (key == "--route") {
                 route = std::ranges::find(routes, std::string_view(value()), &Route::name);
                 if (route == std::end(routes)) {
-                    throw std::invalid_argument("Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
-                                                "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
-                                                "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
-                                                "castle-stars, desert, dunes, cloud, cloud-run, chute or chute-run");
+                    throw std::invalid_argument(
+                        "Expected --route run, mushroom, idle, hill, damage, triple, pipe, "
+                        "finish, stars, relay, canopy, summit, tower, ascent, vault, spire, "
+                        "walls, duel, ridge, sky, castle, castle-clear, hall, bridge, "
+                        "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, sewer or sewer-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -229,7 +232,7 @@ struct Options {
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
-                       "cloud-run|chute|chute-run]"
+                       "cloud-run|chute|chute-run|sewer|sewer-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--dump "
                        "NEW.ppm]\n"
@@ -637,11 +640,11 @@ int main(int argc, char **argv) try {
                       << " time_bonus=" << stage->goal.timeBonus << " stomps=" << stage->stomps
                       << " deaths=" << stage->deaths << " form=" << form << " bonus_lives=" << stage->extraLives
                       << " pipes=" << stage->transfers << " doors=" << stage->doors
-                      << " final_area=" << course->address.area << " final_view=" << course->viewId
-                      << " cleared=" << stage->cleared() << " goal_points=" << stage->goal.points
-                      << " goal_one_up=" << stage->goal.oneUp << " star_coins=" << std::popcount(stage->starCoinMask)
-                      << " star_mask=" << stage->starCoinMask << " final_course=" << course->address.world << '-'
-                      << course->address.course
+                      << " side_exits=" << stage->sideExits << " final_area=" << course->address.area
+                      << " final_view=" << course->viewId << " cleared=" << stage->cleared()
+                      << " goal_points=" << stage->goal.points << " goal_one_up=" << stage->goal.oneUp
+                      << " star_coins=" << std::popcount(stage->starCoinMask) << " star_mask=" << stage->starCoinMask
+                      << " final_course=" << course->address.world << '-' << course->address.course
                       << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
         }
         if (opt.timestamps) {

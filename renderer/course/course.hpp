@@ -33,7 +33,16 @@ struct Course {
     bool desertLead() const {
         return firstDesertCourse() || cloudCourse();
     }
+    bool sewerRoom() const {
+        return slideChute || (sewerCourse() && address.area == 2);
+    }
     bool slideChute = false;
+    struct SideExit {
+        int top;
+        unsigned entry;
+        bool left;
+    };
+    std::vector<SideExit> sideExits;
     unsigned viewId = 0, spawnId = 0;
     unsigned paletteIndex = 0, enemyPalette = 0;
     struct Spawn {
@@ -107,9 +116,24 @@ struct Course {
         unsigned direction;
     };
     std::vector<Arrow> arrows;
-    std::vector<Spawn> manholes;
-    std::vector<Spawn> leftGates;
-    std::optional<Spawn> upperStop;
+    std::vector<Spawn> manholes, swoopers, groundPlants;
+    // Attack clip, one local head position per integral animation frame.
+    struct HeadPosition {
+        int x, y, z;
+    };
+    std::vector<HeadPosition> plantHeads;
+    struct Gate {
+        int x, y; // hinge, in pixels
+        unsigned facing; // WBen creation parameter, low three bits
+        bool horizontal() const {
+            return facing >= 4;
+        }
+        bool opensDown() const {
+            return facing & 1;
+        }
+    };
+    std::vector<Gate> gates;
+    std::optional<Spawn> upperStop, chuteCorner, mazeCorner;
     struct Lift {
         enum Axis { Vertical, Horizontal, Stream } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
@@ -180,6 +204,7 @@ class Cartridge {
     std::array<std::uint8_t, 512> wipe;
     std::array<std::uint8_t, 128 * 128> iris;
     void readWipe();
+    void readPlantHeads(Course &room) const;
 
 public:
     explicit Cartridge(const char *path);

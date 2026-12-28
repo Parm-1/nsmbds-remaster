@@ -526,7 +526,7 @@ static void chuteContacts() {
     room->spawnX = 80;
     room->spawnY = 88;
     room->manholes.push_back({88, 120});
-    room->leftGates.push_back({192, 96});
+    room->gates.push_back({192, 96, 3});
     Stage s(*room);
     // Walking onto the cover is safe. A dive removes it for this visit.
     s.player = {88 * u, 119 * u, 0, 2 * u};
@@ -551,6 +551,44 @@ static void chuteContacts() {
     CHECK(s.player.x == 209 * u && !s.player.vx && s.gateAges[0] == 1);
     s.restart();
     CHECK(!s.gateAges[0]);
+    // The fully opened vertical flap has a floor on the exit side.
+    s.gateAges[0] = Stage::gateOpen;
+    s.player = {164 * u, 87 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.player.grounded && s.player.row() == 88);
+    for (unsigned facing = 4; facing < 8; ++facing) {
+        room->gates.front().facing = facing;
+        int x = (192 + (facing < 6 ? 24 : -24)) * u;
+        s.restart();
+        s.player = {x, 87 * u, 0, 2 * u};
+        s.step({});
+        CHECK(s.player.grounded == !(facing & 1));
+        CHECK(s.gateAges[0] == ((facing & 1) ? 2 : 0));
+        s.restart();
+        s.player = {x, 121 * u, 0, -6 * u};
+        s.step({});
+        CHECK(s.gateAges[0] == ((facing & 1) ? 0 : 2));
+        CHECK((s.player.vy < 0) == !(facing & 1));
+    }
+    room->gates.clear();
+    room->swoopers.push_back({144, 80});
+    s.restart();
+    s.player = {144 * u, 65 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.swoopers[0].phase == Swooper::Gone && s.stomps == 1 && s.player.vy < 0);
+    s.restart();
+    CHECK(s.swoopers[0].phase == Swooper::Waiting && !s.stomps);
+    room->groundPlants.push_back({180, 144});
+    room->plantHeads.assign(90, {0, 36 * u, 0});
+    s.restart();
+    s.player = {180 * u, 140 * u};
+    s.step({});
+    CHECK(s.dying()); // Stalk alone, well below the moving head.
+    s.restart();
+    s.player = {180 * u, 110 * u};
+    s.star = 120;
+    s.step({});
+    CHECK(!s.dying() && s.groundPlants[0].defeated);
 }
 
 static void cloudContacts() {
@@ -3330,24 +3368,30 @@ static void chuteRun(const Cartridge &cart) {
     CHECK(s.cleared() && s.advance());
     CHECK(s.room().sewerCourse() && s.room().address.area == 1 && !s.room().slideChute);
     CHECK(s.coins == 87 && s.completedStars == 14 && s.extraLives == 2 && !s.starCoinMask);
-    // Original USA game, clean boot, frames 42142..43148 inclusive.
+    // Original USA game, clean boot, frames 42142..44251 inclusive.
     // Check fixed-point motion, counters and both camera axes every tick.
     std::uint32_t hash = 2166136261u, scroll = 2166136261u;
+    std::uint32_t aim = 2166136261u;
     constexpr unsigned impacts[] = {393, 403, 413, 431, 442};
-    for (unsigned t = 0; t < Controls::chuteTicks; ++t) {
-        s.step(Controls::chuteRun(Controls::cloudRunTicks + t));
+    for (unsigned t = 0; t < Controls::sewerTicks; ++t) {
+        s.step(Controls::sewerRun(Controls::cloudRunTicks + t));
         auto view = s.camera();
         hash = towerSample(hash, s);
         scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
         CHECK(!s.deaths && !s.cleared() && !s.stomps);
         CHECK(s.slideHits == std::ranges::count_if(impacts, [t](auto hit) { return t >= hit; }));
+        CHECK(s.atCheckpoint() == (t >= 2090));
+        CHECK(s.sideExits == unsigned(t >= 2027));
+        if (t >= 1530 && t <= 1983) {
+            aim = (aim ^ std::uint32_t(s.groundPlants[0].yaw)) * 16777619u;
+        }
         for (const auto &actor : models.draw(s, view)) {
             CHECK(gpu.coverage.valid(actor));
         }
         if (t == 243) {
             auto &room = s.room();
             CHECK(room.slideChute && room.address.area == 2 && room.find(room.spawnId)->slideEntry());
-            CHECK(room.manholes.size() == 4 && room.leftGates.size() == 2 && room.arrows.size() == 6);
+            CHECK(room.manholes.size() == 4 && room.gates.size() == 10 && room.arrows.size() == 6);
             CHECK(s.transfers == 1 && s.player.vy == 1 && s.ticks == 99);
             CHECK(view.wipePhase() == g3::Camera::blackPhase);
         } else if (t == 389 || t == 890) {
@@ -3355,24 +3399,83 @@ static void chuteRun(const Cartridge &cart) {
             CHECK(s.slideTurn()[0] == 2896 && s.slideTurn()[1] == -2896);
             CHECK(std::ranges::count(s.openManholes, true) == int(t == 890));
         } else if (t == 925) {
-            CHECK(!s.slipping && !s.player.vx && s.gateAges.front() > 0 && s.gateAges.front() < Stage::gateOpen);
+            CHECK(!s.slipping && !s.player.vx && s.gateAges[1] > 0 && s.gateAges[1] < Stage::gateOpen);
         } else if (t == 964) {
-            CHECK(s.gateAges.front() == Stage::gateOpen && s.player.vx < 0);
+            CHECK(s.gateAges[1] == Stage::gateOpen && s.player.vx < 0);
+        } else if (t + 1 == Controls::chuteTicks) {
+            CHECK(hash == 0x025a053eu && scroll == 0xe5c43305u);
+            CHECK(s.ticks == 786 && s.seconds() == 483 && !s.gateAges[1] && !s.atCheckpoint());
+            CHECK(s.swoopers.size() == 1 && s.groundPlants.size() == 1 && s.room().plantHeads.size() == 90);
+            std::cout << "chute_run_frames=" << Controls::chuteRunTicks << " chute_hash=" << std::hex << hash
+                      << " scroll=" << scroll << std::dec << '\n';
+        } else if (t == 1038 || t == 1070) {
+            const auto &bat = s.swoopers[0];
+            CHECK(bat.phase == (t == 1038 ? Swooper::Turn : Swooper::Rise));
+            CHECK(bat.body.x == (t == 1038 ? 2457600 : 2557952) && bat.body.y == (t == 1038 ? 3720448 : 3847424));
+        } else if (t == 1202 || t == 1230 || t == 1258) {
+            CHECK(s.pound.cover && std::ranges::count(s.openManholes, true) == 2 + int(t - 1202) / 28);
+        } else if (t == 1577) {
+            CHECK(s.gateAges[2] == 1 && !s.player.vx);
+        } else if (t == 1690) {
+            CHECK(s.gateAges[8] == 2 && s.player.vy < 0);
+        } else if (t == 1983) {
+            CHECK(s.ticks == 1763 && s.player.column() == 1423 && s.room().sideExits.size() == 1);
+        } else if (t >= 1984 && t <= 2061) {
+            CHECK(s.ticks == 1764 && view.iris() == (t < 2061));
+            if (t == 2027) {
+                CHECK(!view.irisRadius() && s.room().viewId == 1 && s.room().sideExits.size() == 2);
+                CHECK(s.player.column() == 1800 && s.player.row() == 304 && s.gateAges.empty() && s.swoopers.empty());
+            }
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0x025a053eu && scroll == 0xe5c43305u);
-    CHECK(s.ticks == 786 && s.seconds() == 483 && !s.gateAges.front() && !s.atCheckpoint());
+    CHECK(hash == 0x83724955u && scroll == 0x5b96b35fu && aim == 0x641769e1u);
+    CHECK(s.transfers == 1 && !s.doors && s.ticks == 1812 && s.seconds() == 460);
+    std::cout << "sewer_run_frames=" << Controls::sewerRunTicks << " sewer_hash=" << std::hex << hash
+              << " scroll=" << scroll << std::dec << '\n';
+
+    // Return through the left boundary. The covers reset on re-entry,
+    // while a fall here must still resume from the other view's flag.
+    for (int i = 0; i < 160; ++i) {
+        s.step({-1, true});
+        auto view = s.camera();
+        hash = towerSample(hash, s);
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+    }
+    CHECK(hash == 0x7c4b8c61u && scroll == 0x629c465fu);
+    CHECK(s.sideExits == 2 && s.transfers == 1 && s.room().slideChute && !s.slipping);
+    CHECK(s.openManholes.size() == 4 && std::ranges::count(s.openManholes, true) == 0);
+    s.player.y = (s.room().top + s.room().height + 100) * Body::unit;
+    s.step({});
+    CHECK(s.deaths == 1 && s.atCheckpoint() && !s.sideExits && !s.transfers && s.seconds() == 500);
+    CHECK(s.room().viewId == 1 && s.player.column() == 1800 && s.player.row() == 304);
     s.restart();
-    CHECK(!s.transfers && !s.slideHits && !s.slipping && s.room().address.area == 1);
+    CHECK(!s.atCheckpoint() && !s.transfers && !s.slideHits && !s.slipping && s.room().address.area == 1);
     CHECK(s.coins == 87 && s.completedStars == 14 && s.extraLives == 2);
     for (unsigned t = 0; t <= 243; ++t) {
         s.step(Controls::chute(t));
     }
     CHECK(s.room().slideChute && std::ranges::count(s.openManholes, true) == 0);
-    CHECK(s.gateAges.size() == 2 && !s.gateAges.front());
-    std::cout << "chute_run_frames=" << Controls::chuteRunTicks << " chute_hash=" << std::hex << hash
-              << " scroll=" << scroll << std::dec << '\n';
+    CHECK(s.gateAges.size() == 10 && !s.gateAges[1]);
+
+    // Alternate DS inputs. Miss the jump over the bat, or walk across
+    // the lowered gate into the plant. Include the freeze and death arc.
+    for (bool bat : {true, false}) {
+        s.restart();
+        hash = 2166136261u;
+        for (unsigned t = 0; t < (bat ? 1380u : 1730u); ++t) {
+            auto input = Controls::sewer(t);
+            if (bat && t >= Controls::chuteTicks) {
+                input = {t < 1076 ? -1 : 1, true};
+            } else if (!bat && t >= 1625) {
+                input = {1, true};
+            }
+            s.step(input);
+            CHECK(s.dying() == (t >= (bat ? 1317u : 1664u)));
+            hash = towerSample(hash, s);
+        }
+        CHECK(hash == (bat ? 0x78d6f01au : 0x87e5a5b5u));
+    }
 }
 
 static void cloudRun(const Cartridge &cart) {

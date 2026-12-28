@@ -27,6 +27,12 @@ class Models {
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::array<g3::Actor, 3> arrows{};
+    struct Sewer {
+        std::array<g3::Actor, 8> perch{}, bank{};
+        std::array<g3::Actor, 12> flight{};
+        std::array<g3::Actor, 30> plant{};
+    };
+    std::unique_ptr<Sewer> sewer;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     g3::Actor ring{};
     struct Castle {

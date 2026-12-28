@@ -113,6 +113,9 @@ assert cloud_run == dunes + cloud and len(cloud_run) == 27637
 chute = route('chute')
 chute_run = route('chute-run')
 assert chute_run == cloud_run + chute and len(chute_run) == 28644
+sewer = route('sewer')
+sewer_run = route('sewer-run')
+assert sewer[:len(chute)] == chute and sewer_run == cloud_run + sewer and len(sewer_run) == 29747
 assert dunes == castle_clear + desert and len(dunes) == 25741
 assert castle_clear == sky + bridge and castle_clear[:len(castle)] == castle
 assert bridge[:1988] == castle[len(sky):] and bridge[1988:2048] == [4095 ^ 64] * 60
@@ -124,6 +127,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('desert', '2-1', 2357, desert),
                                     ('cloud', '2-2', 1896, cloud),
                                     ('chute', '2-3', 1007, chute),
+                                    ('sewer', '2-3', 2110, sewer),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -152,7 +156,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (sky, 0x837ca492), (castle, 0x4f32eabd), (castle_stars, 0x4f7f951e), (bridge, 0xe7e9d384),
                        (castle_clear, 0x1e8c7e6d), (desert, 0x9ba5e25d), (dunes, 0xe3830705),
                        (cloud, 0x4d9a89c2), (cloud_run, 0x9f5ebb02),
-                       (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41)):
+                       (chute, 0xbec3d3a0), (chute_run, 0x61fbdf41),
+                       (sewer, 0xf55ae1a2), (sewer_run, 0xd9bddb81)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

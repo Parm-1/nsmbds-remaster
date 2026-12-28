@@ -269,7 +269,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (!start) {
         start = &c.entrances.front();
     }
-    c.slideChute = start->slideEntry();
+    // The same view also has a standing entrance for backtracking.
+    c.slideChute = start->slideEntry() || (c.sewerCourse() && std::ranges::any_of(c.entrances, [&](const auto &e) {
+                                               return e.view == start->view && e.slideEntry();
+                                           }));
     c.spawnId = start->id;
     c.spawnX = start->x;
     c.spawnY = start->y;
@@ -298,8 +301,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.pipePlants.clear();
     c.arrows.clear();
     c.manholes.clear();
-    c.leftGates.clear();
+    c.swoopers.clear();
+    c.groundPlants.clear();
+    c.plantHeads.clear();
+    c.gates.clear();
+    c.sideExits.clear();
     c.upperStop.reset();
+    c.chuteCorner.reset();
+    c.mazeCorner.reset();
     c.lifts.clear();
     c.spiked.clear();
     c.ropes.clear();
@@ -364,20 +373,41 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x94 && !word(entry, 6) && !dword(entry, 8)) {
             c.walkers.push_back({x + 8, y + 16});
         }
+        // Side exits are placed one tile outside the view. Read these
+        // before filtering ordinary in-view actors. A low nibble names
+        // the standing entrance for a two-tile high same-area link.
+        if (c.sewerRoom() && word(entry, 0) == 0x9b && !word(entry, 6) && (dword(entry, 8) >> 4) == 1 &&
+            (x + 16 == c.left || x == c.left + c.width) && y >= c.top && y + 32 <= c.top + c.height) {
+            auto exit = c.find(entry[8] & 15);
+            if (exit && exit->type == 0 && exit->view != c.viewId) {
+                c.sideExits.push_back({y, exit->id, x < c.left});
+            }
+        }
         if (x < c.left || y < c.top || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
         // CheckpointFlag uses the sign of the distance to the player.
         // Bit zero adjusts the other coordinate for the flag graphic.
         unsigned kind = word(entry, 0);
-        if (c.slideChute && !word(entry, 6)) {
+        if (c.sewerRoom() && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
-            if (kind == 0x92 && !settings) {
+            if (kind == 0x5e && !settings) {
+                c.swoopers.push_back({x + 8, y + 16});
+            } else if (kind == 0x78 && !settings) {
+                c.groundPlants.push_back({x + 16, y + 32});
+            } else if (kind == 0x92 && !settings) {
                 c.manholes.push_back({x + 16, y + 1});
             } else if (kind == 0x115 && (settings & 0xf8ffffffu) == 0x10000000u) {
                 c.arrows.push_back({x + 16, y + 16, settings >> 24 & 7});
-            } else if (kind == 0x117 && settings == 3) {
-                c.leftGates.push_back({x + 8, y + 8});
+            } else if (kind == 0x117 && settings < 8) {
+                // WBen::TryInitOnCreate offsets the pivot to fit the tile seam.
+                constexpr int dx[] = {8, 7, 8, 8, 8, 8, 7, 8};
+                constexpr int dy[] = {8, 8, 7, 7, 8, 7, 8, 6};
+                c.gates.push_back({x + dx[settings], y + dy[settings], settings});
+            } else if (kind == 0xc6 && settings == 0x10001000u) {
+                c.mazeCorner = {x, y};
+            } else if (kind == 0xc6 && settings == 0x10000000u && (!c.chuteCorner || y > c.chuteCorner->y)) {
+                c.chuteCorner = {x, y};
             } else if (kind == 0xc7 && settings == 0x10000000u && (!c.upperStop || y < c.upperStop->y)) {
                 c.upperStop = {x + 32, y};
             }
@@ -524,9 +554,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    if (!c.groundPlants.empty()) {
+        readPlantHeads(c);
+    }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.cloudCourse() || c.slideChute || !c.ropes.empty()) {
+    if (c.towerShaft() || c.cloudCourse() || c.sewerRoom() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -726,6 +759,13 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
     }
     for (size_t i = 0; i < rooms.size(); ++i) {
         auto &room = *rooms[i];
+        for (auto &link : room.sideExits) {
+            if (!destination(room.address.area, link.entry, true)) {
+                auto target = std::make_unique<Course>();
+                cart.load(room.address, *target, link.entry);
+                rooms.push_back(std::move(target));
+            }
+        }
         for (auto &e : room.entrances) {
             bool arena =
                 e.door() && room.address.world == 1 && room.address.area == 1 &&

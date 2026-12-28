@@ -63,6 +63,11 @@ using BoundsRect = ContactBox;
 constexpr int scaled(int value, int scale) {
     return int((std::int64_t(value) * scale + 0x800) >> 12);
 }
+// FX_Div for the angle table uses positive pixel distances within the
+// level bounds. The larger component is always the nonzero denominator.
+constexpr int pixelRatio(int minor, int major) {
+    return ((minor << 12) + major / 2) / major;
+}
 #include "movement.inc"
 
 constexpr int unit = Body::unit;
@@ -245,7 +250,7 @@ void Stage::respawn(Form initial) {
         !home->spawnId && remaining) {
         remaining -= 4 * timerStep;
     }
-    slideHits = stomps = ticks = transfers = doors = 0;
+    slideHits = stomps = ticks = transfers = sideExits = doors = 0;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
@@ -272,8 +277,18 @@ void Stage::place(const Course::Entrance *entry) {
     downHeld = slipping = slideFall = false;
     slideDrop = 0;
     slideBoost = false;
-    gateAges.assign(course->leftGates.size(), 0);
+    gateAges.assign(course->gates.size(), 0);
     openManholes.assign(course->manholes.size(), false);
+    swoopers.clear();
+    swoopers.reserve(course->swoopers.size());
+    for (auto at : course->swoopers) {
+        swoopers.emplace_back().body = {at.x * unit, at.y * unit};
+    }
+    groundPlants.clear();
+    groundPlants.reserve(course->groundPlants.size());
+    for (auto at : course->groundPlants) {
+        groundPlants.emplace_back().base = {at.x * unit, at.y * unit};
+    }
     slideSide = 0;
     wallGrace = wallCooldown = doorFall = 0;
     wallLaunch = wallRising = false;
@@ -415,6 +430,13 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
+    }
+    if (course->sewerRoom() && entry && !entry->slideEntry()) {
+        facing = at.x <= course->left + course->width / 2 ? 1 : -1;
+        cameraX = at.x - 128;
+        cameraY = at.y - course->walking.upper;
+        cameraLead = 0;
+        leadLimited = true;
     }
     if (entry && entry->slideEntry()) {
         // The first simulation step runs on the last frame of the
@@ -745,6 +767,8 @@ void Stage::transfer() {
     course = transit.destination;
     if (door.entering) {
         ++doors;
+    } else if (transit.sideExit) {
+        ++sideExits;
     } else {
         ++transfers;
     }
@@ -774,7 +798,13 @@ g3::Camera Stage::camera(bool collision) const {
         view.setIris(std::min(wait, g3::Camera::blackPhase));
         return view;
     }
-    if (transit.wait) {
+    if (transit.sideExit && transit.wait) {
+        unsigned phase = transit.destination ? Transit::sideClose - transit.wait : transit.wait;
+        if (phase) {
+            view.setIris(std::min(phase, g3::Camera::blackPhase));
+            return view;
+        }
+    } else if (transit.wait) {
         bool closing = transit.destination != nullptr;
         int phase = closing ? int(transit.timing(*transit.destination).close - transit.wait) : int(transit.wait) - 35;
         if (phase >= 2) {
@@ -924,6 +954,13 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     if (pedestal) {
         probe = 8 * unit;
     }
+    // Leaving a ledge during a rise can bring the trailing shoulder
+    // into the opposite wall. Preserve the velocity away from the wall.
+    if (controlled && course->slideChute && b.vy < 0 && b.vx < 0 && (flags(x + side, y - upper) & solid) &&
+        !(flags(x, y - upper) & solid)) {
+        int right = ((x + side) & -tileSize) - side - 1;
+        x = std::max(right, (x & -unit) - unit - 1);
+    }
     int edge = x + probe;
     bool lowerWall = flags(edge, y - 4 * unit) & solid;
     bool upperWall = flags(edge, y - upper) & solid;
@@ -964,6 +1001,20 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
     if (controlled) {
         int left = course->left * unit + side;
         int right = std::max(left, (course->left + course->width) * unit - side - 1);
+        if ((x < left || x > right) && level && !course->sideExits.empty()) {
+            for (auto &exit : course->sideExits) {
+                // Use the feet before gravity. The floor correction
+                // below has not run yet on a grounded step.
+                if (b.y <= exit.top * unit || b.y > (exit.top + 32) * unit) {
+                    continue;
+                }
+                if (exit.left) {
+                    left = course->left * unit;
+                } else {
+                    right = (course->left + course->width - 1) * unit;
+                }
+            }
+        }
         if (x < left || x > right) {
             b.vx = 0;
         }
@@ -1069,6 +1120,9 @@ bool Stage::move(Body &b, bool controlled, bool centerFoot) {
             }
             y = (top & -tileSize) + tileSize + height;
             b.vy = 0;
+            if (controlled && course->slideChute && !(info & (block | brick))) {
+                y -= unit;
+            }
             if (controlled && cannon.phase == Cannon::Launch) {
                 // The cannon stops on the last pixel inside the head sensor.
                 // Allow Up to enter an overhead pipe on the next tick.
@@ -1493,6 +1547,17 @@ int snapSloped(const Line &line, const Body &p) {
 
 std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle) {
     return turnAt(angle);
+}
+
+void GroundPlant::advance(int column, int centerRow) {
+    // Pakkun starts turning one tick after activation. A single ratio
+    // lookup gives the target yaw, including near-vertical approaches.
+    if (++age == 0) {
+        return;
+    }
+    age %= 180;
+    int target = ComputeAngleFromComponents(column - base.column(), std::abs(centerRow - base.row()));
+    ApproachTargetAngleByDivisorNoMin(&yaw, target, 16, 0x200);
 }
 
 std::array<std::int16_t, 2> Stage::slideTurn() const {
@@ -3197,6 +3262,26 @@ void Stage::step(Controls input) {
         }
         return;
     }
+    if (transit.sideExit) {
+        // Freeze the clock during the iris. The scene takes one more
+        // step before the old view stops, then settles on the exit floor.
+        if (transit.destination && transit.wait == Transit::sideClose) {
+            ++ticks;
+        }
+        if (!--transit.wait) {
+            if (transit.destination) {
+                transfer();
+                transit.sideExit = true;
+                transit.wait = Transit::sideOpen;
+            } else {
+                transit.sideExit = false;
+                player.vy = player.grounded ? 2 * unit : 0;
+            }
+        }
+        held = input.jump;
+        runHeld = input.run;
+        return;
+    }
     // A chute exit has a reveal but no pipe motion in the new room.
     if (transit.wait && transit.mouth == Pipe::None) {
         --transit.wait;
@@ -3263,7 +3348,7 @@ void Stage::step(Controls input) {
         --recovery;
         return;
     }
-    ticks += !firstStep;
+    ticks += !firstStep && deathTicks <= 1;
     auto &p = player;
     if (deathTicks) {
         // StartDeadPose pauses the player, then StartDeathRise launches
@@ -3273,8 +3358,11 @@ void Stage::step(Controls input) {
             p.vy = -0x3400;
         }
         if (deathTicks > 32) {
-            p.vy = std::min(4 * unit, p.vy + 0x200);
+            // SlotPlayer::AdvanceDeathRiseAndFall applies the previous
+            // speed before selecting the next band, including the slow apex.
+            int acceleration = p.vy < -0x2800 ? 0x100 : p.vy < -0x800 ? 0x400 : p.vy < 0x800 ? 0xc0 : 0x580;
             p.y += p.vy;
+            p.vy = std::min(4 * unit, p.vy + acceleration);
             if (p.row() > viewOrigin().y + 216) {
                 respawn();
             }
@@ -3524,7 +3612,7 @@ void Stage::step(Controls input) {
             pipeSide = touchCannon(before.x, before.y, input);
         }
     }
-    if (course->slideChute) {
+    if (course->sewerRoom()) {
         advanceChute(before, diving);
         diving = pound.phase == GroundPound::Phase::Dive;
     }
@@ -3709,8 +3797,11 @@ void Stage::step(Controls input) {
     if (course->cloudZone && !leadLimited) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
-    if (course->slideChute) {
-        followChute(old.y, before.x);
+    if (course->sewerRoom()) {
+        followChute(old.y, before);
+        if (!course->sideExits.empty()) {
+            crossSideExit(before);
+        }
     } else if (course->desertLead()) {
         if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
@@ -3763,8 +3854,11 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (!spiked.empty() || course->cloudZone || !plants.empty()) {
+    if (!spiked.empty() || course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty()) {
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (!swoopers.empty() || !groundPlants.empty()) {
+            advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
+        }
         if (course->cloudZone) {
             advanceCloud(cloudView, box.halfWidth, box.halfHeight, diving);
         }

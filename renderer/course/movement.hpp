@@ -394,6 +394,36 @@ struct Controls {
     static Controls chuteRun(unsigned tick) {
         return tick < cloudRunTicks ? cloudRun(tick) : chute(tick - cloudRunTicks);
     }
+    // World 2-3 to the checkpoint. Take the high route above the plant.
+    static constexpr unsigned sewerTicks = 2110, sewerRunTicks = cloudRunTicks + sewerTicks;
+    static Controls sewer(unsigned tick) {
+        if (tick < chuteTicks) {
+            return chute(tick);
+        }
+        if (tick < 1138) {
+            return {-1, true, (tick >= 1033 && tick < 1042) || (tick >= 1071 && tick < 1120)};
+        }
+        if (tick < 1340) {
+            return {0, false, tick >= 1162 && tick < 1173, tick >= 1173};
+        }
+        if (tick < 1667) {
+            return {1, true, tick >= 1625 && tick < 1652};
+        }
+        if (tick < 1721) {
+            return {-1, true, tick >= 1681 && tick < 1711};
+        }
+        if (tick < 1854) {
+            return {1, true, tick < 1756};
+        }
+        // A short reversal lines up both downward flaps.
+        if (tick < 1906) {
+            return tick < 1863 ? Controls{-1, true} : Controls{};
+        }
+        return {1, true};
+    }
+    static Controls sewerRun(unsigned tick) {
+        return tick < cloudRunTicks ? cloudRun(tick) : sewer(tick - cloudRunTicks);
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -455,6 +485,23 @@ struct CloudRider {
         return std::min(Body::unit, 1 + age * 0x20);
     }
     Body held() const;
+};
+
+struct Swooper {
+    enum Phase { Waiting, Dive, Turn, Rise, Gone } phase = Waiting;
+    Body body;
+    int facing = 1, pitch = 0x8000;
+    std::uint16_t yaw = 0x8000;
+    unsigned animation = 0; // quarter frames
+    void advance(const Body &player);
+};
+
+struct GroundPlant {
+    Body base;
+    int age = -1;
+    std::int16_t yaw = 0;
+    bool defeated = false;
+    void advance(int column, int centerRow);
 };
 
 struct SpikedEnemy {
@@ -696,6 +743,8 @@ class Stage {
         // The two DS displays trade roles during an ordinary cross-screen pipe.
         bool swapScreens = false, fromBottom = false, sceneStep = false;
         unsigned wait = 0;
+        bool sideExit = false;
+        static constexpr unsigned sideClose = 44, sideOpen = 34;
         struct Timing {
             unsigned close, open;
         };
@@ -772,7 +821,9 @@ class Stage {
     unsigned slideDrop = 0;
     bool slideFall = false, slideBoost = false;
     void advanceChute(const Body &before, bool diving);
-    void followChute(int oldY, int oldX);
+    void followChute(int oldY, const Body &before);
+    void crossSideExit(const Body &before);
+    void advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceLifts(int viewX, int oldY);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     bool hitHazard();
@@ -869,6 +920,8 @@ public:
     std::vector<MovingLift> lifts;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
+    std::vector<Swooper> swoopers;
+    std::vector<GroundPlant> groundPlants;
     CloudRider cloud{};
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
@@ -911,7 +964,7 @@ public:
     int facing = 1;
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;
-    unsigned transfers = 0;
+    unsigned transfers = 0, sideExits = 0;
     unsigned doors = 0;
     struct Door {
         // Walk one pixel per tick after the opening clip, then fade
@@ -935,8 +988,11 @@ public:
     bool slipping = false;
     unsigned slideHits = 0;
     std::vector<bool> openManholes;
-    std::vector<unsigned> gateAges;
+    // One byte per gate. 1 is contact, 2..17 open the flap, 18 holds it.
+    // The remaining steps play the short rebound and close the gate.
+    std::vector<std::uint8_t> gateAges;
     static constexpr unsigned gateOpen = 18;
+    static int gateTurn(const Course::Gate &gate, unsigned age);
     int sliding() const {
         return slideSide;
     }

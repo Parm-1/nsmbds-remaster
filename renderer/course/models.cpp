@@ -172,6 +172,8 @@ struct Pose {
     }
 };
 
+constexpr unsigned plantParents[]{0, 0, 0, 0, 3, 4, 5, 5};
+
 struct Material {
     Word texture = 0, palette = 0;
 };
@@ -650,6 +652,23 @@ struct Cache {
 };
 } // namespace
 
+// PakkunWithBubble::RefreshNodeOffsetPosition attaches the bite to
+// joint six. Bake the local offsets once, including for CPU-only play.
+void Cartridge::readPlantHeads(Course &room) const {
+    auto clip = Resource{file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20).item(0);
+    room.plantHeads.resize(90);
+    for (unsigned i = 0; i < room.plantHeads.size(); ++i) {
+        Pose p(Pose::View::Front);
+        p.animate(clip, i, plantParents, true);
+        p.send(0x14, 6);
+        for (auto v : {0, 0x7000, 0}) {
+            p.send(0x1c, v);
+        }
+        auto at = p.geometry.modelMatrix()[3];
+        room.plantHeads[i] = {int(at[0] * 0x1200), int(at[1] * 0x1200), int(at[2] * 0x1200)};
+    }
+}
+
 // Decode the A3I5 transition masks once. The shader samples transmission
 // directly, with no cartridge decoding or image upload during a transition.
 void Cartridge::readWipe() {
@@ -684,7 +703,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
-            chute |= room->slideChute;
+            chute |= room->sewerRoom();
             fight |= room->towerBoss.has_value();
             if (room->bridge) {
                 bridgeFight = true;
@@ -713,14 +732,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
                 palettes |= 1u << room->paletteIndex;
             }
-            capacity = std::max(capacity, room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
-                                              room->launchers.size() + room->springs.size() + room->seesaws.size() +
-                                              room->stones.size() + room->dryBones.size() + room->cannons.size() +
-                                              7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                                              4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                                              3 * room->lifts.size() + room->platforms.size() +
-                                              room->pipePlants.size() + (room->cloudZone ? 6 : 0) +
-                                              room->arrows.size() + room->manholes.size() + room->leftGates.size());
+            capacity = std::max(
+                capacity,
+                room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
+                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
+                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size());
         }
     }
     visible.reserve(capacity + 16);
@@ -993,7 +1012,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         lid.shape(p, 0, 2, 3);
         lid.shape(p, 0, 3, 2, 0x80030000, 1);
         manhole = cache.append(p, 1.f);
-        // Turn the flap around its upper left corner in actor.vert.
+        // Centre the top edge at the hinge for actor.vert.
         Model flap(gpu, cart.file(FILE_ENEMY_W_BEN_NSBMD), 0, 0x5e400, 0x15200);
         Pose q(Pose::View::Front);
         q.send(0x13, 0);
@@ -1002,8 +1021,88 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         gate = cache.append(q, 1.f);
         gate.rotateZ = true;
         for (auto &v : std::span(cache.vertices).subspan(base)) {
-            v.position[0] = 8 - v.position[0];
+            v.position[0] = -v.position[0];
             v.position[1] -= 24;
+        }
+        // The hanging and flying meshes use different skeletons. Bake a
+        // small set of poses once. Yaw stays in the instance for actor.vert.
+        sewer = std::make_unique<Sewer>();
+        Model perch(gpu, cart.file(FILE_ENEMY_BASABASA_WAIT_NSBMD), 0, 0x5e800, 0x15400);
+        Model flight(gpu, cart.file(FILE_ENEMY_BASABASA_NSBMD), 0, 0x5e900, 0x15500);
+        auto rest = Resource{cart.file(FILE_ENEMY_BASABASA2_NSBCA)}.at(20).item(0);
+        auto flapClip = Resource{cart.file(FILE_ENEMY_BASABASA_NSBCA)}.at(20).item(0);
+        auto bat = [&](bool hanging, int pitch, unsigned frame) {
+            Pose pose(Pose::View::Front);
+            auto [c, sn] = fixedTurn(pitch);
+            for (int v : {0, 8 * Body::unit, 0}) {
+                pose.send(0x1c, v);
+            }
+            for (int v : {4096, 0, 0, 0, int(c), int(sn), 0, -int(sn), int(c)}) {
+                pose.send(0x1a, v);
+            }
+            for (int v : {0, -8 * Body::unit, 0}) {
+                pose.send(0x1c, v);
+            }
+            if (hanging) {
+                constexpr unsigned parent[] = {0, 0, 1, 1, 3, 3};
+                pose.animate(rest, frame, parent, true);
+                perch.shape(pose, 2, 0, 0);
+                perch.shape(pose, 1, 3, 0);
+                perch.shape(pose, 4, 1, 0);
+                perch.shape(pose, 5, 2, 0);
+            } else {
+                constexpr unsigned parent[] = {0, 0, 0, 0, 0, 0};
+                pose.animate(flapClip, frame, parent, true);
+                flight.shape(pose, 0, 3, 0);
+                for (unsigned i = 0; i < 3; ++i) {
+                    flight.shape(pose, 3 + i, i, 0);
+                }
+            }
+            auto mesh = cache.append(pose, 1.f);
+            mesh.yaw = true;
+            return mesh;
+        };
+        for (unsigned i = 0; i < sewer->perch.size(); ++i) {
+            sewer->perch[i] = bat(true, 0x8000, i * 10);
+        }
+        for (unsigned i = 0; i < sewer->bank.size(); ++i) {
+            sewer->bank[i] = bat(false, (i + 1) * 0x1000, (8 - i) * 3 / 2);
+        }
+        for (unsigned i = 0; i < sewer->flight.size(); ++i) {
+            sewer->flight[i] = bat(false, 0, i * 3);
+        }
+        Model jaw(gpu, cart.file(FILE_ENEMY_PAKKUN_NSBMD), 0, 0x5ec00, 0x15600);
+        auto attack = Resource{cart.file(FILE_ENEMY_PAKKUN_NSBCA)}.at(20).item(0);
+        for (unsigned i = 0; i < sewer->plant.size(); ++i) {
+            Pose pose(Pose::View::Front);
+            pose.animate(attack, i * 3, plantParents, true);
+            // The single display list restores joints from the matrix
+            // stack. Its two mouth joints follow a blended neck envelope.
+            for (unsigned slot : {8u, 7u}) {
+                pose.send(0x14, slot - 1);
+                pose.send(0x13, slot);
+            }
+            // NODEMIX slot 6 uses 3/4 joint 5 and 1/4 joint 4, each
+            // transformed by its inverse bind matrix (12 + 9 words).
+            auto bind = jaw.mdl.at(jaw.mdl.word(16));
+            std::array<float, 12> stem{};
+            for (unsigned joint : {5u, 4u}) {
+                pose.send(0x14, joint);
+                for (unsigned k = 0; k < stem.size(); ++k) {
+                    pose.send(0x19, bind.word(4 * (21 * joint + k)));
+                }
+                const auto &transform = pose.geometry.modelMatrix();
+                for (unsigned k = 0; k < stem.size(); ++k) {
+                    stem[k] += transform[k / 3][k % 3] * (joint == 5 ? 0.75f : 0.25f);
+                }
+            }
+            for (float v : stem) {
+                pose.send(0x17, int(v * Body::unit));
+            }
+            pose.send(0x13, 6);
+            jaw.shape(pose, 7, 0, 0);
+            sewer->plant[i] = cache.append(pose, 1.125f);
+            sewer->plant[i].yaw = true;
         }
         // The vertical, horizontal and diagonal signs share OBJ palette 3.
         auto signs = unpack(cart.file(0x69c));
@@ -1810,12 +1909,30 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
-    if (stage.room().slideChute) {
+    if (stage.room().sewerRoom()) {
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
             return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||
                    at.y >= int(view.y) + 192 + y;
         };
+        for (const auto &bat : stage.swoopers) {
+            if (bat.phase == Swooper::Gone || outside(Course::Spawn{bat.body.column(), bat.body.row()}, 24, 28)) {
+                continue;
+            }
+            auto mesh = bat.phase <= Swooper::Dive ? sewer->perch[bat.animation / 40]
+                        : bat.pitch                ? sewer->bank[(bat.pitch - 1) / 0x1000]
+                                                   : sewer->flight[bat.animation / 12];
+            mesh.turn = fixedTurn(bat.yaw);
+            add(mesh, bat.body, 1, 0.42f, 24);
+        }
+        for (const auto &plant : stage.groundPlants) {
+            if (plant.age >= 0 && !plant.defeated &&
+                !outside(Course::Spawn{plant.base.column(), plant.base.row()}, 32, 48)) {
+                auto mesh = sewer->plant[plant.age / 6];
+                mesh.turn = fixedTurn(plant.yaw);
+                add(mesh, plant.base, 1, 0.43f, 32);
+            }
+        }
         for (auto a : room.arrows) {
             if (outside(a, 16, 16)) {
                 continue;
@@ -1834,15 +1951,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 add(manhole, {at.x * Body::unit, (at.y + 4) * Body::unit}, 1, 0.6f);
             }
         }
-        for (size_t i = 0; i < room.leftGates.size(); ++i) {
-            auto at = room.leftGates[i];
+        for (size_t i = 0; i < room.gates.size(); ++i) {
+            auto at = room.gates[i];
             if (outside(at, 56, 48)) {
                 continue;
             }
             auto flap = gate;
-            flap.turn = fixedTurn(-int(stage.gateAges[i]) * 0x4000 / int(Stage::gateOpen));
+            flap.turn = fixedTurn(Stage::gateTurn(at, stage.gateAges[i]));
             // The hinge can be above the screen with the tip still visible.
-            flap.anchor = {float(at.x - 8 - int(view.x)), float(at.y - 8 - int(view.y)), 1, 0.6f};
+            constexpr float scales[] = {1, -1, -1, 1, -1, 1, 1, -1};
+            flap.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), scales[at.facing], 0.6f};
             visible.push_back(flap);
         }
     }

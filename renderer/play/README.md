@@ -261,16 +261,18 @@ python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --wo
 
 `cloud-run` measures all 27,637 gameplay ticks in nine segments. It excludes 9,407 DS frames between courses as well as the boot sequence. The native run finishes with 87 coins, fourteen Star Coins, two bonus lives and no deaths. Both routes check the checkpoint, Lakitu stomp, 100 flagpole points and 18,400 time bonus points. The DS runtime also runs the second screen and systems that the standalone port still lacks.
 
-#### World 2-3 through the first gate
+#### World 2-3 through the checkpoint
 
 ```sh
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route chute --runs 2
+  --native-course build/linux/course/g3_course --native-route sewer --runs 2
 python3 renderer/play/benchmark.py --player build/play/g3_play --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route chute-run --runs 2
+  --native-course build/linux/course/g3_course --native-route sewer-run --runs 2
 ```
 
-`chute` measures 1,007 gameplay ticks from DS frame 42,142. The DS run boots from a fresh save, plays the nine preceding courses and excludes the 898-frame handoff after World 2-2. The isolated native run starts with fresh counters. Both sequences stop after the first swinging gate, before the checkpoint.
+`sewer` measures 2,110 gameplay ticks from DS frame 42,142 through 44,251. Both programs use the same inputs and finish just past the checkpoint. The native benchmark checks the player position (1858, 304), 460 seconds left, one pipe, one side exit and view 1 of area 2. `sewer-run` adds the nine prior clears for 29,747 gameplay ticks, 87 coins, fourteen Star Coins and two bonus lives. The DS timings exclude the boot and map transitions. These are different workloads. The DS program runs both screens and the entire emulated console. The standalone program runs a subset of the game in C++ with a single Vulkan view.
+
+The shorter `chute` replay measures 1,007 gameplay ticks from DS frame 42,142. The DS run boots from a fresh save, plays the nine preceding courses and excludes the 898-frame handoff after World 2-2. The isolated native run starts with fresh counters. Both sequences stop after the first swinging gate, before the checkpoint.
 
 `chute-run` includes all ten gameplay segments (28,644 ticks). It excludes the 4,200 boot frames and 10,305 intervening map and transition frames. The native run ends in World 2-3 area 2 with 87 coins, fourteen Star Coins, two bonus lives, 483 seconds left and no deaths. This is a partial course. See the [standalone controls and verification](../course/README.md#world-2-3) for the supported path.
 

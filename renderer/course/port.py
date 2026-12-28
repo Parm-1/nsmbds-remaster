@@ -305,6 +305,9 @@ for i in directions:
     parts.append(f'{{{pairs[i+1]}, {pairs[i]}}},')
 parts.append('};')
 approach = (root / 'src/autoload_2/approach_target_values.cpp').read_text()
+tables(approach, ['gAngleByRatioTable'])
+parts.append(select(approach, r'^s16 ComputeAngleFromComponents\(.*?^\}').replace('FX_Div', 'pixelRatio'))
+parts.append(select(approach, r'^void ApproachTargetAngleByDivisorNoMin\(.*?^\}'))
 parts.append(select(approach, r'^s32 ApproachTargetValueByFraction\(.*?^\}').replace('ScaleFixed12Rounded', 'scaled'))
 rebound = (root / 'src/ov048/surface_rebounder.cpp').read_text()
 for name in ('gSurfaceRebounderLaunchValues', 'gSurfaceRebounderImageIndices'):
