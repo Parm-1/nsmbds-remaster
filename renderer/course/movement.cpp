@@ -1199,6 +1199,7 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
     // The original camera zooms out during the vertical pipe launch.
     // Apply the extra 28 pixels to activation only, keeping the native view.
     int top = view.y - (cannon.phase == Cannon::Launch ? 28 : 0);
+    bool hit = false;
     auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     for (size_t i = 0; i < netKoopas.size(); ++i) {
         auto &k = netKoopas[i];
@@ -1250,7 +1251,7 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
                 }
             }
         }
-        if (net.turning || net.behind != k.behind || std::abs(player.x - k.x) >= box.halfWidth + 8 * unit ||
+        if (hit || net.turning || net.behind != k.behind || std::abs(player.x - k.x) >= box.halfWidth + 8 * unit ||
             std::abs(player.y - box.y - (k.y - 11 * unit)) >= box.halfHeight + 11 * unit) {
             continue;
         }
@@ -1262,18 +1263,25 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
                 bounceFromEnemy();
             }
         } else if (!protection && !exitProtection) {
-            net.active = false;
-            if (form == Form::Small) {
-                die();
-            } else {
-                pound = {};
-                changeForm(Form::Small);
-                protection = 60;
-            }
-            return true;
+            // Resolve only the first damaging contact. Later patrols still
+            // complete this update before the scene freezes.
+            hit = true;
         }
     }
-    return false;
+    if (hit) {
+        // The camera follows the last movement before the death pose
+        // shifts the player two pixels upward.
+        followTower(view.y, false);
+        net.active = false;
+        if (form == Form::Small) {
+            die();
+        } else {
+            pound = {};
+            changeForm(Form::Small);
+            protection = 60;
+        }
+    }
+    return hit;
 }
 
 bool Stage::touchSparks() {

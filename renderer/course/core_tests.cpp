@@ -5342,6 +5342,12 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         CHECK(direct.dying() == (t == 1750));
     }
     CHECK(direct.deaths == deaths + 1 && direct.player.x == 202640 && direct.player.y == 6480768);
+    CHECK(direct.camera().y == 1472);
+    // This red climber follows the lethal green one in the spawn list.
+    // Its final step and animation still appear on the contact frame.
+    CHECK(std::any_of(direct.netKoopas.begin(), direct.netKoopas.end(), [](const auto &k) {
+        return k.x == 72 * Body::unit && k.y == 2927 * (Body::unit / 2) && k.frame == 120;
+    }));
     for (unsigned t = Controls::doorwayTicks; t < Controls::loftTicks; ++t) {
         s.step(Controls::loft(t));
         CHECK(!s.dying() && !s.cleared());
