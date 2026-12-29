@@ -577,7 +577,7 @@ def compare(args, route):
             tile_mode = name if args.compare_window_tiles or args.compare_window_runs or args.compare_window_splits else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      full_atlas=name == 'full-atlas', window_tiles=tile_mode, actor_images=count,
-                                     actor_batches=name if compare_batches else None,
+                                     actor_batches=name if compare_batches else args.actor_batches,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name, args.terrain_threads),
                                      actor_vertices=name if args.compare_actor_vertices else args.actor_vertices,
                                      near_mask=({'direct': 'off', 'masked': 'on'}[name]
@@ -728,6 +728,8 @@ def main():
                             help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-instancing', action='store_true',
                             help='alternate automatic single-instance draws and grouped instances in the same build')
+    parser.add_argument('--actor-batches', choices=('fixed', 'auto', 'instanced'),
+                        help='use the same actor batching mode in every run, including --previous')
     comparison.add_argument('--compare-actor-vertices', nargs='?', const='shared', choices=('shared', 'compact'),
                             help='compare direct with shared vertices, or pass compact for shared vs compact')
     parser.add_argument('--actor-vertices', choices=('auto', 'direct', 'shared', 'compact'),
@@ -759,6 +761,8 @@ def main():
     parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
+    if args.actor_batches and (args.compare_actor_batches or args.compare_instancing):
+        parser.error('--actor-batches cannot be combined with --compare-actor-batches or --compare-instancing')
     if args.compare_actor_vertices and args.actor_vertices:
         parser.error('--actor-vertices cannot be combined with --compare-actor-vertices')
     if args.compare_actor_clears and args.actor_clears:

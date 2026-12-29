@@ -193,9 +193,15 @@ for invalid in (report, long_report.replace('4223', '1988'), long_report.replace
     raise AssertionError('Mismatched full-castle workload accepted')
 
 # A fixed option cannot also be the setting that alternates per pair.
-for option, value in [('actor-clears', 'rows'), ('terrain-threads', '32'), ('near-mask', 'on')]:
+for option, value, comparison in (
+        ('actor-clears', 'rows', 'actor-clears'),
+        ('terrain-threads', '32', 'terrain-threads'),
+        ('near-mask', 'on', 'near-mask'),
+        ('actor-batches', 'fixed', 'actor-batches'),
+        ('actor-batches', 'instanced', 'instancing'),
+        ('actor-vertices', 'compact', 'actor-vertices')):
     result = subprocess.run([sys.executable, str(Path(__file__).with_name('benchmark.py')), '--rom', 'unused.nds',
-                             '--' + option, value, '--compare-' + option], capture_output=True, text=True)
+                             '--' + option, value, '--compare-' + comparison], capture_output=True, text=True)
     assert result.returncode == 2 and f'--{option} cannot be combined' in result.stderr
 
 
@@ -209,7 +215,7 @@ def route(name, *options):
 
 run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
-for mode in ('fixed', 'auto'):
+for mode in ('fixed', 'auto', 'instanced'):
     assert route('run', '--actor-batches', mode) == run
 for mode in ('bounds', 'rows', 'spans', 'retained', 'rectangles', 'retained-rectangles'):
     assert route('run', '--actor-clears', mode) == run

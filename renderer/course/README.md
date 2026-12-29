@@ -1724,6 +1724,30 @@ build/linux/course/g3_course_tests --verify-loft-run "$rom" --scale 1 --compact
 
 With no argument, `--compare-actor-vertices` alternates direct and shared layouts. Adding `compact` alternates shared and compact. Both comparisons require matching draw workloads, final images and game state. The verification commands compare all four channels on every update against a full redraw with direct vertices. Omit the trailing `--compact` to verify the original shared layout.
 
+### Actor upload measurements
+
+These Linux x86-64 replays compare the [original upload cache](https://github.com/Parm-1/nsmbds-remaster/commit/356c6f57c0d908db04c79e15029608d65e887e92) with [smaller updates](https://github.com/Parm-1/nsmbds-remaster/commit/0e64419a7bc891a55927d18cfcbd63566d7cacb0). Both builds ran offscreen at 1× with shared vertices, near-layer masking and unchanged-frame skipping. Each pair had the same final image, game state, actor draws, actor instances and terrain workgroups.
+
+| Route | Batching | Draws | Previous bytes | New bytes | Saved |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `run` | auto | 528 | 8,028 | 5,068 | 36.9% |
+| `hall` | auto | 11,372 | 173,692 | 145,596 | 16.2% |
+| `coast` | auto | 21,165 | 498,692 | 303,412 | 39.2% |
+| `drain` | auto | 17,001 | 244,564 | 174,732 | 28.6% |
+| `loft` | auto | 10,938 | 217,636 | 122,308 | 43.8% |
+| `loft` | fixed | 11,799 | 229,880 | 125,600 | 45.4% |
+| `loft` | instanced | 9,541 | 210,228 | 127,860 | 39.2% |
+| `loft-run` | auto | 231,897 | 3,431,892 | 2,502,404 | 27.1% |
+
+The counter measures host writes to mapped Vulkan buffers for draw commands, instances and indirect counts. It excludes the resident mesh, camera, terrain and clear lists. Physical memory traffic, frame time and battery use depend on the device. These runs used Mesa llvmpipe.
+
+To repeat the instancing comparison, point `previous` at the earlier executable.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route loft --scale 1 \
+  --actor-vertices shared --actor-batches instanced --near-mask on --skip-unchanged --runs 4
+```
+
 ### Compare actor batching
 
 The standalone player defaults to `--actor-batches auto`. It skips meshes outside the screen or scissor, issues one draw per visible mesh and lets Vulkan read the draw count on supported devices. The `fixed` reference mode keeps individual meshes in mixed visible and hidden lists and disables GPU draw counts. Try `--actor-batches instanced` to group consecutive compatible meshes. Instancing remains opt-in because timing results varied on the software Vulkan driver.
@@ -1738,6 +1762,8 @@ On Linux x86-64 with Mesa llvmpipe, the default headless player at 1× submitted
 | `jets-run` | With filtering | 201,981 | 2,809,992 | 54,278 | 1,266,755,392 |
 
 The continuous run saved 9,236 draws, 100,476 upload bytes and 238 command recordings. Reusing cached clear rectangles raised the cleared area by 0.12%. Terrain work stayed at 17,200,547 workgroups. The net time and energy cost depend on the physical GPU.
+
+Use `--actor-batches auto`, `--actor-batches fixed` or `--actor-batches instanced` to keep the same submission mode across builds. This also works with `--previous`. See [actor upload measurements](#actor-upload-measurements) for matched replays.
 
 Use `--compare-instancing` to alternate the default and instanced paths in one executable. The benchmark checks the number of actor passes and candidate instances, the final state and the final image. Use `--compare-actor-batches` to measure the combined effect of visibility filtering and GPU draw counts against the fixed path.
 
@@ -2113,7 +2139,15 @@ When compacting a pose, the loader chooses a lookup bucket from the vertex posit
 
 The [vertex shader](../shaders/actor.vert) reads 28 bytes per instance for the transform, palette and animation flags. In automatic and fixed modes, a 20-byte indirect command precedes each instance in a 48-byte record. Instanced mode writes separate commands with the first instance and instance count. Both streams occupy the same upload allocation. Devices with multi-draw indirect and indirect first instances can issue adjacent draws that share a scissor in one call. Other Vulkan 1.1 devices use a single indirect draw or direct indexed draws with the same instance ranges.
 
-Each of the three upload slots keeps a CPU copy of its first 32 commands and 32 instances, plus the last indirect count. The host compares packed records at their final indices after clipping and grouping. Identical records need no writes. With depth and scale unchanged, the host updates position and animation independently. Each takes eight bytes. Later records always pass through, so this cache places no limit on the number of actors. The three copies use 4,608 bytes for records plus their counters. A raw geometry submission invalidates the slot before overwriting the same memory.
+Each of the three upload slots keeps a CPU copy of its first 32 commands and 32 instances, plus the last indirect count. The host compares packed records at their final indices after clipping and grouping. Identical records need no writes. Later records always pass through, so this cache places no limit on the number of actors. The three copies use 4,608 bytes for records plus their counters. A raw geometry submission invalidates the slot before overwriting the same memory.
+
+Animation poses often share a local index sequence. If only the base vertex changes, [the uploader](../src/vulkan.cpp) writes the four-byte `vertexOffset` in place. A change to the index range, instance count or first instance still replaces all 20 bytes. A cached instance has three independent regions. The host checks XY first, then compares the remaining 20 bytes together because a moving actor often keeps the same scale and appearance.
+
+| Instance offset | Bytes | Rewritten when |
+| ---: | ---: | --- |
+| 0 | 8 | X or Y changes |
+| 8 | 12 | Horizontal scale, depth or vertical scale changes |
+| 20 | 8 | Palette, effects, animation flags or rotation changes |
 
 In the generated scene with 16 stationary actors and two moving actors, the test lets all three slots warm up for six ticks. Over the next 18 passes, the host writes 288 bytes in either layout. Rewriting all records would take 9,432 bytes with instancing or 15,552 bytes with 18 indirect draws per pass, before any optional count writes. These figures describe host stores to the upload buffers. Measure CPU time and energy on the target device to account for the cost of the comparisons and the memory system.
 
