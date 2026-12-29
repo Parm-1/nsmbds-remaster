@@ -1476,7 +1476,11 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     };
     update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
     update(topOffset, slot.scroll.top, scroll.top);
-    update(scrollOffset, slot.scroll.rows, scroll.rows);
+    // The two layers can scroll at different rates. A subpixel step
+    // on one layer need not rewrite its 24 offsets with the other one.
+    for (unsigned i = 0; i < scroll.rows.size(); ++i) {
+        update(scrollOffset + i * sizeof(scroll.rows[i]), slot.scroll.rows[i], scroll.rows[i]);
+    }
     if (stats.nearMask) {
         update(nearOffset, slot.scroll.emptyNear, scroll.emptyNear);
     }

@@ -1411,6 +1411,28 @@ static void projectionPixels(unsigned scale) {
     auto stats = sparse.terrainStats();
     CHECK(stats.actorPasses == frame && stats.actorInstances == 4 * frame);
     CHECK(stats.terrainGroups < frame * 768 && full.terrainStats().terrainGroups == frame * 768);
+
+    // Warm all three slots at x=0. At x=1 only the distant layer moves.
+    // Fall back to per-line sampling there, then move the near layer alone.
+    g3::TerrainScroll scroll;
+    auto submit = [&](unsigned x, unsigned distant, unsigned near) {
+        g3::Camera view{x, 0};
+        scroll.rows[0].fill(distant);
+        scroll.rows[1].fill(near);
+        auto before = sparse.terrainStats().terrainProjectionBytes;
+        for (unsigned i = 0; i < 3; ++i) {
+            sparse.submitTerrain(view, true, {}, g3::TerrainDamage::full(), {}, scroll);
+            full.submitTerrain(view, true);
+            CHECK(std::ranges::equal(sparse.pixels(), full.pixels()));
+        }
+        return sparse.terrainStats().terrainProjectionBytes - before;
+    };
+    submit(0, 1, 1);
+    constexpr auto layerBytes = 3 * sizeof(scroll.rows[0]);
+    CHECK(submit(1, 2, 1) == layerBytes);
+    CHECK(submit(1, 0, 1) == layerBytes);
+    CHECK(submit(2, 0, 2) == layerBytes);
+    CHECK(submit(2, 0, 2) == 0);
 }
 
 static void coveredPixels(unsigned scale) {

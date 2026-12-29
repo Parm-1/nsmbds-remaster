@@ -2564,6 +2564,43 @@ static void nearCoverage() {
     CHECK(update(257, 321) == expected);
 }
 
+static void repeatedBackgroundRows() {
+    for (unsigned layer : {0u, 1u}) {
+        auto t = std::make_unique<g3::Terrain>();
+        auto &map = layer ? t->near : t->distant;
+        std::fill_n(t->characters + 32768 + 64, 64, 1);
+        // The last row continues into row zero with a 16-column period.
+        // The next row repeats after 32 columns. The last stripe on the
+        // following row is missing, so a vertical pan must check all 64.
+        for (unsigned x = 15; x < 64; x += 16) {
+            map[63 * 64 + x] = map[x] = 1;
+        }
+        map[64 + 31] = map[64 + 63] = map[128 + 31] = 1;
+        t->layers[layer].verticalRate = 4096;
+        for (auto &rate : t->layers[layer].rows) {
+            rate.horizontalRate = 4096;
+        }
+        FrameChanges changes(*t);
+        auto step = [&](unsigned x, unsigned y) {
+            g3::Camera view{x, y};
+            CHECK(changes.updateScene(view, {}, false));
+            checkProjection(*t, changes.projection(), view);
+        };
+        step(256, 504);
+        step(257, 504);
+        const auto &bits = changes.sceneryDamage().tiles;
+        CHECK(bits[0] == 0xc000c000u && bits[1] == 0xc000c000u);
+        CHECK(bits[2] == 0xc0000000u && !bits[3]);
+        if (layer) {
+            CHECK(changes.projection().emptyNear[0] == ~0xc000c000u);
+            CHECK(changes.projection().emptyNear[3] == ~0u);
+        }
+        step(256, 504);
+        step(256, 505);
+        CHECK(!bits[0] && bits[1] == 0x8000u && bits[2] == 0x80000000u && !bits[3]);
+    }
+}
+
 static void consecutivePans() {
     auto t = std::make_unique<g3::Terrain>();
     // Put one occupied 8x8 character at x=16 on both layers. The mask
@@ -6502,6 +6539,7 @@ int main(int argc, char **argv) {
     parallaxOffsets();
     scrollOffsets();
     nearCoverage();
+    repeatedBackgroundRows();
     consecutivePans();
     uniformPanOcclusion();
     hiddenPanOffsets();

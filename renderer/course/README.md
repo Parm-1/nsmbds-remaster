@@ -333,7 +333,11 @@ During a climb the tracker tests vertical movement at the old horizontal positio
 
 During a one-pixel horizontal pan, an eight-pixel output row samples nine source pixels across the two frames. If those nine pixels all have the same color, the row can stay on screen. The next row can have a different color. For example, a vertical sky gradient can scroll horizontally without changing any pixels. Even a cloud at the far end of a source tile can stay outside the sampled strip.
 
-At room load the tracker measures the width of each tile’s constant left and right strips and records their edge colors. It accounts for mirroring and requires matching palettes for visible pixels. From those strips it builds eight 64-bit masks per map row, one per possible horizontal starting offset. Each bit covers all eight scanlines of a tile. For a step of two to eight pixels, checking the first and last one-pixel steps covers the entire sampled strip. The first scanline of the screen can scroll separately, so its check excludes the following tile row.
+The tracker classifies each 8 × 8 background character the first time either layer uses it. Moving one column to the right reuses the profile of the tile shared by the two pairs. If both the current row and the row below repeat every 16 or 32 columns, the tracker analyzes one copy and repeats its bits across the 64-column mask. Checking both rows keeps vertical pans correct at pattern changes and at the wrap from row 63 to row zero.
+
+For each character the tracker measures the width of its constant left and right strips and records their edge colors. It accounts for mirroring and requires matching palettes for visible pixels. From those strips it builds eight 64-bit masks per map row, one per possible horizontal starting offset. Each bit covers all eight scanlines of a tile. For a step of two to eight pixels, checking the first and last one-pixel steps covers the entire sampled strip. The first scanline of the screen can scroll separately, so its check excludes the following tile row.
+
+Compared with [b3d5152](https://github.com/Parm-1/nsmbds-remaster/commit/b3d51529553dde382f2f6988e41029a921fb7080), an x86-64 Callgrind replay of the 64,897 `skyway-run` updates used 256,880,587 instructions before and 251,246,649 after (2.19% fewer). This measured native simulation and scene preparation, including room changes. It excluded Vulkan submission. Camera masks and offsets matched through 135,168 additional camera updates across all 176 areas, with near-layer masking on and off.
 
 The tracker projects a whole band of equal scroll rates at once. For a single rate with no time-dependent movement, one projection covers all 192 lines. The two maps use 9,856 extra bytes in the active room for the additional offsets, including their wrapping rows. These edge masks stay on the CPU. Vulkan receives the existing list of affected tiles without extra passes or texture reads.
 
@@ -1442,6 +1446,26 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `window_tail_us_per_tick` | Additional device time after scene completion through the batched window draw, averaged across all ticks |
 | `device_to_window_us_per_tick` | Scene time plus the window interval, averaged across all ticks |
 
+### Measure scroll uploads
+
+The near and distant layers can move at different rates. Each frame slot keeps two 48-byte tables of horizontal offsets. When only one layer changes, [the Vulkan renderer](../src/vulkan.cpp) writes just that layer’s offsets. The GPU still reads the same camera uniform. Per-scanline sampling remains available for rows that span multiple scroll rates.
+
+To compare builds, set `old` to the previous player and `rom` to your cartridge dump. The [benchmark](benchmark.py) reports `projection_bytes` and `reused_projection_bytes` for each build. It checks the final pixels and player state before reporting timings.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route skyway-run --scale 1 --near-mask on --terrain-threads 32 --previous "$old" --runs 2
+```
+
+The following offscreen replays compared [b3d5152](https://github.com/Parm-1/nsmbds-remaster/commit/b3d51529553dde382f2f6988e41029a921fb7080) with independent layer uploads on Mesa llvmpipe at 1×, using 32-thread workgroups and near-layer masking. The byte counts include foreground and near masks and both map origins. Only the offset writes changed.
+
+| Route | Projection bytes before | Projection bytes after | Reduction |
+| --- | ---: | ---: | ---: |
+| `run` | 84,704 | 79,232 | 6.46% |
+| `skyway` | 575,744 | 524,960 | 8.82% |
+| `skyway-run` | 8,666,744 | 8,281,688 | 4.44% |
+
+These are logical bytes copied to mapped memory. Cache traffic, device time and power consumption depend on the hardware.
+
 ### Measure terrain atlas updates
 
 The first load expands all 1,536 foreground panels and both scrolling maps. Subsequent loads [track changes in the source graphics](../src/atlas_damage.hpp) before overwriting the CPU copy. A tile can depend on a different map entry, character or palette bank. The character ranges overlap, so a single byte can affect the foreground and both maps. Transparent backdrop tiles keep their previous transparent pixels. An animated foreground tile can contain a reference even when its source character is blank.
@@ -1812,7 +1836,7 @@ For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × N g
 
 The 19,161-tick headless `sky` replay updates the atlas nine times after warmup. With changed rows the GPU executes 24,656 groups in 31 dispatches. Full rebuilds use 32,256 groups in nine dispatches. These savings apply to loading and room changes.
 
-The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. Updating one table leaves the other tables resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
+The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. The two layers have independent offset tables, so updating one leaves the other resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 
 The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 

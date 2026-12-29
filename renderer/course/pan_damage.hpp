@@ -124,7 +124,7 @@ class PanDamage {
         return result;
     }
 
-    template <unsigned layerIndex> void build(const std::uint16_t *map, const std::array<TileProfile, 1024> &profiles) {
+    template <unsigned layerIndex, class Profile> void build(const std::uint16_t *map, const Profile &profile) {
         auto &m = maps[layerIndex];
         bool clearZero = transparent(32768);
         auto changesDown = [&](unsigned a, unsigned b, const TileProfile &tile) {
@@ -137,7 +137,7 @@ class PanDamage {
             // Repeated tiles give the same answer at every column.
             // Check both rows because a vertical pan can cross the seam.
             if (uniform(row) && uniform(next)) {
-                const auto &tile = profiles[row[0] & 1023];
+                const auto &tile = profile(row[0]);
                 for (auto &edge : m.across) {
                     edge[y] = tile.width[0] == 8 ? 0 : ~std::uint64_t{};
                 }
@@ -148,14 +148,31 @@ class PanDamage {
                 }
                 continue;
             }
+            // Many maps repeat horizontally. Both rows must repeat since
+            // the vertical comparison includes the next row, even at y=63.
+            // A bit at the start of each copy lets one multiply expand
+            // a 16- or 32-bit result to the original 64-column mask.
+            unsigned width = 64;
+            std::uint64_t copies = 1;
+            for (unsigned half : {32u, 16u}) {
+                if (std::memcmp(row, row + half, half * sizeof(*row)) ||
+                    std::memcmp(next, next + half, half * sizeof(*next))) {
+                    break;
+                }
+                width = half;
+                copies |= copies << half;
+            }
             std::uint64_t down = 0, solid = 0, empty = 0;
             // A one-pixel pan compares nine pixels on each line. At
             // offset k, the first character supplies 8-k and its neighbor
             // k+1. Mark the endpoints of the interval of safe offsets.
             std::array<std::uint64_t, 9> toggle{};
-            for (unsigned x = 0; x < 64; ++x) {
+            // The right character becomes the next pair's left one.
+            // Identical neighbors need no second profile lookup.
+            const auto *current = &profile(row[0]);
+            for (unsigned x = 0; x < width; ++x) {
                 auto a = row[x], b = row[(x + 1) & 63];
-                const auto &leftTile = profiles[a & 1023];
+                const auto &leftTile = *current;
                 auto bit = std::uint64_t{1} << x;
                 if constexpr (layerIndex == 1) {
                     solid |= std::uint64_t(leftTile.opaque) << x;
@@ -172,7 +189,8 @@ class PanDamage {
                     }
                     continue;
                 }
-                const auto &rightTile = profiles[b & 1023];
+                current = &profile(b);
+                const auto &rightTile = *current;
                 // Bit 10 mirrors X. Bit 11 mirrors the column's row order.
                 unsigned leftEdge = !(a & 1024), rightEdge = (b >> 10) & 1;
                 unsigned first = 8 - leftTile.width[leftEdge], end = rightTile.width[rightEdge];
@@ -194,14 +212,14 @@ class PanDamage {
             }
             std::uint64_t mask = ~std::uint64_t{};
             for (unsigned k = 0; k < 8; k++) {
-                mask ^= toggle[k];
+                mask ^= toggle[k] * copies;
                 m.across[k][y] = mask;
             }
 
-            m.down[y] = down;
+            m.down[y] = down * copies;
             if constexpr (layerIndex == 1) {
-                opaque.single[y] = solid;
-                blank.single[y] = empty;
+                opaque.single[y] = solid * copies;
+                blank.single[y] = empty * copies;
             }
         }
 
@@ -616,24 +634,29 @@ public:
         if (!enabled && !scrolling) {
             return;
         }
-        // Test each axis independently. A vertical stripe can move
-        // along Y without changing its samples, even if X is patterned.
-        std::array<TileProfile, 1024> profiles;
-        for (unsigned id = 0; id < profiles.size(); ++id) {
-            auto p = terrain.characters + 32768 + 64 * id;
-            // A transparent character is uniform along both axes and
-            // has two full-width strips with no opaque pixels.
-            if (!*p && transparent(32768 + 64 * id)) {
-                profiles[id] = {{0, 0}, {8, 8}, true, false, true};
-            } else {
-                profiles[id] = classify(p);
+        // Both maps share the same character data. Classify a character
+        // at first use, independent of its palette and orientation.
+        std::array<TileProfile, 1024> entries;
+        std::array<bool, 1024> known{};
+        auto profile = [&](unsigned entry) -> const TileProfile & {
+            unsigned id = entry & 1023;
+            if (!known[id]) {
+                const auto *p = terrain.characters + 32768 + 64 * id;
+                // A blank character is uniform along both axes.
+                if (!*p && transparent(32768 + 64 * id)) {
+                    entries[id] = {{0, 0}, {8, 8}, true, false, true};
+                } else {
+                    entries[id] = classify(p);
+                }
+                known[id] = true;
             }
-        }
+            return entries[id];
+        };
         if (enabled) {
             prepareInk(animations);
         }
-        build<0>(terrain.distant, profiles);
-        build<1>(terrain.near, profiles);
+        build<0>(terrain.distant, profile);
+        build<1>(terrain.near, profile);
         hasOpaque = std::any_of(opaque.single.begin(), opaque.single.begin() + 64, [](auto row) { return row != 0; });
         if (hasOpaque) {
             opaque.prepare();
