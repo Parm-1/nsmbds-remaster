@@ -107,7 +107,7 @@ struct Options {
     g3::TerrainThreads threads = g3::TerrainThreads::Auto;
     g3::NearMask nearMask = g3::NearMask::Auto;
     g3::AtlasUpdate atlas = g3::AtlasUpdate::ChangedRows;
-    bool realtime = false, printInputs = false, fullRedraw = false;
+    bool realtime = false, skipUnchanged = false, printInputs = false, fullRedraw = false;
     g3::WindowSize size;
     native::Address address{1, 1, 1};
     std::optional<unsigned> entrance;
@@ -240,6 +240,8 @@ struct Options {
                 atlas = g3::AtlasUpdate::Full;
             } else if (key == "--full-redraw") {
                 fullRedraw = true;
+            } else if (key == "--skip-unchanged") {
+                skipUnchanged = true;
             } else if (key == "--realtime") {
                 realtime = true;
             } else if (key == "--play") {
@@ -278,7 +280,8 @@ struct Options {
                        "[--actor-images 1|3]\n"
                        "          [--actor-batches auto|fixed|instanced] [--actor-clears "
                        "bounds|rows|spans|rectangles|retained|retained-rectangles]\n"
-                       "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
+                       "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
+                       "[--skip-unchanged]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
@@ -321,6 +324,7 @@ struct Options {
             address = start;
         }
         realtime |= !headless;
+        skipUnchanged |= realtime;
         if ((headless || route) && !frames) {
             frames = route ? route->ticks : play ? 450 : 600;
         }
@@ -579,12 +583,12 @@ int main(int argc, char **argv) try {
             }
             stage->dirty.clear();
             camera = stage->camera(opt.collision);
-            if (opt.realtime) {
+            if (opt.skipUnchanged) {
                 auto frame = changes->prepare(*models, *stage, camera, dirty);
                 actors = frame.actors;
                 changed = frame.changed;
             } else {
-                // Throughput benchmarks submit every draw. Only scenery
+                // The default throughput test submits every draw. Only scenery
                 // tracking is needed to compute the terrain work.
                 actors = models->draw(*stage, camera);
                 changed = changes->updateScene(camera, {}, dirty);
@@ -599,7 +603,7 @@ int main(int argc, char **argv) try {
             sample->scene = Clock::now();
             sample->rendered = changed;
         }
-        if (changed || !opt.realtime) {
+        if (changed || !opt.skipUnchanged) {
             static const auto all = g3::TerrainDamage::full();
             static constexpr g3::TerrainDamage unknown{};
             bool full = repaint || opt.fullRedraw;
@@ -639,7 +643,7 @@ int main(int argc, char **argv) try {
         auto builds = stats.atlasBuilds - warmup.atlasBuilds;
         std::cout << "frames=" << frames << " main_cpu_us=" << cpu / frames << " process_cpu_us=" << process / frames
                   << " mean_us=" << elapsed / frames << " fps=" << frames * 1e6 / elapsed
-                  << " rendered_frames=" << rendered
+                  << " rendered_frames=" << rendered << " skip_unchanged=" << opt.skipUnchanged
                   << " reused_commands=" << stats.reusedCommands - warmup.reusedCommands
                   << " actor_cache_hits=" << stats.reusedActors - warmup.reusedActors
                   << " actor_passes=" << stats.actorPasses - warmup.actorPasses

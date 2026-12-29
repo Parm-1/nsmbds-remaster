@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from benchmark import ROUTE_TICKS, check_atlas, check_clear_draws, paired_times
+from benchmark import ROUTE_TICKS, check_atlas, check_clear_draws, check_submissions, paired_times
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -15,6 +15,18 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# An entirely changing scene may need every frame even in skip mode.
+check_submissions(dict(skip_unchanged='1', rendered_frames='3'), 3, True)
+check_submissions(dict(skip_unchanged='1', rendered_frames='2'), 3, True)
+check_submissions(dict(skip_unchanged='0', rendered_frames='3'), 3, False)
+for mode, rendered, skip in [('0', '2', False), ('1', '4', True), ('1', '0', True), ('0', '3', True)]:
+    try:
+        check_submissions(dict(skip_unchanged=mode, rendered_frames=rendered), 3, skip)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError((mode, rendered, skip))
 
 # Two fresh draws upload 16 bytes plus one word per rectangle. A third
 # pass reuses a list from its own slot.

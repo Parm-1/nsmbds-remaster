@@ -1832,7 +1832,22 @@ build/linux/course/g3_course_tests "$rom"
 
 The first command runs the same rightward run and six jumps as frames 4200 through 4649 of [the World 1-1 input preset](../play/benchmark.py). The second uses a shorter run and a late jump to collect the mushroom. Both routes start from the entrance. Use `--route run` (the default) or `--route mushroom` with `--play --headless`. The third command sweeps a camera through the starting view with gameplay disabled. Each headless run warms up for 32 frames, then measures the frame loop and final queue drain. Timing excludes loading, shader creation, presentation and readback. `--dump NEW.ppm` captures the last view after timing. `--timestamps` requires device timestamp support.
 
-The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`), whole-process CPU time (`process_cpu_us`) and optionally the Vulkan command interval (`device_us`), all per frame. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. `atlas_builds` counts terrain atlas builds after warmup. `pipes`, `final_area` and `final_view` report completed transfers and the ending location. Unpaced headless runs render every tick. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+The report gives elapsed time (`mean_us`), main-thread CPU time (`main_cpu_us`) and whole-process CPU time (`process_cpu_us`) per simulation tick. With timestamps, `device_us` measures the Vulkan interval per submitted frame and `device_us_per_tick` divides total device time by simulation ticks. `reused_commands` counts measured frames that resubmitted an existing Vulkan command buffer with fresh camera and draw data. `atlas_builds` counts terrain atlas builds after warmup. `pipes`, `final_area` and `final_view` report completed transfers and the ending location. Unpaced headless runs submit every tick by default. On llvmpipe, process CPU includes the software GPU workers. Use the [player benchmark](../play/README.md) for comparisons that include both screens and the full game.
+
+### Compare submitting every tick with submitting changed images
+
+`--skip-unchanged` lets an uncapped replay use the interactive player's change detection. The simulation still advances once per input. When the actors, scenery, counters and transitions leave the image unchanged, the player can keep the previous image and skip the Vulkan submission. Windowed play and `--realtime` already do this.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --headless --route fence-run --skip-unchanged
+python3 renderer/course/benchmark.py --rom "$rom" --route fence --compare-submissions --runs 5
+```
+
+The comparison alternates submission modes in one executable and checks the final image and game state. It requires an uncapped, offscreen run. `frames` counts simulation ticks and `rendered_frames` counts submissions. The benchmark shows their difference as `skipped_frames`. Use `--skip-unchanged` with `--previous` only when both builds support the flag. For energy measurements, repeat the same route with `--realtime` and a fixed display configuration.
+
+On Mesa llvmpipe at 1×, `fence-run` submitted 59,969 of 65,497 updates. The 5,528 skipped submissions (8.4%) had no new terrain to shade. Both modes used 18,753,292 terrain groups and 55,645 actor passes. Skipping frames changes which upload slot serves the next actor, so recorded commands and clear areas can differ slightly. The final RGB captures matched byte for byte.
+
+### Compare two builds
 
 To compare two native builds, run
 

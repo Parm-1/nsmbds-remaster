@@ -74,8 +74,16 @@ def check_clear_draws(fields, actor_clears, tiles):
             raise SystemExit('Inconsistent fixed actor clear count')
 
 
+def check_submissions(fields, ticks, skip):
+    if fields.get('skip_unchanged') != str(int(skip)):
+        raise SystemExit('Player did not report the requested submission mode')
+    rendered = int(fields.get('rendered_frames', -1))
+    if not 0 < rendered <= ticks or (not skip and rendered != ticks):
+        raise SystemExit('Unexpected number of submitted frames')
+
+
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
-            terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False):
+            terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False, skip=False):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
@@ -101,6 +109,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         options.append('--headless')
     if args.realtime:
         options.append('--realtime')
+    elif skip:
+        options.append('--skip-unchanged')
     if args.timestamps:
         options.append('--timestamps')
     if args.gpu:
@@ -117,6 +127,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if skip or args.compare_submissions:
+        check_submissions(fields, int(ticks), skip)
     retained = int(fields.get('retained_actors', 0))
     partial = int(fields.get('partial_actor_passes', 0))
     retention = fields.get('actor_retention', '0')
@@ -156,6 +168,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         reused = int(fields['reused_commands'])
         if not 0 <= reused <= rendered <= int(ticks):
             raise SystemExit('Inconsistent command buffer reuse count')
+        fields['skipped_frames'] = str(int(ticks) - rendered)
         fields['recorded_commands'] = str(rendered - reused)
         if rendered:
             fields['recorded_pct'] = 100 * (rendered - reused) / rendered
@@ -472,6 +485,8 @@ def compare(args, route):
     targets = {'current': args.player.resolve()}
     if args.previous:
         targets = {'previous': args.previous.resolve(), **targets}
+    elif args.compare_submissions:
+        targets = {'every': args.player.resolve(), 'changed': args.player.resolve()}
     elif args.compare_redraw:
         targets = {'full': args.player.resolve(), **targets}
     elif args.compare_atlas:
@@ -509,7 +524,8 @@ def compare(args, route):
                                      actor_batches=name if compare_batches else None,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name, args.terrain_threads),
                                      near_mask={'direct': 'off', 'masked': 'on'}.get(name, args.near_mask),
-                                     actor_clears=name if args.compare_actor_clears else args.actor_clears)
+                                     actor_clears=name if args.compare_actor_clears else args.actor_clears,
+                                     skip=args.skip_unchanged or name == 'changed')
             if args.compare_atlas:
                 workload = tuple(fields[k] for k in ('rendered_frames', 'terrain_groups', 'terrain_threads',
                                                      'terrain_id_bytes', 'actor_pixels', 'actor_draws', 'actor_instances'))
@@ -571,7 +587,7 @@ def compare(args, route):
                 raise SystemExit('Device, settings, final player state or final pixels differ. Discarding timing.')
             samples[name].append(fields)
             print(f'{route} {run+1}/{args.runs} {name}  {fields["fps"]} fps', flush=True)
-    for key in ('rendered_frames', 'reused_commands', 'recorded_commands',
+    for key in ('rendered_frames', 'skipped_frames', 'reused_commands', 'recorded_commands',
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
                 'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
@@ -628,6 +644,8 @@ def main():
                             help='alternate 64 and 32 threads per 8x8 terrain tile')
     comparison.add_argument('--compare-near-mask', action='store_true',
                             help='alternate direct and masked near background sampling in the same build')
+    comparison.add_argument('--compare-submissions', action='store_true',
+                            help='alternate every tick and changed images only, offscreen without pacing')
     comparison.add_argument('--compare-redraw', action='store_true',
                             help='alternate full redraws and incremental rendering in the same build')
     comparison.add_argument('--compare-atlas', action='store_true',
@@ -663,6 +681,8 @@ def main():
     display.add_argument('--window-height', type=int, choices=(720, 1080, 1440, 2160),
                          help='include Vulkan presentation in a paced 16:9 window')
     display.add_argument('--fullscreen', action='store_true', help='include paced fullscreen presentation')
+    parser.add_argument('--skip-unchanged', action='store_true',
+                        help='submit only changed images without adding a frame cap')
     parser.add_argument('--realtime', action='store_true', help='pace simulation at 60 Hz, skipping unchanged images')
     parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
@@ -674,6 +694,8 @@ def main():
     if args.compare_near_mask and args.near_mask:
         parser.error('--near-mask cannot be combined with --compare-near-mask')
     args.realtime = args.realtime or args.fullscreen or bool(args.window_height)
+    if args.compare_submissions and (args.realtime or args.skip_unchanged):
+        parser.error('--compare-submissions runs offscreen without --realtime or --skip-unchanged')
     if args.compare_window_tiles and not (args.fullscreen or args.window_height):
         parser.error('--compare-window-tiles requires --window-height or --fullscreen')
     if args.compare_window_splits and not (args.fullscreen or (args.window_height or 0) >= 1080):
