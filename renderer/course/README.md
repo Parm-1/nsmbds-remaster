@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-2-rocking-mushrooms) clears 17 of 86 main-world course slots, seven in World 1, eight in World 2 and two in World 3. The linked route continues into [World 3 Tower](#world-3-tower-climbing-nets), one of the 69 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-tower-climbing-nets) clears 18 of 86 main-world course slots, seven in World 1, eight in World 2 and three in World 3. The last clear is World 3 Tower. The other 68 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1191,6 +1191,18 @@ The [change tracker](frame_changes.hpp) reads the iris texture in eight-line ban
 
 Press Enter after clearing World 3-2 or load course slot `3-8` directly. Jump onto the centre pipe and hold Down to launch. Hold Up on the way down to grab a net. Jump between the first three nets. When the player is fully inside the wide panel, press Run to turn it and keep holding Up and Run to climb the other side. Jump straight up, then steer right while holding Up to grab the net above the red Koopa.
 
+For the full clear, cross the low corridor in the third room and jump right. Brake on the platform, jump left onto the narrow ledge, then jump again to reach the upper walkway. Run left and press Up at the large door. Stay on the centre platform above the water. Stomp Bowser Jr. as he turns, let the rebound carry you right, then ground pound his faster return.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tower3 --frames 3957 --headless
+build/linux/course/g3_course --rom "$rom" --play --route tower3-run --frames 68854 --headless
+build/linux/course/g3_course_core_tests --benchmark-tower3 "$rom"
+build/linux/course/g3_course_tests --verify-tower3 "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-tower3-run "$rom" --scale 1
+```
+
+Use these shorter runs to isolate the climb and the first two doors.
+
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-8
 build/linux/course/g3_course --rom "$rom" --play --route fence --frames 600 --headless
@@ -1223,12 +1235,14 @@ python3 renderer/course/benchmark.py --rom "$rom" --route dodge --scale 1 --comp
 | `doorway-run` | 1-1 | 66,497 | 93 | 15 | 3 |
 | `loft` | 3-8 | 2,240 | 0 | 0 | 0 |
 | `loft-run` | 1-1 | 67,137 | 93 | 15 | 3 |
+| `tower3` | 3-8 | 3,957 | 0 | 0 | 0 |
+| `tower3-run` | 1-1 | 68,854 | 93 | 15 | 3 |
 
 After the red Koopa, climb down and left. Use the small ledge to jump onto the centre net. Line up with the one-tile opening, jump through it and run left. Climb behind the Star Coin, jump onto the brick and head to the upper left door. Press Up while standing still to enter.
 
 The doorway routes stop at (49.47, 1864) in view 2 with 470 seconds left. The player stays behind the mesh through the transfer. A return through the same door leads back to view 0. Neither route reaches the checkpoint. The 1,600 inputs include the door animations. The level clock pauses for 238 updates, so the last zero-based scene tick is 1,361.
 
-To follow `loft`, climb up the back of the next net. Move left before jumping past the descending green Koopa. Jump right to the upper net, climb toward the ledge, then leap right and brake before pressing Up at the door. This exit puts the player on the floor in front of the net in view 3. The patrols start moving one update before the clock resumes. The player can move after four startup updates. Both loft routes stop at (1064, 1120) with 459 seconds left, before the checkpoint.
+To follow `loft`, climb up the back of the next net. Move left before jumping past the descending green Koopa. Jump right to the upper net, climb toward the ledge, then leap right and brake before pressing Up at the door. This exit puts the player on the floor in front of the net in view 3. The patrols start moving one update before the clock resumes. A fresh jump works on the next update. Turning right from a standstill takes three updates, even after waiting. Both loft routes stop at (1064, 1120) with 459 seconds left, before the checkpoint.
 
 Use `--benchmark-loft` for CPU timings of the final 2,240 updates and the full 67,137-update run. The Vulkan tests compare the incremental renderer with a full redraw on every update. The [melonDS comparison](../play/README.md#world-3-tower-climbing-nets) uses the same tower inputs.
 
@@ -1240,7 +1254,15 @@ The fence routes stop at (1360, 2248) with 487 seconds left. The dodge routes ad
 
 [Course loading](course.cpp) finds the two panel pivots and attaches sparks whose collision boxes fit inside a panel. The [C++ simulation](movement.cpp) uses the cartridge's contact probes and fixed-point projection during the 64-step turn. [Vulkan](../shaders/actor.vert) projects a six-vertex strip on the GPU. The strip stays resident and a stationary panel needs only a horizontal scale of +1 or −1. The [redraw bounds](../include/g3/actors.hpp) include the magnified near edge.
 
-Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, the rest of the upper rooms and the boss still need work. The standalone player renders the gameplay screen in full at 4:3.
+Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block and alternate paths still need work. The standalone player renders the gameplay screen in full at 4:3.
+
+#### World 3 Tower clear
+
+`tower3` extends `loft` by 1,717 updates. The [course loader](course.cpp) indexes usable doors by position because the arena door sits in view 3 even though its arrival metadata names view 0. The [simulation](movement.cpp) preserves facing on the standing exit, follows the drop into area 2 and uses the faster attack speeds from the [original movement tables](../../src/ov028/koopa_jr.cpp). After the first hit the chase speed doubles to two pixels per tick. Both routes finish at (385.73, 448) with 22,050 time bonus points.
+
+The [native tests](core_tests.cpp) check the door timing, the first hit at update 3,133, the finishing hit at 3,350 and the clear at 3,956, counting from zero. A second input sequence jumps three updates earlier, rebounds to the left and tests the plunge into the water. The [melonDS reference](../play/README.md#world-3-tower-climbing-nets) supplies the player and patrol checks. The Vulkan comparisons use a full native redraw as their reference.
+
+The [model cache](models.cpp) decodes the eight water frames once and bakes the three opacity settings into separate GPU texture banks. The tower and sewer have different crests but identical bottom colors after five-bit alpha rounding. They reuse the same submerged quad and the same strip indices. The camera can scroll across the 320-pixel arena without rebuilding the surface geometry.
 
 Seven horizontal climbing Koopas patrol the entrance room. The second room has seven horizontal and four vertical patrols. The [loader](course.cpp) finds both ends of each net once. The [simulation](movement.cpp) uses these bounds to reverse at the bottom and switch sides at the top. Both speeds share a 21-step jump arc. Contact changes sides before the shell rotates into view.
 

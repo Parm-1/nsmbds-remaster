@@ -386,6 +386,10 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route loft --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route loft-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route tower3 --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route tower3-run --runs 2
 ```
 
 The [native tower opening](../course/README.md#world-3-tower-climbing-nets) includes the first wide panel, the sparks and the net-climbing Koopas. The DS reference plays through World 3-2 and spends 1,000 frames on the transition to the tower. The first tower input is at frame 89,021 from boot, counting from zero. `fence` times the final 600 updates. `fence-run` times 65,497 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,920 transition frames and four repeated display frames.
@@ -396,7 +400,11 @@ Choose `doorway` to time the first 1,600 tower updates, including the passage th
 
 Choose `loft` to include the vertical climbing Koopas and the second door. Both players reach view 3 with 459 seconds left. The DS replay runs 91,261 frames from boot. The isolated route times the final 2,240 updates starting at frame 89,021. The linked `loft-run` measures 67,137 updates across 21 gameplay intervals. The native coverage test checks movement and the course clock against the replay on every tower update.
 
-Compare performance within these limits. The reference runs the DS software renderer and both screens. The native player draws one Vulkan view and implements part of the tower. The two cameras differ during the pipe launch.
+Choose `tower3` for all 3,957 tower updates, including the third door and the boss fight. The reference replay ends at frame 92,977 from boot, counting from zero. The linked `tower3-run` measures 68,854 gameplay updates in 21 intervals. Both routes finish in area 2, view 0 after two hits, with zero deaths and a time bonus of 22,050.
+
+In the USA replay the player record was available on 3,956 tower updates. Position, velocity, form, coins, Star Coin count and remaining time matched on all of them. On update 2,752 the screen is black and the camera has switched to the arena before the new player appears. The [native tests](../course/core_tests.cpp) check the camera and door state at that boundary. The replay also checked 5,449 visible net patrol samples.
+
+The DS software renderer draws both screens. The native Vulkan player draws one 4:3 view. The original zooms out during the pipe launch while the port keeps its normal field of view. Compare timing on the same device, and report the renderer, scale and pacing settings with the results.
 
 #### World 3-2 rocking mushrooms
 

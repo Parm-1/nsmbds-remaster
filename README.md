@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**17 of 86 main-world course slots have a verified clear.** The native replay clears seven courses in World 1, eight in World 2 and two in World 3. The longest route, `loft-run`, reaches the third room of [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets). After 67,137 gameplay updates, the player has 93 coins, 15 Star Coins, three extra lives and no deaths.
+**18 of 86 main-world course slots have a verified clear.** The longest native replay, `tower3-run`, clears seven courses in World 1, eight in World 2 and three in World 3. It ends after the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) with 93 coins, 15 Star Coins, three extra lives and no deaths across 68,854 gameplay updates.
 
-To try the tower opening, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip the nets and press Run to flip the panel. The `doorway` replay shows how to reach the second room. The `loft` replay continues past the vertical climbing Koopas and through the next door. The upper climb and boss remain unfinished.
+To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip a net and press Run to flip the panel. The `doorway` and `loft` replays stop after the first and second doors. Run `tower3` to see all three doors and the stomp and ground pound that finish the fight.
 
 [World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Run `skyway` to replay the clear, or use `treetops` for the shorter checkpoint test.
 
@@ -135,6 +135,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`doorway-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 to the second room of World 3 Tower | 66,497 |
 | [`loft`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower past the vertical climbers and through a second door | 2,240 |
 | [`loft-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 to the third room of World 3 Tower | 67,137 |
+| [`tower3`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower from entrance through the boss fight | 3,957 |
+| [`tower3-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 through the World 3 Tower clear | 68,854 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
@@ -146,7 +148,7 @@ The Vulkan backend tracks terrain projection tables separately for each frame in
 
 The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
-The [actor vertex layouts](renderer/course/README.md#compare-actor-vertex-layouts) share texture coordinates and animation attributes across poses. On the 67,137-update tower replay, the same 425,701 vertices and their indices occupy 15.75 MB in the direct layout, 9.19 MB in the shared layout and 7.55 MB with `--actor-vertices compact`. The compact option preserves the original coordinate bits and uses Vulkan’s normalized color conversion. These figures measure resident data. Hardware timing and energy use remain open questions.
+The [actor vertex layouts](renderer/course/README.md#compare-actor-vertex-layouts) share texture coordinates and animation attributes across poses. On the 67,137-update `loft-run` replay, the same 425,701 vertices and their indices occupy 15.75 MB in the direct layout, 9.19 MB in the shared layout and 7.55 MB with `--actor-vertices compact`. The compact option preserves the original coordinate bits and uses Vulkan’s normalized color conversion. These figures measure resident data. Hardware timing and energy use remain open questions.
 
 ### Portability and iPad Metal
 
