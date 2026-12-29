@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues past the Boos on the timed staircase, through the first side room and back into the lower hall. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues through both side rooms and back into the lower hall with the first Ghost House Star Coin. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1233,9 +1233,10 @@ To try a different encounter, hit the right question block. A Boo appears above 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route parlor --frames 2080 --window-height 720 --scale 4
-build/linux/course/g3_course_core_tests --benchmark-parlor "$rom"
-build/linux/course/g3_course_tests --verify-parlor "$rom" --scale 4 --compact
-build/linux/course/g3_course_tests --verify-parlor-run "$rom" --scale 1 --compact
+build/linux/course/g3_course --rom "$rom" --play --route pumpkin --frames 3300 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-pumpkin "$rom"
+build/linux/course/g3_course_tests --verify-pumpkin "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-pumpkin-run "$rom" --scale 1 --compact
 ```
 
 | Native replay | Updates | Stop | Coins | Total Star Coins | Extra lives |
@@ -1246,8 +1247,10 @@ build/linux/course/g3_course_tests --verify-parlor-run "$rom" --scale 1 --compac
 | `stairs-run` | 74,668 | First interior door | 19 | 16 | 4 |
 | `parlor` | 2,080 | Lower hall after returning as Super Mario | 10 | 0 | 0 |
 | `parlor-run` | 75,701 | Lower hall after returning as Super Mario | 19 | 16 | 4 |
+| `pumpkin` | 3,300 | Lower hall with the first Ghost House Star Coin | 18 | 1 | 0 |
+| `pumpkin-run` | 76,921 | Same position after 19 clears | 27 | 17 | 4 |
 
-Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs` and `parlor` pairs end with 391, 377 and 368 seconds remaining, respectively.
+Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs`, `parlor` and `pumpkin` pairs end with 391, 377, 368 and 354 seconds remaining, respectively.
 
 The [loader](course.cpp) reads the camera stop, both switch placements, the event relay and the six panels controlled by flag 14. The [simulation](movement.cpp) checks idle switches only when the player can reach them. A pressed switch continues counting down offscreen. The outer half of each step uses an eight-pixel collision boundary. A foot can catch a corner and settle over two updates. The [model loader](models.cpp) shares the slide pose with the World 2 sewer and the switch poses with moving sand.
 
@@ -1265,14 +1268,29 @@ The [loader](course.cpp) reads the camera stop, both switch placements, the even
 | 1529–1571 | The player grows into Super Mario. The level clock keeps running. |
 | 1613–1922 | The return door opens and the camera moves back to area 1, view 0. |
 | 1923–2079 | The player runs down to the lower hall with 368 seconds remaining. |
+| 2086–2305 | Jump onto the second switch, then approach the next door from the left. |
+| 2444–2608 | The camera changes under the closed iris. The player arrives in the second side room and waits for the door to open. |
+| 2663, 2688, 2722 | The first stomp launches the player through the Star Coin. The second cracks the far pumpkin. |
+| 2857, 2921 | Two more stomps break the cracked pumpkins on the way back. |
+| 2951–3299 | The fourth door transfer returns the player to the hall with the Star Coin. |
 
 The [core tests](core_tests.cpp) compare fixed-point movement, clock, inventory and camera hashes with an instrumented melonDS replay. They also check all four images, two alternate jump cadences, a restart with the switch active, a jump attempt during the forced slide and a 1,430-update sequence with two launches from the returning switch.
 
 The three mushroom tests hold Right for 72, 73 and 74 updates after the block strike. The first misses the mushroom. The other two catch it on different updates and return as Super Mario. The tests check 6,228 player and camera samples in all, plus the mushroom’s position and velocity for 93 updates from launch through the chase.
 
-The benchmark stops at (1814, 1264). Hold Right to reach the second orange switch. Its raised side stops the player at x = 1816. Jump onto the cap to raise the stairs again. The core test continues for another 250 updates through this press and the run past the second door.
+The `parlor` benchmark stops at (1814, 1264). Hold Right to reach the second orange switch. Its raised side stops the player at x = 1816. Jump onto the cap to raise the stairs again. The core test continues for another 250 updates through this press and the run past the second door.
 
-Press Up at the next door to enter area 2, view 2. On the final black frame the camera moves to (1792, 512). The player transfers one update later. Three tests check this timing when approaching from the left, near the center and from the right. They cover entry into the room, leaving the encounter inside unverified.
+Press Up at the next door to enter area 2, view 2. On the final black frame the camera moves to (1792, 512). The player transfers one update later. Three tests check this timing when approaching from the left, near the center and from the right. The `pumpkin` replay continues through this room.
+
+#### Pumpkin rebounds
+
+Run right and jump shortly after the door closes. Keep Jump held as you land on the near pumpkin. Releasing it early gives a short rebound below the Star Coin. Hold it long enough to cross the coin and bounce off the far pumpkin. Turn at the right wall and jump back across the room. Press Up at the left door to return to the hall.
+
+The [Kabochan source](../../src/ov071/kabochan.cpp) supplies the collision box and facing tables through [port.py](port.py). The native simulation moves each pumpkin before resolving contacts. A first stomp cracks the shell, doubles the walking and animation speeds and starts a 32-update pulse. A second stomp breaks it. At a wall or another pumpkin, the horizontal motion pauses while the model turns.
+
+[Models](models.cpp) reads the three-joint animation and two material states from the cartridge. The renderer keeps the indexed poses resident. Each visible pumpkin uses one instance with its position, rotation, scale and palette. The CPU uses fixed-point positions for contacts and camera movement.
+
+The [core tests](core_tests.cpp) check 1,246 live pumpkin samples in the room against a USA cartridge replay in melonDS. They include position, velocity, remaining hits, facing angle, animation frame and pulse. Another input sequence stands still through the first hit, the power change and the next hit. The successful route returns as Super Mario to (1920, 1264) after four door transfers with 354 seconds remaining.
 
 #### Boo encounters
 
@@ -2545,6 +2563,21 @@ These historical counts isolate the change to byte IDs using the same 1× headle
 | `stars` | 626,306 | 1,052,040 | 546,052 | 48.1% |
 | `relay` | 1,567,921 | 2,713,084 | 1,396,006 | 48.5% |
 | `ridge` | 4,465,259 | 6,585,882 | 3,389,493 | 48.5% |
+
+#### Transparent sprite borders
+
+When [loading a sprite](models.cpp), the port finds the smallest rectangle containing every nonzero palette index. Index zero stays transparent across palette changes. A mirrored or rising sprite gets its own insets. [Actor coverage](../include/g3/actors.hpp) subtracts those insets once when it builds the bounds for a pose. The renderer still submits the original vertices and texture coordinates. Moving the vertices to the visible edges changed one sampled pixel in the underwater route at tick 469.
+
+These are post-warmup counters from two Linux builds with the same gameplay, on Mesa llvmpipe at 1×. Only the coverage calculation changed. Both used `--skip-unchanged --actor-vertices compact --terrain-threads 32 --near-mask on --timestamps`.
+
+| Route | Clear mode | Terrain workgroups before → after | Actor instances before → after | Actor pixels before → after |
+| --- | --- | ---: | ---: | ---: |
+| `lagoon` | `bounds` | 1,896,944 → 1,883,384 | 25,820 → 25,565 | 114,109,504 → 112,701,440 |
+| `lagoon` | `retained-rectangles` | 1,896,944 → 1,883,384 | 24,855 → 24,613 | 28,174,528 → 26,870,016 |
+| `pumpkin` | `bounds` | 812,473 → 812,410 | 6,066 → 6,065 | 34,645,760 → 34,705,344 |
+| `pumpkin` | `retained-rectangles` | 812,473 → 812,410 | 4,985 → 4,976 | 4,881,664 → 4,864,064 |
+
+`actor_pixels` counts the area cleared for actors. With [retained rectangles](#retain-actors-and-clear-occupied-tiles), the underwater replay cleared 4.63% fewer pixels. The default `bounds` mode can reuse a command with a larger clear rectangle. On `pumpkin` it reused three more commands and cleared 0.17% more pixels. The `hill` control showed no change in the three counters with `bounds`. Actual frame time and energy use need measurement on the target GPU.
 
 #### Actor visibility and lighting
 

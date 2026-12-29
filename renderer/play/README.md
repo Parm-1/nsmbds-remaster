@@ -373,12 +373,14 @@ Use `stairs` for the timed switch, eight jumps, downhill slide and pit crossing.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route parlor --runs 2
+  --native-course build/linux/course/g3_course --native-route pumpkin --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route parlor-run --runs 2
+  --native-course build/linux/course/g3_course --native-route pumpkin-run --runs 2
 ```
 
-After the 3-3 flag, the recording spends 952 untimed frames crossing the map and entering the house. The first playable input is at DS frame 100,327, counting from zero. The two `parlor` routes generate the same 102,407-frame recording. Their final interval contains 2,080 inputs, including both door transitions. The `stairs` pair uses the first 1,047 of these. The shorter `foyer` pair uses the first 408 of those inputs and stops at the ledge below the stairs.
+After the 3-3 flag, the recording spends 952 untimed frames crossing the map and entering the house. The first playable input is at DS frame 100,327, counting from zero. The two [`pumpkin` routes](../course/README.md#pumpkin-rebounds) generate the same 103,627-frame recording. They time either the last 3,300 inputs or all 25 gameplay intervals. The final interval includes both side rooms, four stomps and the first Ghost House Star Coin.
+
+The two `parlor` routes generate the same 102,407-frame recording. Their final interval contains 2,080 inputs, including both door transitions. The `stairs` pair uses the first 1,047 of these. The shorter `foyer` pair uses the first 408 of those inputs and stops at the ledge below the stairs.
 
 | Route | Timed gameplay updates | Intervals | Native coins | Native Star Coins | Native extra lives |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -388,8 +390,10 @@ After the 3-3 flag, the recording spends 952 untimed frames crossing the map and
 | `stairs-run` | 74,668 | 25 | 19 | 16 | 4 |
 | `parlor` | 2,080 | 1 | 10 | 0 | 0 |
 | `parlor-run` | 75,701 | 25 | 19 | 16 | 4 |
+| `pumpkin` | 3,300 | 1 | 18 | 1 | 0 |
+| `pumpkin-run` | 76,921 | 25 | 27 | 17 | 4 |
 
-A direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked benchmark keeps all 24 intervals from `lagoon-run` and adds one for the Ghost House. Both `stairs` variants end at (1425, 1200) in area 1, view 0 with 377 seconds remaining and no deaths. The final ten coins come from the slide and the pit jump. Both `parlor` variants end as Super Mario at (1814, 1264) in the same hall after two door transfers, with 368 seconds remaining, no deaths and no course clear.
+A direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked benchmark keeps all 24 intervals from `lagoon-run` and adds one for the Ghost House. Both `stairs` variants end at (1425, 1200) in area 1, view 0 with 377 seconds remaining and no deaths. The final ten coins come from the slide and the pit jump. Both `parlor` variants end as Super Mario at (1814, 1264) in the same hall after two door transfers, with 368 seconds remaining, no deaths and no course clear. The `pumpkin` routes return to (1920, 1264) with 354 seconds remaining, four door transfers and no deaths. The Star Coin adds one to each total. The house remains uncleared.
 
 #### World 3-3 underwater entrance
 

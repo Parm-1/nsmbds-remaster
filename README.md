@@ -26,7 +26,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 **19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. The `lagoon-run` replay goes from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
 
-The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall. Later rooms and the house exit are still in progress.
+The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
+
+In the second side room, hold Jump as you land on a pumpkin to reach the [first Star Coin](renderer/course/README.md#pumpkin-rebounds). The `pumpkin` replay crosses the room in both directions, breaks two pumpkins and brings the Star Coin back into the hall. The rest of the house and its exit are still in progress.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -155,12 +157,16 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`stairs-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears to the first Ghost House door | 74,668 |
 | [`parlor`](renderer/course/README.md#world-3-ghost-house) | Ghost House side room, Super Mushroom and return to the hall | 2,080 |
 | [`parlor-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the Ghost House round trip | 75,701 |
+| [`pumpkin`](renderer/course/README.md#pumpkin-rebounds) | Both side rooms, four stomps and the first Ghost House Star Coin | 3,300 |
+| [`pumpkin-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the first Ghost House Star Coin | 76,921 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 
 The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
+
+The renderer [excludes transparent sprite borders](renderer/course/README.md#transparent-sprite-borders) when deciding which tiles to redraw. On the underwater replay this cut actor clear area by 4.63% with retained rectangles. With the default clear mode, the Ghost House replay cleared 0.17% more area. These are Vulkan work counters measured on software rendering. Power and speed on a physical GPU remain open questions.
 
 During [room changes](renderer/course/README.md#room-changes), the Vulkan backend skips unchanged graphics, palette, scroll and map data. Extending this optimization beyond the map cut post-warmup uploads on `parlor` from 90,056 to 36,920 bytes (59.0%) on Mesa llvmpipe. This measures transfer volume. Hardware timing and energy use remain unmeasured.
 
@@ -228,8 +234,8 @@ build/linux/course/g3_course_tests --verify-foyer "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-foyer-run "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-stairs "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compact
-build/linux/course/g3_course_tests --verify-parlor "$rom" --scale 4 --compact
-build/linux/course/g3_course_tests --verify-parlor-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-pumpkin "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-pumpkin-run "$rom" --scale 1 --compact
 ```
 
 ## Nintendo DS decompilation
