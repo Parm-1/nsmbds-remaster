@@ -5116,14 +5116,38 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::skywayRunTicks) && s.advance());
     CHECK(s.room().netTower() && s.room().cannons.size() == 3);
     CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
+    const auto &patrols = s.room().netKoopas;
+    CHECK(patrols.size() == 7 && s.netKoopas.size() == 7);
+    CHECK(patrols[0].left == 1054 && patrols[0].right == 1139 && !patrols[0].red);
+    CHECK(patrols[4].left == 1310 && patrols[4].right == 1395 && patrols[4].red);
     CHECK(s.coins == 93 && s.extraLives == 3 && s.completedStars == 15 && !s.starCoinMask);
     auto deaths = s.deaths;
     std::uint32_t hash = 2166136261u;
     unsigned turns = 0;
+    // Check each onscreen patrol against a USA cartridge replay. The
+    // hardware's 12-bit fractional animation phase is exact in eighths.
+    std::uint32_t patrolHash = 2166136261u;
+    auto samplePatrols = [&](int tick) {
+        auto view = s.camera();
+        for (size_t i = 0; i < patrols.size(); ++i) {
+            const auto &k = s.netKoopas[i];
+            int y = patrols[i].y;
+            int x = k.x - int(view.x) * Body::unit;
+            if (!k.facing || k.defeated || y < int(view.y) - 16 || y > int(view.y) + 224 || x < -20 * Body::unit ||
+                x > 276 * Body::unit) {
+                continue;
+            }
+            for (int value :
+                 {tick, y, k.x, k.farSide() ? -256 : 128, int(k.behind), int(k.angle), k.frame * 512, k.facing}) {
+                patrolHash = (patrolHash ^ std::uint32_t(value)) * 16777619u;
+            }
+        }
+    };
     for (unsigned t = 0; t < Controls::fenceTicks; ++t) {
         s.step(Controls::fence(t));
         CHECK(s.ticks == t && !s.dying() && !s.cleared());
         hash = towerSample(hash, s);
+        samplePatrols(t);
         turns += s.net.turning != 0;
         if (t == 491) {
             CHECK(s.net.active && s.net.turning && !s.net.behind);
@@ -5134,11 +5158,22 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0xd2085255u && turns == 64);
+    CHECK(hash == 0xd2085255u && turns == 64 && patrolHash == 0x1e0f67b5u);
     CHECK(s.net.active && s.net.behind && s.net.flipped && !s.net.turning && !s.net.shock);
     CHECK(s.player.x == 1360 * Body::unit && s.player.y == 2248 * Body::unit);
     CHECK(!s.atCheckpoint() && !s.canAdvance() && deaths == s.deaths);
     std::cout << "fence_run_frames=" << Controls::fenceRunTicks << " coins=" << s.coins << '\n';
+
+    // Straight up hits the red climber on the far side of the net.
+    // The same jump must remain safe through the preceding update.
+    auto straight = s;
+    auto hit = hash;
+    for (unsigned tick = 0; tick <= 46; ++tick) {
+        straight.step({0, true, tick < 40, -1});
+        hit = towerSample(hit, straight);
+        CHECK(straight.dying() == (tick == 46));
+    }
+    CHECK(hit == 0x0f60b452u && straight.deaths == deaths + 1 && !straight.net.active);
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -6375,7 +6410,7 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
     if (route.name == "fence-run") {
-        CHECK(skipped == (prepare ? 5528u : 0u));
+        CHECK(skipped == (prepare ? 5507u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.ticks + 1 == Controls::fenceTicks && stage.coins == 93 && !stage.stomps &&
               stage.completedStars == 15);

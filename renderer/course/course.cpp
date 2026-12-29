@@ -373,6 +373,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.dryBones.clear();
     c.cannons.clear();
     c.netPanels.clear();
+    c.netKoopas.clear();
     c.sparks.clear();
     c.koopas.clear();
     c.goal.reset();
@@ -794,7 +795,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
             !word(entry, 6)) {
             auto param = dword(entry, 8);
-            if (kind == 0xe0 && !param) {
+            if (kind == 0xb4 && (param == 0 || param == 0x1001)) {
+                c.netKoopas.push_back({x + 8, y + 16, 0, 0, param != 0});
+            } else if (kind == 0xe0 && !param) {
                 require(c.netPanels.size() < 32, "Too many rotating nets");
                 c.netPanels.push_back({x + 96, y + 32});
             } else if (kind == 0x6d && !(param & ~0x30u)) {
@@ -1117,6 +1120,33 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
+
+    // The seven horizontal NetNokonoko patrols in the entrance room
+    // use fixed nets. Resolve their side probes once, after building the
+    // cell map. No animated panel or movable wall changes these edges.
+    for (auto &k : c.netKoopas) {
+        unsigned row = (k.y - 7) / 16;
+        auto mesh = [&](unsigned col) {
+            if (row >= std::size(t.cells) || col >= std::size(t.cells[0])) {
+                return false;
+            }
+            unsigned id = t.cells[row][col];
+            unsigned f = id < std::size(t.flags) ? t.flags[id] : 0;
+            return Course::isNet(f);
+        };
+        unsigned left = k.x / 16, right = left + 1;
+        require(mesh(left), "Missing climbing net");
+        while (left && mesh(left - 1)) {
+            --left;
+        }
+        while (mesh(right)) {
+            ++right;
+        }
+        // Probe three pixels behind the centre, with one extra pixel
+        // subtracted when facing left. Undo that bias at each end.
+        k.left = int(left) * 16 - 2;
+        k.right = int(right) * 16 + 3;
+    }
 }
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {

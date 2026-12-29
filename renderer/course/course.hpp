@@ -56,6 +56,9 @@ struct Course {
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
+    static bool isNet(unsigned flags) {
+        return (flags & 0x4000000) && flags >= 0x4000002;
+    }
     bool netTower() const {
         return address.world == 3 && address.course == 8 && address.area == 1 && viewId == 0;
     }
@@ -170,6 +173,12 @@ struct Course {
     };
     std::vector<Spark> sparks;
     std::vector<Spawn> netPanels;
+    struct NetKoopa {
+        int x, y; // centre and feet in native pixels
+        int left, right; // half-open range of the horizontal patrol
+        bool red;
+    };
+    std::vector<NetKoopa> netKoopas;
     struct Follow {
         int upper, lower; // distances from the top of the view, in pixels
     };

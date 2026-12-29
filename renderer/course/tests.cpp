@@ -653,6 +653,21 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     CHECK(gpu.terrainStats().actorDraws == before.actorDraws + 3);
     CHECK(rgb(32) == 0xff0000 && rgb(64) == 0 && rgb(72) == 0xff0000 && rgb(96) == 0xff0000);
 
+    // The red net climber and the green one use one 4-bit texture
+    // with separate 32-byte palettes. Exercise both in the same pass.
+    for (auto &vertex : bank) {
+        vertex.texture = 3u << 26;
+    }
+    std::array<std::uint16_t, 32> banks{};
+    banks[2] = 31 << 5;
+    banks[18] = 31;
+    gpu.writePalette(0, std::as_bytes(std::span(banks)));
+    gpu.loadActors(bank, indices, poses);
+    draws[2].paletteShift = 2;
+    gpu.submitTerrain({}, true, std::span(draws).first(3), g3::TerrainDamage::full());
+    CHECK(rgb(32) == 0xff00 && rgb(72) == 0xff00 && rgb(96) == 0xff);
+    gpu.writePalette(0, std::as_bytes(std::span(palette)));
+
     // Cross a tile boundary by one sample at 2x, then return to the
     // aligned tile. Check both entering and vacated pixels on every side.
     g3::Vertex quad[] = {vertices[0], vertices[0], vertices[0], vertices[0]};

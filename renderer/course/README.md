@@ -1185,7 +1185,9 @@ Both routes stop at (1360, 2248) with 487 seconds left. This is a partial course
 
 [Course loading](course.cpp) finds the two panel pivots and attaches sparks whose collision boxes fit inside a panel. The [C++ simulation](movement.cpp) uses the cartridge's contact probes and fixed-point projection during the 64-step turn. [Vulkan](../shaders/actor.vert) projects a six-vertex strip on the GPU. The strip stays resident and a stationary panel needs only a horizontal scale of +1 or −1. The [redraw bounds](../include/g3/actors.hpp) include the magnified near edge.
 
-Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, climbing Koopas, upper rooms and boss still need work. The standalone player renders the gameplay screen in full at 4:3.
+Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, upper rooms and boss still need work. The standalone player renders the gameplay screen in full at 4:3.
+
+Seven horizontal climbing Koopas patrol the fixed nets in the entrance room. The loader finds the ends of each net once. The CPU tracks position, facing, depth and animation phase. Contact switches sides as a turn begins, while the drawn shell crosses the net halfway through. The Vulkan renderer shares one 25-pose walk cycle and one 4-bit texture across both colours, selecting the palette and turn per instance. The replay checks movement on both sides of the panel and a lethal collision. Vertical patrols and other ways of attacking the climbers still need separate checks.
 
 ### World 3-2 rocking mushrooms
 
@@ -1845,7 +1847,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --route fence --compare-submis
 
 The comparison alternates submission modes in one executable and checks the final image and game state. It requires an uncapped, offscreen run. `frames` counts simulation ticks and `rendered_frames` counts submissions. The benchmark shows their difference as `skipped_frames`. Use `--skip-unchanged` with `--previous` only when both builds support the flag. For energy measurements, repeat the same route with `--realtime` and a fixed display configuration.
 
-On Mesa llvmpipe at 1×, `fence-run` submitted 59,969 of 65,497 updates. The 5,528 skipped submissions (8.4%) had no new terrain to shade. Both modes used 18,753,292 terrain groups and 55,645 actor passes. Skipping frames changes which upload slot serves the next actor, so recorded commands and clear areas can differ slightly. The final RGB captures matched byte for byte.
+On Mesa llvmpipe at 1× with the climbing Koopas, `fence-run` submitted 59,990 of 65,497 updates. The 5,507 skipped submissions (8.4%) had no new terrain to shade. Both modes used 18,754,422 terrain groups and 55,688 actor passes. Skipping frames changes which upload slot serves the next actor, so recorded commands and clear areas can differ slightly. The final RGB captures matched byte for byte.
 
 ### Compare two builds
 

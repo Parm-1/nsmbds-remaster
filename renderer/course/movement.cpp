@@ -395,6 +395,7 @@ void Stage::place(const Course::Entrance *entry) {
     facing = 1;
     hanging = false;
     net = {};
+    netKoopas.assign(course->netKoopas.size(), {});
     for (const auto &spark : course->sparks) {
         net.lowest = std::max(net.lowest, (spark.y + 10) * unit);
     }
@@ -1005,12 +1006,11 @@ void Stage::advanceSand(const Body &before) {
 // TileContact::ProbeBodyCornerTiles uses two columns and rounds the
 // upward-positive DS coordinates down before negating the row.
 bool Stage::touchesNet(int x, int y) const {
-    auto mesh = [](unsigned value) { return (value & 0x4000000) && value >= 0x4000002; };
     constexpr auto half = gPowerBoundsSetRow0[3].mThirdValues[0];
     static_assert(half == gPowerBoundsSetRows1256[3].mThirdValues[0]);
     int left = x - half - unit, right = x + half;
     int row = y + unit - 1;
-    return mesh(flags(left, row)) || ((left >> 16) != (right >> 16) && mesh(flags(right, row)));
+    return Course::isNet(flags(left, row)) || ((left >> 16) != (right >> 16) && Course::isNet(flags(right, row)));
 }
 
 static int netReach(Form form) {
@@ -1113,6 +1113,81 @@ Body Stage::sparkPosition(const Course::Spark &spark) const {
         return projectNet(pivot, at.x - pivot.x * unit, at.y - pivot.y * unit, (behind ? -20 : 20) * unit, net.angle);
     }
     return at;
+}
+
+// NetNokonoko::AdvanceMoveAlongXUntilNoFlaggedTile and
+// AdvanceRotateToOtherDepth. Both colours share a single pose cycle.
+bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
+    // The original camera zooms out during the vertical pipe launch.
+    // Apply the extra 28 pixels to activation only, keeping the native view.
+    int top = view.y - (cannon.phase == Cannon::Launch ? 28 : 0);
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (size_t i = 0; i < netKoopas.size(); ++i) {
+        auto &k = netKoopas[i];
+        const auto &at = course->netKoopas[i];
+        if (k.defeated) {
+            continue;
+        }
+        if (!k.facing) {
+            if (at.y + 48 <= top || at.y >= top + 240 || at.x < view.x - 80 || at.x >= view.x + 336) {
+                continue;
+            }
+            k.x = at.x * unit;
+            k.facing = player.x < k.x ? -1 : 1;
+            continue;
+        }
+        if (at.y > top + 480 || at.y + 288 < top) {
+            k = {};
+            continue;
+        }
+        bool turning = k.turning();
+        if (!net.turning) {
+            if (turning) {
+                int step = at.red ? 0x800 : 0x400;
+                k.angle += k.facing * (k.behind ? -step : step);
+            } else {
+                int next = k.x + k.facing * (at.red ? 0xc00 : 0x800);
+                if (next < at.left * unit || next >= at.right * unit) {
+                    k.facing = -k.facing;
+                    k.behind = !k.behind;
+                } else {
+                    k.x = next;
+                }
+            }
+        }
+        // Entering or leaving a turn holds the pose for one update.
+        // The collider is live on both transitions. A panel flip
+        // freezes movement while the animation continues.
+        if (turning == k.turning()) {
+            k.frame += turning ? (at.red ? 12 : 9) : (at.red ? 9 : 6);
+            if (k.frame >= 25 * 8) {
+                k.frame -= 25 * 8;
+            }
+        }
+        if (net.turning || net.behind != k.behind || std::abs(player.x - k.x) >= box.halfWidth + 8 * unit ||
+            std::abs(player.y - box.y - (at.y - 11) * unit) >= box.halfHeight + 11 * unit) {
+            continue;
+        }
+        int overlap = player.y - (at.y - 22) * unit;
+        if (star || diving || (!net.active && !player.grounded && overlap > 1 && overlap < gStompReachLimits[0][4])) {
+            k.defeated = true;
+            if (!star && !diving) {
+                ++stomps;
+                bounceFromEnemy();
+            }
+        } else if (!protection && !exitProtection) {
+            net.active = false;
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                changeForm(Form::Small);
+                protection = 60;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Stage::touchSparks() {
@@ -6106,7 +6181,7 @@ void Stage::step(Controls input) {
             pipeSide = touchBatteries(before);
         }
     }
-    if (roomRules.nets && touchSparks()) {
+    if (roomRules.nets && (advanceNetKoopas(old, diving) || touchSparks())) {
         return;
     }
     // Upward-facing tower spikes are solid tile 0x124. Damage

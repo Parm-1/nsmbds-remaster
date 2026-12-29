@@ -1650,6 +1650,7 @@ class Stage {
     bool advanceNet(Controls, bool pressed);
     void resolveNet();
     bool touchSparks();
+    bool advanceNetKoopas(Course::ViewOrigin view, bool diving);
     void advanceDoor();
     void advanceBridge(const Body &before);
     void bridgeSequence();
@@ -1994,6 +1995,22 @@ public:
         int step = 0, dx = 0, dy = 0;
         std::uint16_t angle = 0;
     } net;
+    struct NetKoopa {
+        int x = 0; // fixed12
+        int facing = 0; // zero until the spawn enters the activation region
+        std::uint16_t angle = 0x8000;
+        std::uint8_t frame = 0; // eighths of a frame, 25-frame cycle
+        bool behind = false, defeated = false;
+        bool turning() const {
+            return angle != (behind ? 0 : 0x8000);
+        }
+        // Contact changes sides immediately. The rendered depth follows
+        // the shell halfway through the turn, when it is edge-on.
+        bool farSide() const {
+            return angle == 0x4000 || angle == 0xc000 ? behind : angle < 0x4000 || angle > 0xc000;
+        }
+    };
+    std::vector<NetKoopa> netKoopas;
     Body sparkPosition(const Course::Spark &spark) const;
     // Ceiling hand-over-hand travel, in half animation frames.
     bool hanging = false;

@@ -1122,8 +1122,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
+                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
                     room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
@@ -1356,6 +1356,31 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
         panel = cache.finish(panel, base);
         panel.yaw = panel.curved = true;
+
+        // Both colours and both sides share the net_walk_2 pose cycle.
+        // Upload one indexed texture. Vulkan rotates each instance and
+        // selects its 16-colour bank without a second set of vertices.
+        Model climber(gpu, cart.file(FILE_ENEMY_NET_NOKONOKO_NSBMD), 0, 0x6e000, 0x17f00);
+        auto walk = Resource{cart.file(FILE_ENEMY_NET_NOKONOKO_NSBCA)}.at(20).item(1);
+        constexpr unsigned parents[] = {0, 0, 0, 0, 3, 4, 5, 3, 7, 8, 3, 3, 11, 12, 13, 11, 15, 16, 11, 18};
+        constexpr unsigned joints[] = {4, 3, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+        netKoopa.resize(25);
+        for (unsigned i = 0; i < netKoopa.size(); ++i) {
+            Pose p(Pose::View::Front);
+            p.animate(walk, i, parents);
+            // The UVs extend outside the image. Mirrored repetition
+            // keeps the cutout texels at the tips of the limbs transparent.
+            climber.shape(p, 10, 1, 0, 0xf0000);
+            // The articulated body restores the model's compact matrix
+            // slots. Each destination precedes the joint it copies.
+            for (unsigned j = 0; j < std::size(joints); ++j) {
+                p.send(0x14, joints[j]);
+                p.send(0x13, j);
+            }
+            climber.shape(p, 19, 0, 0, 0xf0000);
+            netKoopa[i] = cache.append(p, 1.f);
+            netKoopa[i].yaw = true;
+        }
 
         Model ball(gpu, cart.file(FILE_ENEMY_BILIKYU_NSBMD), 0, 0x6d000, 0x17e20);
         Pose pose(Pose::View::Front);
@@ -2626,6 +2651,24 @@ void Models::drawNets(const Stage &stage, g3::Camera view) {
         if (net.turning == bit) {
             strip.anchor[2] = 1.f;
             strip.turn = fixedTurn((reversed ? 0x8000 : 0) + net.angle);
+        }
+    }
+    for (size_t i = 0; i < stage.netKoopas.size(); ++i) {
+        const auto &k = stage.netKoopas[i];
+        if (!k.facing || k.defeated) {
+            continue;
+        }
+        const auto &at = stage.room().netKoopas[i];
+        int y = at.y - int(view.y);
+        int x = k.x - int(view.x) * Body::unit;
+        if (y < -16 || y > 224 || x < -20 * Body::unit || x > 276 * Body::unit) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(netKoopa[k.frame / 8]);
+        draw.anchor = {float(x) / Body::unit, float(y), 1.f, k.farSide() ? 0.72f : 0.31f};
+        draw.paletteShift = at.red ? 2 : 0;
+        if (k.angle) {
+            draw.turn = fixedTurn(k.angle);
         }
     }
     for (auto &enemy : stage.room().sparks) {
