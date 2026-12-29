@@ -376,7 +376,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route reef-run --runs 2
 ```
 
-Both comparisons boot the DS program, clear World 3 Tower, travel to World 3-3 and enter the green pipe. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start directly at the beach. Use `reef` to time the 600 updates beginning at frame 94,603 from boot, counting from zero. Use `reef-run` to include all 69,454 gameplay updates from World 1-1. Map travel after the boss falls outside both timing windows.
+Both comparisons boot the DS program, clear World 3 Tower, travel to World 3-3 and enter the green pipe. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start directly at the beach. Use `reef` to time the 600 updates beginning at frame 94,605 from boot, counting from zero. Use `reef-run` to include all 69,454 gameplay updates from World 1-1 across 23 timed intervals. Map travel after the boss falls outside both timing windows.
 
 The player swims beneath the first Blooper and collects a coin. The native counter ends at one for the direct start and 94 for the linked replay. Both reach area 2 with no deaths. This segment tests the opening of World 3-3. The original runs both DS screens, while the native player draws one 4:3 view with partial effects.
 
@@ -413,7 +413,7 @@ Choose `doorway` to time the first 1,600 tower updates, including the passage th
 
 Choose `loft` to include the vertical climbing Koopas and the second door. Both players reach view 3 with 459 seconds left. The DS replay runs 91,261 frames from boot. The isolated route times the final 2,240 updates starting at frame 89,021. The linked `loft-run` measures 67,137 updates across 21 gameplay intervals. The native coverage test checks movement and the course clock against the replay on every tower update.
 
-Choose `tower3` for all 3,957 tower updates, including the third door and the boss fight. The reference replay ends at frame 92,977 from boot, counting from zero. The linked `tower3-run` measures 68,854 gameplay updates in 21 intervals. Both routes finish in area 2, view 0 after two hits, with zero deaths and a time bonus of 22,050.
+Choose `tower3` for all 3,957 tower updates, including the third door and the boss fight. The reference replay ends at frame 92,979 from boot, counting from zero. A fresh DS boot holds the arena transition for two extra display frames. The benchmark repeats the previous input for both frames and excludes them from timing so the jump still lands on the boss. The linked `tower3-run` measures 68,854 gameplay updates in 22 intervals. Both routes finish in area 2, view 0 after two hits, with zero deaths and a time bonus of 22,050.
 
 In the USA replay the player record was available on 3,956 tower updates. Position, velocity, form, coins, Star Coin count and remaining time matched on all of them. On update 2,752 the screen is black and the camera has switched to the arena before the new player appears. The [native tests](../course/core_tests.cpp) check the camera and door state at that boundary. The replay also checked 5,449 visible net patrol samples.
 

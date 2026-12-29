@@ -208,11 +208,12 @@ def course_movie(course, route):
 
 # Native tick following the hold and the number of extra DS frames.
 # From a fresh boot the castle drop and the return to the beach each
-# repeat one frame. Loading the underwater room repeats two. Restoring
-# a DS state can change these delays.
+# repeat one frame. The 3-1 underwater room and the World 3 Tower
+# arena each repeat two. Restoring a DS state can change these delays.
 DISPLAY_HOLDS = ((COURSE_TICKS['drift-run'] + 3493, 1),
                  (COURSE_TICKS['mummy-run'] + 219, 2),
-                 (COURSE_TICKS['mummy-run'] + 4147, 1))
+                 (COURSE_TICKS['mummy-run'] + 4147, 1),
+                 (COURSE_TICKS['skyway-run'] + 2753, 2))
 
 
 def ds_start(tick):
@@ -447,6 +448,8 @@ def compare_course(args, player, movie):
         print('DS timings exclude two extra display frames during the beach pipe transition.')
     if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run') or route.startswith('coast'):
         print('DS timings exclude one extra display frame on the return to the beach.')
+    if route in ('tower3', 'tower3-run', 'reef-run'):
+        print('DS timings exclude two extra display frames at the World 3 Tower arena door.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
     if window:

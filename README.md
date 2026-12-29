@@ -142,7 +142,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`reef`](renderer/play/README.md#world-3-3-underwater-entrance) | World 3-3 through the first underwater sign | 600 |
 | [`reef-run`](renderer/course/README.md#world-3-3-underwater-entrance) | World 1-1 through the first swim in World 3-3 | 69,454 |
 
-The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
+The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 
