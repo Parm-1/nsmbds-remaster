@@ -19,22 +19,39 @@ struct ActorClearRects {
 
     explicit ActorClearRects(const TerrainDamage &coverage) {
         const auto &rows = coverage.tiles;
+        // A matching run in the preceding row owns the rectangle at
+        // active[left]. Other runs in that row can change independently.
+        std::array<unsigned, 32> active;
+        std::uint32_t previous = 0;
         for (unsigned top = 0, bottom; top < rows.size(); top = bottom) {
             auto mask = rows[top];
             bottom = top + 1;
             while (bottom < rows.size() && rows[bottom] == mask) {
                 ++bottom;
             }
-            tiles += (bottom - top) * std::popcount(mask);
+            auto height = bottom - top;
             while (mask) {
                 unsigned left = std::countr_zero(mask);
                 // Carry past the lowest run. A carry out of bit 31 gives
                 // zero, whose trailing-zero count is the right edge, 32.
                 std::uint32_t next = mask + (1u << left);
                 unsigned right = std::countr_zero(next);
-                bounds[count++] = left | (top << 8) | (right << 16) | (bottom << 24);
-                mask &= next;
+                tiles += (right - left) * height;
+                auto rest = mask & next;
+                auto run = mask ^ rest;
+                // Both edges must match. Extending a wider rectangle
+                // would erase retained pixels on either side of the run.
+                auto withEdges = run | (run << 1) | (run >> 1);
+                if ((previous & withEdges) == run) {
+                    auto &rect = bounds[active[left]];
+                    rect = (rect & 0x00ffffffu) | (bottom << 24);
+                } else {
+                    active[left] = count;
+                    bounds[count++] = left | (top << 8) | (right << 16) | (bottom << 24);
+                }
+                mask = rest;
             }
+            previous = rows[top];
         }
     }
 };
@@ -139,6 +156,10 @@ struct ActorEdits {
         return repaints && matches + repaints == prefix + suffix + changes.size();
     }
 
+    bool unchanged(unsigned i, unsigned count) const {
+        return i < prefix || i >= count - suffix || (!changes.empty() && changes[i - prefix] == Same);
+    }
+
     ActorCoverage::Cached lookup(const ActorCoverage::Projection &old, unsigned i, unsigned count) const {
         if (i < prefix) {
             return old[i];
@@ -225,15 +246,16 @@ inline unsigned ActorHistory::replace(std::span<const Actor> next, const Terrain
     return unsigned(next.size()) - edits->matches;
 }
 
-// A partial pass keeps color outside box and replays draws in their
-// original order inside it. Coordinates are native pixels at every scale.
+// A partial pass preserves color outside its clear area and replays
+// intersecting draws in order. Coordinates are native pixels at every scale.
 struct ActorRepaint {
     enum Mode { Full, Partial, Reuse };
     Actor::Clip box{};
+    TerrainDamage clearMask;
     std::vector<Actor> draws;
     unsigned culled = 0, retained = 0;
 
-    // A partial pass replays every actor touching the box, including
+    // A box pass replays every actor touching the box, including
     // unchanged ones between disjoint edits. Clear all their covered
     // tiles inside it, even where the edits themselves left a gap.
     TerrainDamage clearTiles(const TerrainDamage &covered) const {
@@ -245,6 +267,56 @@ struct ActorRepaint {
         return clear;
     }
 
+    // An indirect clear can leave gaps between changes. On Partial,
+    // clearMask is the exact set of tiles the clear draw must initialize.
+    // The edits and damage must both refer to this image's history.
+    Mode selectRectangles(const TerrainDamage &covered, const TerrainDamage &damage, Actor::Clip region,
+                          std::span<const Actor> actors, const ActorCoverage::Projection &projected,
+                          const ActorEdits &edits) {
+        auto clipped = [&] {
+            auto mode = select(covered, damage, region, actors, projected, true);
+            if (mode == Partial) {
+                clearMask = clearTiles(covered);
+            }
+            return mode;
+        };
+        // Flat water can retain its bottom rows even when the wave draw
+        // changes. It needs the scissor from the box path.
+        if (edits.waterBottom < 192) {
+            return clipped();
+        }
+        draws.clear();
+        culled = retained = 0;
+        for (unsigned y = 0; y < clearMask.tiles.size(); ++y) {
+            clearMask.tiles[y] = covered.tiles[y] & damage.tiles[y];
+        }
+        if (clearMask.tiles == covered.tiles) {
+            return Full;
+        }
+        for (unsigned i = 0; i < actors.size(); ++i) {
+            auto pieces = projected[i];
+            if (pieces.empty()) {
+                ++culled;
+            } else if (!edits.unchanged(i, unsigned(actors.size()))) {
+                // Every visible piece of an edited draw is in damage.
+                draws.push_back(actors[i]);
+            } else {
+                for (auto piece : pieces) {
+                    auto columns = (~0u << (piece.left / 8)) & (~0u >> ((256 - piece.right) / 8));
+                    for (int y = piece.top / 8; y <= (piece.bottom - 1) / 8; ++y) {
+                        if (clearMask.tiles[y] & columns) {
+                            // Clearing even one tile of a stationary draw
+                            // requires restoring its color and depth there.
+                            return clipped();
+                        }
+                    }
+                }
+                ++retained;
+            }
+        }
+        return draws.empty() ? Reuse : Partial;
+    }
+
     // Pass the complete new projection and damage relative to this
     // particular image. A full pass consumes the unfiltered input list.
     Mode select(const TerrainDamage &covered, const TerrainDamage &damage, Actor::Clip region,
@@ -253,15 +325,23 @@ struct ActorRepaint {
         culled = retained = 0;
         // A vacated tile with no remaining actors is no longer sampled.
         // The compositor still restores it using the full screen damage.
-        int l = 256, t = 192, r = 0, b = 0;
-        for (int y = 0; y < 24; ++y) {
-            auto bits = damage.tiles[y] & covered.tiles[y];
-            if (bits) {
-                l = std::min(l, std::countr_zero(bits) * 8);
-                r = std::max(r, (32 - std::countl_zero(bits)) * 8);
-                t = std::min(t, y * 8);
-                b = (y + 1) * 8;
+        // Reduce all rows before finding the two horizontal edges once.
+        std::uint32_t columns = 0;
+        for (unsigned y = 0; y < covered.tiles.size(); ++y) {
+            columns |= damage.tiles[y] & covered.tiles[y];
+        }
+        int l = std::countr_zero(columns) * 8, r = (32 - std::countl_zero(columns)) * 8;
+        int t = 0, b = 0;
+        if (columns) {
+            b = int(covered.tiles.size());
+            while (!(damage.tiles[t] & covered.tiles[t])) {
+                ++t;
             }
+            while (!(damage.tiles[b - 1] & covered.tiles[b - 1])) {
+                --b;
+            }
+            t *= 8;
+            b *= 8;
         }
         if (l <= region.left && r >= region.right && t <= region.top && b >= region.bottom) {
             box = region;

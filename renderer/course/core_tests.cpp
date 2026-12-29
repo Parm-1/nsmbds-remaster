@@ -512,6 +512,18 @@ static void clearRectangles() {
     CHECK(check(mask) == 2);
     mask.tiles[12] = 0;
     CHECK(check(mask) == 4);
+    // Keep both edge columns continuous as a run appears, widens
+    // and disappears between them. Neither neighbor can extend it.
+    mask.tiles.fill(0x80000001u);
+    mask.tiles[1] |= 0x1800;
+    mask.tiles[2] |= 0x3c00;
+    mask.tiles[3] |= 0x1800;
+    CHECK(check(mask) == 5);
+    // A wider previous run at either edge must start a new rectangle
+    // when it narrows, including a run ending at column 32.
+    mask.tiles.fill(0x80000001u);
+    mask.tiles[0] = 0xc0000003u;
+    CHECK(check(mask) == 4);
     for (unsigned y = 0; y < 24; ++y) {
         mask.tiles[y] = y % 2 ? 0x55555555u : 0xaaaaaaaau;
     }
@@ -534,7 +546,8 @@ static void actorHistory() {
         base[i] = {0, 6, {float(i * 16), 8, 1, .5f}};
     }
     g3::ActorEdits edits;
-    g3::ActorRepaint plan;
+    g3::ActorRepaint plan, rectangles;
+    g3::ActorRepaint::Mode rectangleMode{};
     g3::ActorCoverage::Projection projected;
     auto visit = [](const g3::Actor &, bool) {};
     auto check = [&](std::span<const g3::Actor> before, std::span<const g3::Actor> next,
@@ -553,6 +566,7 @@ static void actorHistory() {
         edits.include(damage, old, next, projected, cover);
         CHECK(damage.tiles == expected.tiles);
         auto mode = plan.select(cover, damage, region, next, projected);
+        rectangleMode = rectangles.selectRectangles(cover, damage, region, next, projected, edits);
         CHECK(old.replace(next, cover, projected, &edits) == writes);
         CHECK(std::ranges::equal(old.draws, next) && old.covered.tiles == reference.tiles);
         return mode;
@@ -572,6 +586,25 @@ static void actorHistory() {
         auto mode = check(base, next, expected, std::popcount(mask));
         CHECK(edits.matches == base.size() - std::popcount(mask));
         CHECK(!edits.repaintOnly());
+        // Indirect rectangles preserve the stationary gaps even when
+        // the two outermost draws move. Only new footprints need clears.
+        if (mask == 255) {
+            CHECK(rectangleMode == g3::ActorRepaint::Full);
+        } else {
+            CHECK(rectangleMode == (mask ? g3::ActorRepaint::Partial : g3::ActorRepaint::Reuse));
+            CHECK(rectangles.retained == edits.matches);
+            g3::TerrainDamage occupied;
+            unsigned index = 0;
+            for (unsigned i = 0; i < next.size(); ++i) {
+                if (mask & (1u << i)) {
+                    occupied.tiles[1] |= 2u << (2 * i);
+                    CHECK(index < rectangles.draws.size() && rectangles.draws[index] == next[i]);
+                    ++index;
+                }
+            }
+            CHECK(index == rectangles.draws.size());
+            CHECK(rectangles.clearMask.tiles == occupied.tiles);
+        }
         if (!mask) {
             CHECK(mode == g3::ActorRepaint::Reuse && plan.retained == base.size());
         } else if ((mask & 129) == 129) {
@@ -604,6 +637,8 @@ static void actorHistory() {
     colors.tiles[1] = (1u << 2) | (1u << 12);
     CHECK(check(base, recolored, colors, 2) == g3::ActorRepaint::Partial);
     CHECK(edits.repaintOnly() && edits.repaints == 2);
+    CHECK(rectangleMode == g3::ActorRepaint::Partial && rectangles.draws.size() == 2);
+    CHECK(rectangles.clearMask.tiles == colors.tiles);
     recolored[2].anchor[0] += 8;
     colors.tiles[1] |= 3u << 4;
     CHECK(check(base, recolored, colors, 3) == g3::ActorRepaint::Partial);
@@ -617,8 +652,11 @@ static void actorHistory() {
         larger.insert(larger.begin() + i, g3::Actor{0, 6, {184, 80, 1, .5f}});
         CHECK(check(base, larger, extra, larger.size()) == g3::ActorRepaint::Partial);
         CHECK(edits.matches == base.size() && plan.draws.size() == 1);
+        CHECK(rectangleMode == g3::ActorRepaint::Partial && rectangles.draws.size() == 1);
+        CHECK(rectangles.clearMask.tiles == extra.tiles);
         CHECK(check(larger, base, extra, base.size()) == g3::ActorRepaint::Reuse);
         CHECK(edits.matches == base.size() && plan.retained == base.size());
+        CHECK(rectangleMode == g3::ActorRepaint::Reuse && rectangles.retained == base.size());
     }
 
     // A wave with a 24-pixel changing band and a uniform tint below.
@@ -633,6 +671,8 @@ static void actorHistory() {
     band.add(0, 64, 256, 88);
     CHECK(check(std::span(&wave, 1), std::span(&ripple, 1), band, 1) == g3::ActorRepaint::Partial);
     CHECK(edits.canRetain() && !edits.matches && edits.repaintOnly() && plan.box.bottom == 88);
+    CHECK(rectangleMode == g3::ActorRepaint::Partial && rectangles.clearMask.tiles == band.tiles);
+    CHECK(rectangles.draws.size() == 1 && rectangles.draws.front().clip.bottom == 88);
 
     // The moving surface must restore the old edge in either direction.
     // Edits below the surface survive the water cut, including a change

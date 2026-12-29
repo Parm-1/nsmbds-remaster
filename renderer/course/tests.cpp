@@ -882,6 +882,30 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     for (unsigned i = 0; i < 3; ++i) {
         check();
     }
+    if (clears == g3::ActorClears::RetainedRectangles) {
+        // Alternate the color of two separated tiles. Force a full
+        // composite to sample the stationary actors in the gap too.
+        auto recolor = [&](unsigned i) {
+            actors[2].first = actors[10].first = i % 2 ? 6 : 0;
+            check(true);
+        };
+        // Prime each rotating image with its own previous color.
+        for (unsigned i = 0; i < 3; ++i) {
+            recolor(i);
+        }
+        auto prior = gpu.terrainStats();
+        for (unsigned i = 3; i < 9; ++i) {
+            recolor(i);
+        }
+        auto current = gpu.terrainStats();
+        CHECK(current.actorInstances - prior.actorInstances == 12);
+        CHECK(current.retainedActors - prior.retainedActors == 6 * 15);
+        CHECK(current.actorPixels - prior.actorPixels == 12 * 64 * scale * scale);
+        CHECK(current.clearInstances - prior.clearInstances == 12);
+        for (int i = 0; i < 3; ++i) {
+            check();
+        }
+    }
     // One palette changes on a stationary quad with a disjoint tile.
     auto start = gpu.terrainStats();
     for (unsigned i = 0; i < 6; ++i) {
@@ -2585,9 +2609,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool retainedRects = mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
     bool bounds = mode == "--verify-bounds" || mode == "--verify-bounds-run";
     bool tower3 = mode == "--verify-tower3" || mode == "--verify-tower3-run";
+    // Exercise the sparse clear path through the boss fight as well
+    // as the earlier courses. The loft routes still use box clears.
+    bool retainedRects = tower3 || mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";

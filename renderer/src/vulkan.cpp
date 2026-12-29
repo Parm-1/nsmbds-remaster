@@ -1750,7 +1750,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             // Only the clear draw sees the restricted mask. The window
             // and the image history still need all the retained tiles.
             if (slot.partial) {
-                slot.clear->update(slot.upload.mapped, repaintActors.clearTiles(view.coverage), stats);
+                slot.clear->update(slot.upload.mapped, repaintActors.clearMask, stats);
                 output.tileCount = 0;
             } else {
                 slot.clear->update(slot.upload.mapped, view.coverage, stats);
@@ -2122,7 +2122,8 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         }
         if (retain) {
             diff.include(repaint.emplace(), saved, actors, next, view.coverage);
-            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, next, rectangles);
+            auto mode = rectangles ? repaintActors.selectRectangles(view.coverage, *repaint, region, actors, next, diff)
+                                   : repaintActors.select(view.coverage, *repaint, region, actors, next);
             stats.culledActors += repaintActors.culled;
             stats.retainedActors += repaintActors.retained;
             if (mode == ActorRepaint::Reuse) {
