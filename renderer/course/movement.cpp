@@ -147,6 +147,25 @@ constexpr unsigned flat = TILE_CONTACT_SLOPE_INDEX_FLAT;
 constexpr auto turnAt(int angle) {
     return lineTurns[std::uint16_t(angle) >> 4];
 }
+// The net handler resets the target speed on contact, but
+// WorldObject::ApproachTargetSpeed still applies the last air step.
+int flatAcceleration(int speed, Controls key, bool ground) {
+    const auto &a = gAccelerationTable;
+    if (!key.direction) {
+        return ground ? a.mDefaultAcceleration : 0;
+    }
+    if (speed * key.direction < 0) {
+        return ground ? a.mBrakeAcceleration : a.mInAirBrakeAcceleration;
+    }
+    int v = std::abs(speed);
+    if (v < 0x800) {
+        return 0x120;
+    }
+    if (v < stats.mNoRunSpeed) {
+        return key.run ? a.mRunKeyAcceleration : a.mDefaultAcceleration;
+    }
+    return v < stats.mTargetSpeedNoRunKey ? a.mBelowThresholdAcceleration : a.mAboveThresholdAcceleration;
+}
 // UpdateAccelerationByInput uses the surface on the previous tick. On
 // takeoff the target and step switch to air values, while the incline
 // still affects acceleration and displacement for this one tick.
@@ -186,18 +205,8 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
         } else {
             delta = uphill ? gUphillNoInputSpeedPerCallTable[kind] : gNotUphillNoInputSpeedPerCallTable[kind];
         }
-    } else if (!target) {
-        delta = ground ? a.mDefaultAcceleration : 0;
-    } else if (speed * target < 0) {
-        delta = ground ? a.mBrakeAcceleration : a.mInAirBrakeAcceleration;
-    } else if (v < 0x800) {
-        delta = 0x120;
-    } else if (v < stats.mNoRunSpeed) {
-        delta = key.run ? a.mRunKeyAcceleration : a.mDefaultAcceleration;
-    } else if (v < stats.mTargetSpeedNoRunKey) {
-        delta = a.mBelowThresholdAcceleration;
     } else {
-        delta = a.mAboveThresholdAcceleration;
+        delta = flatAcceleration(speed, key, ground);
     }
     if (shape != flat) {
         bool left = speed < 0;
@@ -313,6 +322,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
+    roomRules.pushRight = course->ironHall() || roomRules.battery;
     roomRules.secondTower = course->secondTower();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
@@ -1037,6 +1047,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
     if (!net.active) {
         if (input.vertical >= 0 || p.vy < 0 || (!p.vy && !p.grounded && !(flags(p.x, p.y - height()) & solid)) ||
             !touchesNet(p.x, p.y - netReach(form))) {
+            net.brake = p.grounded ? 0 : flatAcceleration(p.vx, input, false);
             return false;
         }
         net.active = true;
@@ -1081,7 +1092,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
         jumping = pressed;
         return false;
     }
-    p.vx = input.direction * (input.run ? 0x1400 : 0xe00);
+    p.vx = input.direction * ((input.run ? 0x1400 : 0xe00) - net.brake);
     if (p.vx && (flags(p.x + input.direction * 8 * unit, p.y - 4 * unit) & solid)) {
         p.vx = 0;
     }
@@ -1133,6 +1144,8 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
                 continue;
             }
             k.x = at.x * unit;
+            k.behind = at.behind;
+            k.angle = at.behind ? 0 : 0x8000;
             k.facing = player.x < k.x ? -1 : 1;
             continue;
         }
@@ -1245,6 +1258,11 @@ void Stage::followTower(int previous, bool guided) {
 
 void Stage::advanceDoor() {
     if (door.exitWait) {
+        // The scroll and player arrive one update before the destination
+        // actors. Patrols then hold their spawn pose until the door closes.
+        if (door.paired && door.exitWait == Door::reveal + Door::emerge) {
+            advanceNetKoopas(viewOrigin(), false);
+        }
         if (!--door.exitWait) {
             if (door.drop) {
                 player.vy = 0;
@@ -1264,6 +1282,9 @@ void Stage::advanceDoor() {
             player.vy = player.grounded ? 2 * unit : 0;
             doorFall = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+            if (door.paired) {
+                advanceNetKoopas(viewOrigin(), false);
+            }
         }
         return;
     }
@@ -1274,8 +1295,12 @@ void Stage::advanceDoor() {
     }
     if (++door.age == door.transferAt()) {
         bool passage = door.passage;
+        bool paired = transit.exit->door();
+        bool behind = net.behind;
+        int direction = facing;
         transfer();
         door.passage = passage;
+        door.paired = paired;
         door.drop = passage && course->mummyRoom();
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
@@ -1288,6 +1313,12 @@ void Stage::advanceDoor() {
             player.vy = 2 * unit;
         }
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
+        if (paired) {
+            door.exitWait += Door::emerge;
+            // The destination keeps the player on the same face of the net.
+            net.behind = behind;
+            facing = direction;
+        }
     } else if (door.age > Door::opening && door.age <= door.closing()) {
         int dx = std::clamp(transit.targetX - player.x, -unit, unit);
         if (door.drop && dx) {
@@ -1448,7 +1479,7 @@ g3::Camera Stage::camera(bool collision) const {
         view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
         return view;
     }
-    unsigned hold = door.passage ? 41 : door.arena ? 44 : 0;
+    unsigned hold = door.paired ? Door::emerge : door.passage ? 41 : door.arena ? 44 : 0;
     auto wait = door.exitWait > hold ? door.exitWait - hold : 0;
     if (wait) {
         view.setIris(std::min(wait, g3::Camera::blackPhase));
@@ -2562,7 +2593,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // the ledge pushes right by at most two pixels. The leading
     // sensor still samples the position before that displacement.
     int pushed = 0;
-    if (controlled && b.vy < 0 && b.vx > 0 && (sandJump || course->ironHall() || roomRules.battery) &&
+    if (controlled && b.vy < 0 && b.vx > 0 && (sandJump || roomRules.pushRight || net.active) &&
         (flags(x - 8 * unit, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
         pushed = std::min(left, (x & -unit) + 2 * unit) - x;
@@ -4380,7 +4411,7 @@ void Stage::collectCoins(int contactX, int contactY) {
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
     for (auto at : course->placedCoins) {
-        if (placedCoinMask & at.bit || std::abs(at.column * 16 + 8 - p.column()) > 17) {
+        if (placedCoinMask & at.bit || at.behind != net.behind || std::abs(at.column * 16 + 8 - p.column()) > 17) {
             continue;
         }
         auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
@@ -4946,6 +4977,9 @@ void Stage::updateStarCoins() {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
             coin.turn = ticks & 63;
+            if (s.behind != net.behind) {
+                return false;
+            }
             auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
             int dx = player.x + body.x - (s.x * unit + box.x);
             int dy = player.y - body.y - (coin.y - box.y);
@@ -5835,7 +5869,9 @@ void Stage::step(Controls input) {
         enterPassage(input)) {
         // On the large door's entry tick the player is already safe,
         // but the ball still completes its last step before the freeze.
-        if (door.drop) {
+        if (roomRules.nets && door.entering) {
+            advanceNetKoopas(viewOrigin(), false);
+        } else if (door.drop) {
             advanceIronBalls(viewOrigin().x);
         } else if (chomp.phase != CheepChomp::Waiting) {
             advanceChomp(viewOrigin().x);
@@ -6450,7 +6486,7 @@ void Stage::step(Controls input) {
         }
     }
     // Sprite coins have extra seam probes and are independent of tile edits.
-    if (!course->placedCoins.empty() || course->pickups.possible(contactX >> 16, contactY >> 16)) {
+    if (course->pickups.possible(contactX >> 16, contactY >> 16)) {
         collectCoins(contactX, contactY);
     }
     if (course->pendulum) {

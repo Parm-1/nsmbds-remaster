@@ -2849,6 +2849,15 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = character.run[(door.age - door.opening) / 3 % character.run.size()];
         }
         hidden = closing;
+    } else if (door.paired && door.exitWait) {
+        // Reuse the resident door meshes on the destination side.
+        auto age = door.emerge - std::min(door.exitWait, door.emerge);
+        bool closing = age >= door.opening + door.fade;
+        auto frame = closing ? age - door.opening - door.fade : std::min(age, door.opening - 1);
+        if (frame < door.opening) {
+            add((closing ? doorClose : doorOpen)[frame], p, 1, 0.52f, 48);
+        }
+        hidden = age < door.opening;
     }
     if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
         add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
@@ -3123,7 +3132,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         float y = float(coin.y) / Body::unit - view.y;
         if (y >= -16 && y <= 240) {
             auto &draw = visible.emplace_back(starCoin);
-            draw.anchor = {float(x), y, 1, 0.55f};
+            draw.anchor = {float(x), y, 1, coin.spawn.behind ? 0.7f : 0.55f};
             draw.turn = turns[coin.turn];
         }
     }
@@ -3133,6 +3142,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
+    // Placed coins share the ordinary tile animation and atlas.
+    // Put the near row in front of the mesh and the far row behind it.
+    for (auto at : stage.room().placedCoins) {
+        if (stage.placedCoinMask & at.bit) {
+            continue;
+        }
+        int y = at.row * 16 + 16;
+        if (y <= int(view.y) || y >= int(view.y) + 208) {
+            continue;
+        }
+        float depth = stage.hasNets() && !at.behind ? 0.38f : 0.7f;
+        sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8) * Body::unit, y * Body::unit}, 1, depth);
+    }
     if (stage.hasSewerActors()) {
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
@@ -3201,12 +3223,6 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;
             int y = room.redSwitch ? room.redSwitch->y : room.waterSwitch->y;
             add(buttons[state], {(x + 8) * Body::unit, (y + 16) * Body::unit}, 1, 0.43f);
-        }
-        for (auto at : room.placedCoins) {
-            if (!(stage.placedCoinMask & at.bit)) {
-                sprite(coin[(stage.ticks >> 3) & 3],
-                       {(at.column * 16 + 8) * Body::unit, (at.row * 16 + 16) * Body::unit}, 1, 0.7f);
-            }
         }
         for (auto a : room.arrows) {
             if (outside(a, 16, 16)) {

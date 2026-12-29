@@ -3379,7 +3379,7 @@ static void pickupAreas() {
             room->storeTile(x, y, 0);
         }
     }
-    // Sprite coins bypass the tile filter. A newly added outline
+    // Sprite coins share the tile filter. A newly added outline
     // schedules its conversion even if the player never changes cells.
     areas.beginDecode();
     room->width = 512;
@@ -3389,11 +3389,17 @@ static void pickupAreas() {
     room->terrain.flags[2] = 0x10000;
     room->terrain.flags[0x22] = 0x20000;
     room->storeTile(2, 10, 2);
-    room->placedCoins.push_back({2, 9, 1});
+    room->placeCoin(2, 9, 1);
+    room->placeCoin(2, 9, 2, true);
     Stage stage(*room);
     stage.step({});
-    CHECK(stage.coins == 1 && stage.placedCoinMask == 1 && !areas.possible(2, 10));
+    CHECK(stage.coins == 1 && stage.placedCoinMask == 1 && areas.possible(2, 10));
+    Stage farSide(*room);
+    farSide.net.behind = true;
+    farSide.step({});
+    CHECK(farSide.coins == 1 && farSide.placedCoinMask == 2);
     room->placedCoins.clear();
+    areas.beginDecode();
     room->storeTile(2, 9, 0x20);
     CHECK(areas.possible(2, 10));
     for (int i = 0; i < 30; ++i) {
@@ -5206,9 +5212,11 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     std::uint32_t patrolHash = 2166136261u;
     auto samplePatrols = [&](int tick) {
         auto view = s.camera();
-        for (size_t i = 0; i < patrols.size(); ++i) {
+        const auto &active = s.room().netKoopas;
+        CHECK(active.size() == s.netKoopas.size());
+        for (size_t i = 0; i < active.size(); ++i) {
             const auto &k = s.netKoopas[i];
-            int y = patrols[i].y;
+            int y = active[i].y;
             int x = k.x - int(view.x) * Body::unit;
             if (!k.facing || k.defeated || y < int(view.y) - 16 || y > int(view.y) + 224 || x < -20 * Body::unit ||
                 x > 276 * Body::unit) {
@@ -5266,6 +5274,46 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(s.player.x == 1382 * Body::unit + Body::unit / 2 && s.player.y == 2088 * Body::unit);
     CHECK(s.net.active && s.net.behind && !s.net.turning && s.deaths == deaths && s.seconds() == 485);
     std::cout << "dodge_run_frames=" << Controls::dodgeRunTicks << " coins=" << s.coins << '\n';
+
+    CHECK(s.room().placedCoins.size() == 13);
+    CHECK(std::count_if(s.room().placedCoins.begin(), s.room().placedCoins.end(), [](auto c) { return c.behind; }) ==
+          5);
+    for (unsigned t = Controls::dodgeTicks; t < Controls::doorwayTicks; ++t) {
+        s.step(Controls::doorway(t));
+        CHECK(!s.dying() && !s.cleared() && s.net.behind);
+        hash = towerSample(hash, s);
+        samplePatrols(t);
+        if (t == 843) {
+            // Trailing shoulder nudges the player right. The opposite
+            // wall then stops the climb one fixed-point unit shy of 1257.
+            CHECK(s.player.x == 1257 * Body::unit - 1 && !s.player.vx);
+        } else if (t == 989 || t == 1056) {
+            CHECK(s.player.vx == (t == 989 ? 5024 : -4944));
+        } else if (t == 1248) {
+            CHECK(s.door.entering && !s.doors && s.ticks == t);
+        } else if (t == 1365) {
+            CHECK(s.door.paired && s.door.exitWait == 122 && s.room().viewId == 2 && s.doors == 1);
+            CHECK(std::none_of(s.netKoopas.begin(), s.netKoopas.end(), [](auto &k) { return k.facing; }));
+            CHECK(s.player.x == 16 * Body::unit && s.player.y == 2016 * Body::unit);
+        } else if (t == 1487) {
+            CHECK(!s.door.exitWait && s.ticks == 1249 && s.player.grounded);
+            auto back = s;
+            for (unsigned i = 1488; i <= 1759; ++i) {
+                back.step({0, false, false, i == 1525 ? -1 : 0});
+                back.dirty.clear();
+            }
+            CHECK(back.doors == 2 && back.room().viewId == 0 && !back.door.exitWait && back.player.grounded);
+            CHECK(back.player.x == 1056 * Body::unit && back.player.y == 1600 * Body::unit && back.net.behind);
+        }
+        for (const auto &draw : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x93233f2du && patrolHash == 0x08838ca6u);
+    CHECK(s.net.active && !s.net.turning && !s.net.flipped && s.player.x == 202640 && s.player.y == 1864 * Body::unit);
+    CHECK(s.ticks == 1361 && s.seconds() == 470 && !s.starCoinMask && !s.placedCoinMask && deaths == s.deaths);
+    std::cout << "doorway_run_frames=" << Controls::doorwayRunTicks << " coins=" << s.coins << '\n';
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {

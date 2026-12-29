@@ -60,7 +60,7 @@ struct Course {
         return (flags & 0x4000000) && flags >= 0x4000002;
     }
     bool netTower() const {
-        return address.world == 3 && address.course == 8 && address.area == 1 && viewId == 0;
+        return address.world == 3 && address.course == 8 && address.area == 1;
     }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
@@ -109,7 +109,7 @@ struct Course {
             return type == 9;
         }
         bool acceptsPassage(bool fromDoor) const {
-            return fromDoor ? type == 0 : pipe() != Pipe::None || slideEntry();
+            return fromDoor ? type == 0 || door() : pipe() != Pipe::None || slideEntry();
         }
         bool door() const {
             return type == 2;
@@ -176,7 +176,7 @@ struct Course {
     struct NetKoopa {
         int x, y; // centre and feet in native pixels
         int left, right; // half-open range of the horizontal patrol
-        bool red;
+        bool red, behind;
     };
     std::vector<NetKoopa> netKoopas;
     struct Follow {
@@ -227,10 +227,16 @@ struct Course {
     // Placed coins can overlap a decorative panel. The bit follows
     // the actor's area-wide order, independently of the chosen view.
     struct PlacedCoin {
-        int column, row;
+        std::uint16_t column;
+        std::uint8_t row;
+        bool behind;
         unsigned bit;
     };
     std::vector<PlacedCoin> placedCoins;
+    void placeCoin(unsigned column, unsigned row, unsigned bit, bool behind = false) {
+        placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, bit});
+        pickups.include(column, row);
+    }
     std::optional<Spawn> cameraFence;
     struct Water {
         int level, rise, speed;
@@ -422,11 +428,11 @@ struct Course {
     struct StarCoin {
         int x, y;
         unsigned index;
-        bool raised;
+        bool raised, behind = false;
     };
     std::vector<StarCoin> starCoins;
     // One bit per 8 x 4 tiles. A set bit proves that none of the
-    // player's sensors can reach a coin or an outline block. Rooms
+    // player's sensors can reach a tile coin, sprite coin or outline block. Rooms
     // built without the cartridge decoder default to the full test.
     struct PickupAreas {
         std::array<std::uint64_t, 64> empty{};

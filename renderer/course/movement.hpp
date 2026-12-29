@@ -1012,6 +1012,51 @@ struct Controls {
     static Controls dodgeRun(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : dodge(tick - skywayRunTicks);
     }
+    // Descend to the narrow ledge, thread the gap and cross the upper
+    // door. The tower clock stops during the two door animations.
+    static constexpr unsigned doorwayTicks = 1600, doorwayRunTicks = skywayRunTicks + doorwayTicks;
+    static Controls doorway(unsigned tick) {
+        if (tick < dodgeTicks) {
+            return dodge(tick);
+        }
+        static constexpr Run inputs[] = {
+            // Cross to the centre net and jump through the one-tile gap.
+            {45, -1, false, 1},
+            {30, -1},
+            {45, 0, true, -1},
+            {24, 1, false, -1},
+            {1, 0, false, -1},
+            {16, 0, true, -1},
+            {28, -1, true, -1},
+            {32, -1, false, -1},
+            // Climb behind the Star Coin and the two green Koopas.
+            {32, -1, true, -1},
+            {36, 0, false, -1},
+            {37, 1, false, -1},
+            {2, 0, false, -1},
+            {9, 0, true, -1},
+            {28, -1, true, -1},
+            {60, 0, false, -1},
+            // Jump onto the brick, then left to the door.
+            {10, -1},
+            {1, 0, false, -1},
+            {17, 0, true, -1},
+            {26, 1, true, -1},
+            {14, -1},
+            {35, -1, true},
+            {20, -1},
+            // Let the exit finish, then catch the next panel.
+            {2, 0, false, -1, false},
+            {240, 0, false, 0, false},
+            {10, 1},
+            {24, 1, true},
+            {76, 0, false, -1},
+        };
+        return sprint<inputs>(tick - dodgeTicks);
+    }
+    static Controls doorwayRun(unsigned tick) {
+        return tick < skywayRunTicks ? skywayRun(tick) : doorway(tick - skywayRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1655,7 +1700,7 @@ class Stage {
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
             desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower, holdSlide,
-            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors;
+            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight;
     } roomRules{};
     bool enterPassage(Controls);
     bool advanceEncounter(Controls);
@@ -2001,6 +2046,7 @@ public:
     unsigned redTicks = 0;
     struct NetGrip {
         bool active = false, behind = false, release = false;
+        int brake = 0; // last airborne horizontal acceleration
         int lowest = 0; // lowest spark edge in fixed12
         unsigned shock = 0;
         unsigned frame = 0, punch = 0;
@@ -2042,7 +2088,10 @@ public:
         // Walk one pixel per tick after the opening clip, then fade
         // inside the final four pixels. The exit is a free drop.
         static constexpr unsigned opening = 30, fade = 16, reveal = 35;
-        bool entering = false, arena = false, bridge = false, passage = false, drop = false;
+        // A door on both sides plays the destination's opening and
+        // closing clips around the colour fade before control resumes.
+        static constexpr unsigned emerge = 2 * opening + fade + 11;
+        bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false;
         unsigned age = 0, approach = 0, exitWait = 0;
         unsigned closing() const {
             return opening + approach + fade;

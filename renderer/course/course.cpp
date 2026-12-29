@@ -467,10 +467,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if ((word(entry, 0) == 0x94 || flying) && !word(entry, 6) && !dword(entry, 8)) {
             c.walkers.push_back({x + 8, y + 16, flying});
         }
-        if (c.sewerRoom() && word(entry, 0) == 0x39 && !word(entry, 6) && !dword(entry, 8)) {
-            require(placed < 32, "Too many placed coins in sewer");
+        // Coin::TryInitOnCreate and StarCoin::TryInitOnCreate use different depth fields.
+        // Only placed coins with depth index one belong to the far side.
+        if ((c.sewerRoom() || c.netTower()) && word(entry, 0) == 0x39 && !word(entry, 6) &&
+            (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) {
+            require(placed < 32, "Too many placed coins in area");
+            require(x < 8192 && y < 4096, "Placed coin outside tile map");
             if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
-                c.placedCoins.push_back({x / 16, y / 16, 1u << placed});
+                c.placeCoin(x / 16, y / 16, 1u << placed, dword(entry, 8) == 0x100);
             }
             ++placed;
             continue;
@@ -795,8 +799,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
             !word(entry, 6)) {
             auto param = dword(entry, 8);
-            if (kind == 0xb4 && (param == 0 || param == 0x1001)) {
-                c.netKoopas.push_back({x + 8, y + 16, 0, 0, param != 0});
+            if (kind == 0xb4 && ((param & ~0x100u) == 0 || (param & ~0x100u) == 0x1001)) {
+                c.netKoopas.push_back({x + 8, y + 16, 0, 0, bool(param & 1), bool(param & 0x100)});
             } else if (kind == 0xe0 && !param) {
                 require(c.netPanels.size() < 32, "Too many rotating nets");
                 c.netPanels.push_back({x + 96, y + 32});
@@ -886,8 +890,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             unsigned param = dword(entry, 8);
             unsigned index = (param >> 8) & 15;
             if (index < 3) {
-                c.starCoins.push_back(
-                    {x + 16 + ((param & 0xf0) ? 8 : 0), y + 16 + ((param & 15) ? 8 : 0), index, bool(param & 0xf0000)});
+                c.starCoins.push_back({x + 16 + ((param & 0xf0) ? 8 : 0), y + 16 + ((param & 15) ? 8 : 0), index,
+                                       bool(param & 0xf0000), (param & 0xf000) == 0x1000});
             }
         }
         // Object kind 0x20 has zero spawn offsets. An area can contain
@@ -1236,7 +1240,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             }
             if (door && !arena && !passage) {
                 auto exit = room.find(e.targetId);
-                if (!exit || exit->type != 0) {
+                if (!exit || (exit->type != 0 && !(room.netTower() && exit->door()))) {
                     continue;
                 }
             }
