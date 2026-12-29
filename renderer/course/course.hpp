@@ -56,6 +56,12 @@ struct Course {
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
+    bool reefCourse() const {
+        return address.world == 3 && address.course == 3;
+    }
+    bool beachCourse() const {
+        return coastCourse() || reefCourse();
+    }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
     }
@@ -79,7 +85,7 @@ struct Course {
     }
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || coastCourse() ||
+               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || beachCourse() ||
                treetopsCourse() || netTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -87,7 +93,10 @@ struct Course {
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || coastCourse() || treetopsCourse() || netTower();
+               mummyRoom() || beachCourse() || treetopsCourse() || netTower();
+    }
+    int downPipeCameraOffset() const {
+        return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
     }
     bool slideChute = false;
     struct SideExit {
@@ -290,6 +299,7 @@ struct Course {
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     std::vector<Spawn> chomps;
+    std::vector<Spawn> bloopers, kelp;
     // Local mouth translation at each half frame of the bite clip.
     std::vector<std::array<int, 3>> bitePath;
     static constexpr unsigned fishPerZone = 2;

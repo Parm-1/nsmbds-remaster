@@ -96,7 +96,7 @@ struct JointKey {
     std::optional<JointVector> translation, scale;
     std::optional<std::array<int, 9>> rotation;
 };
-JointKey sampleJoint(Resource clip, unsigned frame, unsigned i) {
+JointKey sampleJoint(Resource clip, unsigned frame, unsigned i, unsigned *step = nullptr) {
     unsigned pos = clip.u16(20 + i * 2);
     auto take = [&]() {
         auto w = clip.word(pos);
@@ -106,7 +106,11 @@ JointKey sampleJoint(Resource clip, unsigned frame, unsigned i) {
     auto flags = take();
     auto sample = [&](bool rot, bool scale = false) -> int {
         unsigned desc = take(), offset = take();
-        unsigned key = frame >> (desc >> 30);
+        unsigned shift = desc >> 30;
+        if (step) {
+            *step = std::min(*step, 1u << shift);
+        }
+        unsigned key = frame >> shift;
         if (scale) {
             key *= 2;
         }
@@ -238,14 +242,15 @@ struct Pose {
 
     // Sample integral keyframes once. All chosen clips have the same
     // parent and matrix-stack numbering as the corresponding model.
-    void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false) {
+    void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false,
+                 unsigned *step = nullptr) {
         if (frame >= clip.u16(4) || parent.size() != clip.u16(6)) {
             throw std::runtime_error("Invalid pose");
         }
         send(0x13, 0);
         for (unsigned i = animateRoot ? 0 : 1; i < parent.size(); ++i) {
             send(0x14, parent[i]);
-            auto key = sampleJoint(clip, frame, i);
+            auto key = sampleJoint(clip, frame, i, step);
             if (key.translation) {
                 for (int v : *key.translation) {
                     send(0x1c, v);
@@ -265,6 +270,23 @@ struct Pose {
         }
     }
 };
+
+// Each channel samples frame >> shift. Its interval is a power of two,
+// so the shortest interval divides every other one. Shapes and materials
+// must stay fixed throughout this clip.
+template <class Bake>
+void bakeClip(std::span<g3::Actor> out, Resource clip, Pose::View view, std::span<const unsigned> parents,
+              bool animateRoot, Bake bake) {
+    if (out.size() > clip.u16(4)) {
+        throw std::runtime_error("Short actor clip");
+    }
+    unsigned step = 8;
+    for (unsigned i = 0; i < out.size(); i += step) {
+        Pose pose(view);
+        pose.animate(clip, i, parents, animateRoot, i == 0 ? &step : nullptr);
+        std::fill_n(out.begin() + i, std::min<size_t>(step, out.size() - i), bake(pose));
+    }
+}
 
 constexpr unsigned wormParents[]{0, 0, 1, 2, 3, 4, 4, 6, 6, 6, 3, 2, 1};
 constexpr unsigned plantParents[]{0, 0, 0, 0, 3, 4, 5, 5};
@@ -1066,6 +1088,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
+    bool hasBloopers = false, hasKelp = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -1095,6 +1118,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasAngledCoins |= !room->angledCoins.empty();
             hasCurrents |= !room->currents.empty();
             hasChomp |= !room->chomps.empty();
+            hasBloopers |= !room->bloopers.empty();
+            hasKelp |= !room->kelp.empty();
             fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
@@ -1150,13 +1175,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                room->rightSign.has_value() + !room->chomps.empty() + room->fishCapacity() + room->walkers.size() +
-                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
-                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
-                    (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
-                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                room->rightSign.has_value() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
+                    room->kelp.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
+                    room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
+                    room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
+                    3 * room->pendulum.has_value() + room->ironBalls.size() + 5 * room->wheels.size() +
+                    room->jumpBoard.has_value() + room->squares.size() + room->netKoopas.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
                     room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
@@ -1305,15 +1331,36 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             auto clip = clips.item(bite);
             auto &frames = chomp[bite];
             frames.resize(clip.u16(4));
-            for (unsigned i = 0; i < frames.size(); ++i) {
-                Pose pose(Pose::View::Flag);
-                pose.animate(clip, i, parents, true);
+            bakeClip(frames, clip, Pose::View::Flag, parents, true, [&](Pose &pose) {
                 model.shape(pose, 3, 2, 1);
                 model.shape(pose, 3, 1, 0, 0xf0000);
                 model.shape(pose, 2, 0, 1, 0xf0000);
-                frames[i] = cache.append(pose, 1.25f);
-                frames[i].rotateZ = true;
-            }
+                auto draw = cache.append(pose, 1.25f);
+                draw.rotateZ = true;
+                return draw;
+            });
+        }
+    }
+    if (hasKelp) {
+        Model plant(gpu, cart.file(FILE_ENEMY_OBJ_WAKAME_NSBMD), 0, 0x6a900, 0x16640);
+        auto clip = Resource{cart.file(FILE_ENEMY_OBJ_WAKAME_NSBCA)}.at(20).item(0);
+        constexpr unsigned parents[] = {0, 0, 1, 0, 3, 0, 5};
+        kelp.resize(Stage::Kelp::frames);
+        bakeClip(kelp, clip, Pose::View::Front, parents, true, [&](Pose &pose) {
+            plant.shape(pose, 0, 0, 0, 0xf0000);
+            return cache.append(pose, 2.25f);
+        });
+    }
+    if (hasBloopers) {
+        Model model(gpu, cart.file(FILE_ENEMY_GESSO_NSBMD), 0, 0x6a800, 0x15e00);
+        auto clips = Resource{cart.file(FILE_ENEMY_GESSO_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 0};
+        for (unsigned i = 0; i < blooper.size(); ++i) {
+            blooper[i].resize(Blooper::frames[i]);
+            bakeClip(blooper[i], clips.item(i), Pose::View::Front, parents, true, [&](Pose &pose) {
+                model.shape(pose, 0, 0, 0, 0xf0000);
+                return cache.append(pose, 1.f);
+            });
         }
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
@@ -1329,16 +1376,15 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         auto &frames = fish[big];
         frames.resize(clip.u16(4));
         constexpr unsigned parent[] = {0, 0, 0, 0};
-        for (unsigned i = 0; i < frames.size(); ++i) {
-            Pose pose(Pose::View::Flag);
-            pose.animate(clip, i, parent, true);
+        bakeClip(frames, clip, Pose::View::Flag, parent, true, [&](Pose &pose) {
             if (!big) {
                 model.shape(pose, 0, 1, 0, 0xf0000);
             }
             model.shape(pose, 0, 0, 0, 0xf0000);
-            frames[i] = cache.append(pose, big ? 0x4330 / 4096.f : 1.f);
-            frames[i].rotateZ = big;
-        }
+            auto draw = cache.append(pose, big ? 0x4330 / 4096.f : 1.f);
+            draw.rotateZ = big;
+            return draw;
+        });
     }
     if (bones) {
         Model skeleton(gpu, cart.file(FILE_ENEMY_KARON_BODY_NSBMD), 0, 0x46000, 0x7800);
@@ -1403,9 +1449,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             auto &poses = netKoopa[m];
             poses.resize(Stage::NetKoopa::frames[m]);
             auto clip = clips.item(animations[m]);
-            for (unsigned i = 0; i < poses.size(); ++i) {
-                Pose p(Pose::View::Front);
-                p.animate(clip, i, parents);
+            bakeClip(poses, clip, Pose::View::Front, parents, false, [&](Pose &p) {
                 // The UVs extend outside the image. Mirrored repetition
                 // keeps the cutout texels at the tips of the limbs transparent.
                 climber.shape(p, 10, 1, 0, 0xf0000);
@@ -1416,9 +1460,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     p.send(0x13, j);
                 }
                 climber.shape(p, 19, 0, 0, 0xf0000);
-                poses[i] = cache.append(p, 1.f);
-                poses[i].yaw = true;
-            }
+                auto draw = cache.append(p, 1.f);
+                draw.yaw = true;
+                return draw;
+            });
         }
 
         Model ball(gpu, cart.file(FILE_ENEMY_BILIKYU_NSBMD), 0, 0x6d000, 0x17e20);
@@ -3459,6 +3504,23 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     draw.scaleY = s / 4096.f;
                 }
             }
+        }
+        for (const auto &plant : stage.activeKelp()) {
+            int x = plant.at.x - int(view.x), y = plant.at.y - int(view.y);
+            if (x >= -64 && x < 320 && y >= 0 && y < 384) {
+                auto &draw = visible.emplace_back(kelp[plant.frame(stage.ticks)]);
+                draw.anchor = {float(x), float(y), 1.f, 0.8f};
+            }
+        }
+        for (const auto &b : stage.bloopers) {
+            float x = float(b.body.x) / Body::unit - view.x;
+            float y = float(b.body.y) / Body::unit - view.y;
+            if (x < -24 || x > 256 + 24 || y < -24 || y > 192 + 24) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(blooper[b.motion][b.frame()]);
+            draw.anchor = {x, y, 1.f, 0.44f};
+            draw.scaleY = float(b.scaleY) / Body::unit;
         }
         for (const auto &f : stage.fish) {
             float x = float(f.body.x) / Body::unit - view.x;

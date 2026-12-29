@@ -1009,6 +1009,49 @@ static void underwaterUpdates() {
     CHECK(s.underwaterRandom.state == random.state);
 }
 
+static void reefActors() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 768;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->underwater = true;
+    room->bloopers = {{136, 96}, {408, 112}};
+    room->kelp = {{64, 176}, {408, 176}};
+    Stage s(*room);
+    CHECK(s.hasAquaticActors() && s.bloopers.size() == 1 && s.activeKelp().size() == 1);
+    auto capacity = s.bloopers.capacity();
+    for (int i = 0; i < 21; ++i) {
+        s.step({});
+    }
+    auto &b = s.bloopers.front();
+    CHECK(b.motion == Blooper::Sink && !b.sinkTimer && b.body.vy == 0x800 && b.frame() == 10);
+    CHECK(s.activeKelp().front().frame(s.ticks) == 21);
+    s.step({});
+    CHECK(b.motion == Blooper::Rise && b.targetX == -0x2400 && !b.frame());
+    s.step({});
+    CHECK(b.body.vx == -0x200 && b.body.vy == 0x600);
+    s.player = {b.body.x, b.body.y + 6 * u};
+    s.step({});
+    CHECK(s.dying());
+
+    s.restart();
+    CHECK(s.bloopers.size() == 1 && s.bloopers.capacity() == capacity && !s.bloopers.front().halfFrame);
+    s.player = {136 * u, 102 * u};
+    s.star = 60;
+    s.step({});
+    CHECK(s.bloopers.empty() && !s.dying());
+    s.player.x = 416 * u;
+    s.step({});
+    s.step({});
+    CHECK(s.bloopers.size() == 1 && s.bloopers.front().body.x == 408 * u);
+    CHECK(s.activeKelp().size() == 1 && s.activeKelp().front().at.x == 408);
+    s.shots.push_back({408 * u, 116 * u});
+    s.step({});
+    CHECK(s.bloopers.empty() && s.shots.empty());
+}
+
 static void movingCoinTrails() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -5356,6 +5399,74 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     std::cout << "coast_run_frames=" << Controls::coastRunTicks << " coins=" << s.coins << '\n';
 }
 
+// Continue from the clear without disturbing the alternate Tower inputs.
+// Hash fixed12 movement, camera and unscaled animation against melonDS.
+static void swimReef(Stage s, Models &models, const Resources &gpu) {
+    CHECK(Controls::startsNextCourse(Controls::tower3RunTicks) && s.advance());
+    CHECK(s.room().reefCourse() && s.room().address.area == 1 && !s.canAdvance());
+    CHECK(s.room().water && s.waterLevel() == 192 && s.room().water->alpha == 21);
+    CHECK(!s.room().underwater && !s.atCheckpoint() && s.bloopers.empty());
+    CHECK(s.coins == 93 && s.extraLives == 3 && s.completedStars == 15);
+    unsigned deaths = s.deaths;
+    std::uint32_t motion = 2166136261u, scroll = motion, patrol = motion;
+    auto mix = [](std::uint32_t h, int v) { return (h ^ std::uint32_t(v)) * 16777619u; };
+    for (unsigned t = 0; t < Controls::reefTicks; ++t) {
+        s.step(Controls::reef(t));
+        auto view = s.camera();
+        motion = mix(towerSample(motion, s), s.ticks);
+        scroll = mix(mix(scroll, view.x), view.y);
+        CHECK(s.deaths == deaths && !s.dying() && !s.cleared());
+        CHECK(s.coins == 93u + (t >= 479) && s.transfers == unsigned(t >= 269));
+        if (t == 268) {
+            CHECK(!view.x && !view.y && !s.room().underwater);
+        }
+        if (t == 269) {
+            CHECK(s.room().underwater && s.room().address.area == 2 && !s.room().water);
+            CHECK(s.room().bloopers.size() == 5 && s.room().angledCoins.size() == 11);
+            CHECK(s.room().rightSign && s.room().rightSign->x == 280);
+            CHECK(s.room().scrollLimits.size() == 2 && s.room().currents.size() == 1);
+        }
+        if (t >= 373) {
+            CHECK(s.activeKelp().size() == 1 && s.activeKelp()[0].frame(s.ticks) == (t - 372) % 100);
+            CHECK(s.bloopers.size() == 1 && s.bloopers.capacity() >= s.room().bloopers.size());
+            auto &b = s.bloopers.front();
+            for (int v : {b.body.x, b.body.y, b.body.vx, b.body.vy, b.scaleY, int(b.motion), int(b.halfFrame),
+                          int(b.sinkTimer), int(b.rises)}) {
+                patrol = mix(patrol, v);
+            }
+            if (t == 394 || t == 456) {
+                CHECK(b.motion == Blooper::Rise && b.targetX == -0x2400 && !b.frame());
+            }
+        }
+        for (auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(motion == 0x02185f68u && scroll == 0x70b36519u && patrol == 0x8812bb73u);
+    CHECK(s.swimming && s.ticks == 359 && s.remainingFixed() == 2015064 && !s.atCheckpoint());
+    CHECK(s.player.x == 1222320 && s.player.y == 700256 && !s.starCoinMask);
+    std::cout << "reef_run_frames=" << Controls::reefRunTicks << " coins=" << s.coins << '\n';
+
+    // Stay on the seafloor. The second ascent now goes right. The
+    // Blooper lands on the column and holds the last resting frame.
+    s.restart();
+    CHECK(s.coins == 93 && s.bloopers.empty() && s.room().water);
+    for (unsigned t = 0; t < 850; ++t) {
+        s.step(t < 400 ? Controls::reef(t) : Controls{1});
+        CHECK(s.coins == 93u + unsigned(t >= 720) + unsigned(t >= 813));
+        if (t == 634) {
+            auto &b = s.bloopers.at(0);
+            CHECK(b.motion == Blooper::Rise && b.targetX == 0x2400 && !b.halfFrame);
+        }
+        s.dirty.clear();
+    }
+    auto &b = s.bloopers.at(0);
+    CHECK(b.body.grounded && b.body.x == 280 * Body::unit && b.body.y == 184 * Body::unit);
+    CHECK(b.motion == Blooper::Rest && b.frame() == 13 && s.coins == 95);
+    CHECK(!s.dying() && s.deaths == deaths);
+}
+
 // Branch from the cleared course, keeping the original stage for the
 // alternate 3-2 inputs below. Hash each step against the USA cartridge.
 static Address fenceClimb(Stage s, Models &models, const Resources &gpu) {
@@ -5593,12 +5704,14 @@ static Address fenceClimb(Stage s, Models &models, const Resources &gpu) {
         s.dirty.clear();
     }
     CHECK(hash == 0x8c130213u && patrolHash == 0x9c317d96u);
-    CHECK(s.boss.phase == TowerBoss::Gone && s.cleared() && !s.canAdvance() && !s.atCheckpoint());
+    CHECK(s.boss.phase == TowerBoss::Gone && s.cleared() && s.canAdvance() && !s.atCheckpoint());
     CHECK(s.ticks == 3328 && s.deaths == deaths && s.coins == 93 && s.extraLives == 3 && s.completedStars == 15);
     CHECK(!s.seconds() && s.goal.timeBonus == 22050 && s.camera().x == 258 && s.camera().y == 320);
     CHECK(s.player.x == 1579936 && s.player.y == 448 * Body::unit && s.player.grounded);
     auto exit = s.room().address;
     std::cout << "tower3_run_frames=" << Controls::tower3RunTicks << " coins=" << s.coins << '\n';
+
+    swimReef(s, models, gpu);
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -5773,7 +5886,7 @@ static Address skywayClear(Stage &s, Models &models, const Resources &gpu) {
 
 static std::array<Address, 4> tower3Run(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 17);
+    level.preloadNext(cart, 18);
     struct SandResources final : Resources {
         std::array<g3::Word, 3> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
@@ -6127,7 +6240,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=tower3-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=reef-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -6769,9 +6882,11 @@ constexpr unsigned boundaries[]{0,
                                 Controls::mummyRunTicks,
                                 Controls::coastRunTicks,
                                 Controls::skywayRunTicks,
-                                Controls::fenceRunTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3",    "tower",  "1-4",   "1-5",   "castle", "2-1",    "2-2",
-                                      "2-3", "2-4", "wheels", "blocks", "drift", "mummy", "coast",  "skyway", "fence"};
+                                Controls::tower3RunTicks,
+                                Controls::reefRunTicks};
+constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
+                                      "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
+                                      "mummy", "coast", "skyway", "tower3", "reef"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -6792,16 +6907,17 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr CpuRoute fenceReplay{"fence-run", std::size(sections), Controls::fenceRun};
-constexpr CpuRoute tower3Replay{"tower3-run", std::size(sections), Controls::tower3Run, Controls::tower3RunTicks,
-                                "tower3"};
-constexpr CpuRoute loftReplay{"loft-run", std::size(sections), Controls::loftRun, Controls::loftRunTicks, "loft"};
-constexpr CpuRoute doorwayReplay{"doorway-run", std::size(sections), Controls::doorwayRun, Controls::doorwayRunTicks,
+constexpr unsigned towerSections = std::size(sections) - 1;
+constexpr CpuRoute reefReplay{"reef-run", std::size(sections), Controls::reefRun};
+constexpr CpuRoute fenceReplay{"fence-run", towerSections, Controls::fenceRun, Controls::fenceRunTicks, "fence"};
+constexpr CpuRoute tower3Replay{"tower3-run", towerSections, Controls::tower3Run};
+constexpr CpuRoute loftReplay{"loft-run", towerSections, Controls::loftRun, Controls::loftRunTicks, "loft"};
+constexpr CpuRoute doorwayReplay{"doorway-run", towerSections, Controls::doorwayRun, Controls::doorwayRunTicks,
                                  "doorway"};
-constexpr CpuRoute dodgeReplay{"dodge-run", std::size(sections), Controls::dodgeRun, Controls::dodgeRunTicks, "dodge"};
-constexpr CpuRoute skywayReplay{"skyway-run", std::size(sections) - 1, Controls::skywayRun};
-constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections) - 1, Controls::treetopsRun,
-                                  Controls::treetopsRunTicks, "treetops"};
+constexpr CpuRoute dodgeReplay{"dodge-run", towerSections, Controls::dodgeRun, Controls::dodgeRunTicks, "dodge"};
+constexpr CpuRoute skywayReplay{"skyway-run", towerSections - 1, Controls::skywayRun};
+constexpr CpuRoute treetopsReplay{"treetops-run", towerSections - 1, Controls::treetopsRun, Controls::treetopsRunTicks,
+                                  "treetops"};
 constexpr CpuRoute coastReplay{"coast-run", 16, Controls::coastRun};
 constexpr CpuRoute jetsReplay{"jets-run", 16, Controls::jetsRun, Controls::jetsRunTicks, "jets"};
 constexpr CpuRoute shoalReplay{"shoal-run", 16, Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
@@ -6845,7 +6961,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "tower3-run") {
+    if (route.name == "reef-run") {
+        CHECK(skipped == (prepare ? 6187u : 0u));
+        CHECK(stage.room().reefCourse() && stage.room().underwater && stage.transfers == 1);
+        CHECK(stage.player.x == 1222320 && stage.player.y == 700256 && stage.swimming && stage.ticks == 359);
+        CHECK(stage.coins == 94 && stage.completedStars == 15 && stage.extraLives == 3 && !stage.starCoinMask);
+    } else if (route.name == "tower3-run") {
         CHECK(skipped == (prepare ? 6080u : 0u));
         CHECK(stage.cleared() && stage.room().netArena() && stage.boss.phase == TowerBoss::Gone);
         CHECK(stage.doors == 3 && stage.ticks == 3328 && stage.goal.timeBonus == 22050);
@@ -7104,9 +7225,11 @@ int main(int argc, char **argv) {
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
-                     option == "--benchmark-doorway" || option == "--benchmark-loft" || option == "--benchmark-tower3";
+                     option == "--benchmark-doorway" || option == "--benchmark-loft" ||
+                     option == "--benchmark-tower3" || option == "--benchmark-reef";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-tower3"     ? tower3Replay
+        CpuRoute route = option == "--benchmark-reef"       ? reefReplay
+                         : option == "--benchmark-tower3"   ? tower3Replay
                          : option == "--benchmark-loft"     ? loftReplay
                          : option == "--benchmark-doorway"  ? doorwayReplay
                          : option == "--benchmark-dodge"    ? dodgeReplay
@@ -7130,12 +7253,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2 || benchmark || option == "--coverage") {
-        std::cerr
-            << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
-               "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-               "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-               "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
-               "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3] ROM]\n";
+        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
+                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
+                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
+                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
+                     "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
+                     "benchmark-reef] ROM]\n";
         return 2;
     }
     pacing();
@@ -7161,6 +7284,7 @@ int main(int argc, char **argv) {
     walkerActivation();
     underwaterContacts();
     underwaterUpdates();
+    reefActors();
     movingCoinTrails();
     currentBubbles();
     waterlineDeath();

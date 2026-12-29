@@ -355,6 +355,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.fish.clear();
     c.fishZones.clear();
     c.chomps.clear();
+    c.bloopers.clear();
+    c.kelp.clear();
     c.bitePath.clear();
     c.rightSign.reset();
     c.groundPlants.clear();
@@ -518,15 +520,24 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             continue;
         }
         // Unscaled Yajirusi, pointing right without a pivot offset.
-        if (c.coastCourse() && kind == 0x5d && !word(entry, 6) && dword(entry, 8) == 1) {
+        if (c.beachCourse() && kind == 0x5d && !word(entry, 6) && dword(entry, 8) == 1) {
             c.rightSign = {x + 8, y + 16};
         }
         if (c.coastCourse() && address.area == 2 && kind == 0x71 && !word(entry, 6) && !dword(entry, 8)) {
             c.chomps.push_back({x + 8, y + 16});
         }
+        // ObjWakame uses an anchor four pixels below the tile.
+        if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
+            c.kelp.push_back({x + 8, y + 20});
+        }
+        // Single, initially visible Gesso. Flag-triggered groups and
+        // the two segmented variants use different creation rules.
+        if (c.reefCourse() && address.area == 2 && kind == 0xd3 && !word(entry, 6) && !dword(entry, 8)) {
+            c.bloopers.push_back({x + 8, y + 8});
+        }
         // Ordinary Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
-        if (c.coastCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6) &&
+        if (c.beachCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6) &&
             !dword(entry, 8)) {
             c.fish.push_back({x + 8, y + 16, kind == 0xcf});
         }
@@ -586,7 +597,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if ((c.duneCourse() && !settings) || (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
-                (c.squareRoom() && (settings == 0 || settings == 0x10000000u)) ||
+                ((c.squareRoom() || c.reefCourse()) && (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
                 // its row. A gap between pairs lets the camera climb.
@@ -678,7 +689,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.underwater = true;
         }
         if (kind == 0xe7 &&
-            (c.sewerRoom() || c.duneCourse() || c.netArena() || (c.coastCourse() && address.area == 1))) {
+            (c.sewerRoom() || c.duneCourse() || c.netArena() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
@@ -870,14 +881,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The vertical water currents originate at the centre of a
         // two-tile rim. The downward emitter starts below the second tile.
-        if (c.coastCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !word(entry, 6) &&
+        if (c.beachCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !word(entry, 6) &&
             !dword(entry, 8)) {
             c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
         }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
         // individual coins (1) or a trail creator (2). Both creators
         // in the underwater passage start at 45 degrees.
-        if (c.coastCourse() && address.area == 2 && kind == 0x39 && !word(entry, 6)) {
+        if (c.beachCourse() && address.area == 2 && kind == 0x39 && !word(entry, 6)) {
             auto param = dword(entry, 8);
             bool trail = param == 0x102 || param == 0x202;
             if (param == 0x101 || param == 0x201 || trail) {
@@ -943,7 +954,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
-        c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.coastCourse() ||
+        c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
@@ -968,6 +979,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     std::ranges::sort(c.currents, {}, &Course::Current::x);
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
+    std::ranges::sort(c.bloopers, {}, &Course::Spawn::x);
+    std::ranges::sort(c.kelp, {}, &Course::Spawn::x);
     if (!c.chomps.empty()) {
         std::ranges::sort(c.chomps, {}, &Course::Spawn::x);
         readBitePath(c);
@@ -1183,6 +1196,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().netTower()) {
+            following = std::make_unique<Level>(cart, Address{3, 3, 1});
         } else if (start().treetopsCourse()) {
             following = std::make_unique<Level>(cart, Address{3, 8, 1});
         } else if (start().coastCourse()) {

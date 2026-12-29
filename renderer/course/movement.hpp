@@ -373,7 +373,7 @@ struct Controls {
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
-               tick == skywayRunTicks;
+               tick == skywayRunTicks || tick == tower3RunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1119,6 +1119,31 @@ struct Controls {
     static Controls tower3Run(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : tower3(tick - skywayRunTicks);
     }
+    static constexpr unsigned reefTicks = 600, reefRunTicks = tower3RunTicks + reefTicks;
+    static Controls reef(unsigned tick) {
+        // Jump over the pool, land beside the green pipe and jump
+        // again. Down stays held through the transfer and first swim.
+        static constexpr Run surface[] = {
+            {20, 1},
+            {16, 1, true},
+            {56, 1},
+            {28, 1, true},
+            {12, 1, false, 0, false},
+            {268, 0, false, 1, false},
+            {31, 1, false, 0, false},
+        };
+        if (tick >= reefTicks) {
+            return {};
+        }
+        if (tick < 431) {
+            return sprint<surface>(tick);
+        }
+        // Swim beneath the first Blooper and collect a drifting coin.
+        return {1, false, (tick - 431) % 33 < 4};
+    }
+    static Controls reefRun(unsigned tick) {
+        return tick < tower3RunTicks ? tower3Run(tick) : reef(tick - tower3RunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1337,6 +1362,21 @@ struct CheepChomp {
     void patrol(unsigned ticks);
     void chase(const Body &player, bool lockAim);
     void turn();
+};
+
+// A solitary Gesso has no followers. Its head is the only collider
+// and draw position, so it needs no history of the last 48 positions.
+struct Blooper {
+    Body body;
+    enum Motion : unsigned char { Rise, Sink, Rest };
+    Motion motion = Sink;
+    unsigned char halfFrame = 0, sinkTimer = 18, riseTimer = 32, rises = 0;
+    int scaleY = Body::unit;
+    int targetX = 0;
+    static constexpr unsigned frames[] = {19, 18, 14};
+    unsigned frame() const {
+        return halfFrame / 2;
+    }
 };
 
 struct FishSchool {
@@ -1746,6 +1786,9 @@ class Stage {
                     return {65, 75};
                 }
             }
+            if (target.reefCourse() && address.area == 2) {
+                return {90, 74};
+            }
             if (target.coastCourse() && target.underwater) {
                 return {94, 73};
             }
@@ -1846,6 +1889,11 @@ class Stage {
     void advanceCurrents(int left, const Body &before, int centre);
     void spawnAngledCoins(int left);
     void advanceAngledCoins(int left);
+    size_t firstKelp = 0, lastKelp = 0;
+    void selectKelp(int left);
+    void spawnBloopers(int left);
+    void moveBlooper(Blooper &b);
+    void advanceBloopers(int left);
     void spawnFish(int left);
     void advanceFish(int left, int top);
     void advanceChomp(int left);
@@ -2051,6 +2099,22 @@ public:
     std::vector<MovingCoin> angledCoins;
     size_t nextAngledCoin = 0;
     std::vector<Fish> fish;
+    // Root positions never move. Only store the tick at which each
+    // plant became active. The renderer can skip offscreen animations.
+    struct Kelp {
+        Course::Spawn at;
+        static constexpr unsigned frames = 100;
+        unsigned start = 0;
+        unsigned frame(unsigned tick) const {
+            return (tick - start) % frames;
+        }
+    };
+    std::vector<Kelp> kelp;
+    auto activeKelp() const {
+        return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
+    }
+    std::vector<Blooper> bloopers;
+    size_t nextBlooper = 0;
     CheepChomp chomp;
     size_t nextChomp = 0;
     std::vector<FishSchool> fishSchools;

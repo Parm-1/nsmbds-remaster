@@ -28,10 +28,11 @@ ROUTE_TICKS = {
     'treetops': 740, 'treetops-run': 62738,
     'fence': 600, 'fence-run': 65497, 'dodge': 700, 'dodge-run': 65597, 'doorway': 1600, 'doorway-run': 66497,
     'loft': 2240, 'loft-run': 67137, 'tower3': 3957, 'tower3-run': 68854,
+    'reef': 600, 'reef-run': 69454,
     'skyway': 2899, 'skyway-run': 64897,
     'walls': 4540,
 }
-STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8'}
+STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3'}
 
 
 RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
@@ -426,7 +427,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         state += (fields['star_mask'],)
     if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
                  'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge', 'desert', 'dunes', 'cloud', 'cloud-run',
-                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run'):
+                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -443,6 +444,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'dodge': ('1382,2088', '0', '0', '0', 'small', '0', '0', '3-8', '1', '0', '0', '0', '0', '0'),
             'doorway': ('49,1864', '0', '0', '0', 'small', '0', '0', '3-8', '1', '0', '0', '0', '0', '0'),
             'loft': ('1064,1120', '0', '0', '0', 'small', '0', '0', '3-8', '1', '0', '0', '0', '0', '0'),
+            'reef': ('298,170', '1', '0', '0', 'small', '0', '0', '3-3', '2', '1', '0', '0', '0', '0'),
+            'reef-run': ('298,170', '94', '0', '0', 'small', '3', '0', '3-3', '2', '1', '15', '0', '0', '0'),
             'tower3': ('385,448', '0', '2', '0', 'small', '0', '1', '3-8', '2', '0', '0', '0', '0', '0'),
             'fence-run': ('1360,2248', '93', '0', '0', 'small', '3', '0', '3-8', '1', '0', '15', '0', '0', '0'),
             'dodge-run': ('1382,2088', '93', '0', '0', 'small', '3', '0', '3-8', '1', '0', '15', '0', '0', '0'),
@@ -499,10 +502,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
-    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run'):
+    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('0', '0', '22050', '3', '0', '0') if route.startswith('tower3') else
+        target = (('0', '492', '0', '0', '0', '0') if route.startswith('reef') else
+                  ('0', '0', '22050', '3', '0', '0') if route.startswith('tower3') else
                   ('0', '459', '0', '2', '3', '0') if route.startswith('loft') else
                   ('0', '470', '0', '1', '2', '0') if route.startswith('doorway') else
                   ('0', '485', '0', '0', '0', '0') if route.startswith('dodge') else

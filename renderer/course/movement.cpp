@@ -329,12 +329,12 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
-    bool fixedHorizon =
-        roomRules.treetops || (course->coastCourse() && (course->address.area == 1 || course->underwater));
+    bool fixedHorizon = roomRules.treetops || (course->beachCourse() && course->address.area == 1) ||
+                        (course->coastCourse() && course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
-    roomRules.aquatic =
-        course->fishCapacity() || !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty();
+    roomRules.aquatic = course->fishCapacity() || !course->bloopers.empty() || !course->kelp.empty() ||
+                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty();
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -371,7 +371,15 @@ void Stage::place(const Course::Entrance *entry) {
     angledCoins.reserve(course->movingCoinCapacity());
     nextAngledCoin = 0;
     fish.clear();
-    nextFish = nextChomp = 0;
+    nextFish = nextChomp = nextBlooper = 0;
+    kelp.clear();
+    kelp.reserve(course->kelp.size());
+    for (auto at : course->kelp) {
+        kelp.push_back({at});
+    }
+    firstKelp = lastKelp = 0;
+    bloopers.clear();
+    bloopers.reserve(course->bloopers.size());
     chomp = {};
     fish.reserve(course->fishCapacity());
     fishSchools.assign(course->fishZones.size(), {});
@@ -588,7 +596,7 @@ void Stage::place(const Course::Entrance *entry) {
         upperFollow = course->walking.upper * unit;
         lowerFollow = course->walking.lower * unit;
     }
-    if (course->ironHall() || (course->coastCourse() && entranceStep)) {
+    if (course->ironHall() || (course->beachCourse() && entranceStep)) {
         cameraY = course->top + course->height - 192;
     }
     if (course->ironHall()) {
@@ -680,7 +688,7 @@ void Stage::place(const Course::Entrance *entry) {
             case Pipe::Down:
                 transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
                 player.y -= 2 * unit; // SetupExitPipeDown
-                cameraY = entry->y - (course->blockCourse() ? course->walking.upper : 32);
+                cameraY = entry->y - course->downPipeCameraOffset();
                 break;
             case Pipe::Left:
                 transit.targetX -= 24 * unit;
@@ -693,7 +701,7 @@ void Stage::place(const Course::Entrance *entry) {
                 break;
         }
     }
-    if (course->coastCourse() && course->goal) {
+    if (course->beachCourse() && course->goal) {
         cameraY = course->top + course->height - 192;
     }
     // Spawn records are sorted by X. At a mid-course entrance the
@@ -711,6 +719,12 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (!course->angledCoins.empty()) {
         spawnAngledCoins(viewOrigin().x);
+    }
+    if (!course->kelp.empty()) {
+        selectKelp(viewOrigin().x);
+    }
+    if (!course->bloopers.empty()) {
+        spawnBloopers(viewOrigin().x);
     }
     if (roomRules.aquatic) {
         spawnFish(viewOrigin().x);
@@ -1481,6 +1495,12 @@ void Stage::advancePipe() {
         for (auto &f : fish) {
             f.advance(ticks);
         }
+        for (auto &b : bloopers) {
+            moveBlooper(b);
+        }
+        for (size_t i = firstKelp; i < lastKelp; ++i) {
+            --kelp[i].start; // The reveal advances actors before the clock resumes.
+        }
         if (course->skyLiftCourse() && course->goal) {
             // The visible vertical platforms take their first step on
             // the last exit tick, before the player regains control.
@@ -1596,8 +1616,9 @@ g3::Camera Stage::camera(bool collision) const {
             if (target.coastCourse() && target.goal) {
                 view =
                     target.camera(transit.exit->position().x - 128, target.top + target.height - 192, ticks, collision);
-            } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
-                int offset = target.blockCourse() ? target.walking.upper : 32;
+            } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal) ||
+                       (target.reefCourse() && target.underwater)) {
+                int offset = target.downPipeCameraOffset();
                 view = target.camera(transit.exit->position().x - 128, transit.exit->y - offset, ticks, collision);
             }
         }
@@ -2041,6 +2062,145 @@ void Stage::advanceChomp(int left) {
             }
         }
     }
+}
+
+void Stage::selectKelp(int left) {
+    // Only set the phase on entry. A wider retirement margin keeps
+    // plants swaying continuously if the player reverses near an edge.
+    while (firstKelp && kelp[firstKelp - 1].at.x >= left - 64) {
+        kelp[--firstKelp].start = ticks;
+    }
+    while (lastKelp < kelp.size() && kelp[lastKelp].at.x <= left + 320) {
+        kelp[lastKelp++].start = ticks;
+    }
+    while (firstKelp < lastKelp && kelp[firstKelp].at.x < left - 128) {
+        ++firstKelp;
+    }
+    while (lastKelp > firstKelp && kelp[lastKelp - 1].at.x > left + 384) {
+        --lastKelp;
+    }
+}
+
+void Stage::spawnBloopers(int left) {
+    const auto &records = course->bloopers;
+    while (nextBlooper < records.size() && records[nextBlooper].x <= left + 328) {
+        auto at = records[nextBlooper++];
+        if (at.x >= left - 72) {
+            bloopers.push_back({{at.x * unit, at.y * unit}});
+        }
+    }
+}
+
+// ov025/gesso.cpp, AdvanceSink and AdvanceRise. Positive Y is down
+// here. The ascent reverses its acceleration at full speed, then
+// changes animation once its upward velocity has decayed to zero.
+void Stage::moveBlooper(Blooper &b) {
+    constexpr int radius = 8 * unit, acceleration = 0x200, peak = 0x2400, fall = 0x800;
+    auto &p = b.body;
+    b.scaleY += (ticks & 32) ? 32 : -32;
+    p.vx += std::clamp(b.targetX - p.vx, -acceleration, acceleration);
+    int targetY = b.targetX ? -peak : fall;
+    p.vy += std::clamp(targetY - p.vy, -acceleration, acceleration);
+    p.x += p.vx;
+    p.y += p.vy;
+    bool landed = p.vy >= 0 && (flags(p.x, p.y + radius) & solid);
+    if (landed) {
+        p.y = ((p.y + radius) & -tileSize) - radius;
+        if (!p.grounded && b.motion == Blooper::Sink) {
+            b.motion = Blooper::Rest;
+            b.halfFrame = 0;
+        }
+    } else if (p.vy < 0 && (flags(p.x, p.y - radius) & solid)) {
+        p.y = ((p.y - radius) & -tileSize) + tileSize + radius;
+    }
+    p.grounded = landed;
+    if (p.vx) {
+        int reach = p.vx > 0 ? radius : -radius;
+        int edge = p.x + reach;
+        if (flags(edge, p.y) & solid) {
+            p.x = (edge & -tileSize) + (p.vx > 0 ? 0 : tileSize) - reach;
+        }
+    }
+    if (b.motion == Blooper::Rise) {
+        if (!b.targetX && p.vy >= 0) {
+            b.motion = Blooper::Sink;
+            b.sinkTimer = 18;
+            b.riseTimer = 32;
+            b.halfFrame = 0;
+            return;
+        }
+        if (p.vy == -peak) {
+            b.targetX = 0;
+        }
+    } else if (!p.vx && p.vy == fall) {
+        if (b.sinkTimer) {
+            --b.sinkTimer;
+        } else {
+            if (!landed) {
+                b.riseTimer = 32;
+            } else if (b.riseTimer) {
+                --b.riseTimer;
+            }
+            // Approximate the raised player joint from the body. The
+            // simulation stays independent of the rendered player pose.
+            int distance = player.y - p.y;
+            // GetSlotPlayerNodePosRaised adds eight pixels to the
+            // head joint. AdvanceSink compares another 16 above it.
+            int head = form == Form::Small ? (swimming ? 8 * unit : 10 * unit + unit / 2) : 16 * unit;
+            if (distance < head + 24 * unit || (!b.riseTimer && std::abs(distance) < 48 * unit)) {
+                bool left = player.x < p.x;
+                if (++b.rises == 3) {
+                    b.rises = 0;
+                    left = underwaterRandom.choose(2);
+                }
+                b.targetX = left ? -peak : peak;
+                b.motion = Blooper::Rise;
+                b.halfFrame = 0;
+                return;
+            }
+        }
+    }
+    if (b.halfFrame + 1u < 2 * Blooper::frames[b.motion]) {
+        ++b.halfFrame;
+    }
+}
+
+void Stage::advanceBloopers(int left) {
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (swimming) {
+        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+    }
+    constexpr int radius = 8 * unit;
+    advanceAndErase(bloopers, [&](Blooper &b) {
+        auto &p = b.body;
+        int offset = p.column() - left;
+        if (offset < -160 || offset > 416) {
+            return true;
+        }
+        if (offset < -96) {
+            return false;
+        }
+        moveBlooper(b);
+        if (!shots.empty()) {
+            auto shot = std::ranges::find_if(shots, [&](const Body &s) {
+                return std::abs(s.x - p.x) < 11 * unit && std::abs(s.y - 4 * unit - p.y) < 11 * unit;
+            });
+            if (shot != shots.end()) {
+                shots.erase(shot);
+                return true;
+            }
+        }
+        if (std::abs(player.x - p.x) >= radius + box.halfWidth ||
+            std::abs(player.y - box.y - p.y) >= radius + box.halfHeight) {
+            return false;
+        }
+        if (star) {
+            return true;
+        }
+        hitHazard();
+        return false;
+    });
+    spawnBloopers(left);
 }
 
 void Stage::spawnFish(int left) {
@@ -6697,6 +6857,15 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.aquatic && !chomp.caught) {
+        if (!course->kelp.empty()) {
+            selectKelp(old.x);
+        }
+        if (!course->bloopers.empty()) {
+            advanceBloopers(old.x);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         advanceFish(old.x, old.y);
         if (deathTicks || transform) {
             return;

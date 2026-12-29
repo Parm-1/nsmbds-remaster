@@ -54,6 +54,8 @@ class Models {
         std::vector<g3::Actor> shooting;
     };
     std::unique_ptr<Sewer> sewer;
+    std::vector<g3::Actor> kelp;
+    std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     std::array<std::vector<g3::Actor>, 2> fish;
     std::array<std::vector<g3::Actor>, 2> chomp;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
