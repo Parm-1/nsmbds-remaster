@@ -95,6 +95,8 @@ constexpr Route routes[] = {
     {"doorway-run", Controls::doorwayRun, Controls::doorwayRunTicks, "1-1", 17},
     {"loft", Controls::loft, Controls::loftTicks, "3-8"},
     {"loft-run", Controls::loftRun, Controls::loftRunTicks, "1-1", 17},
+    {"tower3", Controls::tower3, Controls::tower3Ticks, "3-8"},
+    {"tower3-run", Controls::tower3Run, Controls::tower3RunTicks, "1-1", 17},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
@@ -156,7 +158,7 @@ struct Options {
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, "
                         "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
-                        "loft or loft-run");
+                        "loft, loft-run, tower3 or tower3-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -311,7 +313,7 @@ struct Options {
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
-                       "loft|loft-run]"
+                       "loft|loft-run|tower3|tower3-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "

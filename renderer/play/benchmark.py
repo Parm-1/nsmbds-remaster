@@ -24,7 +24,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'treetops': 740, 'treetops-run': 62738,
                 'skyway': 2899, 'skyway-run': 64897,
                 'fence': 600, 'fence-run': 65497, 'dodge': 700, 'dodge-run': 65597, 'doorway': 1600, 'doorway-run': 66497,
-                'loft': 2240, 'loft-run': 67137}
+                'loft': 2240, 'loft-run': 67137, 'tower3': 3957, 'tower3-run': 68854}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
@@ -35,6 +35,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'dodge': ('dodge-run', 'skyway-run', '3-8'),
             'doorway': ('doorway-run', 'skyway-run', '3-8'),
             'loft': ('loft-run', 'skyway-run', '3-8'),
+            'tower3': ('tower3-run', 'skyway-run', '3-8'),
             'skyway': ('skyway-run', 'coast-run', '3-2'),
             'treetops': ('treetops-run', 'coast-run', '3-2'),
             'coast': ('coast-run', 'mummy-run', '3-1'),
@@ -375,6 +376,8 @@ def compare_course(args, player, movie):
               'doorway-run': 'World 1-1 to the second room in World 3 Tower',
               'loft': 'World 3 Tower past the vertical climbers to the third room',
               'loft-run': 'World 1-1 to the third room in World 3 Tower',
+              'tower3': 'World 3 Tower through all three doors and the boss fight',
+              'tower3-run': 'World 1-1 through the World 3 Tower clear',
               'skyway': 'World 3-2 through the flagpole',
               'skyway-run': 'World 1-1 through the World 3-2 flagpole',
               'treetops': 'World 3-2 to the checkpoint',
@@ -427,11 +430,11 @@ def compare_course(args, player, movie):
         print(f'DS timing excludes the first {skip} frames. The standalone route starts with fresh counters.')
     elif excluded:
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
-    if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run', 'treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run'):
+    if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run', 'treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run'):
         print('DS timings exclude the repeated display frame after the castle drop.')
-    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
+    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
         print('DS timings exclude two extra display frames during the beach pipe transition.')
-    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run') or route.startswith('coast'):
+    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run') or route.startswith('coast'):
         print('DS timings exclude one extra display frame on the return to the beach.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
@@ -509,10 +512,12 @@ def compare_course(args, player, movie):
                     'dodge': ('1382,2088', '0', '0', 'small', '0', '0', '0'),
                     'doorway': ('49,1864', '0', '0', 'small', '0', '0', '0'),
                     'loft': ('1064,1120', '0', '0', 'small', '0', '0', '0'),
+                    'tower3': ('385,448', '0', '0', 'small', '2', '0', '0'),
                     'fence-run': ('1360,2248', '93', '0', 'small', '0', '0', '0'),
                     'dodge-run': ('1382,2088', '93', '0', 'small', '0', '0', '0'),
                     'doorway-run': ('49,1864', '93', '0', 'small', '0', '0', '0'),
                     'loft-run': ('1064,1120', '93', '0', 'small', '0', '0', '0'),
+                    'tower3-run': ('385,448', '93', '0', 'small', '2', '0', '0'),
                     'skyway': ('5320,480', '11', '0', 'small', '2', '2', '0'),
                     'skyway-run': ('5320,480', '93', '0', 'small', '2', '2', '0'),
                     'treetops': ('1892,480', '3', '0', 'small', '1', '0', '0'),
@@ -584,10 +589,12 @@ def compare_course(args, player, movie):
                         'dodge': ('0', '3-8', '1', '0', '0', '0', '0', '0', '485'),
                         'doorway': ('0', '3-8', '1', '0', '0', '0', '0', '0', '470'),
                         'loft': ('0', '3-8', '1', '0', '0', '0', '0', '0', '459'),
+                        'tower3': ('1', '3-8', '2', '0', '0', '22050', '0', '0', '0'),
                         'fence-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '487'),
                         'dodge-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '485'),
                         'doorway-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '470'),
                         'loft-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '459'),
+                        'tower3-run': ('1', '3-8', '2', '15', '3', '22050', '0', '0', '0'),
                         'skyway': ('1', '3-2', '1', '1', '0', '17250', '800', '0', '0'),
                         'skyway-run': ('1', '3-2', '1', '15', '3', '17250', '800', '0', '0'),
                         'treetops': ('0', '3-2', '1', '0', '0', '0', '0', '0', '384'),
@@ -640,10 +647,11 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('0', '2', '3', '0') if route.startswith('loft') else
+                    expected_room = (('0', '3', '0', '0') if route.startswith('tower3') else
+                                     ('0', '2', '3', '0') if route.startswith('loft') else
                                      ('0', '1', '2', '0') if route.startswith('doorway') else
                                      ('1', '2', '0', '0') if route.startswith(('tomb', 'mummy')) else
                                      ('1', '1', '0', '0') if route.startswith(('iron', 'barrage')) else

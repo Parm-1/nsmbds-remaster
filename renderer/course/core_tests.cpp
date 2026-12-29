@@ -541,8 +541,8 @@ static void actorHistory() {
                      const g3::TerrainDamage &expected, unsigned writes) {
         g3::ActorHistory old;
         old.draws.assign(before.begin(), before.end());
-        bounds.project(old.covered.tiles, before, visit, [](unsigned) { return g3::ActorCoverage::Cached{}; },
-                       &old.projection);
+        bounds.project(
+            old.covered.tiles, before, visit, [](unsigned) { return g3::ActorCoverage::Cached{}; }, &old.projection);
         bool equal = edits.compare(old.draws, next);
         CHECK(equal == std::ranges::equal(before, next));
         auto reuse = [&](unsigned i) { return edits.lookup(old.projection, i, unsigned(next.size())); };
@@ -5318,7 +5318,7 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
 
 // Branch from the cleared course, keeping the original stage for the
 // alternate 3-2 inputs below. Hash each step against the USA cartridge.
-static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
+static Address fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::skywayRunTicks) && s.advance());
     CHECK(s.room().netTower() && s.room().cannons.size() == 3);
     CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
@@ -5357,7 +5357,9 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         hash = towerSample(hash, s);
         samplePatrols(t);
         turns += s.net.turning != 0;
-        if (t == 491) {
+        if (t >= 89 && t <= 91) {
+            CHECK(s.camera().y == 2850 + t - 89);
+        } else if (t == 491) {
             CHECK(s.net.active && s.net.turning && !s.net.behind);
             CHECK(s.player.x == 1296 * Body::unit && !s.player.vx && !s.player.vy);
         }
@@ -5481,6 +5483,10 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
             CHECK(s.netKoopas.front().facing && !s.netKoopas.front().frame && !s.player.vy);
         } else if (t == 2167) {
             CHECK(!s.door.exitWait && s.netKoopas.front().frame == 12 && s.ticks == 1784);
+            // A fresh jump bypasses the grounded turn immediately.
+            auto jump = s;
+            jump.step({1, true, true});
+            CHECK(jump.player.vx == 288 && jump.player.vy == -14720 && !jump.player.grounded);
             auto moving = s;
             for (unsigned i = 1; i <= 72; ++i) {
                 moving.step({1, true});
@@ -5500,6 +5506,59 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(s.ticks == 1856 && s.seconds() == 459 && s.deaths == deaths && s.coins == 93);
     CHECK(s.player.x == 1064 * Body::unit && s.player.y == 1120 * Body::unit && s.player.grounded);
     std::cout << "loft_run_frames=" << Controls::loftRunTicks << " coins=" << s.coins << '\n';
+
+    // Keep the original orientation after the standing exit. Run up
+    // the left ledge to a door whose arrival view is not its source.
+    CHECK(s.room().passages.size() == 1 && s.room().entrances[s.room().passages[0]].view == 0);
+    for (unsigned t = Controls::loftTicks; t < Controls::tower3Ticks; ++t) {
+        s.step(Controls::tower3(t));
+        CHECK(!s.dying() && s.cleared() == (t + 1 == Controls::tower3Ticks));
+        hash = towerSample(hash, s);
+        samplePatrols(t);
+        auto view = s.camera();
+        if (t <= Controls::loftTicks + 3) {
+            CHECK(s.player.vx == (t == Controls::loftTicks + 3 ? 288 : 0));
+        } else if (t == 2587) {
+            CHECK(s.room().viewId == 3 && s.door.entering && s.door.arena && s.doors == 2);
+        } else if (t == 2752) {
+            CHECK(view.x == 256 && view.y == 320 && s.room().viewId == 3);
+        } else if (t == 2753) {
+            CHECK(s.doors == 3 && s.room().netArena() && s.door.exitWait == 77);
+            CHECK(s.room().water && s.waterLevel() == 480 && s.room().water->alpha == 18);
+            CHECK(s.room().towerBoss && s.room().towerBoss->fast && s.boss.body.x == 488 * Body::unit);
+            CHECK(s.netKoopas.empty() && !s.net.active && !s.net.behind);
+        } else if (t == 3092) {
+            // Jump three steps earlier to rebound into the left pool.
+            auto miss = s;
+            for (unsigned i = 3093; i <= 3182; ++i) {
+                miss.step({0, true, i < 3108});
+                miss.dirty.clear();
+            }
+            CHECK(miss.player.x == 1211360 && miss.player.y == 2005904);
+            CHECK(miss.player.vx == -3936 && miss.player.vy == 3984 && !miss.dying());
+        } else if (t == 3133) {
+            CHECK(s.stomps == 1 && s.boss.damage == 0x30 && s.boss.phase == TowerBoss::Hurt);
+        } else if (t == 3340) {
+            CHECK(s.boss.phase == TowerBoss::Run && s.boss.body.vx == 2 * Body::unit);
+        } else if (t == 3350) {
+            CHECK(s.stomps == 2 && s.boss.damage == 0x90 && s.boss.phase == TowerBoss::Defeat);
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+            if (draw.effect == g3::Actor::Effect::Water) {
+                CHECK(s.room().netArena() && draw.paletteShift >= WaveTexture::towerShift &&
+                      draw.paletteShift < WaveTexture::coastShift);
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x8c130213u && patrolHash == 0x9c317d96u);
+    CHECK(s.boss.phase == TowerBoss::Gone && s.cleared() && !s.canAdvance() && !s.atCheckpoint());
+    CHECK(s.ticks == 3328 && s.deaths == deaths && s.coins == 93 && s.extraLives == 3 && s.completedStars == 15);
+    CHECK(!s.seconds() && s.goal.timeBonus == 22050 && s.camera().x == 258 && s.camera().y == 320);
+    CHECK(s.player.x == 1579936 && s.player.y == 448 * Body::unit && s.player.grounded);
+    auto exit = s.room().address;
+    std::cout << "tower3_run_frames=" << Controls::tower3RunTicks << " coins=" << s.coins << '\n';
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -5535,9 +5594,10 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
               return Controls{int(t >= 485 && t < 565), false, false, t < 485 || (t >= 565 && t < 620) ? -1 : 0};
           }) == 0xecdd24d5u);
     CHECK(s.dying() && s.deaths == deaths + 1 && !s.net.active);
+    return exit;
 }
 
-static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
+static Address skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
     CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
     CHECK(s.mushrooms.size() == 9 && s.pulleys.size() == 6 && s.coins == 82);
@@ -5625,7 +5685,7 @@ static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.starCoinMask == 2 && s.completedStars == 14 && s.canAdvance());
     std::cout << "skyway_run_frames=" << Controls::skywayRunTicks << " coins=" << s.coins << '\n';
 
-    fenceClimb(s, models, gpu);
+    auto towerExit = fenceClimb(s, models, gpu);
 
     // Jump earlier and brake through the landing on the second cap.
     // On the last jump the small player just clears the underside of
@@ -5668,18 +5728,20 @@ static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
         s.dirty.clear();
     }
     CHECK(s.player.x == 2329551 && s.player.y == 1638400 && !s.atCheckpoint());
+    return towerExit;
 }
 
-static std::array<Address, 3> skywayRun(const Cartridge &cart) {
+static std::array<Address, 4> tower3Run(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 17);
     struct SandResources final : Resources {
-        std::array<g3::Word, 2> tints{};
+        std::array<g3::Word, 3> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
             Resources::writeTexture(offset, bytes);
-            if (offset == WaveTexture::waterBase || offset == WaveTexture::coastBase) {
+            if (offset == WaveTexture::waterBase || offset == WaveTexture::coastBase ||
+                offset == WaveTexture::towerBase) {
                 CHECK(bytes.size() == sizeof(WaveTexture));
-                auto &color = tints[offset == WaveTexture::coastBase];
+                auto &color = tints[offset == WaveTexture::towerBase ? 2 : offset == WaveTexture::coastBase];
                 std::memcpy(&color, bytes.last(sizeof(color)).data(), sizeof(color));
             }
         }
@@ -5688,9 +5750,9 @@ static std::array<Address, 3> skywayRun(const Cartridge &cart) {
             Resources::loadActors(vertices, indices, poses);
             verifyVertexTable(vertices);
             verifyCompactVertices(vertices);
-            // The continuous route loads both opacities at once. Verify
-            // the two index ranges meet the shared strip without a gap.
-            CHECK(tints[0] && tints[1] && tints[0] != tints[1]);
+            // The continuous route keeps all three water banks resident.
+            CHECK(tints[0] && tints[1] && tints[2] && tints[0] != tints[1]);
+            CHECK(tints[2] == tints[0]);
             unsigned water = 0;
             for (auto pose : poses) {
                 auto at = [&](unsigned i) -> const g3::Vertex & {
@@ -5992,16 +6054,16 @@ static std::array<Address, 3> skywayRun(const Cartridge &cart) {
     }
     shoreOpening(s, models, gpu);
     auto coastExit = s.room().address;
-    skywayClear(s, models, gpu);
+    auto towerExit = skywayClear(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return {exitAddress, coastExit, s.room().address};
+    return {exitAddress, coastExit, s.room().address, towerExit};
 }
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
-    for (auto exit : skywayRun(cart)) {
+    for (auto exit : tower3Run(cart)) {
         clears.push_back(exit);
     }
     auto room = std::make_unique<Course>();
@@ -6025,7 +6087,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=skyway-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=tower3-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -6691,6 +6753,8 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr CpuRoute fenceReplay{"fence-run", std::size(sections), Controls::fenceRun};
+constexpr CpuRoute tower3Replay{"tower3-run", std::size(sections), Controls::tower3Run, Controls::tower3RunTicks,
+                                "tower3"};
 constexpr CpuRoute loftReplay{"loft-run", std::size(sections), Controls::loftRun, Controls::loftRunTicks, "loft"};
 constexpr CpuRoute doorwayReplay{"doorway-run", std::size(sections), Controls::doorwayRun, Controls::doorwayRunTicks,
                                  "doorway"};
@@ -6741,7 +6805,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "loft-run") {
+    if (route.name == "tower3-run") {
+        CHECK(skipped == (prepare ? 6080u : 0u));
+        CHECK(stage.cleared() && stage.room().netArena() && stage.boss.phase == TowerBoss::Gone);
+        CHECK(stage.doors == 3 && stage.ticks == 3328 && stage.goal.timeBonus == 22050);
+        CHECK(stage.coins == 93 && stage.stomps == 2 && stage.completedStars == 15 && stage.extraLives == 3);
+        CHECK(stage.player.x == 1579936 && stage.player.y == 448 * Body::unit && stage.player.grounded);
+    } else if (route.name == "loft-run") {
         CHECK(skipped == (prepare ? 5585u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.room().viewId == 3 && stage.doors == 2 && stage.ticks == 1856 && stage.seconds() == 459);
@@ -6972,9 +7042,9 @@ static void benchmarkHistory() {
             std::ranges::sort(data);
             return data[pairs / 2];
         };
-        std::cout << "history=" << scenario << " ticks=" << ticks << " pairs=" << pairs
-                  << " copy_ns=" << median(copy) << " update_ns=" << median(update)
-                  << " paired_cpu_saved_pct=" << median(savings) << " faster_pairs=" << faster << '\n';
+        std::cout << "history=" << scenario << " ticks=" << ticks << " pairs=" << pairs << " copy_ns=" << median(copy)
+                  << " update_ns=" << median(update) << " paired_cpu_saved_pct=" << median(savings)
+                  << " faster_pairs=" << faster << '\n';
     }
 }
 
@@ -6994,9 +7064,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
-                     option == "--benchmark-doorway" || option == "--benchmark-loft";
+                     option == "--benchmark-doorway" || option == "--benchmark-loft" || option == "--benchmark-tower3";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-loft"       ? loftReplay
+        CpuRoute route = option == "--benchmark-tower3"     ? tower3Replay
+                         : option == "--benchmark-loft"     ? loftReplay
                          : option == "--benchmark-doorway"  ? doorwayReplay
                          : option == "--benchmark-dodge"    ? dodgeReplay
                          : option == "--benchmark-fence"    ? fenceReplay
@@ -7019,11 +7090,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2 || benchmark || option == "--coverage") {
-        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
-                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
-                     "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft] ROM]\n";
+        std::cerr
+            << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
+               "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
+               "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
+               "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
+               "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3] ROM]\n";
         return 2;
     }
     pacing();

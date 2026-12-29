@@ -62,6 +62,9 @@ struct Course {
     bool netTower() const {
         return address.world == 3 && address.course == 8 && address.area == 1;
     }
+    bool netArena() const {
+        return address.world == 3 && address.course == 8 && address.area == 2;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -77,7 +80,7 @@ struct Course {
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
                wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || coastCourse() ||
-               treetopsCourse() || netTower() || (sewerCourse() && address.area == 1 && goal);
+               treetopsCourse() || netTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -123,6 +126,9 @@ struct Course {
         Spawn position() const;
     };
     std::vector<Entrance> entrances;
+    // Indices into entrances, in cartridge order. The rest are still
+    // needed for arrivals, including doors that lead to another view.
+    std::vector<unsigned> passages;
     const Entrance *find(unsigned id) const;
     // Only the crossing axis matters. Entry IDs are scoped to the area.
     struct Checkpoint {
@@ -131,7 +137,11 @@ struct Course {
         bool vertical;
     };
     std::optional<Checkpoint> checkpoint;
-    std::optional<Spawn> towerBoss;
+    struct TowerSpawn {
+        int x, y;
+        bool fast;
+    };
+    std::optional<TowerSpawn> towerBoss;
     struct Bridge {
         Spawn boss, button;
         int floor, trigger;
@@ -241,8 +251,9 @@ struct Course {
     struct Water {
         int level, rise, speed;
         unsigned event, alpha;
+        static constexpr unsigned banks = 3;
         unsigned bank() const {
-            return alpha == 21;
+            return alpha == 18 ? 2 : unsigned(alpha == 21);
         }
     };
     std::optional<Water> water;

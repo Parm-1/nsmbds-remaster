@@ -319,6 +319,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.width = word(rect, 4);
     c.height = word(rect, 6);
     c.viewId = rect[8];
+    // ResolveEntryAtPositionForSlot probes the door's coordinates. The
+    // view byte selects an arrival camera and can name a different room
+    // (the World 3 tower arena door is in view 3 but specifies view 0).
+    c.passages.clear();
+    for (unsigned i = 0; i < c.entrances.size(); ++i) {
+        const auto &e = c.entrances[i];
+        if (!e.targetArea) {
+            continue;
+        }
+        bool local = e.door() ? e.x >= c.left && e.x < c.left + c.width && e.y >= c.top && e.y < c.top + c.height
+                              : e.view == c.viewId && e.pipe() != Pipe::None;
+        if (local) {
+            c.passages.push_back(i);
+        }
+    }
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
@@ -662,7 +677,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if ((c.sewerRoom() || c.duneCourse() || (c.coastCourse() && address.area == 1)) && kind == 0xe7) {
+        if (kind == 0xe7 &&
+            (c.sewerRoom() || c.duneCourse() || c.netArena() || (c.coastCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
@@ -783,12 +799,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.ring = ring;
             }
         }
-        // Both towers select the unmasked, low-speed chase. Check the
-        // full variant so a masked boss never falls back to this AI.
-        if (kind == 0xdc && !word(entry, 6) &&
-            ((dword(entry, 8) == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
-             (dword(entry, 8) == 0x10 && c.secondTower() && address.area == 3))) {
-            c.towerBoss = Course::Spawn{x + 8, y + 16};
+        // World 3 uses the same unmasked kind as World 2, with the
+        // faster chase and edge zoom disabled. Match the full settings
+        // so a masked boss never falls back to the unmasked AI.
+        if (kind == 0xdc && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            bool fast = settings == 0x211 && c.netArena();
+            if (fast || (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
+                (settings == 0x10 && c.secondTower() && address.area == 3)) {
+                c.towerBoss = Course::TowerSpawn{x + 8, y + 16, fast};
+            }
         }
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
@@ -1226,16 +1246,16 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 rooms.push_back(std::move(target));
             }
         }
-        for (auto &e : room.entrances) {
+        for (auto index : room.passages) {
+            const auto &e = room.entrances[index];
             bool arena = e.door() && room.address.area == 1 &&
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
-                          (room.secondTower() && e.targetArea == 3));
+                          (room.secondTower() && e.targetArea == 3) || (room.netTower() && e.targetArea == 2));
             bool passage =
                 e.door() && ((room.ironHall() && e.targetArea == 2) || (room.batteryHall() && e.targetArea == 3));
             bool door = e.door() && (arena || passage || e.targetArea == room.address.area);
-            if (e.view != room.viewId || !e.targetArea || (!door && e.pipe() == Pipe::None) ||
-                destination(e.targetArea, e.targetId, door)) {
+            if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
             if (door && !arena && !passage) {

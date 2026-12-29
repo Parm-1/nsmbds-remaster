@@ -152,8 +152,8 @@ struct ContactTransform {
     JointVector project(JointVector v) const {
         JointVector out;
         for (unsigned i = 0; i < 3; ++i) {
-            auto sum = std::int64_t(v[0]) * basis[0][i] + std::int64_t(v[1]) * basis[1][i] +
-                       std::int64_t(v[2]) * basis[2][i];
+            auto sum =
+                std::int64_t(v[0]) * basis[0][i] + std::int64_t(v[1]) * basis[1][i] + std::int64_t(v[2]) * basis[2][i];
             out[i] = int(sum >> 12);
         }
         return out;
@@ -583,12 +583,9 @@ struct Cache {
         return finish(a, base);
     }
 
-    static std::optional<Word> uploadWave(g3::ActorUpload &gpu, Bytes bytes, const WaveParameters &params,
-                                          unsigned alpha) {
+    static Resource waveFrames(Bytes data, bool water) {
         static_assert(StoneTextures::base + sizeof(StoneTextures) <= WaveTexture::waterBase);
         static_assert(lavaWave.scale == 0xc00 && waterWave.scale == 0x1000);
-        bool water = params.scale == 0x1000;
-        auto data = unpack(bytes.subspan(4));
         Resource root{data};
         auto tex = root.at(root.word(16));
         auto entries = tex.at(tex.u16(14));
@@ -602,10 +599,13 @@ struct Cache {
         if (tex.u16(48) * 8 != (water ? 16 : 64)) {
             throw std::runtime_error("Unexpected wave palette");
         }
+        return tex;
+    }
+
+    static std::optional<Word> uploadWave(g3::ActorUpload &gpu, Resource tex, unsigned alpha, unsigned address) {
         WaveTexture surface(tex.range(tex.word(20), tex.u16(12) * 8), tex.range(tex.word(56), tex.u16(48) * 8), alpha);
-        unsigned address = !water ? WaveTexture::base : alpha == 21 ? WaveTexture::coastBase : WaveTexture::waterBase;
         gpu.writeTexture(address, std::as_bytes(std::span(surface.pixels)));
-        return water && surface.flatBottom() ? std::optional{surface.pixels.back()} : std::nullopt;
+        return surface.flatBottom() ? std::optional{surface.pixels.back()} : std::nullopt;
     }
 
     void tint(unsigned base, Word color, int width, int top, int bottom) {
@@ -660,32 +660,53 @@ struct Cache {
         return finish(a, base);
     }
 
-    std::array<g3::Actor, 2> water(g3::ActorUpload &gpu, Bytes bytes, const std::array<const Course::Water *, 2> &pools,
-                                   std::array<g3::Actor, 2> &submergedViews) {
-        Tints colors;
+    using Surfaces = std::array<g3::Actor, Course::Water::banks>;
+    Surfaces water(g3::ActorUpload &gpu, Bytes bytes,
+                   const std::array<const Course::Water *, Course::Water::banks> &pools, Surfaces &submergedViews) {
+        constexpr unsigned shifts[] = {0, WaveTexture::coastShift, WaveTexture::towerShift};
+        // All opacities come from the same eight frames. Decode and
+        // validate them once, then bake the alpha for each resident bank.
+        auto data = unpack(bytes.subspan(4));
+        auto frames = waveFrames(data, true);
+        Tints colors{};
+        std::array<g3::Actor, 2> tints{};
         bool flat = true;
+        std::array<unsigned, Course::Water::banks> tintIndex{};
         for (unsigned i = 0; i < pools.size(); ++i) {
-            if (pools[i]) {
-                colors[i] = uploadWave(gpu, bytes, waterWave, pools[i]->alpha);
-                if (colors[i]) {
-                    submergedViews[i] = submerged(*colors[i]);
-                } else {
-                    flat = false;
-                }
+            if (!pools[i]) {
+                continue;
+            }
+            auto color = uploadWave(gpu, frames, pools[i]->alpha, WaveTexture::waterBase + 8 * shifts[i]);
+            if (!color) {
+                flat = false;
+                continue;
+            }
+            // Five-bit modulation maps the tower and sewer bottom rows
+            // to one color even though their animated crests differ.
+            unsigned slot = colors[0] && colors[0] != color;
+            if (colors[slot] && colors[slot] != color) {
+                flat = false;
+                continue;
+            }
+            if (!colors[slot]) {
+                colors[slot] = color;
+                tints[slot] = submerged(*color);
+            }
+            tintIndex[i] = slot;
+            submergedViews[i] = tints[slot];
+        }
+        // [tint A][animated strip][tint B]. Each draw uses only its
+        // six tint indices. A non-flat bank needs the full-height strip.
+        auto pose = wave(waterWave, flat ? colors : Tints{});
+        Surfaces ranges{};
+        for (unsigned i = 0; i < pools.size(); ++i) {
+            ranges[i] = pose;
+            ranges[i].paletteShift = shifts[i];
+            if (flat && colors[1]) {
+                ranges[i].first += 6 * tintIndex[i];
+                ranges[i].count -= 6;
             }
         }
-        // Both opacities share the strip. Keep it full height if any
-        // loaded bank needs per-pixel sampling below the waterline.
-        auto pose = wave(waterWave, flat ? colors : Tints{});
-        std::array<g3::Actor, 2> ranges{pose, pose};
-        if (colors[0] && colors[1]) {
-            // [pool quad][animated strip][coast quad]. Each draw
-            // selects the strip and only its own six extra indices.
-            ranges[0].count -= 6;
-            ranges[1].first += 6;
-            ranges[1].count -= 6;
-        }
-        ranges[1].paletteShift = WaveTexture::coastShift;
         return ranges;
     }
 
@@ -1046,7 +1067,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
     std::array<bool, 2> fishPresent{};
-    std::array<const Course::Water *, 2> surfaces{};
+    std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false, groundPlants = false;
     unsigned dunes = 0;
@@ -1092,8 +1113,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 bridgeFight = true;
                 Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
             }
-            doors |= std::ranges::any_of(room->entrances, [&](auto &e) {
-                return e.door() && e.view == room->viewId && (e.targetArea == room->address.area || room->ironHall());
+            doors |= std::ranges::any_of(room->passages, [&](auto index) {
+                const auto &e = room->entrances[index];
+                return e.door() && (e.targetArea == room->address.area || room->ironHall());
             });
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
@@ -1535,8 +1557,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         // Use the model's stored joint slots. A pose combines all visible
         // shapes into one indexed actor. The attack and damage clips can
         // reuse the same compressed selectors, textures and palettes.
-        for (auto index : {SandWorm::Idle, SandWorm::Attack, SandWorm::Appear,
-                           SandWorm::Damage, SandWorm::Hide, SandWorm::Dead}) {
+        for (auto index :
+             {SandWorm::Idle, SandWorm::Attack, SandWorm::Appear, SandWorm::Damage, SandWorm::Hide, SandWorm::Dead}) {
             auto clip = clips.item(index);
             auto &poses = mummy->poses[index];
             unsigned length = clip.u16(4);
@@ -1698,12 +1720,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             v.position[1] -= 24;
         }
     }
-    if (chute || dunes || groundPlants || surfaces[0] || surfaces[1]) {
+    bool hasWater = std::ranges::any_of(surfaces, [](auto pool) { return pool; });
+    if (chute || dunes || groundPlants || hasWater) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
         }
-        if (surfaces[0] || surfaces[1]) {
+        if (hasWater) {
             sewer->surface = cache.water(gpu, cart.file(FILE_ENEMY_SUIMEN_TEXANIM1_NSBTX), surfaces, sewer->submerged);
         }
         // The castle can load on its own without a water room.
@@ -1846,7 +1869,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     if (hall) {
         castle = std::make_unique<Castle>();
-        Cache::uploadWave(gpu, cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX), lavaWave, 31);
+        auto lava = unpack(cart.file(FILE_ENEMY_YOGAN_TEXANIM1_NSBTX).subspan(4));
+        Cache::uploadWave(gpu, Cache::waveFrames(lava, false), 31, WaveTexture::base);
         castle->surface = cache.wave(lavaWave);
         if (!hall->ropes.empty()) {
             Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
@@ -2855,8 +2879,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     bool hidden = stage.cannon.phase == Stage::Cannon::Carry || stage.chomp.hidden;
     if (door.entering) {
         Body origin{stage.doorCenter() * Body::unit, p.y};
-        bool closing = door.age >= door.closing();
-        unsigned frame = closing ? door.age - door.closing() : std::min(door.age, door.opening - 1);
+        bool closing = door.age >= door.closeAt;
+        unsigned frame = closing ? door.age - door.closeAt : std::min(door.age, door.opening - 1);
         if (frame < door.opening) {
             auto &panels =
                 (door.arena || door.drop) ? (closing ? arena->close : arena->open) : (closing ? doorClose : doorOpen);

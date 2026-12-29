@@ -46,8 +46,9 @@ struct TileContact {
     }
     u32 ResolveEntryAtPositionForSlot(s32 x, s32 y, s32) {
         int px = x >> 12, py = (-y) >> 12;
-        for (const auto &e : room.entrances) {
-            if (e.view != room.viewId || !e.targetArea || (door ? !e.door() : e.pipe() == Pipe::None)) {
+        for (auto index : room.passages) {
+            const auto &e = room.entrances[index];
+            if (door != e.door()) {
                 continue;
             }
             bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
@@ -313,9 +314,7 @@ void Stage::place(const Course::Entrance *entry) {
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
-    roomRules.passages = std::any_of(course->entrances.begin(), course->entrances.end(), [this](const auto &e) {
-        return e.view == course->viewId && e.targetArea && (e.door() || e.pipe() != Pipe::None);
-    });
+    roomRules.passages = !course->passages.empty();
     roomRules.treetops = course->treetopsCourse();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
@@ -607,7 +606,7 @@ void Stage::place(const Course::Entrance *entry) {
             w.active = w.hub.x <= cameraX + 448 && w.hub.y >= cameraY - 192;
         }
     }
-    if (course->bridge) {
+    if (course->bridge || course->netArena()) {
         cameraX = course->left;
         cameraLead = 0;
         leadLimited = true;
@@ -772,7 +771,7 @@ bool Stage::enterPassage(Controls input) {
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
-        door.approach = std::max(0, std::abs(player.x - target.x) / unit - 3);
+        door.schedule(std::max(0, std::abs(player.x - target.x) / unit - 3), roomRules.nets);
     }
     transit.sceneStep = !contact.door;
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
@@ -799,6 +798,7 @@ int Stage::touchCannon(int oldX, int oldY, Controls input) {
             if (rim.vertical && input.vertical > 0 && pound.phase == GroundPound::Phase::None &&
                 p.x - 5 * unit > x - tileSize && p.x + 4 * unit < x + tileSize) {
                 cannon = {Cannon::Align, &rim};
+                carryTarget = oldY;
                 p.vx = p.vy = 0;
                 p.grounded = false;
                 groundTimer = jumpChain = turnTicks = turned = 0;
@@ -1321,13 +1321,13 @@ void Stage::followTower(int previous, bool guided) {
     approach(upperFollow, lines.upper);
     approach(lowerFollow, lines.lower);
 
-    // The camera stays on the rim during entry. While the pipe holds
-    // the player, close one eighth of the gap, at least one pixel.
+    // On landing, ease the last few pixels to the rim from the
+    // previous foot position. Keep the rim target while sinking.
     int target = player.y;
-    if (cannon.phase == Cannon::Align || cannon.phase == Cannon::Sink ||
-        (cannon.phase == Cannon::Carry && !cannon.frame)) {
-        target = carryTarget = cannon.pipe->y * unit;
-    } else if (cannon.phase == Cannon::Carry) {
+    if (cannon.phase == Cannon::Align || cannon.phase == Cannon::Sink || cannon.phase == Cannon::Carry) {
+        if (cannon.phase != Cannon::Carry || !cannon.frame) {
+            target = cannon.pipe->y * unit;
+        }
         int gap = target - carryTarget;
         carryTarget += std::min(gap, std::max(unit, gap / 8));
         target = carryTarget;
@@ -1361,7 +1361,7 @@ void Stage::advanceDoor() {
             }
             player.grounded = (flags(player.x, player.y) & solid) != 0;
             player.vy = player.grounded ? 2 * unit : 0;
-            doorStartup = !player.grounded || (roomRules.nets && !door.paired) ? 4 : 0;
+            doorStartup = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
             if (door.paired) {
                 advanceNetKoopas(viewOrigin(), false);
@@ -1374,7 +1374,7 @@ void Stage::advanceDoor() {
         ++ticks;
         advanceStones(viewOrigin(), player);
     }
-    if (++door.age == door.transferAt()) {
+    if (++door.age == door.transferAt) {
         bool passage = door.passage;
         bool paired = transit.exit->door();
         bool behind = net.behind;
@@ -1396,11 +1396,11 @@ void Stage::advanceDoor() {
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
         if (paired || roomRules.nets) {
             door.exitWait = door.netReveal();
+            facing = direction;
         }
         if (paired) {
             // The destination keeps the player on the same face of the net.
             net.behind = behind;
-            facing = direction;
         } else if (roomRules.nets) {
             // A standing door exit has no initial 32-pixel look-ahead.
             // Keep its first simulation step for the end of the reveal.
@@ -1408,7 +1408,7 @@ void Stage::advanceDoor() {
             leadLimited = true;
             entranceStep = false;
         }
-    } else if (door.age > Door::opening && door.age <= door.closing()) {
+    } else if (door.age > Door::opening && door.age <= door.closeAt) {
         int dx = std::clamp(transit.targetX - player.x, -unit, unit);
         if (door.drop && dx) {
             facing = dx < 0 ? -1 : 1;
@@ -1553,18 +1553,18 @@ g3::Camera Stage::camera(bool collision) const {
         view.setCounters(coins, seconds());
         return view;
     }
-    if ((door.arena || door.passage) && door.entering && door.age >= door.closing() + 43) {
-        // A World 2 area change latches its camera one tick before the
-        // player changes rooms, while the iris is completely closed.
-        if (door.age + 1 == door.transferAt() && (door.passage || transit.destination->secondTower())) {
+    if ((door.arena || door.passage) && door.entering && door.age >= door.closeAt + 43) {
+        // The later towers and castle passages latch the new camera
+        // one tick before the player changes rooms, with the iris shut.
+        if (door.age + 1 == door.transferAt && (door.passage || transit.destination->secondTower() || roomRules.nets)) {
             auto at = transit.exit->position();
             view = transit.destination->camera(at.x - 128, at.y - 128, ticks, collision);
         }
-        view.setIris(std::min(door.age - door.closing() - 37, g3::Camera::blackPhase));
+        view.setIris(std::min(door.age - door.closeAt - 37, g3::Camera::blackPhase));
         return view;
     }
-    if (door.entering && door.transferAt() - door.age <= 33) {
-        unsigned left = door.transferAt() - door.age;
+    if (door.entering && door.transferAt - door.age <= 33) {
+        unsigned left = door.transferAt - door.age;
         view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
         return view;
     }
@@ -5439,8 +5439,8 @@ void Stage::die() {
     player.grounded = false;
 }
 
-// Single-player kind 2 in the flat first-tower arena. Keep the boss in
-// course coordinates, including during the out-of-view escape jump.
+// Single-player unmasked tower fights. Keep the boss in course
+// coordinates, including during the out-of-view escape jump.
 void Stage::advanceBoss(int oldX, int oldY, bool diving) {
     using B = TowerBoss;
     auto &b = boss;
@@ -5497,7 +5497,9 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                     b.turnSteps = 8;
                     b.facing = toward;
                 }
-                target = (level == 2 ? gKoopaJrRunVelocityXOtherMid : gKoopaJrRunVelocityXOtherLow)[toward < 0];
+                static constexpr const s32 *speeds[] = {gKoopaJrRunVelocityXOtherLow, gKoopaJrRunVelocityXOtherMid,
+                                                        gKoopaJrRunVelocityXOtherHigh};
+                target = speeds[course->towerBoss->fast ? level : level / 2][toward < 0];
             }
             if (!running && b.turnSteps) {
                 --b.turnSteps;
@@ -5662,12 +5664,15 @@ void Stage::finishTower() {
             a.x += a.vx;
             a.vy = std::min(a.vy + 0x300, 4 * unit);
             a.y += a.vy;
-            if (a.x > (course->left + course->width + 16) * unit) {
+            // IsBoundsOutsideView tests the visible edge of the arena.
+            if (a.x > (viewOrigin().x + 256 + 16) * unit) {
                 b.start(B::Gone);
             }
             break;
         case B::Gone:
-            if (b.frame == 16) {
+            // The wider World 3 arena also advances the scene on
+            // entry to the 16-step hold and on the end request.
+            if (b.frame == (course->netArena() ? 18u : 16u)) {
                 goal.phase = Finish::Clear;
             }
             break;
@@ -5840,12 +5845,12 @@ void Stage::step(Controls input) {
         if (!firstStep) {
             return;
         }
-    }
-    // A standing net-room exit holds input for the same four steps
-    // that a free exit uses for its initial drop. Actors are live.
-    if (doorStartup && player.grounded) {
-        input = {};
-        --doorStartup;
+        // The standing exit samples the buttons on the last reveal
+        // step but accepts movement on the next one. A reversal then
+        // takes the usual three steps, even after an idle wait.
+        if (roomRules.nets) {
+            input.direction = input.vertical = 0;
+        }
     }
     // Pipe travel blocks the level clock and world animations. The
     // transfer itself advances using simulation ticks, without sleeping.
@@ -6342,7 +6347,7 @@ void Stage::step(Controls input) {
     }
     // The entry probe runs after motion. The plunge brake is already
     // visible on this tick, before AdvanceSwim starts on the next one.
-    if (roomRules.dune && course->water && !submerged && !p.grounded && p.vy > 0x3000 &&
+    if (course->water && (roomRules.dune || course->netArena()) && !submerged && !p.grounded && p.vy > 0x3000 &&
         p.y - centre >= course->water->level * unit - waterRise) {
         p.vy = unit;
     }

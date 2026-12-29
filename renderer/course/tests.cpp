@@ -902,8 +902,7 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     actors[8].clip = {};
     actors[8].paletteShift = 7;
     check();
-    CHECK(gpu.terrainStats().reusedActorMasks - end.reusedActorMasks ==
-          unsigned(color == g3::ColorBuffering::PerSlot));
+    CHECK(gpu.terrainStats().reusedActorMasks - end.reusedActorMasks == unsigned(color == g3::ColorBuffering::PerSlot));
 
     // A wide background quad straddles the update rectangle. A moving
     // foreground quad exposes it again, including a clipped edge.
@@ -1012,12 +1011,9 @@ static void interleavedPixels(unsigned scale, g3::ColorBuffering color, g3::Acto
     g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color,
                       batches, g3::TerrainThreads::Paired, g3::ActorClears::Spans);
     g3::Vulkan full(scale);
-    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
-                             {{6, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
-                             {{0, -6, 0, 1}, 0, 0, 0xff123456, 0, 0},
-                             {{0, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},
-                             {{6, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},
-                             {{0, -6, 0, 1}, 0, 0, 0xff67abcd, 0, 0}};
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},  {{6, 0, 0, 1}, 0, 0, 0xff123456, 0, 0},
+                             {{0, -6, 0, 1}, 0, 0, 0xff123456, 0, 0}, {{0, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},
+                             {{6, 0, 0, 1}, 0, 0, 0xff67abcd, 0, 0},  {{0, -6, 0, 1}, 0, 0, 0xff67abcd, 0, 0}};
     g3::Index indices[] = {0, 1, 2, 3, 4, 5};
     for (auto gpu : {&sparse, &full}) {
         gpu->loadTerrain(*terrain);
@@ -2571,13 +2567,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool retainedRects = mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
     bool bounds = mode == "--verify-bounds" || mode == "--verify-bounds-run";
+    bool tower3 = mode == "--verify-tower3" || mode == "--verify-tower3-run";
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun = mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
-                    mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" ||
-                    mode == "--verify-bounds-run";
-    bool fence = loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
+    bool fenceRun = mode == "--verify-tower3-run" || mode == "--verify-loft-run" || mode == "--verify-doorway-run" ||
+                    mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
+                    mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+    bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
@@ -2593,10 +2590,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
-    bool iron = mode == "--verify-iron" || mode == "--verify-barrage" || mode == "--verify-tomb" ||
-                mode == "--verify-mummy";
-    bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run" ||
-                   mode == "--verify-tomb-run" || mode == "--verify-mummy-run";
+    bool iron =
+        mode == "--verify-iron" || mode == "--verify-barrage" || mode == "--verify-tomb" || mode == "--verify-mummy";
+    bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run" || mode == "--verify-tomb-run" ||
+                   mode == "--verify-mummy-run";
     bool drift = mode == "--verify-drift";
     bool driftRun = mode == "--verify-drift-run";
     bool blocks = mode == "--verify-blocks";
@@ -2695,7 +2692,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = loft        ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
+    auto ticks = tower3      ? (fenceRun ? Controls::tower3RunTicks : Controls::tower3Ticks)
+                 : loft      ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
                  : doorway   ? (fenceRun ? Controls::doorwayRunTicks : Controls::doorwayTicks)
                  : dodge     ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
                  : fence     ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
@@ -2749,7 +2747,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = loft        ? (fenceRun ? Controls::loftRun : Controls::loft)
+    auto controls = tower3      ? (fenceRun ? Controls::tower3Run : Controls::tower3)
+                    : loft      ? (fenceRun ? Controls::loftRun : Controls::loft)
                     : doorway   ? (fenceRun ? Controls::doorwayRun : Controls::doorway)
                     : dodge     ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
                     : fence     ? (fenceRun ? Controls::fenceRun : Controls::fence)
@@ -2861,7 +2860,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     // The direct hall and short treetops routes have no unchanged frames.
     CHECK(((hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun)) ? skipped == 0
                                                                                            : skipped > 0);
-    if (fence) {
+    if (tower3) {
+        CHECK(stage.room().netArena() && stage.cleared() && !stage.dying() && !stage.atCheckpoint());
+        CHECK(stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90 && stage.stomps == 2);
+        CHECK(stage.player.x == 1579936 && stage.player.y == 448 * Body::unit && stage.player.grounded);
+        CHECK(stage.doors == 3 && stage.ticks == 3328 && stage.goal.timeBonus == 22050 && !stage.seconds());
+        CHECK(stage.coins == (fenceRun ? 93u : 0u) && stage.extraLives == (fenceRun ? 3u : 0u));
+        CHECK(stage.completedStars == (fenceRun ? 15u : 0u) && !stage.starCoinMask);
+    } else if (fence) {
         CHECK(stage.room().netTower() && !stage.atCheckpoint() && !stage.cleared() && !stage.dying());
         CHECK(!stage.net.turning && !stage.stomps && !stage.starCoinMask);
         CHECK(stage.net.active == !loft && stage.net.behind == !loft);
@@ -3141,12 +3147,13 @@ int main(int argc, char **argv) {
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
          mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-dodge" ||
-         mode == "--verify-dodge-run" || mode == "--verify-loft" || mode == "--verify-loft-run" ||
-         mode == "--verify-doorway" || mode == "--verify-doorway-run" || mode == "--verify-treetops-run" ||
-         mode == "--verify-skyway" || mode == "--verify-skyway-run" || mode == "--verify-swim-hit" ||
-         mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
-         mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
-         mode == "--verify-bounds" || mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
+         mode == "--verify-dodge-run" || mode == "--verify-tower3" || mode == "--verify-tower3-run" ||
+         mode == "--verify-loft" || mode == "--verify-loft-run" || mode == "--verify-doorway" ||
+         mode == "--verify-doorway-run" || mode == "--verify-treetops-run" || mode == "--verify-skyway" ||
+         mode == "--verify-skyway-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
+         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
+         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-bounds" ||
+         mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
          mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
          mode == "--verify-castle-stars")) {
         unsigned scale = 1;
@@ -3169,7 +3176,7 @@ int main(int argc, char **argv) {
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
                                     "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
-                                    "dodge,dodge-run,doorway,doorway-run,loft,loft-run,"
+                                    "dodge,dodge-run,doorway,doorway-run,loft,loft-run,tower3,tower3-run,"
                                     "swim-hit,chomp,bounds,bounds-run,"
                                     "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
                                     "[--scale N] [--compact]");

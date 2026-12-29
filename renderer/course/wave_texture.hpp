@@ -10,7 +10,10 @@ namespace native {
 // a single RGBA8 word. Texture addresses use the DS eight-byte units.
 struct WaveTexture {
     static constexpr unsigned base = 0x70000, waterBase = 0x76000, coastBase = 0x7e000;
+    // The sand and rotating hub textures sit on either side of this bank.
+    static constexpr unsigned towerBase = 0x7a000;
     static constexpr unsigned coastShift = (coastBase - waterBase) / 8;
+    static constexpr unsigned towerShift = (towerBase - waterBase) / 8;
     static constexpr unsigned material = 0x4000;
     static constexpr unsigned frames = 8, texels = 16 * 16;
     static constexpr unsigned stride = texels * sizeof(g3::Word) / 8;
@@ -62,5 +65,6 @@ struct WaveTexture {
         }
     }
 };
+static_assert(WaveTexture::towerBase + sizeof(WaveTexture) <= 0x7c000);
 static_assert(sizeof(WaveTexture) == 8192 && WaveTexture::coastBase + sizeof(WaveTexture) <= 0x80000);
 } // namespace native

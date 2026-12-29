@@ -871,8 +871,9 @@ struct Controls {
         if (tick < tombTicks) {
             return tomb(tick);
         }
-        static constexpr Run inputs[] = {{462, 1}, {26, 1, true}, {115, 1}, {23, -1}, {20, -1, true},
-                                         {39, 0, false, 1}, {296, 0, false, 0, false}, {649, 1}};
+        static constexpr Run inputs[] = {
+            {462, 1}, {26, 1, true}, {115, 1}, {23, -1}, {20, -1, true}, {39, 0, false, 1}, {296, 0, false, 0, false},
+            {649, 1}};
         return sprint<inputs>(tick - tombTicks);
     }
     static Controls mummyRun(unsigned tick) {
@@ -1085,6 +1086,38 @@ struct Controls {
     }
     static Controls loftRun(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : loft(tick - skywayRunTicks);
+    }
+    static constexpr unsigned tower3Ticks = 3957, tower3RunTicks = skywayRunTicks + tower3Ticks;
+    static Controls tower3(unsigned tick) {
+        if (tick < loftTicks) {
+            return loft(tick);
+        }
+        static constexpr Run inputs[] = {
+            // Cross the lower corridor and use the narrow left ledge
+            // for a second jump up to the large door.
+            {108, 1},
+            {12, 1, true},
+            {45, -1},
+            {23, -1, true},
+            {28, -1},
+            {22, -1, true},
+            {78, -1},
+            {15, 1},
+            {16, 0, false, 0, false},
+            {4, 0, false, -1, false},
+            // Rebound toward the middle of the platform, then pound
+            // the faster second approach before the turn finishes.
+            {505, 0, false, 0, false},
+            {15, 0, true},
+            {194, 0},
+            {18, 0, true},
+            {6, 0, false, 1},
+            {628, 0},
+        };
+        return sprint<inputs>(tick - loftTicks);
+    }
+    static Controls tower3Run(unsigned tick) {
+        return tick < skywayRunTicks ? skywayRun(tick) : tower3(tick - skywayRunTicks);
     }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
@@ -1626,7 +1659,23 @@ struct CastleBoss {
 };
 
 struct SandWorm {
-    enum Phase { Absent, Approach, Intro, Ready, Aim, Hold, Sink, Hidden, Rise, Peek, Full, Hurt, Defeat, Key, Victory };
+    enum Phase {
+        Absent,
+        Approach,
+        Intro,
+        Ready,
+        Aim,
+        Hold,
+        Sink,
+        Hidden,
+        Rise,
+        Peek,
+        Full,
+        Hurt,
+        Defeat,
+        Key,
+        Victory
+    };
     enum Clip { Idle, Attack, Appear, Damage, Hide, Carry, Dead };
     // UpdateDefeatParts starts at animation frame 59 (half speed).
     // The first segment disappears after the 81-tick countdown.
@@ -2129,19 +2178,18 @@ public:
         // closing clips around the colour fade before control resumes.
         static constexpr unsigned emerge = 2 * opening + fade + 11;
         bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false;
-        unsigned age = 0, approach = 0, exitWait = 0;
+        unsigned age = 0, closeAt = 0, transferAt = 0, exitWait = 0;
         // An unpaired exit stands on the floor and takes its first
         // simulation step on the last update of the reveal.
         unsigned netReveal() const {
             return paired ? reveal + emerge : reveal - 1;
         }
-        unsigned closing() const {
-            return opening + approach + fade;
-        }
-        unsigned transferAt() const {
-            // The large door to the falling entrance has a longer
-            // black hold than the checkpoint door on a clean boot.
-            return closing() + (bridge ? 142 : arena ? 120 : drop ? 131 : passage ? 115 : 66);
+        void schedule(unsigned approach, bool fromNets) {
+            closeAt = opening + approach + fade;
+            // The third tower loads its arena one step earlier than
+            // either of the previous two on a clean boot.
+            unsigned arenaHold = fromNets ? 119 : 120;
+            transferAt = closeAt + (bridge ? 142 : arena ? arenaHold : drop ? 131 : passage ? 115 : 66);
         }
     } door;
     struct Cannon {
