@@ -1272,6 +1272,8 @@ The three mushroom tests hold Right for 72, 73 and 74 updates after the block st
 
 The benchmark stops at (1814, 1264). Hold Right to reach the second orange switch. Its raised side stops the player at x = 1816. Jump onto the cap to raise the stairs again. The core test continues for another 250 updates through this press and the run past the second door.
 
+Press Up at the next door to enter area 2, view 2. On the final black frame the camera moves to (1792, 512). The player transfers one update later. Three tests check this timing when approaching from the left, near the center and from the right. They cover entry into the room, leaving the encounter inside unverified.
+
 #### Boo encounters
 
 The [course loader](course.cpp) reads six ordinary Boo placements from the hall. The [native simulation](movement.cpp) follows the image variant of [BalloonTeresa](../../src/ov071/balloon_teresa.cpp). Each Boo has a target height, a 16-update pause and a turn animation. The vertical wave moves the sprite and its contact circle together. Re-entering the hall resets the order in which target heights are assigned.

@@ -1677,9 +1677,11 @@ g3::Camera Stage::camera(bool collision) const {
         return view;
     }
     if ((door.arena || door.passage || door.house) && door.entering && door.age >= door.closeAt + 43) {
-        // The later towers and castle passages latch the new camera
-        // one tick before the player changes rooms, with the iris shut.
-        if (door.age + 1 == door.transferAt && (door.passage || transit.destination->secondTower() || roomRules.nets)) {
+        // Some exits latch the camera one tick before transferring
+        // the player. Only the second Ghost House side room does this.
+        if (door.age + 1 == door.transferAt &&
+            (door.passage || transit.destination->secondTower() || roomRules.nets ||
+             (transit.destination->ghostSideRoom() && transit.destination->viewId == 2))) {
             auto at = transit.exit->position();
             view = transit.destination->camera(at.x - 128, at.y - 128, ticks, collision);
         }

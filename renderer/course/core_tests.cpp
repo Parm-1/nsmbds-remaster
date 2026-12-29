@@ -5919,6 +5919,50 @@ static void ghostBlock(Stage &s, Models &models, const Resources &gpu) {
     }
 }
 
+static Controls secondSwitch(unsigned tick) {
+    bool right = tick < 2095 || tick >= 2245;
+    return {int(right), right, tick >= 2086 && tick < 2095};
+}
+
+// Enter the second side room from the left, near the center and
+// from the right. The camera changes under black one tick before
+// the room, player and inventory transfer together.
+static void secondHouseDoor(Stage &s) {
+    struct Entry {
+        unsigned press, hold, length, transfer;
+        std::uint32_t hash;
+    };
+    constexpr Entry entries[]{
+        {2300, 32, 2640, 2450, 0x66ed30c9u},
+        {2305, 85, 2660, 2445, 0xb92b1ec3u},
+        {2308, 32, 2648, 2451, 0x65868c9cu},
+    };
+    for (auto entry : entries) {
+        s.restart();
+        std::uint32_t hash = 2166136261u;
+        for (unsigned i = 0; i < entry.length; ++i) {
+            auto input = i < Controls::parlorTicks ? Controls::parlor(i) : secondSwitch(i);
+            if (i >= entry.press) {
+                input = {0, false, false, -int(i < entry.press + entry.hold)};
+            }
+            s.step(input);
+            if (i >= Controls::parlorTicks) {
+                auto view = s.camera();
+                hash = reefHash(reefHash(reefHash(towerSample(hash, s), s.ticks), view.x), view.y);
+                if (i + 1 == entry.transfer) {
+                    CHECK(s.room().ghostHouse() && s.doors == 2 && view.iris() && !view.irisRadius());
+                    CHECK(view.x == 1792 && view.y == 512);
+                }
+                if (i >= entry.transfer) {
+                    CHECK(s.room().ghostSideRoom() && s.room().viewId == 2 && s.doors == 3);
+                }
+            }
+            s.dirty.clear();
+        }
+        CHECK(hash == entry.hash && !s.dying() && s.form == Form::Super && s.coins == 19);
+    }
+}
+
 // Same hall, three run holds. A one-tick change decides whether
 // the player catches the mushroom before turning back to the door.
 static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
@@ -5984,9 +6028,7 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
     std::uint32_t cap = 2166136261u;
     BooSamples returning;
     for (unsigned i = Controls::parlorTicks; i < 2330; ++i) {
-        bool jump = i >= 2086 && i < 2095;
-        bool right = i < 2095 || i >= 2245;
-        s.step({int(right), right, jump});
+        s.step(secondSwitch(i));
         auto view = s.camera();
         returning.record(s, i);
         cap = reefHash(reefHash(reefHash(towerSample(cap, s), s.ticks), view.x), view.y);
@@ -6054,6 +6096,7 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     std::cout << "stairs_run_frames=" << Controls::stairsRunTicks << " coins=" << run.coins << '\n';
     CHECK(run.room().boos.size() == 6);
     ghostBlock(run, models, gpu);
+    secondHouseDoor(run);
     visitParlor(run, models, gpu);
     std::cout << "parlor_run_frames=" << Controls::parlorRunTicks << " doors=" << run.doors << " coins=" << run.coins
               << '\n';
