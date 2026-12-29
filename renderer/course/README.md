@@ -1170,16 +1170,16 @@ Press Enter after clearing World 3-2 or load course slot `3-8` directly. Jump on
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-8
-build/linux/course/g3_course --rom "$rom" --play --route fence --frames 601 --headless
-build/linux/course/g3_course --rom "$rom" --play --route fence-run --frames 65498 --headless
+build/linux/course/g3_course --rom "$rom" --play --route fence --frames 600 --headless
+build/linux/course/g3_course --rom "$rom" --play --route fence-run --frames 65497 --headless
 build/linux/course/g3_course_core_tests --benchmark-fence "$rom"
 build/linux/course/g3_course_tests --verify-fence "$rom" --scale 4
 ```
 
 | Route | Starts in | Updates | Coins | Star Coins | Extra lives |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `fence` | 3-8 | 601 | 0 | 0 | 0 |
-| `fence-run` | 1-1 | 65,498 | 93 | 15 | 3 |
+| `fence` | 3-8 | 600 | 0 | 0 | 0 |
+| `fence-run` | 1-1 | 65,497 | 93 | 15 | 3 |
 
 Both routes stop at (1360, 2248) with 487 seconds left. This is a partial course. The [cartridge comparison](../play/README.md#world-3-tower-climbing-nets) checks the opening through the first turn. The [simulation tests](core_tests.cpp) hash the player position, velocity, form, coins, Star Coin count and timer on every update. They also cover climbing into a wall, reattaching after a jump into a ceiling and touching a spark on the near side.
 

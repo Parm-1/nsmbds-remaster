@@ -45,8 +45,8 @@ class CourseBenchmark(unittest.TestCase):
             'jets-run': 60170,
             'coast': 4828,
             'coast-run': 61998,
-            'fence': 601,
-            'fence-run': 65498,
+            'fence': 600,
+            'fence-run': 65497,
             'skyway': 2899,
             'skyway-run': 64897,
             'treetops': 740,
@@ -137,7 +137,7 @@ class CourseBenchmark(unittest.TestCase):
         elif route in ('shore', 'shoal', 'jets', 'coast'):
             segments = [(79296, ticks)]
         elif route == 'fence':
-            segments = [(89020, ticks)]
+            segments = [(89021, ticks)]
         elif route in ('treetops', 'skyway'):
             segments = [(85122, ticks)]
         elif route == 'drift':
@@ -160,7 +160,7 @@ class CourseBenchmark(unittest.TestCase):
             prefix = [(4200, 3116), (8306, 2956), (12251, 2373), (15657, 6072), (23255, 2036),
                       (26397, 2608), (30229, 4223), (36111, 2357), (39348, 1896), (42142, 5305),
                       (48354, 3382), (52682, 4575), (58754, 2247), (62140, 8756), (72079, 5268), (79296, 4828), (85122, 2899),
-                      (89020, 601)]
+                      (89021, 600)]
             remaining = ticks
             segments = []
             for start, count in prefix:
@@ -553,18 +553,18 @@ class CourseBenchmark(unittest.TestCase):
     def test_fence_handoff(self):
         self.compare(route='fence')
         self.compare(route='fence-run')
-        full = [4095 - i % 4096 for i in range(65498)]
-        with patch.object(benchmark, 'course_inputs', side_effect=[full[-601:], full, full]):
+        full = [4095 - i % 4096 for i in range(65497)]
+        with patch.object(benchmark, 'course_inputs', side_effect=[full[-600:], full, full]):
             movie = benchmark.course_movie('course', 'fence')
             self.assertEqual(movie, benchmark.course_movie('course', 'fence-run'))
         self.assertEqual(len(movie), 85421)
         self.assertEqual(movie[83821 + 626], 4095 ^ 16 ^ 1)
         self.assertEqual(movie[83821 + 427], 4095)
-        self.assertEqual(movie[84819], 4095)
-        self.assertEqual(movie[84820:], full[-601:])
-        self.assertEqual(list(benchmark.gameplay_segments('fence')), [(89020, 601)])
+        self.assertEqual(movie[84820], 4095)
+        self.assertEqual(movie[84821:], full[-600:])
+        self.assertEqual(list(benchmark.gameplay_segments('fence')), [(89021, 600)])
         segments = list(benchmark.gameplay_segments('fence-run'))
-        self.assertEqual(segments[-2:], [(85122, 2899), (89020, 601)])
+        self.assertEqual(segments[-2:], [(85122, 2899), (89021, 600)])
         self.assertEqual([k for start, n in segments for k in movie[start-4200:start-4200+n]], full)
         for fault in ('doors', 'checkpoint', 'state', 'view', 'one_up'):
             with self.assertRaises(SystemExit):

@@ -5107,7 +5107,7 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         CHECK(s.ticks == t && !s.dying() && !s.cleared());
         hash = towerSample(hash, s);
         turns += s.net.turning != 0;
-        if (t == 492) {
+        if (t == 491) {
             CHECK(s.net.active && s.net.turning && !s.net.behind);
             CHECK(s.player.x == 1296 * Body::unit && !s.player.vx && !s.player.vy);
         }
@@ -5116,18 +5116,19 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0x80073c6eu && turns == 64);
+    CHECK(hash == 0xd2085255u && turns == 64);
     CHECK(s.net.active && s.net.behind && s.net.flipped && !s.net.turning && !s.net.shock);
     CHECK(s.player.x == 1360 * Body::unit && s.player.y == 2248 * Body::unit);
     CHECK(!s.atCheckpoint() && !s.canAdvance() && deaths == s.deaths);
     std::cout << "fence_run_frames=" << Controls::fenceRunTicks << " coins=" << s.coins << '\n';
 
+    // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
         s.restart();
         CHECK(!s.net.active && !s.net.flipped && !s.net.behind);
         std::uint32_t result = 2166136261u;
         for (unsigned t = 0; t < ticks; ++t) {
-            s.step(input(t));
+            s.step(t ? input(t) : Controls{});
             result = towerSample(result, s);
             s.dirty.clear();
         }
@@ -5136,21 +5137,21 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     // Climb sideways into a wall and let go at the lower edge.
     CHECK(alternate(636, [](unsigned t) {
               if (t < 357) {
-                  return Controls::fence(t);
+                  return Controls::fence(t - 1);
               }
               return Controls{int(t >= 412 && t < 537), false, false, t < 537 ? -1 : t < 621 ? 1 : 0};
           }) == 0x735ae3b5u);
     // Catch the net again after jumping into a low ceiling.
     CHECK(alternate(694, [](unsigned t) {
               if (t < 447) {
-                  return Controls::fence(t);
+                  return Controls::fence(t - 1);
               }
               return Controls{0, false, (t >= 482 && t < 514) || (t >= 574 && t < 604), -1};
           }) == 0xf7393189u);
     // Crossing on the near side makes contact with the electric hazard.
     CHECK(alternate(630, [](unsigned t) {
               if (t < 447) {
-                  return Controls::fence(t);
+                  return Controls::fence(t - 1);
               }
               return Controls{int(t >= 485 && t < 565), false, false, t < 485 || (t >= 565 && t < 620) ? -1 : 0};
           }) == 0xecdd24d5u);
@@ -6358,7 +6359,8 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     if (route.name == "fence-run") {
         CHECK(skipped == (prepare ? 5528u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
-        CHECK(stage.ticks == 600 && stage.coins == 93 && !stage.stomps && stage.completedStars == 15);
+        CHECK(stage.ticks + 1 == Controls::fenceTicks && stage.coins == 93 && !stage.stomps &&
+              stage.completedStars == 15);
         CHECK(stage.net.active && stage.net.flipped && stage.net.behind && !stage.net.turning);
         CHECK(stage.player.x == 1360 * Body::unit && stage.player.y == 2248 * Body::unit);
     } else if (route.name == "skyway-run") {

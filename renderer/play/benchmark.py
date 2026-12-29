@@ -23,7 +23,7 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'coast': 4828, 'coast-run': 61998,
                 'treetops': 740, 'treetops-run': 62738,
                 'skyway': 2899, 'skyway-run': 64897,
-                'fence': 601, 'fence-run': 65498}
+                'fence': 600, 'fence-run': 65497}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
@@ -56,7 +56,7 @@ HANDOFFS = ((COURSE_TICKS['stars'], 990), (COURSE_TICKS['relay'], 989),
             (COURSE_TICKS['cloud-run'], 898), (COURSE_TICKS['drain-run'], 907), (COURSE_TICKS['oasis-run'], 946),
             (COURSE_TICKS['wheels-run'], 1497), (COURSE_TICKS['blocks-run'], 1139),
             (COURSE_TICKS['drift-run'], 1183), (COURSE_TICKS['mummy-run'], 1948),
-            (COURSE_TICKS['coast-run'], 995), (COURSE_TICKS['skyway-run'], 999))
+            (COURSE_TICKS['coast-run'], 995), (COURSE_TICKS['skyway-run'], 1000))
 
 
 def course_inputs(course, route):
@@ -80,7 +80,7 @@ def relay_movie(inputs):
         bridge = [4095] * length
         if tick in (COURSE_TICKS['coast-run'], COURSE_TICKS['skyway-run']):
             # Walk right on the map. The 3-2 and tower entrances resume
-            # on DS frames 85122 and 89020 after different waits.
+            # on DS frames 85122 and 89021 after different waits.
             offset = int(tick == COURSE_TICKS['skyway-run'])
             bridge[427 + offset:840 + offset] = [4095 ^ 16] * 413
             for start in range(625 + offset, 836 + offset, 42):

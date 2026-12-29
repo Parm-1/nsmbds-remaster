@@ -376,7 +376,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route fence-run --runs 2
 ```
 
-The [native tower opening](../course/README.md#world-3-tower-climbing-nets) ends after the player turns the first wide panel and climbs behind the sparks. The DS reference plays through World 3-2 and spends 999 frames on the transition to the tower. The first tower input is at frame 89,020 from boot, counting from zero. `fence` times the final 601 updates. `fence-run` times 65,498 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,919 transition frames and four repeated display frames.
+The [native tower opening](../course/README.md#world-3-tower-climbing-nets) ends after the player turns the first wide panel and climbs behind the sparks. The DS reference plays through World 3-2 and spends 1,000 frames on the transition to the tower. The first tower input is at frame 89,021 from boot, counting from zero. `fence` times the final 600 updates. `fence-run` times 65,497 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,920 transition frames and four repeated display frames.
 
 Compare performance within these limits. The reference runs the DS software renderer and both screens. The native player draws one Vulkan view and implements part of the tower. The two cameras differ during the pipe launch.
 

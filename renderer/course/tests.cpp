@@ -2609,7 +2609,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         CHECK(stage.room().netTower() && !stage.atCheckpoint() && !stage.cleared() && !stage.dying());
         CHECK(stage.net.active && stage.net.behind && stage.net.flipped && !stage.net.turning);
         CHECK(stage.player.x == 1360 * Body::unit && stage.player.y == 2248 * Body::unit);
-        CHECK(stage.ticks == 600 && !stage.stomps && !stage.starCoinMask);
+        CHECK(stage.ticks + 1 == Controls::fenceTicks && !stage.stomps && !stage.starCoinMask);
         CHECK(stage.coins == (fenceRun ? 93u : 0u) && stage.extraLives == (fenceRun ? 3u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 15u : 0u));
     } else if (skyway) {

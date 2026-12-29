@@ -984,18 +984,17 @@ struct Controls {
     }
     // World 3 Tower. Jump to the centre pipe, catch three nets and
     // turn the wide panel. Hold Up and Run to climb behind the sparks.
-    static constexpr unsigned fenceTicks = 601, fenceRunTicks = skywayRunTicks + fenceTicks;
+    // On a fresh boot the first accepted input moves the player
+    // before the first course-clock decrement.
+    static constexpr unsigned fenceTicks = 600, fenceRunTicks = skywayRunTicks + fenceTicks;
     static Controls fence(unsigned tick) {
-        if (!tick) {
-            return {};
+        if (tick < 89) {
+            return {1, true, tick >= 35 && tick < 75};
         }
-        if (tick < 90) {
-            return {1, true, tick >= 36 && tick < 76};
-        }
-        if (tick < 214) {
+        if (tick < 213) {
             return {0, false, false, 1};
         }
-        return {0, tick >= 447, (tick >= 325 && tick < 360) || (tick >= 402 && tick < 432), -1};
+        return {0, tick >= 446, (tick >= 324 && tick < 359) || (tick >= 401 && tick < 431), -1};
     }
     static Controls fenceRun(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : fence(tick - skywayRunTicks);

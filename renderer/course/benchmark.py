@@ -25,7 +25,7 @@ ROUTE_TICKS = {
     'shore': 600, 'shore-run': 57770, 'shoal': 1800, 'shoal-run': 58970, 'jets': 3000, 'jets-run': 60170,
     'coast': 4828, 'coast-run': 61998,
     'treetops': 740, 'treetops-run': 62738,
-    'fence': 601, 'fence-run': 65498,
+    'fence': 600, 'fence-run': 65497,
     'skyway': 2899, 'skyway-run': 64897,
     'walls': 4540,
 }
