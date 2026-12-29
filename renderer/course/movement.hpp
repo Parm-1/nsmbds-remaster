@@ -1787,7 +1787,9 @@ class Stage {
                 }
             }
             if (target.reefCourse() && address.area == 2) {
-                return {90, 74};
+                // After the two DS display holds, the camera and player
+                // change rooms together under the closed iris.
+                return {89, 75};
             }
             if (target.coastCourse() && target.underwater) {
                 return {94, 73};

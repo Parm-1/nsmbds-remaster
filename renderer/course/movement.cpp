@@ -1616,8 +1616,7 @@ g3::Camera Stage::camera(bool collision) const {
             if (target.coastCourse() && target.goal) {
                 view =
                     target.camera(transit.exit->position().x - 128, target.top + target.height - 192, ticks, collision);
-            } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal) ||
-                       (target.reefCourse() && target.underwater)) {
+            } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
                 int offset = target.downPipeCameraOffset();
                 view = target.camera(transit.exit->position().x - 128, transit.exit->y - offset, ticks, collision);
             }

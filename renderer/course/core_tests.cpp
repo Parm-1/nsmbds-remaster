@@ -5416,11 +5416,12 @@ static void swimReef(Stage s, Models &models, const Resources &gpu) {
         motion = mix(towerSample(motion, s), s.ticks);
         scroll = mix(mix(scroll, view.x), view.y);
         CHECK(s.deaths == deaths && !s.dying() && !s.cleared());
-        CHECK(s.coins == 93u + (t >= 479) && s.transfers == unsigned(t >= 269));
-        if (t == 268) {
-            CHECK(!view.x && !view.y && !s.room().underwater);
+        CHECK(s.coins == 93u + (t >= 479) && s.transfers == unsigned(t >= 268));
+        if (t == 267) {
+            CHECK(view.x == 1024 && view.y == 64 && !s.room().underwater);
         }
-        if (t == 269) {
+        if (t == 268) {
+            CHECK(!view.x && !view.y && s.player.x == 96 * Body::unit && s.player.y == 62 * Body::unit);
             CHECK(s.room().underwater && s.room().address.area == 2 && !s.room().water);
             CHECK(s.room().bloopers.size() == 5 && s.room().angledCoins.size() == 11);
             CHECK(s.room().rightSign && s.room().rightSign->x == 280);
@@ -5443,7 +5444,7 @@ static void swimReef(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(motion == 0x02185f68u && scroll == 0x70b36519u && patrol == 0x8812bb73u);
+    CHECK(motion == 0x6f5a7fbbu && scroll == 0x70b36519u && patrol == 0x8812bb73u);
     CHECK(s.swimming && s.ticks == 359 && s.remainingFixed() == 2015064 && !s.atCheckpoint());
     CHECK(s.player.x == 1222320 && s.player.y == 700256 && !s.starCoinMask);
     std::cout << "reef_run_frames=" << Controls::reefRunTicks << " coins=" << s.coins << '\n';
