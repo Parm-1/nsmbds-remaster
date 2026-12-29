@@ -98,10 +98,11 @@ for section, ticks in [('shore', 600), ('shoal', 1800), ('jets', 3000), ('coast'
     report = ''.join(f'route={section}-run section={name} ticks={n} {timings}\n' for name, n in coast_sections)
     report += f'route={section}-run ticks={57170 + ticks} {timings}\n'
     assert parse_replay(report, section + '-run')[section]['ticks'] == ticks
-chain = drift_sections + [('mummy', 5268), ('coast', 4828), ('treetops', 740)]
-report = ''.join(f'route=treetops-run section={name} ticks={n} {timings}\n' for name, n in chain)
-report += f'route=treetops-run ticks=62738 {timings}\n'
-assert parse_replay(report, 'treetops-run')['treetops']['ticks'] == 740
+for section, ticks in [('treetops', 740), ('skyway', 2899)]:
+    chain = drift_sections + [('mummy', 5268), ('coast', 4828), (section, ticks)]
+    report = ''.join(f'route={section}-run section={name} ticks={n} {timings}\n' for name, n in chain)
+    report += f'route={section}-run ticks={61998 + ticks} {timings}\n'
+    assert parse_replay(report, section + '-run')[section]['ticks'] == ticks
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -236,7 +237,10 @@ jets = route('jets')
 jets_run = route('jets-run')
 coast = route('coast')
 coast_run = route('coast-run')
+skyway = route('skyway')
+skyway_run = route('skyway-run')
 treetops = route('treetops')
+assert skyway[:len(treetops)] == treetops and skyway_run == coast_run + skyway and len(skyway_run) == 64897
 treetops_run = route('treetops-run')
 assert treetops_run == coast_run + treetops and len(treetops_run) == 62738
 mummy = route('mummy')
@@ -273,6 +277,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('jets', '3-1', 3000, jets),
                                     ('coast', '3-1', 4828, coast),
                                     ('treetops', '3-2', 740, treetops),
+                                    ('skyway', '3-2', 2899, skyway),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
     assert route(name, '--course', start + '-1') == suffix
@@ -317,7 +322,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (shoal, 0xf77e118e), (shoal_run, 0x16780f1d),
                        (jets, 0xe4e29dd2), (jets_run, 0xc63f2979),
                        (coast, 0xb018c749), (coast_run, 0x95463f0a),
-                       (treetops, 0x165d6395), (treetops_run, 0xcbe8a362)):
+                       (treetops, 0x165d6395), (treetops_run, 0xcbe8a362),
+                       (skyway, 0xd7557e10), (skyway_run, 0x01d44281)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

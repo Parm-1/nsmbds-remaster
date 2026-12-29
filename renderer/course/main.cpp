@@ -85,6 +85,8 @@ constexpr Route routes[] = {
     {"jets-run", Controls::jetsRun, Controls::jetsRunTicks, "1-1", 15},
     {"treetops", Controls::treetops, Controls::treetopsTicks, "3-2"},
     {"treetops-run", Controls::treetopsRun, Controls::treetopsRunTicks, "1-1", 16},
+    {"skyway", Controls::skyway, Controls::skywayTicks, "3-2"},
+    {"skyway-run", Controls::skywayRun, Controls::skywayRunTicks, "1-1", 16},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
@@ -143,8 +145,8 @@ struct Options {
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, "
-                        "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops or "
-                        "treetops-run");
+                        "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
+                        "treetops-run, skyway or skyway-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -278,7 +280,7 @@ struct Options {
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
-                       "treetops|treetops-run]"
+                       "treetops|treetops-run|skyway|skyway-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "

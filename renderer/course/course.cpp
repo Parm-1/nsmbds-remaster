@@ -810,9 +810,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // (16,12) and the walkable edge is twelve pixels above it.
         // The treetops and its bonus rooms share a course file. Keep
         // only this view's platforms in the simulation and pose list.
-        if (word(entry, 0) == 0xa2 && (!c.treetopsCourse() || (x + 16 >= c.left && x + 16 < c.left + c.width &&
-                                                               y >= c.top && y < c.top + c.height))) {
-            c.mushrooms.push_back({x + 16, y, dword(entry, 8)});
+        // TravelingRockingMushroom shares the crown and stem. The
+        // moving caps here are wall-driven, without a tile follower.
+        bool travel = kind == 0xae && c.treetopsCourse() && !(dword(entry, 8) & 0x10000000u);
+        if ((kind == 0xa2 || travel) && (!c.treetopsCourse() || (x + 16 >= c.left && x + 16 < c.left + c.width &&
+                                                                 y >= c.top && y < c.top + c.height))) {
+            c.mushrooms.push_back({x + 16, y, dword(entry, 8), travel});
         }
         // Both use the top surface as their origin in course space.
         if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
@@ -855,8 +858,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.
         bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
-        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && (dword(entry, 8) <= 1 || vertical)) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical});
+        bool horizontal = kind == 0x96 && c.treetopsCourse() && (dword(entry, 8) & ~1u) == 0x10;
+        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && (dword(entry, 8) <= 1 || vertical || horizontal)) {
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.

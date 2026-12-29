@@ -2252,8 +2252,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool treetopsRun = mode == "--verify-treetops-run";
-    bool treetops = treetopsRun || mode == "--verify-treetops";
+    bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
+    bool treetopsRun = mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
+    bool treetops = skyway || treetopsRun || mode == "--verify-treetops";
     bool coast = mode == "--verify-coast" || mode == "--verify-coast-run";
     bool chomp = mode == "--verify-chomp";
     bool swimHit = chomp || mode == "--verify-swim-hit";
@@ -2357,7 +2358,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = treetops    ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
+    auto ticks = skyway      ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
+                 : treetops  ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
                  : coast     ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
                  : chomp     ? Controls::chompTicks
                  : swimHit   ? Controls::swimHitTicks
@@ -2406,7 +2408,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = treetops    ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
+    auto controls = skyway      ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
+                    : treetops  ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
                     : coast     ? (shoreRun ? Controls::coastRun : Controls::coast)
                     : chomp     ? Controls::chomp
                     : swimHit   ? Controls::swimHit
@@ -2511,8 +2514,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(stats.atlasGroups <= full.terrainStats().atlasGroups);
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
     // Only the direct hall route stays above animated lava for its entire run.
-    CHECK(((hall && !stars && !bridge) || (treetops && !treetopsRun)) ? skipped == 0 : skipped > 0);
-    if (treetops) {
+    CHECK(((hall && !stars && !bridge) || (treetops && !skyway && !treetopsRun)) ? skipped == 0 : skipped > 0);
+    if (skyway) {
+        CHECK(stage.room().treetopsCourse() && stage.atCheckpoint() && stage.cleared());
+        CHECK(stage.ticks == 2898 && stage.stomps == 2 && stage.starCoinMask == 2);
+        CHECK(stage.coins == (treetopsRun ? 93u : 11u) && stage.extraLives == (treetopsRun ? 3u : 0u));
+        CHECK(stage.completedStars == (treetopsRun ? 14u : 0u));
+        CHECK(stage.goal.timeBonus == 17250 && stage.goal.points == 800 && !stage.goal.oneUp);
+        CHECK(stage.player.x == 21790720 && stage.player.y == 1966080);
+    } else if (treetops) {
         CHECK(stage.room().treetopsCourse() && stage.atCheckpoint() && !stage.cleared() && !stage.dying());
         CHECK(stage.ticks == 739 && stage.stomps == 1 && stage.seconds() == 384);
         CHECK(stage.coins == (treetopsRun ? 85u : 3u) && stage.extraLives == (treetopsRun ? 3u : 0u));
@@ -2759,10 +2769,10 @@ int main(int argc, char **argv) {
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
-         mode == "--verify-treetops-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
-         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
-         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-rectangles-run" ||
-         mode == "--verify-castle-stars")) {
+         mode == "--verify-treetops-run" || mode == "--verify-skyway" || mode == "--verify-skyway-run" ||
+         mode == "--verify-swim-hit" || mode == "--verify-chomp" || mode == "--verify-jets" ||
+         mode == "--verify-jets-run" || mode == "--verify-shore" || mode == "--verify-shore-run" ||
+         mode == "--verify-rectangles" || mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2776,15 +2786,15 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument(
-            "Expected [ROM], --verify-atlas ROM or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-            "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
-            "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
-            "jets-run,coast,coast-run,treetops,treetops-run,swim-hit,chomp,rectangles,rectangles-run} ROM "
-            "[--scale N]");
+        throw std::invalid_argument("Expected [ROM], --verify-atlas ROM or "
+                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
+                                    "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
+                                    "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,swim-hit,chomp,"
+                                    "rectangles,rectangles-run} ROM "
+                                    "[--scale N]");
     }
     parser();
     movement();

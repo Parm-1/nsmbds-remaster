@@ -579,6 +579,63 @@ static void mushrooms() {
     CHECK(spring.height == 84 * unit && !spring.angle);
 }
 
+static void travelingCaps() {
+    constexpr int u = Body::unit;
+    RockingMushroom cap({2848, 400, 0x032d2207, true});
+    CourseRandom random{0xd43bc79e};
+    cap.advance();
+    CHECK(!cap.moving() && cap.x == 2848 * u && cap.height == 84 * u);
+    cap.advance(true);
+    CHECK(cap.moving() && cap.x == 2848 * u && !cap.angle);
+    cap.advanceTravel(random);
+    CHECK(cap.x == 2848 * u + 512 && cap.angle == -33 && cap.height == 84 * u + 120);
+    for (int t = 1; t < 74; ++t) {
+        cap.advanceTravel(random);
+    }
+    CHECK(random.state == 0x538418d6 && !cap.angle && cap.x == 11954176);
+    for (int t = 0; t < 74; ++t) {
+        cap.advanceTravel(random);
+    }
+    CHECK(random.state == 0x88f7c36e && !cap.angle);
+    cap.reverse();
+    cap.advanceTravel(random);
+    CHECK(cap.x == 12257280 - u && cap.angle > 0);
+    cap.reset();
+    CHECK(!cap.moving() && cap.x == 2848 * u && cap.height == 84 * u && !cap.angle);
+}
+
+static void risingStomps() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    Stage s(*room);
+    // Keep the enemy on flat ground. Measure upward movement in
+    // empty space so the probes use the same velocity as the contact.
+    auto contact = [&](int overlap) {
+        s.player = {80 * u, 144 * u, 0, -3 * u};
+        s.step({});
+        int rise = 144 * u - s.player.y;
+        CHECK(rise > 0);
+        s.player = {80 * u, 144 * u + overlap + rise, 0, -3 * u};
+        s.enemies.push_back({80 * u, 160 * u});
+        s.step({});
+    };
+    contact(u);
+    CHECK(!s.dying() && s.stomps == 1 && s.enemies.empty());
+    contact(3 * u);
+    CHECK(!s.dying() && s.stomps == 2 && s.enemies.empty());
+    contact(8 * u);
+    CHECK(s.dying() && s.stomps == 2);
+    s.restart();
+    contact(2 * u);
+    CHECK(s.dying() && !s.stomps);
+}
+
 static void pulleys() {
     // The parent observes the previous platform tick. A quick step
     // off during the four-tick delay must not pay out any rope.
@@ -4940,11 +4997,12 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     std::cout << "coast_run_frames=" << Controls::coastRunTicks << " coins=" << s.coins << '\n';
 }
 
-static void treetopsOpening(Stage &s, Models &models, const Resources &gpu) {
+static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
     CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
-    CHECK(s.mushrooms.size() == 7 && s.pulleys.size() == 6 && s.coins == 82);
+    CHECK(s.mushrooms.size() == 9 && s.pulleys.size() == 6 && s.coins == 82);
     CHECK(!s.atCheckpoint() && s.extraLives == 3 && s.completedStars == 14);
+    const unsigned priorDeaths = s.deaths;
     // The cartridge's entrance frame precedes the first timer decrement.
     std::uint32_t hash = 2166136261u, scroll = hash;
     for (unsigned t = 0; t < Controls::treetopsTicks; ++t) {
@@ -4980,6 +5038,75 @@ static void treetopsOpening(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.coins == 85 && s.stomps == 1 && s.seconds() == 384 && !s.canAdvance());
     CHECK(s.completedStars == 14 && s.extraLives == 3 && !s.starCoinMask);
 
+    // Keep the prefix above independently reproducible. The USA replay
+    // continues through both traveling mushrooms and the final castle.
+    for (unsigned t = Controls::treetopsTicks; t < Controls::skywayTicks; ++t) {
+        s.step(Controls::skyway(t));
+        CHECK(s.ticks == t && s.atCheckpoint() && !s.dying());
+        CHECK(s.cleared() == (t + 1 == Controls::skywayTicks));
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        // Keep the entire native view during the cartridge's victory zoom.
+        if (t < 2642 || t >= 2826) {
+            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        }
+        if (t == 754) {
+            CHECK(s.stomps == 2 && s.player.vy == -16128 && s.player.y == 1754880);
+        }
+        if (t == 941) {
+            CHECK(s.player.x == 9624714 && s.player.y == 1736977);
+        }
+        if (t == 1091 || t == 1731) {
+            CHECK(s.player.grounded && std::ranges::any_of(s.mushrooms, &RockingMushroom::moving));
+        }
+        if (t == 1826 || t == 1902 || t == 2299) {
+            CHECK(!s.koopas.empty());
+            const auto &k = s.koopas.back();
+            CHECK(k.phase == Koopa::Phase::Horizontal);
+            if (t == 1826) {
+                CHECK(k.body.x == 17732992 && k.body.y == 1643520 && k.body.vx == -2240);
+            } else if (t == 1902) {
+                CHECK(k.body.x == 17745152 && k.body.vx == 2624 && k.body.vy == 512);
+            } else {
+                CHECK(k.body.x == 19369984 && k.body.y == 1638912 && k.body.vx == 4096);
+            }
+        }
+        if (t == 1840 || t == 1841 || t == 2123 || t == 2124) {
+            CHECK(s.coins == 87u + unsigned(t >= 1841) + unsigned(t >= 2124));
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xf0066cc6u && scroll == 0x8eef847cu);
+    CHECK(s.cleared() && s.goal.timeBonus == 17250 && s.goal.points == 800 && !s.goal.oneUp);
+    CHECK(s.coins == 93 && s.extraLives == 3 && s.stomps == 2 && s.deaths == priorDeaths);
+    CHECK(s.starCoinMask == 2 && s.completedStars == 14 && !s.canAdvance());
+    std::cout << "skyway_run_frames=" << Controls::skywayRunTicks << " coins=" << s.coins << '\n';
+
+    // Jump earlier and brake through the landing on the second cap.
+    // On the last jump the small player just clears the underside of
+    // a flying Koopa for one tick before the collision.
+    s.restart();
+    for (unsigned t = 0; t <= 2317; ++t) {
+        auto input = Controls::skyway(t);
+        if (t >= 1663 && t < 1725) {
+            input = {1, true, t < 1703};
+        } else if (t >= 1725 && t < 1733) {
+            input = {-1};
+        }
+        s.step(input);
+        if (t == 1726) {
+            CHECK(s.player.grounded && s.player.vx == 11616);
+        }
+        if (t == 2316) {
+            CHECK(!s.dying() && s.player.vy == -14464 && s.coins == 91);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.dying() && s.deaths == priorDeaths + 1 && s.player.x == 19389227);
+
     // Stop on the grass before the second crossing. The red Koopa
     // reverses on both lips, including one outside the current view.
     s.restart();
@@ -5001,7 +5128,7 @@ static void treetopsOpening(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.player.x == 2329551 && s.player.y == 1638400 && !s.atCheckpoint());
 }
 
-static std::array<Address, 2> coastRun(const Cartridge &cart) {
+static std::array<Address, 3> skywayRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 16);
     struct SandResources final : Resources {
@@ -5321,16 +5448,16 @@ static std::array<Address, 2> coastRun(const Cartridge &cart) {
     }
     shoreOpening(s, models, gpu);
     auto coastExit = s.room().address;
-    treetopsOpening(s, models, gpu);
+    skywayClear(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return {exitAddress, coastExit};
+    return {exitAddress, coastExit, s.room().address};
 }
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
-    for (auto exit : coastRun(cart)) {
+    for (auto exit : skywayRun(cart)) {
         clears.push_back(exit);
     }
     auto room = std::make_unique<Course>();
@@ -5354,7 +5481,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=coast-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=skyway-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -6018,6 +6145,8 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
+constexpr CpuRoute skywayReplay{"skyway-run", std::size(sections), Controls::skywayRun, Controls::skywayRunTicks,
+                                "skyway"};
 constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections), Controls::treetopsRun};
 constexpr CpuRoute coastReplay{"coast-run", 16, Controls::coastRun};
 constexpr CpuRoute jetsReplay{"jets-run", 16, Controls::jetsRun, Controls::jetsRunTicks, "jets"};
@@ -6062,7 +6191,14 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "treetops-run") {
+    if (route.name == "skyway-run") {
+        CHECK(skipped == (prepare ? 5471u : 0u));
+        CHECK(!stage.deaths);
+        CHECK(stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
+        CHECK(stage.ticks == 2898 && stage.coins == 93 && stage.stomps == 2 && stage.completedStars == 14);
+        CHECK(stage.starCoinMask == 2 && stage.goal.timeBonus == 17250 && stage.extraLives == 3);
+        CHECK(stage.player.x == 21790720 && stage.player.y == 1966080);
+    } else if (route.name == "treetops-run") {
         CHECK(skipped == (prepare ? 5396u : 0u));
         CHECK(!stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
         CHECK(stage.ticks == 739 && stage.coins == 85 && stage.stomps == 1 && stage.completedStars == 14);
@@ -6283,30 +6419,33 @@ int main(int argc, char **argv) {
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
-                     option == "--benchmark-coast" || option == "--benchmark-treetops";
+                     option == "--benchmark-coast" || option == "--benchmark-treetops" ||
+                     option == "--benchmark-skyway";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-treetops"  ? treetopsReplay
-                         : option == "--benchmark-coast"   ? coastReplay
-                         : option == "--benchmark-jets"    ? jetsReplay
-                         : option == "--benchmark-shoal"   ? shoalReplay
-                         : option == "--benchmark-shore"   ? shoreReplay
-                         : option == "--benchmark-mummy"   ? mummyReplay
-                         : option == "--benchmark-tomb"    ? tombReplay
-                         : option == "--benchmark-barrage" ? barrageReplay
-                         : option == "--benchmark-iron"    ? ironReplay
-                         : option == "--benchmark-drift"   ? driftReplay
-                         : option == "--benchmark-blocks"  ? blocksReplay
-                         : option == "--benchmark-wheels"  ? wheelsReplay
-                         : option == "--benchmark-castle"  ? castleReplay
-                                                           : duelReplay;
+        CpuRoute route = option == "--benchmark-skyway"     ? skywayReplay
+                         : option == "--benchmark-treetops" ? treetopsReplay
+                         : option == "--benchmark-coast"    ? coastReplay
+                         : option == "--benchmark-jets"     ? jetsReplay
+                         : option == "--benchmark-shoal"    ? shoalReplay
+                         : option == "--benchmark-shore"    ? shoreReplay
+                         : option == "--benchmark-mummy"    ? mummyReplay
+                         : option == "--benchmark-tomb"     ? tombReplay
+                         : option == "--benchmark-barrage"  ? barrageReplay
+                         : option == "--benchmark-iron"     ? ironReplay
+                         : option == "--benchmark-drift"    ? driftReplay
+                         : option == "--benchmark-blocks"   ? blocksReplay
+                         : option == "--benchmark-wheels"   ? wheelsReplay
+                         : option == "--benchmark-castle"   ? castleReplay
+                                                            : duelReplay;
         benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
     if (argc > 2 || benchmark || option == "--coverage") {
-        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
-                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops] ROM]\n";
+        std::cerr
+            << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
+               "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
+               "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
+               "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway] ROM]\n";
         return 2;
     }
     pacing();
@@ -6319,6 +6458,8 @@ int main(int argc, char **argv) {
     boardCoverage();
     curvedCoverage();
     mushrooms();
+    travelingCaps();
+    risingStomps();
     pulleys();
     skyLiftMechanics();
     desertContacts();
@@ -6412,5 +6553,7 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, coastReplay);
         cpuSample<false>(cart, treetopsReplay);
         cpuSample<true>(cart, treetopsReplay);
+        cpuSample<false>(cart, skywayReplay);
+        cpuSample<true>(cart, skywayReplay);
     }
 }

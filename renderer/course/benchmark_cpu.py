@@ -34,6 +34,8 @@ sections, checkpoints, _ = ROUTES['mummy-run']
 for name in ('shore', 'shoal', 'jets', 'coast'):
     ROUTES[name + '-run'] = (sections + (name,), checkpoints + (name + '-run',), '--benchmark-' + name)
 
+ROUTES['skyway-run'] = (sections + ('coast', 'skyway'), checkpoints + ('coast-run', 'skyway-run'),
+                       '--benchmark-skyway')
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),
                           '--benchmark-treetops')
 

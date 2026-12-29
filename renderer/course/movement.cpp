@@ -154,6 +154,11 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
                bool reverseOnLine = false) {
     const auto &a = gAccelerationTable;
     int target = key.direction * (spinning ? 0x1800 : key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
+    // On level ground and in free flight a runner at target speed
+    // needs neither an acceleration lookup nor a braking step.
+    if (speed == target && shape == flat && !lineAngle) {
+        return speed;
+    }
     // Releasing run in midair retains existing speed until landing.
     if (!spinning && !ground && speed * key.direction > stats.mNoRunSpeed && !key.run) {
         return speed;
@@ -283,6 +288,7 @@ void Stage::respawn(Form initial) {
     }
     slideHits = stomps = ticks = transfers = sideExits = doors = musicDelay = 0;
     placedCoinMask = 0;
+    afterStomp = false;
     starCoinMask = savedStars;
     recovery = transform = protection = star = 0;
     requested = form = previous = initial;
@@ -499,6 +505,8 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto pivot : course->seesaws) {
         seesaws.push_back({pivot});
     }
+    // Local random stream on entry to World 3-2 in the clean USA replay.
+    capRandom.state = 0x16bd7082;
     mushrooms.clear();
     mushrooms.reserve(course->mushrooms.size());
     int viewX = course->viewOrigin(at.x - 40, at.y).x;
@@ -1832,7 +1840,7 @@ void Stage::spawn(Course::ViewOrigin view) {
                 break;
             }
         } else {
-            int reach = roomRules.treetops && !p.winged ? 56 : margin + (p.winged ? wingWidth / unit : 4);
+            int reach = roomRules.treetops ? 56 : margin + (p.winged ? wingWidth / unit : 4);
             int edge = p.x - 256 - reach;
             if (view.x < edge) {
                 nextActorX = std::min(nextActorX, edge);
@@ -1842,6 +1850,11 @@ void Stage::spawn(Course::ViewOrigin view) {
         ++nextKoopa;
         if (p.x >= view.x - 64) {
             bool left = player.x < p.x * unit;
+            if (p.horizontal) {
+                int vx = left ? -unit : unit;
+                koopas.push_back({{p.x * unit, p.y * unit, vx}, p.red, left ? -1 : 1, Koopa::Phase::Horizontal});
+                continue;
+            }
             if (p.vertical) {
                 int vy = player.y > p.y * unit ? unit : -unit;
                 koopas.push_back({{p.x * unit, p.y * unit, 0, vy}, p.red, left ? -1 : 1, Koopa::Phase::Vertical});
@@ -2957,6 +2970,7 @@ void Stage::advanceBones(int viewY, bool diving) {
             if (!diving) {
                 startFall = jumping = false;
                 groundTimer = 0;
+                afterStomp = true;
                 p.vy = -(stats.mJumpSpeed + boneBounce);
             }
         } else if (!protection && !exitProtection) {
@@ -3257,13 +3271,28 @@ RockingMushroom::RockingMushroom(Course::Mushroom spawn) : spawnY(spawn.y) {
     angleAmplitude = settings.amplitude;
     // Signed six-bit rate multiplied by 64 in DS angle units.
     waveStep = (int((spawn.settings & 63) ^ 32) - 32) * 64;
-    waitForRider = spawn.settings & 0x80000;
+    waitForRider = spawn.travels || (spawn.settings & 0x80000);
+    if (spawn.travels) {
+        travel.home = x;
+        travel.speed = (int(spawn.settings >> 24 & 15) + 1) * 0x400;
+        travel.fullHeight = heightAmplitude;
+        travel.fullAngle = angleAmplitude;
+    }
     reset();
 }
 
 void RockingMushroom::reset() {
     previousHeight = 0;
     phase = angle = 0;
+    if (travel.speed) {
+        x = travel.home;
+        travel.velocity = 0;
+        travel.positive = false;
+        travel.cycle = 0;
+        phase = 0x8000;
+        heightAmplitude = 8 * unit;
+        angleAmplitude = 0x300;
+    }
     height = minimum;
     turn = turnAt(0);
     active = false;
@@ -3276,6 +3305,41 @@ void RockingMushroom::advance(bool occupied) {
         return;
     }
     phase += waveStep;
+    refresh();
+}
+
+void RockingMushroom::advanceTravel(CourseRandom &random) {
+    auto &t = travel;
+    if (t.velocity >= 0) {
+        t.velocity = std::min(t.velocity + 0x200, t.speed);
+    } else {
+        t.velocity = std::max(t.velocity - 0x200, -t.speed);
+    }
+    x += t.velocity;
+    phase += waveStep;
+    if (t.positive ? phase >= 0x8000 : phase > 0 && phase < 0x8000) {
+        unsigned bits = random.advance() >> 16;
+        t.positive = bits & 16;
+        phase = t.positive ? 0 : 0x8000;
+        // Here each half wave lasts 74 ticks, longer than both
+        // 16-tick hold periods in TravelingRockingMushroom.
+        if (t.cycle == 0) {
+            angleAmplitude += 0x40;
+            heightAmplitude += 4 * unit;
+            ++t.cycle;
+        } else if (t.cycle == 1) {
+            angleAmplitude = t.fullAngle;
+            heightAmplitude = t.fullHeight / 2;
+            ++t.cycle;
+        } else {
+            angleAmplitude = (bits & 256) ? t.fullAngle * 2 : t.fullAngle;
+            heightAmplitude = (bits & 2) ? t.fullHeight : t.fullHeight / 2;
+        }
+    }
+    refresh();
+}
+
+void RockingMushroom::refresh() {
     if (heightAmplitude) {
         height = minimum + heightAmplitude + scaled(heightAmplitude, turnAt(phase * 2 + 0x8000)[0]);
     }
@@ -3343,6 +3407,7 @@ bool Stage::walkOnMushroom(Body &b, std::int16_t &angle) {
         // The old cap determines the contact distance. Rotate and lift
         // that point with the new cap, just as for a player on the same line.
         auto before = m;
+        before.x = m.previousX;
         before.height = m.previousHeight;
         before.angle = m.previousAngle;
         before.turn = turnAt(before.angle);
@@ -3390,16 +3455,28 @@ void Stage::advanceMushrooms(int viewX, int viewY) {
             }
         }
         if (roomRules.treetops) {
+            m.previousX = m.x;
             m.previousHeight = m.height;
             m.previousAngle = m.angle;
         }
-        m.advance(distance >= 0);
+        if (m.moving()) {
+            int oldX = m.x;
+            m.advanceTravel(capRandom);
+            // The two side probes are one tile from the centre.
+            // Their cells change only when the centre crosses a column.
+            int sideOffset = (m.x < oldX ? -16 : 16) * unit;
+            if ((oldX >> 16) != (m.x >> 16) && (flags(m.x + sideOffset, m.base - 8 * unit) & solid)) {
+                m.reverse();
+            }
+        } else {
+            m.advance(distance >= 0);
+        }
         if (distance >= 0) {
             carryOnCap(p, m, side, distance);
             riding = true;
             floorShape = boardShape(boardAngle);
             p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
-            groundTimer = 0;
+            groundTimer = roomRules.treetops && p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
         }
     }
 }
@@ -3515,6 +3592,7 @@ unsigned Tightrope::advance(const Body *rider) {
 // StartPlayerStompJump sets the launch velocity. Holding jump changes
 // gravity on the following ticks.
 void Stage::bounceFromEnemy() {
+    afterStomp = true;
     startFall = false;
     groundTimer = 0;
     jumping = false;
@@ -3688,7 +3766,7 @@ void Pulley::Platform::shake(bool left) {
 }
 
 void Pulley::Platform::advance() {
-    if (amplitude || angle) {
+    if (shaking()) {
         angle = (turnAt(wave)[1] * amplitude) >> 12;
         turn = turnAt(angle);
         wave += 0x1200;
@@ -4036,17 +4114,26 @@ void Stage::advancePulleys(int viewX) {
                 }
             }
         }
+        // Let a released platform finish shaking, even after the
+        // parent returns to Idle. A stationary pair needs no update.
+        if (rider < 0 && lift.previousRider < 0 && lift.phase == Pulley::Idle && !lift.platforms[0].shaking() &&
+            !lift.platforms[1].shaking()) {
+            continue;
+        }
+        // LineAttachment keeps the angle at contact for the next step,
+        // but carries the rider to the freshly rotated position.
+        int contactAngle = rider >= 0 ? lift.platforms[rider].angle : 0;
         lift.advance(rider, distance < half * unit);
         if (rider >= 0) {
             auto next = line(rider);
             auto [c, sn] = lift.platforms[rider].turn;
             p.x = next.left + scaled(distance, c);
             p.y = next.top - scaled(distance, sn);
-            boardAngle = next.angle;
+            boardAngle = contactAngle;
             floorShape = boardShape(boardAngle);
             riding = p.grounded = true;
             p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
-            groundTimer = 0;
+            groundTimer = roomRules.treetops && p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
         }
     }
 }
@@ -4207,7 +4294,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         if (k.afterPlayer != afterPlayer) {
             return false;
         }
-        if (winged) {
+        if (winged && !k.flying()) {
             box.y = wingOffset;
             box.halfWidth = wingWidth;
         }
@@ -4242,18 +4329,25 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             return b.row() > viewOrigin().y + 256 || b.column() < viewX - 64 || b.column() > viewX + 320;
         }
         bool onCap = false;
-        if (k.phase == Phase::Vertical) {
-            // AdvanceVerticalSpeedCycle moves before changing speed.
-            // The initial hold starts halfway through a 48-tick leg.
+        if (k.flying()) {
+            // Both speed cycles move before accelerating. The initial
+            // hold starts halfway through a 48-tick leg.
+            b.x += b.vx;
             b.y += b.vy;
+            bool horizontal = k.phase == Phase::Horizontal;
+            int &velocity = horizontal ? b.vx : b.vy;
             if (k.age > 24) {
                 unsigned step = (k.age - 25) % 176;
                 if (!step) {
-                    k.flightStep = b.vy > 0 ? -0x40 : 0x40;
+                    k.flightStep = velocity > 0 ? -0x40 : 0x40;
                 }
                 if (step < 128) {
-                    b.vy += k.flightStep;
+                    velocity += k.flightStep;
                 }
+            }
+            if (horizontal) {
+                k.direction = b.vx < 0 ? -1 : 1;
+                b.vy = k.age & 32 ? -0x200 : 0x200;
             }
         } else {
             if (k.phase != Phase::Reverse) {
@@ -4298,7 +4392,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         }
         if (winged) {
             // AdvanceReverseThenPrevFunc moves before accelerating.
-            bool wall = b.vx != old.vx;
+            bool wall = !k.flying() && b.vx != old.vx;
             if (k.phase == Phase::Reverse) {
                 b.vy = std::min(4 * unit, b.vy + hopGravity);
                 if (k.age == wingTurnTicks) {
@@ -4345,12 +4439,14 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             });
         }
 
-        // Flight keeps the original eight-pixel offset. Only the
-        // horizontal hop and reversal lower it to five pixels.
-        int offset = k.phase == Phase::Vertical ? gKoopaTroopaColliderParams.y : box.y;
-        int top = b.y - offset - box.halfHeight;
-        if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + 6 * unit ||
-            p.y <= top || p.y - top >= height() - unit + 2 * box.halfHeight) {
+        // Flying Koopas retain the original collider. A small player
+        // can pass below it until the twelve-pixel body reaches the shell.
+        const auto &body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        int width = k.flying() ? body.halfWidth : 6 * unit;
+        int reach = k.flying() ? 2 * body.halfHeight : height() - unit;
+        int top = b.y - box.y - box.halfHeight;
+        if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + width || p.y <= top ||
+            p.y - top >= reach + 2 * box.halfHeight) {
             return false;
         }
         if (star) {
@@ -4384,6 +4480,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 jumping = false;
                 startFall = false;
                 groundTimer = 0;
+                afterStomp = true;
                 p.vy = -(stats.mJumpSpeed + stompJumpAdd);
             }
         } else if (form == Form::Small) {
@@ -5681,7 +5778,7 @@ void Stage::step(Controls input) {
             // speed. Its target stays zero until the player stops.
             if (landing < 0 && input.direction != facing && p.grounded && input.direction * p.vx <= 0) {
                 if (std::abs(p.vx) >= 0x2800) {
-                    skidding = !riding || course->wheelRoom();
+                    skidding = !riding || roomRules.treetops || course->wheelRoom();
                 } else {
                     // AdvanceSquat starts turning on the release step.
                     turned = 0;
@@ -5713,6 +5810,11 @@ void Stage::step(Controls input) {
             int speed = std::abs(p.vx);
             jumpStage =
                 jumpChain && speed >= stats.mRunSpeed && jumpStage < SLOT_PLAYER_JUMP_STAGE_THIRD ? jumpStage + 1 : 0;
+            // StartJumpAnimation picks a sound for the second jump.
+            // The traveling mushrooms draw from that same stream.
+            if (roomRules.treetops && jumpStage == SLOT_PLAYER_JUMP_STAGE_SECOND) {
+                capRandom.advance();
+            }
             jumpChain = 0;
             jumping = true;
             int launch =
@@ -6019,6 +6121,11 @@ void Stage::step(Controls input) {
     if (jumping && p.grounded) {
         jumpChain = SLOT_PLAYER_JUMP_CHAIN_FRAMES;
         jumping = false;
+    } else if (roomRules.treetops && falling && p.grounded) {
+        // TryStartJumpOnGroundContact can chain a jump on landing
+        // after walking off a ledge. The opportunity lasts one input.
+        jumpChain = 1;
+        jumpStage = 0;
     }
     if (diving && p.grounded) {
         landPound();
@@ -6070,10 +6177,11 @@ void Stage::step(Controls input) {
         }
         outlines.erase(outlines.begin(), first);
     }
-    // Tile contacts precede the wheel's carry. In particular a rising
+    // Tile contacts precede a platform's carry. A rising cap or
     // wheel can lift the head into a coin one tick before its pickup.
-    int contactX = stones.empty() && wheels.empty() && !liftSpeed ? p.x : tileX;
-    int contactY = wheels.empty() || !riding ? p.y : std::min(tileY, before.y);
+    bool carried = riding && (roomRules.treetops || !wheels.empty());
+    int contactX = !carried && stones.empty() && wheels.empty() && !liftSpeed ? p.x : tileX;
+    int contactY = carried ? std::min(tileY, before.y) : p.y;
     if (roomRules.aquatic) {
         if (!currents.empty()) {
             advanceCurrents(old.x, before, centre);
@@ -6300,9 +6408,10 @@ void Stage::step(Controls input) {
             ++stomps;
             return true;
         }
-        // ReactiveObject::IsWithinStompReach compares the current
-        // vertical overlap with the falling row for an ordinary Goomba.
-        if (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0]) {
+        // IsWithinStompReach uses the falling row after a rebound,
+        // even while rising. The collider stores half the overlap.
+        int overlap = p.y - top;
+        if (!p.grounded && overlap / 2 > 0 && overlap < gStompReachLimits[p.vy >= 0 || afterStomp][0]) {
             ++stomps;
             bounceFromEnemy();
             if (e.winged) {

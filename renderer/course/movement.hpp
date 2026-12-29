@@ -963,6 +963,27 @@ struct Controls {
                 jump(35) || jump(121) || jump(199) || jump(298) || jump(351) || jump(445) ||
                     (tick >= 520 && tick < 524) || jump(551) || jump(675)};
     }
+    // Continue over both traveling caps to the flag. The releases
+    // let each cap carry the player across its gap.
+    static constexpr unsigned skywayTicks = 2899, skywayRunTicks = coastRunTicks + skywayTicks;
+    static Controls skyway(unsigned tick) {
+        if (tick < treetopsTicks) {
+            return treetops(tick);
+        }
+        if ((tick >= 1092 && tick < 1421) || (tick >= 1725 && tick < 2291)) {
+            return {};
+        }
+        if (tick >= 1717 && tick < 1725) {
+            return {-1};
+        }
+        auto jump = [tick](unsigned start) { return tick - start < 40; };
+        return {1, true,
+                jump(740) || jump(824) || jump(875) || jump(951) || jump(1009) || jump(1451) || jump(1521) ||
+                    jump(1581) || jump(1669) || jump(2311) || jump(2426)};
+    }
+    static Controls skywayRun(unsigned tick) {
+        return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
+    }
     static Controls treetopsRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : treetops(tick - coastRunTicks);
     }
@@ -1130,10 +1151,13 @@ struct CloudRider {
 // AdvanceRandomState folds the carry and high half into the low word.
 struct CourseRandom {
     unsigned state;
-    unsigned choose(unsigned count) {
+    unsigned advance() {
         std::uint64_t next = std::uint64_t(state) * 0x19660d + 0x3c6ef35f;
         state = unsigned(next + (next >> 32));
-        return ((state & 0x7fff) * count) >> 15;
+        return state;
+    }
+    unsigned choose(unsigned count) {
+        return ((advance() & 0x7fff) * count) >> 15;
     }
 };
 
@@ -1286,6 +1310,9 @@ struct Pulley {
         int angle = 0, amplitude = 0;
         std::uint16_t wave = 0;
         std::array<std::int16_t, 2> turn{4096, 0};
+        bool shaking() const {
+            return amplitude || angle;
+        }
         void shake(bool left);
         void advance();
     } platforms[2];
@@ -1354,7 +1381,7 @@ struct RockingMushroom {
     explicit RockingMushroom(Course::Mushroom spawn);
     int x, base, height, halfWidth; // fixed12
     // Walkers step on the old surface after the player has moved it.
-    int previousHeight = 0;
+    int previousHeight = 0, previousX = 0;
     std::int16_t previousAngle = 0;
     int spawnY;
     unsigned width, texture;
@@ -1372,11 +1399,24 @@ struct RockingMushroom {
     }
     void advance(bool occupied = false);
     void reset();
+    bool moving() const {
+        return travel.speed && rocking;
+    }
+    void advanceTravel(CourseRandom &random);
+    void reverse() {
+        travel.velocity = -travel.velocity;
+    }
 
 private:
+    void refresh();
     int waveStep, angleAmplitude, heightAmplitude, minimum;
     std::uint16_t phase = 0;
     bool waitForRider, rocking;
+    struct Travel {
+        int home, speed, velocity, fullHeight, fullAngle;
+        unsigned char cycle;
+        bool positive;
+    } travel{};
 };
 
 struct Item {
@@ -1388,7 +1428,7 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Flipped };
+    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Horizontal, Flipped };
     Body body;
     bool red;
     int direction;
@@ -1399,7 +1439,10 @@ struct Koopa {
     std::uint8_t dance = 0;
     bool afterPlayer = false;
     bool winged() const {
-        return phase == Phase::Hop || phase == Phase::Reverse || phase == Phase::Vertical;
+        return phase == Phase::Hop || phase == Phase::Reverse || flying();
+    }
+    bool flying() const {
+        return phase == Phase::Vertical || phase == Phase::Horizontal;
     }
 };
 
@@ -1693,7 +1736,7 @@ class Stage {
     size_t firstWalker = 0, next = 0;
     std::uint32_t nextKoopa = 0;
     int nextActorX = 0;
-    bool held = false, startFall = false;
+    bool held = false, startFall = false, afterStomp = false;
     int landing = -1;
     bool runHeld = false, jumping = false;
     unsigned jumpStage = 0, jumpChain = 0;
@@ -1847,6 +1890,7 @@ public:
     CloudRider cloud{};
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
+    CourseRandom capRandom{};
     std::vector<LaunchPad> launchers;
     std::vector<Spring> springs;
     auto activeSprings() const {

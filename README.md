@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**16 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-1-beach-and-underwater-opening) clears seven courses in World 1, eight in World 2 and World 3-1. It reaches the flag on the beach after 61,998 gameplay updates with 82 coins, 14 Star Coins and three extra lives.
+**17 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-2-rocking-mushrooms) clears seven courses in World 1, eight in World 2 and two in World 3. It reaches the castle in World 3-2 after 64,897 gameplay updates with 93 coins, 15 Star Coins, three extra lives and no deaths.
 
-[World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) is playable through the checkpoint. The new route continues over rocking mushrooms and bounces off a jumping Goomba. It reaches the checkpoint after 62,738 updates with 85 coins and no deaths. The rest of this course is still in development.
+[World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Run `skyway` to replay the clear, or use `treetops` for the shorter checkpoint test.
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
@@ -68,7 +68,7 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-1
 
 Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
-To play the World 3-2 opening in a 1080p window, run
+To play World 3-2 in a 1080p window, run
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-2 --window-height 1080 --scale 4
@@ -102,11 +102,11 @@ Normal play stores a `.g3.sav` file beside the ROM. Use `--fresh-save` for a tem
 
 ## Benchmark the port against melonDS
 
-The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the World 3-1 benchmark from the repository root.
+The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the World 3-2 benchmark from the repository root.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route coast --runs 2
+  --native-course build/linux/course/g3_course --native-route skyway --runs 2
 ```
 
 | Route | Measured gameplay | Updates |
@@ -123,6 +123,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`coast-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 flagpole | 61,998 |
 | [`treetops`](renderer/play/README.md#world-3-2-rocking-mushrooms) | World 3-2 entrance to checkpoint | 740 |
 | [`treetops-run`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 1-1 through the World 3-2 checkpoint | 62,738 |
+| [`skyway`](renderer/play/README.md#world-3-2-rocking-mushrooms) | World 3-2 entrance through the flagpole | 2,899 |
+| [`skyway-run`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 1-1 through the World 3-2 clear | 64,897 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 

@@ -167,6 +167,7 @@ struct Course {
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
         unsigned settings;
+        bool travels = false;
     };
     std::vector<Mushroom> mushrooms, springs;
     struct Pulley {
@@ -388,6 +389,7 @@ struct Course {
         bool red;
         bool winged = false;
         bool vertical = false;
+        bool horizontal = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {

@@ -369,18 +369,18 @@ Rebuild `g3_play` with the updated benchmark script. The previous approach resta
 
 #### World 3-2 rocking mushrooms
 
-Use the [native course player](../course/README.md#world-3-2-rocking-mushrooms) for either the 740-update crossing or the full 62,738-update sequence from World 1-1.
+Use the [native course player](../course/README.md#world-3-2-rocking-mushrooms) for the 2,899-update clear or the full 64,897-update sequence from World 1-1. For a shorter comparison, `treetops` and `treetops-run` still end at the checkpoint.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route treetops --runs 2
+  --native-course build/linux/course/g3_course --native-route skyway --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route treetops-run --runs 2
+  --native-course build/linux/course/g3_course --native-route skyway-run --runs 2
 ```
 
-The fresh-save replay clears World 3-1, walks right and enters World 3-2. The first entrance update is DS frame 85,122, counting from zero. The timer starts one update later. Both routes end at the checkpoint on frame 85,861. The isolated native run starts with empty counters and collects three coins. The linked run carries 82 coins from the beach and finishes with 85.
+The fresh-save replay clears World 3-1 and enters World 3-2 on DS frame 85,122, counting from zero. The timer starts one update later. The checkpoint test ends on frame 85,861. The longer test reaches the castle on frame 88,020 with two stomps and no deaths. The isolated native run collects 11 coins and one Star Coin. The linked run finishes with 93 coins, 15 Star Coins and three extra lives.
 
-The linked comparison times 20 gameplay intervals. It excludes 4,200 startup frames, 18,920 world-map and entry frames, and four repeated display frames. For `treetops` only the last interval contributes to the timing. The reference still has to play through the earlier courses to reach it.
+Each linked comparison times 20 gameplay intervals. It excludes 4,200 startup frames, 18,920 world-map and entry frames, and four repeated display frames. Only the last interval contributes to `treetops` and `skyway` timing. The reference still plays through the earlier courses to reach World 3-2.
 
 #### World 3-1 beach and underwater opening
 
