@@ -81,6 +81,7 @@ constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
+constexpr unsigned halfTile = 0x08000000;
 constexpr unsigned solid = 0x190000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
 constexpr int swimSpawnAhead = 256 + 56;
@@ -272,6 +273,9 @@ void Stage::respawn(Form initial) {
     if (redTicks) {
         setRedTiles(false);
     }
+    if (stairs.raised || stairs.step != 3) {
+        setStairs(false, 3);
+    }
     // A bump can write the same cell twice. Undo writes in reverse,
     // including changes in rooms visited earlier in this attempt.
     Course *start = retryRoom ? retryRoom : home;
@@ -357,6 +361,7 @@ void Stage::place(const Course::Entrance *entry) {
     door = {};
     cannon = {};
     downHeld = slipping = slideFall = false;
+    slipDelay = 0;
     slideDrop = 0;
     slideBoost = false;
     gateAges.assign(course->gates.size(), 0);
@@ -428,6 +433,10 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
+    stairs = {};
+    if (!course->stairs.cells.empty()) {
+        dirty.reserve(course->stairs.cells.size() + 8);
+    }
     currentPause = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
@@ -943,6 +952,25 @@ int Stage::Dune::line(int localX, int *angle, bool carried) const {
     return 0;
 }
 
+void Stage::setStairs(bool raised, unsigned step) {
+    stairs = {step, 0, raised};
+    for (auto cell : course->stairs.cells) {
+        auto id = !raised && step == 3 ? cell.original : Course::Stairs::panel(raised, step, cell.index);
+        course->terrain.cells[cell.row][cell.column] = std::uint16_t(id);
+        dirty.push_back({cell.column, cell.row});
+    }
+}
+
+// The event changes collision immediately. AdvanceFlagFadeImagesAndBg3Cycle
+// holds the previous image for the first step, then fades in either direction.
+void Stage::advanceStairs(bool raised) {
+    if (raised != stairs.raised) {
+        setStairs(raised, stairs.step);
+    } else if (stairs.step != (raised ? 0u : 3u) && ++stairs.age >= course->stairs.duration[stairs.step]) {
+        setStairs(raised, raised ? stairs.step - 1 : stairs.step + 1);
+    }
+}
+
 void Stage::advanceSand(const Body &before) {
     constexpr unsigned duration = 0x36 * 10;
     auto &p = player;
@@ -1037,6 +1065,9 @@ void Stage::advanceSand(const Body &before) {
                 }
             }
         }
+    }
+    if (course->stairs.event) {
+        advanceStairs(events[course->stairs.event]);
     }
     for (size_t i = 0; i < dunes.size(); ++i) {
         auto &dune = dunes[i];
@@ -1574,6 +1605,9 @@ void Stage::transfer() {
     if (changeRoom) {
         if (redTicks) {
             setRedTiles(false);
+        }
+        if (stairs.raised || stairs.step != 3) {
+            setStairs(false, 3);
         }
         for (auto cell : outlines) {
             replace(cell.x, cell.y, 0x22);
@@ -2580,7 +2614,13 @@ unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
-    return cellFlags(*course, x >> 16, y >> 16, course->terrain.cells[y >> 16][x >> 16]);
+    auto info = cellFlags(*course, x >> 16, y >> 16, course->terrain.cells[y >> 16][x >> 16]);
+    // TileContact quadrant masks 0101 and 1010 fill the left or right
+    // eight pixels in both rows. Retain the seam on the empty side too.
+    if (info == (halfTile | 5) || info == (halfTile | 10)) {
+        return halfTile | ((info & (1u << ((x >> 15) & 1))) ? 0x10000u : 0u);
+    }
+    return info;
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
     int column = x >> 16, row = y >> 16;
@@ -3040,8 +3080,10 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     }
     int edge = x + probe;
     int lowerY = y - 4 * unit, upperY = y - upper;
-    bool lowerWall = flags(edge, lowerY) & solid;
-    bool upperWall = (upperY >> 16) == (lowerY >> 16) ? lowerWall : (flags(edge, upperY) & solid);
+    auto lowerFlags = flags(edge, lowerY);
+    auto upperFlags = (upperY >> 16) == (lowerY >> 16) ? lowerFlags : flags(edge, upperY);
+    bool lowerWall = lowerFlags & solid;
+    bool upperWall = upperFlags & solid;
     // Keep the raw result. A later corner correction can suppress
     // a solid wall without changing the original terrain sample.
     bool clearSide = !(lowerWall || upperWall);
@@ -3049,7 +3091,10 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
     bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 &&
-                  depth < (roomRules.dune || course->blockCourse() ? 2 : 1) * unit &&
+                  depth < (stairs.raised                             ? 4
+                           : roomRules.dune || course->blockCourse() ? 2
+                                                                     : 1) *
+                              unit &&
                   (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
     if (corner) {
         lowerWall = false;
@@ -3068,7 +3113,9 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // touch an adjacent brick before horizontal control is unlocked.
     if (wall && (b.vx || (controlled && pound.entrance && pound.phase == GroundPound::Phase::Break))) {
         int trial = x;
-        x = (edge & -tileSize) + (dx < 0 ? tileSize + (controlled ? 8 * unit : side) : -side - 1);
+        auto contact = lowerWall ? lowerFlags : upperFlags;
+        int span = contact & halfTile ? tileSize / 2 : tileSize;
+        x = (edge & -span) + (dx < 0 ? span + (controlled ? 8 * unit : side) : -side - 1);
         if (pedestal) {
             x = (edge & -tileSize) - probe;
         }
@@ -3182,6 +3229,9 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             if (support(centre)) {
                 return true;
             }
+            if (centre & halfTile) {
+                return support(flags(x - foot, y)) || support(flags(x + 4 * unit, y));
+            }
             int offset = x & (tileSize - 1);
             if (offset < foot) {
                 return support(flags(x - foot, y));
@@ -3193,21 +3243,40 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             b.vy = 0;
         } else if ((shape & 0x200000) && (shape & 255) < std::size(gTopSlopeProfiles)) {
             int surface = row + ComputeTopSlopeDepth(shape, x);
+            // The lower half of a steep profile can project through
+            // the flat filler at the foot of a slide. Land on its top.
+            if (controlled && slipping && surface > row + tileSize && (flags(x, row + tileSize) & solid)) {
+                surface = row + tileSize;
+                shape = flat;
+            }
             if (surface >= b.y - 6 * unit && surface <= y + (grounded ? 6 * unit : 0)) {
                 y = surface;
                 if (controlled) {
                     floorShape = shape & 255;
+                    // SlotPlayer::TryStartSlip. Type 7 forces a slide
+                    // even with no down input. Each contact renews it.
+                    if ((shape & 0xf000) == 0x7000) {
+                        slipDelay = SLOT_PLAYER_END_CHECK_DELAY_FRAMES;
+                        slipping = true;
+                    }
                 }
                 b.grounded = true;
                 b.vy = 0;
             }
         } else if (supported()) {
+            int approach = y;
             y &= -tileSize;
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
             // next grounded step snaps flush without interrupting the run.
-            if (controlled && !grounded && groundTimer && !(flags(x, y) & solid) &&
-                (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid)) {
+            if (controlled && !grounded && stairs.raised && approach > b.y && !(flags(x, y) & solid)) {
+                // TileContact snaps a foot on a narrow step from a
+                // whole pixel, with a two-pixel minimum correction
+                // limit. A grazing landing can settle in two updates.
+                int limit = std::max(2 * unit, approach - b.y + unit);
+                y = std::max(y, (approach & -unit) - limit);
+            } else if (controlled && !grounded && groundTimer && !(flags(x, y) & solid) &&
+                       (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid)) {
                 y += unit;
             }
             b.vy = controlled ? 0x2000 : 0;
@@ -4322,7 +4391,9 @@ void Stage::followHall(int x, int oldX, int vx) {
         left += (progress * ramp.offset * unit) / ramp.width;
     }
     int right = course->left + course->width;
-    if (roomRules.rightStop && cameraX + 256 <= course->cameraFence->x && cameraY + 192 > course->cameraFence->y) {
+    // A vertical camera stop releases as the centre of the view
+    // rises clear of its top, before the bottom of the screen does.
+    if (roomRules.rightStop && cameraX + 256 <= course->cameraFence->x && cameraY + 96 > course->cameraFence->y) {
         right = course->cameraFence->x;
     }
     int minimum = course->left;
@@ -6376,8 +6447,19 @@ void Stage::step(Controls input) {
     if (guided) {
         advanceCannon();
     }
-    if (slipping && (pressed || (input.vertical <= 0 && (input.direction || input.vertical)))) {
-        slipping = slideBoost = false;
+    if (slipping) {
+        // AdvanceSlip ignores a new jump on the forced slope. Once on
+        // flat ground, jumping is available before steering resumes.
+        if (slipDelay == SLOT_PLAYER_END_CHECK_DELAY_FRAMES) {
+            pressed = false;
+        }
+        if (slipDelay) {
+            --slipDelay;
+        }
+        if (pressed || (!slipDelay && input.vertical <= 0 && (input.direction || input.vertical))) {
+            slipping = slideBoost = false;
+            slipDelay = 0;
+        }
     }
     bool spinning = spin.active || (spin.driven && p.grounded && pressed);
     bool dropping = slideDrop != 0;
@@ -6717,9 +6799,13 @@ void Stage::step(Controls input) {
     if (dropping && p.grounded) {
         slideDrop = 0;
         slipping = floorShape != flat;
-    } else if (slipping && (!p.grounded || pressed || !p.vx)) {
+    } else if (slipping && (!p.grounded || pressed || (!p.vx && !slipDelay))) {
         slideFall = !p.grounded && !pressed;
+        if (p.grounded && !p.vx && !pressed) {
+            p.vy = 0;
+        }
         slipping = false;
+        slipDelay = 0;
     }
     if ((slipping || slideFall) && p.grounded && floorShape == flat) {
         p.vy = 0;

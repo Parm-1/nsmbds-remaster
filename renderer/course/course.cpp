@@ -41,12 +41,8 @@ void copy(Bytes data, void *dest, size_t capacity) {
         std::memcpy(dest, data.data(), data.size());
     }
 }
-// Static QuadGrid pipes have collision cells but no BG2 panels. Decode the
-// shared IDokan tiles into unused character slots once. They then participate
-// in the ordinary terrain bake, scroll and damage masks with no actor draws.
-void bakePipes(g3::Terrain &t, const auto &read, const std::bitset<0x600> &panels) {
-    auto bank = read(0x6f9);
-    constexpr unsigned characters = 0xc000 / 64;
+constexpr unsigned characters = 0xc000 / 64;
+auto usedCharacters(const g3::Terrain &t, const std::bitset<0x600> &panels) {
     std::bitset<characters> used;
     // Reserve every referenced panel and the shared replacement tiles
     // used by coins, switches and bumps. Unused tilesets can alias slots.
@@ -61,6 +57,70 @@ void bakePipes(g3::Terrain &t, const auto &read, const std::bitset<0x600> &panel
             }
         }
     }
+    return used;
+}
+
+// The first Ghost House relay selects the first group in
+// ComputeTileFlagsForListedTiles. Share six characters per fade step
+// between the two orientations and both collision states. Only the
+// 16-bit map references change during play.
+void bakeStairs(Course &room, Bytes image, std::bitset<0x600> &panels) {
+    using Stairs = Course::Stairs;
+    auto &t = room.terrain;
+    auto &stairs = room.stairs;
+    require(room.left + room.width <= 8192 && room.top + room.height <= 4096, "Stair view outside tile map");
+    static_assert(Stairs::panel(false, 2, Stairs::count - 1) < Course::redPanel);
+    static_assert(Stairs::count == std::size(gListedTileFlagValues));
+    std::copy_n(gFlagFadeStepFrames, stairs.duration.size(), stairs.duration.begin());
+    for (int y = room.top / 16; y < (room.top + room.height) / 16; ++y) {
+        for (int x = room.left / 16; x < (room.left + room.width) / 16; ++x) {
+            auto id = t.cells[y][x];
+            for (unsigned i = 0; i < Stairs::count; ++i) {
+                if (id == gListedTileValues[i]) {
+                    stairs.cells.push_back({u16(x), u16(y), id, u16(i)});
+                }
+            }
+        }
+    }
+    auto used = usedCharacters(t, panels);
+    unsigned next = 38;
+    for (unsigned step = 0; step < 4; ++step) {
+        unsigned slots[6];
+        for (unsigned i = 0; i < 6; ++i) {
+            while (next < characters && used[next]) {
+                ++next;
+            }
+            require(next < characters, "Stair characters exceed BG2 capacity");
+            unsigned source = (step * 3 + (i / 3) * 12 + i % 3) * 64;
+            slots[i] = next++;
+            copy(slice(image, source, 64), t.characters + slots[i] * 64, 64);
+        }
+        for (unsigned i = 0; i < Stairs::count; ++i) {
+            unsigned id = gListedTileValues[i];
+            auto raised = Stairs::panel(true, step, i);
+            auto lowered = step == 3 ? id : Stairs::panel(false, step, i);
+            require(!panels[raised] && (lowered == id || !panels[lowered]), "No free panels for stairs");
+            panels.set(raised).set(lowered);
+            t.flags[raised] = gListedTileFlagValues[i];
+            t.flags[lowered] = t.flags[id];
+            for (unsigned q = 0; q < 4; ++q) {
+                unsigned tile = t.panels[id][q];
+                unsigned offset = (tile & 1023) - gFlagFadeCharOffsets[0] / 64;
+                if (offset / 32 < 2 && offset % 32 < 3) {
+                    tile = (tile & ~1023u) | slots[(offset / 32) * 3 + offset % 32];
+                }
+                t.panels[raised][q] = t.panels[lowered][q] = u16(tile);
+            }
+        }
+    }
+}
+
+// Static QuadGrid pipes have collision cells but no BG2 panels. Decode the
+// shared IDokan tiles into unused character slots once. They then participate
+// in the ordinary terrain bake, scroll and damage masks with no actor draws.
+void bakePipes(g3::Terrain &t, const auto &read, const std::bitset<0x600> &panels) {
+    auto bank = read(0x6f9);
+    auto used = usedCharacters(t, panels);
     // IDokan contains 28 contiguous 16x16 indexed textures and three
     // palettes. Colour variants share the same four 8x8 characters.
     auto header = slice(bank, dword(bank, 16), 60);
@@ -465,6 +525,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.waterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
+    c.stairs = {};
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
@@ -671,6 +732,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
+            // The event relay maps the floor switches to flag 14.
+            if (c.ghostHouse() && kind == 0xa7 && (event & 255) == 14 && settings == 0x36100010 && (event >> 8) == 2) {
+                c.stairs.event = event >> 8;
+            }
             if (kind == 0x8d && settings == (c.batteryHall() ? 0x11000000u : 0x10000000u) && event && event < 256) {
                 c.dunes.push_back({x, y, event});
             } else if (kind == 0x6b && event && event < 256 &&
@@ -1184,6 +1249,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 }
             }
         }
+    }
+    if (c.stairs.event) {
+        require(set == 0x17, "Unknown stair tileset");
+        std::array<u8, 0x3400> images{};
+        image(lookup(gTileImageFileIds, set), images.data(), images.size());
+        bakeStairs(c, images, writer.used);
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 

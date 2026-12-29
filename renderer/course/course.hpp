@@ -336,6 +336,20 @@ struct Course {
         std::uint16_t outline;
     };
     std::vector<RedTile> redTiles;
+    // Six mirror-aware panels per image. Collision switches before the
+    // first fade step, so the same image can have two different surfaces.
+    struct Stairs {
+        static constexpr unsigned first = 0x5d0, count = 6;
+        struct Cell {
+            std::uint16_t column, row, original, index;
+        };
+        std::vector<Cell> cells;
+        unsigned event = 0;
+        std::array<unsigned, 4> duration{};
+        static constexpr unsigned panel(bool raised, unsigned step, unsigned index) {
+            return first + ((raised ? 0 : 4) + step) * count + index;
+        }
+    } stairs;
     // Attack clip, one local head position per integral animation frame.
     struct HeadPosition {
         int x, y, z;

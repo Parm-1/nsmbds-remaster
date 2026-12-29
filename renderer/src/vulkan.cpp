@@ -595,7 +595,9 @@ struct Vulkan::Impl {
     unsigned firstPage = 0, endPage = vramSize / pageSize;
     // Small foreground edits share the page upload with ordinary VRAM
     // writes, but invalidate just the edited cells in the retained image.
-    std::array<std::uint32_t, 32> changedCells{};
+    // A Ghost House stair step changes 98 scattered cells, only a few
+    // inside the viewport. Keep their damage local instead of resetting it.
+    std::array<std::uint32_t, 128> changedCells{};
     unsigned cellCount = 0;
     Camera previousCamera{};
     bool resetTerrain = true;
@@ -1174,25 +1176,50 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
                         barrier, {});
     std::array<vk::BufferCopy, vramSize / pageSize> copies;
     unsigned count = 0;
-    for (unsigned i = firstPage; i < endPage;) {
-        if (!dirty[i]) {
-            ++i;
-            continue;
-        }
-        // Keep a single region for consecutive pages. Trim only its
-        // outer edges and include the adjacent bytes in each 32-bit
-        // word from the CPU shadow, including for odd halfword edits.
-        unsigned first = i;
-        while (i < endPage && dirty[i]) {
-            ++i;
-        }
-        unsigned offset = first * pageSize + (pageRanges[first].first & ~3u);
-        unsigned end = (i - 1) * pageSize + ((pageRanges[i - 1].end + 3u) & ~3u);
+    auto transfer = [&](unsigned offset, unsigned end) {
         unsigned bytes = end - offset;
-        stats.vramPageBytes += (i - first) * pageSize;
         stats.vramUploadBytes += bytes;
         std::memcpy(slot.upload.mapped + offset, shadow.data() + offset, bytes);
         copies[count++] = vk::BufferCopy(offset, offset, bytes);
+    };
+    if (!resetTerrain && cellCount > 1) {
+        // Only cell edits are pending. Consecutive rows are 1 KiB apart,
+        // so copying the enclosing pages can transfer most of a room.
+        // Merge repeated, paired and adjacent words into disjoint runs.
+        static_assert(std::tuple_size_v<decltype(changedCells)> <= std::tuple_size_v<decltype(copies)>);
+        constexpr unsigned base = textureRegion + offsetof(Terrain, cells);
+        static_assert(base % 4 == 0);
+        auto last = changedCells.begin() + cellCount;
+        if (!std::is_sorted(changedCells.begin(), last)) {
+            std::sort(changedCells.begin(), last);
+        }
+        for (unsigned i = 0; i < cellCount;) {
+            unsigned first = changedCells[i++] & ~1u;
+            unsigned end = first + 2;
+            while (i < cellCount && (changedCells[i] & ~1u) <= end) {
+                end = (changedCells[i++] & ~1u) + 2;
+            }
+            transfer(base + first * 2, base + end * 2);
+        }
+        stats.vramPageBytes += dirty.count() * pageSize;
+    } else {
+        for (unsigned i = firstPage; i < endPage;) {
+            if (!dirty[i]) {
+                ++i;
+                continue;
+            }
+            // Keep a single region for consecutive pages. Trim only its
+            // outer edges and include the adjacent bytes in each 32-bit
+            // word from the CPU shadow, including for odd halfword edits.
+            unsigned first = i;
+            while (i < endPage && dirty[i]) {
+                ++i;
+            }
+            unsigned offset = first * pageSize + (pageRanges[first].first & ~3u);
+            unsigned end = (i - 1) * pageSize + ((pageRanges[i - 1].end + 3u) & ~3u);
+            stats.vramPageBytes += (i - first) * pageSize;
+            transfer(offset, end);
+        }
     }
     cmd.copyBuffer(*slot.upload.buffer, *vram.buffer, count, copies.data());
     std::swap(barrier.srcAccessMask, barrier.dstAccessMask);

@@ -1250,6 +1250,22 @@ struct Controls {
     static Controls foyerRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : foyer(tick - lagoonRunTicks);
     }
+    // Climb the timed staircase, slide down the far side after
+    // expiry and jump the pit on the way to the first interior door.
+    static constexpr unsigned stairsTicks = 1047, stairsRunTicks = lagoonRunTicks + stairsTicks;
+    static Controls stairs(unsigned tick) {
+        if (tick < foyerTicks) {
+            return foyer(tick);
+        }
+        if (tick >= stairsTicks) {
+            return {};
+        }
+        bool climb = tick >= 451 && tick < 451 + 8 * 33 && (tick - 451) % 33 < 10;
+        return {1, true, tick < 438 || climb || (tick >= 875 && tick < 906) || (tick >= 953 && tick < 973)};
+    }
+    static Controls stairsRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : stairs(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1998,7 +2014,7 @@ class Stage {
     void advanceSprings(int oldY, bool pressed);
     void advancePulleys(int viewX);
     bool entranceStep = false, sinking = false, sandJump = false;
-    unsigned slideDrop = 0;
+    unsigned slideDrop = 0, slipDelay = 0;
     bool slideFall = false, slideBoost = false;
     void swim(Controls input, bool pressed);
     void advanceWater(const Body &before);
@@ -2008,6 +2024,8 @@ class Stage {
     void crossSideExit(const Body &before);
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
+    void setStairs(bool raised, unsigned step);
+    void advanceStairs(bool raised);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     size_t firstCurrent = 0, lastCurrent = 0;
     void selectCurrents(Course::ViewOrigin view);
@@ -2312,6 +2330,10 @@ public:
         bool revealed = false;
     };
     std::vector<Button> sandButtons;
+    struct StairFade {
+        unsigned step = 3, age = 0;
+        bool raised = false;
+    } stairs;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     static constexpr unsigned currentPauseTicks = 0x36 * 10;
     unsigned currentPause = 0;

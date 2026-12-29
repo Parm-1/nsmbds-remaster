@@ -1100,7 +1100,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
-    bool desertActors = false, cloudActors = false, chute = false, groundPlants = false;
+    bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasThrower = false, hasBellows = false, shootingPlants = false;
@@ -1113,6 +1113,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             nets |= room->netTower();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
+            stairs |= !room->stairs.cells.empty();
             groundPlants |= !room->groundPlants.empty();
             shootingPlants |= !room->shootingPoses.empty();
             if (!room->dunes.empty()) {
@@ -1301,7 +1302,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             character.grab[i] = player(finishing, 5, 6 * i);
             character.leap[i] = player(finishing, 27, 8 * i);
         }
-        if (chute) {
+        if (chute || stairs) {
             // PLAYER_ANIMATION_SLIP in gStartAnimationTable.
             character.slip = player(finishing, 0, 0);
         }

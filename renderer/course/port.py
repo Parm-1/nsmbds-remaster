@@ -42,7 +42,8 @@ tables(layers, ['gBg1CharFileIds', 'gBg2CharFileIds', 'gBg3CharFileIds', 'gBg1Sc
                 'gBg2ScreenFileIds', 'gBg3ScreenFileIds', 'gFirstPaletteFileIds',
                 'gCyclePaletteFileIds', 'gSecondPaletteFileIds'])
 tables(tiles, ['gEntryOffsetsFileIds', 'gEntryDataFileIds', 'gTileFlagsBelow100', 'gTileFlagFileIds'])
-tables(tiles, ['gQuadGridValuesTile70'])
+tables(tiles, ['gQuadGridValuesTile70', 'gTileImageFileIds', 'gFlagFadeCharOffsets', 'gFlagFadeStepFrames',
+               'gListedTileValues', 'gListedTileFlagValues'])
 grid = (root / 'src/ov010/quad_grid.cpp').read_text()
 parts.append('struct TextureSource { u32 file, texture, palette; };')
 parts.append('constexpr ' + select(grid, r'^const TextureSource gTextureSourceTable\[142\] = \{.*?^\};'))
@@ -138,7 +139,7 @@ player_header = (root / 'include/ov010/slot_player.h').read_text()
 jump_scale = select(player, r'void SlotPlayer::RefreshJumpVelocityY\(\) \{.*?MUL_FIXED12_ROUNDED\(jumpSpeed, (0x[0-9a-f]+)\);')
 parts.append(f'constexpr int tripleJumpScale = {jump_scale};')
 for name in ['SLOT_PLAYER_NO_GRAVITY_FRAMES', 'SLOT_PLAYER_JUMP_CHAIN_FRAMES', 'SLOT_PLAYER_JUMP_STAGE_SECOND', 'SLOT_PLAYER_JUMP_STAGE_THIRD', 'SLOT_PLAYER_GROUND_CONTACT_FRAMES', 'SLOT_PLAYER_POWER_MODEL_CHANGE_FRAMES',
-             'SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT', 'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
+             'SLOT_PLAYER_END_CHECK_DELAY_FRAMES', 'SLOT_PLAYER_DOWN_KEY_FRAMES_LIMIT', 'SLOT_PLAYER_PIPE_DISTANCE_PER_CALL', 'SLOT_PLAYER_HORIZONTAL_KEY_FRAMES_LIMIT',
              'SLOT_PLAYER_PIPE_ENTER_HALF_WIDTH', 'SLOT_PLAYER_EXIT_INVULNERABLE_TIMER', 'SLOT_PLAYER_POWER_LOSS_INVULNERABLE']:
     parts.append(select(player_header, rf'^#define {name} \w+$'))
 content = (root / 'src/ov010/content_object.cpp').read_text()

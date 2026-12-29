@@ -105,6 +105,8 @@ constexpr Route routes[] = {
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
+    {"stairs", Controls::stairs, Controls::stairsTicks, "3-7"},
+    {"stairs-run", Controls::stairsRun, Controls::stairsRunTicks, "1-1", 19},
     {"foyer", Controls::foyer, Controls::foyerTicks, "3-7"},
     {"foyer-run", Controls::foyerRun, Controls::foyerRunTicks, "1-1", 19},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
@@ -169,7 +171,7 @@ struct Options {
                         "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
-                        "lagoon, lagoon-run, foyer or foyer-run");
+                        "lagoon, lagoon-run, foyer, foyer-run, stairs or stairs-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -325,7 +327,7 @@ struct Options {
                        "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
-                       "run|foyer|foyer-run]"
+                       "run|foyer|foyer-run|stairs|stairs-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "

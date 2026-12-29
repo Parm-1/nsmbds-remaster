@@ -5734,6 +5734,100 @@ static void foyerSwitch(Stage &s, Models &models, const Resources &gpu, bool wai
     CHECK(scroll == (wait ? 0xe87a2ce1u : 0x5f81820fu));
 }
 
+// Vary jump length and cadence independently of the published replay.
+// One leading foot clips the outer corner. Another lands a quarter
+// pixel below the step and settles on the following update.
+static void stairLandings(Stage &s) {
+    auto climb = [&](unsigned ticks, unsigned period, unsigned hold, unsigned count, unsigned motionHash,
+                     unsigned scrollHash) {
+        s.restart();
+        std::uint32_t motion = 2166136261u, scroll = motion;
+        for (unsigned t = 0; t < ticks; ++t) {
+            auto input = Controls::stairs(t);
+            if (t >= 451) {
+                input.jump = (t - 451) / period < count && (t - 451) % period < hold;
+            }
+            s.step(input);
+            auto view = s.camera();
+            motion = reefHash(towerSample(motion, s), s.ticks);
+            scroll = reefHash(reefHash(scroll, view.x), view.y);
+            s.dirty.clear();
+        }
+        CHECK(motion == motionHash && scroll == scrollHash);
+    };
+    climb(800, 35, 13, 10, 0x9a9ce545u, 0x112fafd9u);
+    climb(720, 43, 28, 6, 0x7649c0d5u, 0x7d279f84u);
+}
+
+static void climbStairs(Stage &s, Models &models, const Resources &gpu, bool jumpDuringSlide) {
+    const auto &room = s.room();
+    const auto &t = room.terrain;
+    CHECK(room.stairs.event == 2 && room.stairs.cells.size() == 98);
+    // Restart also has to undo the switch while its timer is live.
+    s.restart();
+    for (auto cell : room.stairs.cells) {
+        CHECK(t.cells[cell.row][cell.column] == cell.original);
+    }
+    s.dirty.clear();
+    std::uint32_t motion = 2166136261u, scroll = motion;
+    unsigned length = jumpDuringSlide ? 978 : Controls::stairsTicks;
+    for (unsigned i = 0; i < length; ++i) {
+        auto input = Controls::stairs(i);
+        if (jumpDuringSlide && i >= 795) {
+            input.jump = i < 819;
+        }
+        s.step(input);
+        auto view = s.camera();
+        motion = reefHash(towerSample(motion, s), s.ticks);
+        scroll = reefHash(reefHash(scroll, view.x), view.y);
+        CHECK(!s.dying() && !s.transfers && !s.cleared() && s.ticks == i);
+        CHECK(s.stairs.raised == (i >= 231 && i < 771));
+        unsigned phase = i < 247 ? 3 : i < 251 ? 2 : i < 255 ? 1 : i < 787 ? 0 : i < 791 ? 1 : i < 795 ? 2 : 3;
+        CHECK(s.stairs.step == phase);
+        bool changed = i == 231 || i == 247 || i == 251 || i == 255 || i == 771 || i == 787 || i == 791 || i == 795;
+        CHECK((s.dirty.size() >= room.stairs.cells.size()) == changed);
+        if (changed) {
+            // Hash both 3-character rows in the original BG2 order.
+            // The lower and upper panel overlap by one character.
+            unsigned first = 0, second = 0;
+            for (auto cell : room.stairs.cells) {
+                auto id = t.cells[cell.row][cell.column];
+                if (cell.original == 0x1b4) {
+                    first = id;
+                    CHECK(t.flags[id] == (s.stairs.raised ? 0x800000au : 0u));
+                } else if (cell.original == 0x1a5) {
+                    second = id;
+                    CHECK(t.flags[id] == (s.stairs.raised ? 0x10000u : 0x207007u));
+                }
+            }
+            CHECK(first && second);
+            std::uint32_t image = 2166136261u;
+            for (unsigned q : {0u, 2u}) {
+                for (auto tile : {t.panels[first][q], t.panels[first][q + 1], t.panels[second][q + 1]}) {
+                    for (unsigned j = 0; j < 64; ++j) {
+                        image = reefHash(image, t.characters[(tile & 1023) * 64 + j]);
+                    }
+                }
+            }
+            constexpr unsigned images[]{0x543854d9, 0xc3c509ec, 0x67b9dce2, 0x0460ee39};
+            CHECK(image == images[phase]);
+        }
+        if (i == 445 || i == 677) {
+            CHECK(s.player.grounded && s.player.y == (i == 445 ? 1152 : 928) * Body::unit);
+        }
+        if (i == 795 || i == 860) {
+            CHECK(s.slipping && s.player.grounded && s.player.vx == 4 * Body::unit);
+        }
+        for (auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(motion == (jumpDuringSlide ? 0xa553fc2eu : 0x258a78c6u));
+    CHECK(scroll == (jumpDuringSlide ? 0xcabb8ff9u : 0x5f14615du));
+    CHECK(s.coins == (jumpDuringSlide ? 17u : 19u) && s.completedStars == 16 && !s.starCoinMask);
+}
+
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -5775,10 +5869,15 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     std::cout << "lagoon_run_frames=" << Controls::lagoonRunTicks << " coins=" << run.coins << '\n';
     auto exit = run.room().address;
     CHECK(Controls::startsNextCourse(Controls::lagoonRunTicks) && run.advance());
-    Stage wait = run;
+    foyerSwitch(run, models, gpu, true);
+    run.restart();
+    run.dirty.clear();
     foyerSwitch(run, models, gpu, false);
-    foyerSwitch(wait, models, gpu, true);
     std::cout << "foyer_run_frames=" << Controls::foyerRunTicks << " coins=" << run.coins << '\n';
+    stairLandings(run);
+    climbStairs(run, models, gpu, true);
+    climbStairs(run, models, gpu, false);
+    std::cout << "stairs_run_frames=" << Controls::stairsRunTicks << " coins=" << run.coins << '\n';
     return exit;
 }
 
@@ -7383,6 +7482,8 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute stairsReplay{"stairs-run", std::size(sections), Controls::stairsRun, Controls::stairsRunTicks,
+                                "stairs"};
 constexpr CpuRoute foyerReplay{"foyer-run", std::size(sections), Controls::foyerRun};
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
@@ -7483,7 +7584,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "foyer-run") {
+    if (route.name == "stairs-run") {
+        CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
+        CHECK(stage.player.x == 5837002 && stage.player.y == 1200 * Body::unit && stage.ticks == 1046);
+        CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
+        CHECK(!stage.stairs.raised && stage.stairs.step == 3);
+    } else if (route.name == "foyer-run") {
         CHECK(skipped == (prepare ? 6371u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 1691600 && stage.player.y == 1216 * Body::unit && stage.ticks == 407);
@@ -7776,9 +7882,11 @@ int main(int argc, char **argv) {
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
                      option == "--benchmark-doorway" || option == "--benchmark-loft" ||
                      option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
-                     option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer";
+                     option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer" ||
+                     option == "--benchmark-stairs";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-foyer"      ? foyerReplay
+        CpuRoute route = option == "--benchmark-stairs"     ? stairsReplay
+                         : option == "--benchmark-foyer"    ? foyerReplay
                          : option == "--benchmark-lagoon"   ? lagoonReplay
                          : option == "--benchmark-surge"    ? surgeReplay
                          : option == "--benchmark-coral"    ? coralReplay
@@ -7812,7 +7920,8 @@ int main(int argc, char **argv) {
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
-                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer] ROM]\n";
+                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs]"
+                     " ROM]\n";
         return 2;
     }
     pacing();
