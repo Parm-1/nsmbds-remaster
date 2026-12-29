@@ -47,6 +47,9 @@ using Shader = vk::ShaderStageFlagBits;
 
 constexpr unsigned textureSize = 512 * 1024, paletteSize = 96 * 1024;
 constexpr unsigned textureRegion = textureSize + paletteSize, pageSize = tilePageSize;
+constexpr unsigned mapBase = textureRegion + offsetof(Terrain, cells);
+constexpr unsigned mapBytes = sizeof(Terrain::cells), mapRow = sizeof(Terrain::cells[0]);
+static_assert(mapBase % pageSize == 0 && mapBytes % pageSize == 0 && pageSize % mapRow == 0 && mapRow % 4 == 0);
 // The std430 uvec4 sprite mask starts at a 16-byte boundary after the
 // scalar screen selector. The on-disk Display layout is unchanged.
 constexpr unsigned coverageOffset = (sizeof(Display) + 15u) & ~15u;
@@ -589,7 +592,18 @@ struct Vulkan::Impl {
     // the first write to each clean page replaces its previous bounds.
     struct PageRange {
         std::uint16_t first = 0, end = pageSize;
+        bool split = false;
     };
+    // Only a clean whole map page can be split. A second write before
+    // submission falls back to its ordinary enclosing page range.
+    struct RowRange {
+        std::uint16_t first, end;
+    };
+    std::array<RowRange, mapBytes / mapRow> mapRows;
+    // Each split page contributes at most one region per map row.
+    // Reuse this CPU scratch array after recording the copy command.
+    std::array<vk::BufferCopy, (vramSize - mapBytes) / pageSize + mapBytes / mapRow> copies;
+    void replaceMapPage(unsigned offset, const std::byte *source);
     std::array<PageRange, vramSize / pageSize> pageRanges;
     std::bitset<vramSize / pageSize> dirty;
     unsigned firstPage = 0, endPage = vramSize / pageSize;
@@ -656,7 +670,9 @@ struct Vulkan::Impl {
     vk::UniquePipeline makePipeline(const Batch &b, const vk::PipelineShaderStageCreateInfo (&stages)[2],
                                     const vk::PipelineVertexInputStateCreateInfo &input, Draw draw);
     void initRowClear();
-    bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell = false);
+    enum class Write { Ordinary, Map, Cell };
+    bool update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base,
+                Write kind = Write::Ordinary);
     void uploadVram(Slot &slot);
     void submit(const Frame &frame, bool capture, bool dual = false, const TerrainPass *pass = nullptr,
                 std::span<const Actor> actors = {}, bool present = false);
@@ -1132,7 +1148,31 @@ vk::UniquePipeline Vulkan::Impl::makePipeline(const Batch &b, const vk::Pipeline
     return device->createGraphicsPipelineUnique(*cache, create).value;
 }
 
-bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, bool cell) {
+// A room change replaces the entire 512-column map, but each row
+// usually occupies only a small part of its stride. Compare while the
+// previous room is still in shadow and retain whole 32-bit copy words.
+void Vulkan::Impl::replaceMapPage(unsigned offset, const std::byte *source) {
+    for (unsigned i = 0; i < pageSize; i += mapRow) {
+        auto &row = mapRows[(offset + i - mapBase) / mapRow];
+        auto dst = shadow.data() + offset + i;
+        auto src = source + i;
+        if (!std::memcmp(dst, src, mapRow)) {
+            row = {};
+            continue;
+        }
+        unsigned first = 0, end = mapRow;
+        while (!std::memcmp(dst + first, src + first, 4)) {
+            first += 4;
+        }
+        while (!std::memcmp(dst + end - 4, src + end - 4, 4)) {
+            end -= 4;
+        }
+        row = {std::uint16_t(first), std::uint16_t(end)};
+        std::memcpy(dst + first, src + first, end - first);
+    }
+}
+
+bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, unsigned size, unsigned base, Write kind) {
     if (offset > size || bytes.size() > size - offset) {
         throw std::out_of_range("G3 VRAM write");
     }
@@ -1141,21 +1181,27 @@ bool Vulkan::Impl::update(unsigned offset, std::span<const std::byte> bytes, uns
     while (!bytes.empty()) {
         unsigned n = std::min<unsigned>(pageSize - offset % pageSize, bytes.size());
         if (std::memcmp(shadow.data() + offset, bytes.data(), n)) {
-            std::memcpy(shadow.data() + offset, bytes.data(), n);
             unsigned page = offset / pageSize;
             auto &range = pageRanges[page];
             auto first = std::uint16_t(offset % pageSize);
             auto end = std::uint16_t(first + n);
             if (dirty[page]) {
+                range.split = false;
                 range.first = std::min(range.first, first);
                 range.end = std::max(range.end, end);
             } else {
-                range = {first, end};
+                range = {first, end,
+                         kind == Write::Map && n == pageSize && offset >= mapBase && offset < mapBase + mapBytes};
                 dirty.set(page);
+            }
+            if (range.split) {
+                replaceMapPage(offset, bytes.data());
+            } else {
+                std::memcpy(shadow.data() + offset, bytes.data(), n);
             }
             firstPage = std::min(firstPage, page);
             endPage = std::max(endPage, page + 1);
-            resetTerrain |= !cell;
+            resetTerrain |= kind != Write::Cell;
             changed = true;
         }
         bytes = bytes.subspan(n);
@@ -1174,7 +1220,6 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
                                     VK_QUEUE_FAMILY_IGNORED, *vram.buffer, 0, vramSize);
     cmd.pipelineBarrier(Stage::eFragmentShader | Stage::eComputeShader | Stage::eTransfer, Stage::eTransfer, {}, {},
                         barrier, {});
-    std::array<vk::BufferCopy, vramSize / pageSize> copies;
     unsigned count = 0;
     auto transfer = [&](unsigned offset, unsigned end) {
         unsigned bytes = end - offset;
@@ -1208,11 +1253,22 @@ void Vulkan::Impl::uploadVram(Slot &slot) {
                 ++i;
                 continue;
             }
+            if (pageRanges[i].split) {
+                unsigned offset = i++ * pageSize;
+                stats.vramPageBytes += pageSize;
+                for (unsigned j = offset; j < offset + pageSize; j += mapRow) {
+                    auto row = mapRows[(j - mapBase) / mapRow];
+                    if (row.end) {
+                        transfer(j + row.first, j + row.end);
+                    }
+                }
+                continue;
+            }
             // Keep a single region for consecutive pages. Trim only its
             // outer edges and include the adjacent bytes in each 32-bit
             // word from the CPU shadow, including for odd halfword edits.
             unsigned first = i;
-            while (i < endPage && dirty[i]) {
+            while (i < endPage && dirty[i] && !pageRanges[i].split) {
                 ++i;
             }
             unsigned offset = first * pageSize + (pageRanges[first].first & ~3u);
@@ -2001,7 +2057,8 @@ void Vulkan::loadTerrain(const Terrain &terrain, AtlasUpdate update) {
         }
         v.update(0, bytes.first(prefix), sizeof(terrain), textureRegion);
     }
-    v.update(prefix, bytes.subspan(prefix), sizeof(terrain), textureRegion);
+    auto kind = v.terrainLoaded && update == AtlasUpdate::ChangedRows ? Impl::Write::Map : Impl::Write::Ordinary;
+    v.update(prefix, bytes.subspan(prefix), sizeof(terrain), textureRegion, kind);
     v.terrainLoaded = true;
 }
 void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
@@ -2011,7 +2068,7 @@ void Vulkan::updateCell(unsigned column, unsigned row, std::uint16_t value) {
     auto cell = row * 512 + column;
     auto offset = offsetof(Terrain, cells) + cell * sizeof(value);
     auto &v = *impl;
-    if (v.update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion, true) &&
+    if (v.update(offset, std::as_bytes(std::span(&value, 1)), sizeof(Terrain), textureRegion, Impl::Write::Cell) &&
         !v.resetTerrain) {
         if (v.cellCount == v.changedCells.size()) {
             v.resetTerrain = true;

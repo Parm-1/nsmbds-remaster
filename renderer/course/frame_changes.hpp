@@ -270,6 +270,13 @@ public:
     // list. Swapping vectors preserves the span into the completed list.
     // Consume it before either object is updated or destroyed.
     Frame prepare(Models &models, const Stage &stage, g3::Camera next, bool cellsChanged) {
+        // The closed iris covers every actor. Keep tracking the camera
+        // and cell damage, including a room change under the blackout.
+        // An empty list also retires the previous actor coverage.
+        if (next.iris() && !next.irisRadius()) {
+            std::span<const g3::Actor> hidden;
+            return {hidden, track(next, hidden, cellsChanged)};
+        }
         auto actors = models.draw(stage, next);
         bool changed = track(next, models.visible, cellsChanged);
         return {actors, changed};

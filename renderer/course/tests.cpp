@@ -2164,6 +2164,35 @@ static void pixels() {
         CHECK(gpu.terrainStats().terrainGroups - before.terrainGroups == 9);
         CHECK(gpu.terrainStats().vramUploadBytes - before.vramUploadBytes == 49 * 4);
     }
+    // A room load touches one word in each of four rows on the
+    // same page and the last word of the entire map. Verify the
+    // retained image and the transfer size in both directions.
+    t.cells[1][1] = 0;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 0);
+    for (unsigned value : {2u, 0u}) {
+        auto before = gpu.terrainStats();
+        t.cells[0][511] = t.cells[1][1] = t.cells[2][0] = t.cells[3][90] = t.cells[255][511] = value;
+        gpu.loadTerrain(t);
+        gpu.submitTerrain({16, 16}, true);
+        CHECK(rgb(0) == (value ? 251u : 0u));
+        CHECK(gpu.terrainStats().vramPageBytes - before.vramPageBytes == 2 * g3::tilePageSize);
+        CHECK(gpu.terrainStats().vramUploadBytes - before.vramUploadBytes == 5 * 4);
+    }
+    // Interleave a pending room load and a live cell edit in one
+    // page. Both changes must reach the GPU, in either order.
+    t.cells[1][1] = 2;
+    gpu.loadTerrain(t);
+    gpu.updateCell(2, 1, 2);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 251 && rgb(32) == 251);
+    gpu.updateCell(2, 1, 0);
+    t.cells[1][1] = 0;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 0 && rgb(32) == 0);
+    t.cells[1][1] = 2;
     // Remove a panel during a diagonal step across the world seam.
     // Only one of its old four tiles overlaps its new footprint.
     gpu.updateCell(1, 1, 2);
@@ -2665,7 +2694,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool bounds = mode == "--verify-bounds" || mode == "--verify-bounds-run";
-    bool stairs = mode == "--verify-stairs" || mode == "--verify-stairs-run";
+    bool parlor = mode == "--verify-parlor" || mode == "--verify-parlor-run";
+    bool stairs = parlor || mode == "--verify-stairs" || mode == "--verify-stairs-run";
     bool foyer = stairs || mode == "--verify-foyer" || mode == "--verify-foyer-run";
     bool lagoon = foyer || mode == "--verify-lagoon" || mode == "--verify-lagoon-run";
     bool surge = lagoon || mode == "--verify-surge" || mode == "--verify-surge-run";
@@ -2679,10 +2709,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun = mode == "--verify-stairs-run" || mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" ||
-                    mode == "--verify-surge-run" || mode == "--verify-coral-run" || mode == "--verify-reef-run" ||
-                    mode == "--verify-tower3-run" || mode == "--verify-loft-run" || mode == "--verify-doorway-run" ||
-                    mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
+    bool fenceRun = mode == "--verify-parlor-run" || mode == "--verify-stairs-run" || mode == "--verify-foyer-run" ||
+                    mode == "--verify-lagoon-run" || mode == "--verify-surge-run" || mode == "--verify-coral-run" ||
+                    mode == "--verify-reef-run" || mode == "--verify-tower3-run" || mode == "--verify-loft-run" ||
+                    mode == "--verify-doorway-run" || mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
                     mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
@@ -2806,7 +2836,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = stairs      ? (fenceRun ? Controls::stairsRunTicks : Controls::stairsTicks)
+    auto ticks = parlor      ? (fenceRun ? Controls::parlorRunTicks : Controls::parlorTicks)
+                 : stairs    ? (fenceRun ? Controls::stairsRunTicks : Controls::stairsTicks)
                  : foyer     ? (fenceRun ? Controls::foyerRunTicks : Controls::foyerTicks)
                  : lagoon    ? (fenceRun ? Controls::lagoonRunTicks : Controls::lagoonTicks)
                  : surge     ? (fenceRun ? Controls::surgeRunTicks : Controls::surgeTicks)
@@ -2867,7 +2898,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = stairs      ? (fenceRun ? Controls::stairsRun : Controls::stairs)
+    auto controls = parlor      ? (fenceRun ? Controls::parlorRun : Controls::parlor)
+                    : stairs    ? (fenceRun ? Controls::stairsRun : Controls::stairs)
                     : foyer     ? (fenceRun ? Controls::foyerRun : Controls::foyer)
                     : lagoon    ? (fenceRun ? Controls::lagoonRun : Controls::lagoon)
                     : surge     ? (fenceRun ? Controls::surgeRun : Controls::surge)
@@ -2953,6 +2985,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         }
         auto view = stage.camera();
         auto [actors, changed] = changes->prepare(models, stage, view, !stage.dirty.empty());
+        if (view.iris() && !view.irisRadius()) {
+            CHECK(actors.empty());
+        }
         stage.dirty.clear();
         if (changed) {
             sparse.submitTerrain(view, true, actors, changes->sceneryDamage(), changes->emptyForeground(),
@@ -2987,7 +3022,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     // The direct hall and short treetops routes have no unchanged frames.
     CHECK(((hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun)) ? skipped == 0
                                                                                            : skipped > 0);
-    if (stairs) {
+    if (parlor) {
+        CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 2);
+        CHECK(stage.player.x == 7433181 && stage.player.y == 1264 * Body::unit && stage.player.grounded);
+        CHECK(stage.form == Form::Super && stage.ticks == 1427 && stage.remainingFixed() == 1503436);
+        CHECK(stage.coins == (fenceRun ? 19u : 10u) && stage.extraLives == (fenceRun ? 4u : 0u));
+        CHECK(stage.completedStars == (fenceRun ? 16u : 0u) && !stage.starCoinMask);
+    } else if (stairs) {
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 5837002 && stage.player.y == 1200 * Body::unit && stage.player.grounded);
         CHECK(stage.ticks == 1046 && stage.remainingFixed() == 1542168 && !stage.starCoinMask);
@@ -3312,19 +3353,19 @@ int main(int argc, char **argv) {
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
          mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-dodge" ||
-         mode == "--verify-stairs" || mode == "--verify-stairs-run" || mode == "--verify-foyer" ||
-         mode == "--verify-foyer-run" || mode == "--verify-lagoon" || mode == "--verify-lagoon-run" ||
-         mode == "--verify-surge" || mode == "--verify-surge-run" || mode == "--verify-coral" ||
-         mode == "--verify-coral-run" || mode == "--verify-dodge-run" || mode == "--verify-reef" ||
-         mode == "--verify-reef-run" || mode == "--verify-tower3" || mode == "--verify-tower3-run" ||
-         mode == "--verify-loft" || mode == "--verify-loft-run" || mode == "--verify-doorway" ||
-         mode == "--verify-doorway-run" || mode == "--verify-treetops-run" || mode == "--verify-skyway" ||
-         mode == "--verify-skyway-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
-         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
-         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-bounds" ||
-         mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
-         mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
-         mode == "--verify-castle-stars")) {
+         mode == "--verify-parlor" || mode == "--verify-parlor-run" || mode == "--verify-stairs" ||
+         mode == "--verify-stairs-run" || mode == "--verify-foyer" || mode == "--verify-foyer-run" ||
+         mode == "--verify-lagoon" || mode == "--verify-lagoon-run" || mode == "--verify-surge" ||
+         mode == "--verify-surge-run" || mode == "--verify-coral" || mode == "--verify-coral-run" ||
+         mode == "--verify-dodge-run" || mode == "--verify-reef" || mode == "--verify-reef-run" ||
+         mode == "--verify-tower3" || mode == "--verify-tower3-run" || mode == "--verify-loft" ||
+         mode == "--verify-loft-run" || mode == "--verify-doorway" || mode == "--verify-doorway-run" ||
+         mode == "--verify-treetops-run" || mode == "--verify-skyway" || mode == "--verify-skyway-run" ||
+         mode == "--verify-swim-hit" || mode == "--verify-chomp" || mode == "--verify-jets" ||
+         mode == "--verify-jets-run" || mode == "--verify-shore" || mode == "--verify-shore-run" ||
+         mode == "--verify-rectangles" || mode == "--verify-bounds" || mode == "--verify-bounds-run" ||
+         mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run" ||
+         mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -3347,7 +3388,7 @@ int main(int argc, char **argv) {
             "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
             "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
             "dodge,dodge-run,doorway,doorway-run,loft,loft-run,tower3,tower3-run,reef,reef-run,"
-            "coral,coral-run,surge,surge-run,lagoon,lagoon-run,foyer,foyer-run,stairs,stairs-run,"
+            "coral,coral-run,surge,surge-run,lagoon,lagoon-run,foyer,foyer-run,stairs,stairs-run,parlor,parlor-run,"
             "swim-hit,chomp,bounds,bounds-run,"
             "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
             "[--scale N] [--compact]");

@@ -5828,6 +5828,79 @@ static void climbStairs(Stage &s, Models &models, const Resources &gpu, bool jum
     CHECK(s.coins == (jumpDuringSlide ? 17u : 19u) && s.completedStars == 16 && !s.starCoinMask);
 }
 
+// Same hall, three run holds. A one-tick change decides whether
+// the player catches the mushroom before turning back to the door.
+static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
+    struct Visit {
+        unsigned hold, length, enterHall;
+        std::uint32_t motion, scroll;
+    };
+    constexpr Visit visits[]{
+        {72, 2074, 1754, 0x20b054eeu, 0x73e1bb52u},
+        {73, 2074, 1756, 0xe09c7174u, 0x1bc10589u},
+        {74, Controls::parlorTicks, 1759, 0xaac9fcfau, 0xa3dd14bcu},
+    };
+    for (auto v : visits) {
+        s.restart();
+        s.dirty.clear();
+        std::uint32_t motion = 2166136261u, scroll = motion, mushroom = motion;
+        for (unsigned i = 0; i < v.length; ++i) {
+            auto input = Controls::parlor(i);
+            if (i >= 1447 + v.hold && i < 1521) {
+                input = {};
+            }
+            s.step(input);
+            auto view = s.camera();
+            motion = reefHash(towerSample(motion, s), s.ticks);
+            scroll = reefHash(reefHash(scroll, view.x), view.y);
+            CHECK(!s.dying() && !s.transfers && !s.cleared());
+            CHECK(s.doors == (i < 1187 ? 0u : i < v.enterHall ? 1u : 2u));
+            if (s.doors == 1) {
+                CHECK(s.room().ghostSideRoom() && s.room().viewId == 1 && view.x == 1792 && !view.y);
+            } else {
+                CHECK(s.room().ghostHouse());
+            }
+            if (i == 1187 || i == v.enterHall) {
+                CHECK(view.iris() && !view.irisRadius() && s.dirty.empty());
+            }
+            if (i >= 1435 && i <= 1527) {
+                CHECK(s.items.size() == 1 && s.items.front().flung);
+                const auto &b = s.items.front().body;
+                for (int component : {b.x, b.y, b.vx, b.vy}) {
+                    mushroom = reefHash(mushroom, component);
+                }
+            }
+            if (i >= Controls::stairsTicks) {
+                for (auto &draw : models.draw(s, view)) {
+                    CHECK(gpu.coverage.valid(draw));
+                }
+            }
+            s.dirty.clear();
+        }
+        CHECK(motion == v.motion && scroll == v.scroll && mushroom == 0xe05c4305u);
+        CHECK(s.form == (v.hold == 72 ? Form::Small : Form::Super));
+        CHECK(s.coins == 19 && s.completedStars == 16 && s.extraLives == 4 && !s.starCoinMask);
+    }
+    // Continue from the benchmark endpoint. The second raised switch
+    // blocks a grounded run, then activates on landing from above.
+    std::uint32_t cap = 2166136261u;
+    for (unsigned i = Controls::parlorTicks; i < 2330; ++i) {
+        bool jump = i >= 2086 && i < 2095;
+        bool right = i < 2095 || i >= 2245;
+        s.step({int(right), right, jump});
+        auto view = s.camera();
+        cap = reefHash(reefHash(reefHash(towerSample(cap, s), s.ticks), view.x), view.y);
+        if (i < 2086) {
+            CHECK(s.player.x == 1816 * Body::unit && !s.player.vx && s.player.grounded);
+        }
+        if (i == 2121) {
+            CHECK(s.sandButtons.back().remaining == 540 && s.stairs.raised);
+        }
+        s.dirty.clear();
+    }
+    CHECK(cap == 0x26cdb042u && s.sandButtons.back().remaining == 332);
+}
+
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -5878,6 +5951,9 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     climbStairs(run, models, gpu, true);
     climbStairs(run, models, gpu, false);
     std::cout << "stairs_run_frames=" << Controls::stairsRunTicks << " coins=" << run.coins << '\n';
+    visitParlor(run, models, gpu);
+    std::cout << "parlor_run_frames=" << Controls::parlorRunTicks << " doors=" << run.doors << " coins=" << run.coins
+              << '\n';
     return exit;
 }
 
@@ -7482,6 +7558,8 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute parlorReplay{"parlor-run", std::size(sections), Controls::parlorRun, Controls::parlorRunTicks,
+                                "parlor"};
 constexpr CpuRoute stairsReplay{"stairs-run", std::size(sections), Controls::stairsRun, Controls::stairsRunTicks,
                                 "stairs"};
 constexpr CpuRoute foyerReplay{"foyer-run", std::size(sections), Controls::foyerRun};
@@ -7584,7 +7662,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "stairs-run") {
+    if (route.name == "parlor-run") {
+        CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 2);
+        CHECK(stage.form == Form::Super && stage.player.x == 7433181 && stage.player.y == 1264 * Body::unit);
+        CHECK(stage.ticks == 1427 && stage.remainingFixed() == 1503436);
+        CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
+    } else if (route.name == "stairs-run") {
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 5837002 && stage.player.y == 1200 * Body::unit && stage.ticks == 1046);
         CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
@@ -7883,9 +7966,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-doorway" || option == "--benchmark-loft" ||
                      option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
                      option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer" ||
-                     option == "--benchmark-stairs";
+                     option == "--benchmark-stairs" || option == "--benchmark-parlor";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-stairs"     ? stairsReplay
+        CpuRoute route = option == "--benchmark-parlor"     ? parlorReplay
+                         : option == "--benchmark-stairs"   ? stairsReplay
                          : option == "--benchmark-foyer"    ? foyerReplay
                          : option == "--benchmark-lagoon"   ? lagoonReplay
                          : option == "--benchmark-surge"    ? surgeReplay
@@ -7920,7 +8004,8 @@ int main(int argc, char **argv) {
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
-                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs]"
+                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs|"
+                     "benchmark-parlor]"
                      " ROM]\n";
         return 2;
     }

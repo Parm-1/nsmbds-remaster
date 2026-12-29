@@ -304,7 +304,7 @@ void Stage::respawn(Form initial) {
     placedCoinMask = 0;
     afterStomp = false;
     starCoinMask = savedStars;
-    recovery = transform = protection = star = 0;
+    growthDelay = recovery = transform = protection = star = 0;
     requested = form = previous = initial;
     place(course->find(retryRoom ? course->checkpoint->entry : home->spawnId));
 }
@@ -781,6 +781,10 @@ bool Stage::enterPassage(Controls input) {
     } else if (side && contact.ProbePipeEntranceSide(&target, dx < 0)) {
         mouth = dx < 0 ? Pipe::Right : Pipe::Left;
     } else if (input.vertical < 0 && !dx && wasGrounded && player.grounded && !(player.y & 0xf000)) {
+        // The exit action locks out re-entry for its first 14 active ticks.
+        if (door.house && exitProtection > SLOT_PLAYER_EXIT_INVULNERABLE_TIMER - 14) {
+            return false;
+        }
         contact.door = true;
         if (!contact.ProbeDoorEntrance(&target)) {
             return false;
@@ -803,11 +807,16 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
+        door.house = course->ghostHouse() || course->ghostSideRoom();
         door.drop = roomRules.battery && destination->mummyRoom();
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
         door.schedule(std::max(0, std::abs(player.x - target.x) / unit - 3), roomRules.nets);
+        // Paging the larger corridor back in takes one more tick.
+        if (course->ghostSideRoom()) {
+            ++door.transferAt;
+        }
     }
     transit.sceneStep = !contact.door;
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
@@ -1048,8 +1057,10 @@ void Stage::advanceSand(const Body &before) {
                 state.contacts = 0;
             }
             // The extended switch has a moving collider, including its
-            // sides. Wall jumps may start here before the brick below.
-            if (!at.inverted && p.y > top + 3 * unit && p.y - height() < top + tileSize && (!p.grounded || pressed)) {
+            // sides. The raised Ghost House cap also stops a grounded
+            // run. Jump onto its top to trigger the return switch.
+            if (!at.inverted && p.y > top + 3 * unit && p.y - height() < top + tileSize &&
+                (!p.grounded || pressed || course->ghostHouse())) {
                 int side = p.vx > 0 ? 1 : -1;
                 int edge = x + (side > 0 ? -8 : 24) * unit;
                 if (pressed && before.x >= x + 17 * unit && before.x <= x + 25 * unit && p.y >= top + 4 * unit &&
@@ -1423,7 +1434,7 @@ void Stage::advanceDoor() {
     if (door.exitWait) {
         // The scroll and player arrive one update before the destination
         // actors. Patrols then hold their spawn pose until the door closes.
-        if ((door.paired || roomRules.nets) && door.exitWait == door.netReveal()) {
+        if (roomRules.nets && door.exitWait == door.netReveal()) {
             advanceNetKoopas(viewOrigin(), false);
         }
         if (!--door.exitWait) {
@@ -1441,11 +1452,16 @@ void Stage::advanceDoor() {
                 player.y += player.vy;
                 return;
             }
-            player.grounded = (flags(player.x, player.y) & solid) != 0;
-            player.vy = player.grounded ? 2 * unit : 0;
+            auto surface = flags(player.x, player.y);
+            bool crest = door.house && (surface & 0x2000ff) == 0x20000a;
+            player.grounded = crest || (surface & solid) != 0;
+            if (crest) {
+                floorShape = 10;
+            }
+            player.vy = player.grounded && !crest ? 2 * unit : 0;
             doorStartup = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
-            if (door.paired) {
+            if (door.paired && roomRules.nets) {
                 advanceNetKoopas(viewOrigin(), false);
             }
         }
@@ -1458,11 +1474,13 @@ void Stage::advanceDoor() {
     }
     if (++door.age == door.transferAt) {
         bool passage = door.passage;
+        bool house = door.house;
         bool paired = transit.exit->door();
         bool behind = net.behind;
         int direction = facing;
         transfer();
         door.passage = passage;
+        door.house = house;
         door.paired = paired;
         door.drop = passage && course->mummyRoom();
         door.bridge = course->bridge.has_value();
@@ -1480,7 +1498,10 @@ void Stage::advanceDoor() {
             door.exitWait = door.netReveal();
             facing = direction;
         }
-        if (paired) {
+        if (house) {
+            cameraLead = 0;
+            leadLimited = false;
+        } else if (paired) {
             // The destination keeps the player on the same face of the net.
             net.behind = behind;
         } else if (roomRules.nets) {
@@ -1644,7 +1665,7 @@ g3::Camera Stage::camera(bool collision) const {
         view.setCounters(coins, seconds());
         return view;
     }
-    if ((door.arena || door.passage) && door.entering && door.age >= door.closeAt + 43) {
+    if ((door.arena || door.passage || door.house) && door.entering && door.age >= door.closeAt + 43) {
         // The later towers and castle passages latch the new camera
         // one tick before the player changes rooms, with the iris shut.
         if (door.age + 1 == door.transferAt && (door.passage || transit.destination->secondTower() || roomRules.nets)) {
@@ -1659,7 +1680,7 @@ g3::Camera Stage::camera(bool collision) const {
         view.setIris(g3::Camera::blackPhase - std::min(left, g3::Camera::blackPhase - 1));
         return view;
     }
-    unsigned hold = door.paired ? Door::emerge : door.passage ? 41 : door.arena ? 44 : 0;
+    unsigned hold = door.revealHold();
     auto wait = door.exitWait > hold ? door.exitWait - hold : 0;
     if (wait) {
         view.setIris(std::min(wait, g3::Camera::blackPhase));
@@ -3006,8 +3027,9 @@ void Stage::walkPokey(Body &b) {
 // collision rules so walkers and items never run player-only checks.
 template <Stage::Probes kind> bool Stage::move(Body &b) {
     constexpr bool controlled = kind == Probes::Player;
-    constexpr bool centerFoot = kind == Probes::CenterFoot;
-    const int side = (centerFoot ? 6 : 7) * unit, foot = 5 * unit;
+    constexpr bool flung = kind == Probes::Flung;
+    constexpr bool centerFoot = kind == Probes::CenterFoot || flung;
+    const int side = (flung ? 8 : centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
     int upper = controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
                 : controlled && swimming          ? gSwimBoundsSetRow0[2].mSecond
@@ -3079,7 +3101,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
         x += pushed;
     }
     int edge = x + probe;
-    int lowerY = y - 4 * unit, upperY = y - upper;
+    int lowerY = y - (flung ? 2 : 4) * unit, upperY = y - (flung ? 13 * unit : upper);
     auto lowerFlags = flags(edge, lowerY);
     auto upperFlags = (upperY >> 16) == (lowerY >> 16) ? lowerFlags : flags(edge, upperY);
     bool lowerWall = lowerFlags & solid;
@@ -5033,7 +5055,12 @@ void Stage::strike(int x, int y, unsigned info) {
     }
     // Keep a solid, invisible cell while the animated block is drawn.
     replace(x, y, 8);
-    bumps.push_back({{column + tileSize / 2, row + tileSize, 0, -0x2000}, row + tileSize, reward, result, isBrick});
+    auto &bump = bumps.emplace_back(
+        Bump{{column + tileSize / 2, row + tileSize, 0, -0x2000}, row + tileSize, reward, result, isBrick});
+    // ReactiveObject selects the swinging block by its strike index.
+    if (!isBrick && index == 16 && reward == Reward::Mushroom) {
+        bump.orbit = player.x > bump.body.x ? -1 : 1;
+    }
 }
 
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
@@ -5340,6 +5367,19 @@ bool Stage::firePalette() const {
     return (transform && (transform / 6 & 1) ? previous : form) == Form::Fire;
 }
 
+// ContentBlock::AdvanceOrbit sweeps 8 steps around a 32-pixel
+// pivot and retraces the arc. Keep the home cell fixed for room exits.
+std::array<std::int16_t, 2> Bump::turn() const {
+    int step = std::abs(orbit) - 1;
+    return turnAt((orbit < 0 ? -1 : 1) * std::min(step, 16 - step) * 0x300);
+}
+
+Body Bump::pose() const {
+    auto [c, s] = turn();
+    int offset = orbit < 0 ? -32 : 32;
+    return {body.x + offset * (Body::unit - c), homeY - offset * s};
+}
+
 void Stage::updateRewards() {
     auto &p = player;
     advanceAndErase(items, [&](Item &item) {
@@ -5359,7 +5399,29 @@ void Stage::updateRewards() {
             addCoin();
             return true;
         }
-        if (item.rise) {
+        if (item.flung) {
+            // The launched mushroom passes through its parent until the
+            // hold expires, then rebounds and keeps scalar speed on slopes.
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            if (item.age < 6) {
+                b.x += b.vx;
+                b.y += b.vy;
+            } else {
+                int speed = std::abs(b.vx);
+                if (b.grounded) {
+                    auto floor = flags(b.x, b.y);
+                    unsigned shape = floor & 255;
+                    if ((floor & 0x200000) && shape < std::size(slopeSteps)) {
+                        b.vx = scaled(b.vx, slopeSteps[shape].cosine);
+                    }
+                }
+                move<Probes::Flung>(b);
+                if (b.grounded) {
+                    speed = gContentVelocityXBySide[0];
+                }
+                b.vx = b.vx < 0 ? -speed : speed;
+            }
+        } else if (item.rise) {
             int step = std::min(item.rise, riseSpeed);
             item.rise -= step;
             b.y -= step;
@@ -5383,14 +5445,17 @@ void Stage::updateRewards() {
             b.column() > course->left + course->width + 32) {
             return true;
         }
-        if (item.rise > 8 * unit || transform || std::abs(b.x - p.x) >= 13 * unit || p.y - b.y >= height() ||
-            b.y - p.y >= 16 * unit) {
+        if (item.rise > 8 * unit || transform || std::abs(b.x - p.x) >= (item.flung ? 12 : 13) * unit ||
+            p.y - b.y >= height() || b.y - p.y >= 16 * unit) {
             return false;
         }
         switch (item.kind) {
             case Reward::Mushroom:
                 if (form == Form::Small) {
                     requested = Form::Super;
+                    if (item.flung) {
+                        growthDelay = 3;
+                    }
                 }
                 break;
             case Reward::Flower:
@@ -5408,8 +5473,25 @@ void Stage::updateRewards() {
         return true;
     });
     advanceAndErase(bumps, [&](Bump &bump) {
-        if (bump.entering) {
+        if (bump.entering && !bump.orbit) {
             bump.entering = false;
+            return false;
+        }
+        if (bump.orbit) {
+            bool left = bump.orbit < 0;
+            if (std::abs(bump.orbit) == 6) {
+                auto at = bump.pose();
+                at.x += (left ? -6 : 6) * unit;
+                at.y -= 12 * unit;
+                at.vx = gFastRunSpeedByFacing[left];
+                at.vy = -0x3a00;
+                items.push_back({at, bump.reward, 0, 0, false, true});
+            }
+            if (std::abs(bump.orbit) == 17) {
+                replace(bump.body.x, bump.homeY - tileSize, bump.result);
+                return true;
+            }
+            bump.orbit += left ? -1 : 1;
             return false;
         }
         auto &b = bump.body;
@@ -5854,7 +5936,7 @@ void Stage::die() {
     requested = form;
     transit = {};
     pound = {};
-    recovery = transform = protection = star = 0;
+    growthDelay = recovery = transform = protection = star = 0;
     ++deaths;
     deathTicks = 1;
     player.y -= 2 * unit;
@@ -6328,6 +6410,18 @@ void Stage::step(Controls input) {
         }
         return;
     }
+    // The flung pickup starts two actor updates before the model
+    // pause. On release the player moves one step before actors resume.
+    if (growthDelay > 1) {
+        if (requested != form) {
+            changeForm(requested);
+        }
+        ++ticks;
+        if (--growthDelay == 1) {
+            recovery = 1;
+        }
+        return;
+    }
     if (requested != form) {
         changeForm(requested);
         return;
@@ -6344,7 +6438,8 @@ void Stage::step(Controls input) {
         --recovery;
         return;
     }
-    ticks += !firstStep && deathTicks <= 1;
+    ticks += !firstStep && !growthDelay && deathTicks <= 1;
+    growthDelay = 0;
     auto &p = player;
     if (deathTicks) {
         // StartDeadPose pauses the player, then StartDeathRise launches

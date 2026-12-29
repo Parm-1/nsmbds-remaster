@@ -1151,7 +1151,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
-                return e.door() && (e.targetArea == room->address.area || room->ironHall());
+                return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
+                                    room->ghostSideRoom());
             });
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
@@ -3433,7 +3434,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.paletteShift += shift;
     }
     for (auto &b : stage.bumps) {
-        sprite(b.brick ? brick : question[(view.options >> 5) & 3], b.body, 1, 0.45f);
+        auto draw = b.brick ? brick : question[(view.options >> 5) & 3];
+        if (b.orbit) {
+            draw.rotateZ = true;
+            draw.turn = b.turn();
+        }
+        sprite(draw, b.orbit ? b.pose() : b.body, 1, 0.45f);
     }
     for (auto &item : stage.items) {
         if (item.pending) {

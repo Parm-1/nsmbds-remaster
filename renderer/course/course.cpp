@@ -1371,11 +1371,15 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                           (room.secondTower() && e.targetArea == 3) || (room.netTower() && e.targetArea == 2));
             bool passage =
                 e.door() && ((room.ironHall() && e.targetArea == 2) || (room.batteryHall() && e.targetArea == 3));
-            bool door = e.door() && (arena || passage || e.targetArea == room.address.area);
+            // The side rooms share an area but use separate views. Match
+            // the return link before making a cross-area door traversable.
+            bool house =
+                e.door() && ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1));
+            bool door = e.door() && (arena || passage || house || e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door && !arena && !passage) {
+            if (door && !arena && !passage && !house) {
                 auto exit = room.find(e.targetId);
                 if (!exit || (exit->type != 0 && !(room.netTower() && exit->door()))) {
                     continue;
@@ -1385,7 +1389,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
             if (exit && exit->view == target->viewId && exit->acceptsPassage(door) &&
-                (!arena || target->towerBoss || target->bridge)) {
+                (!arena || target->towerBoss || target->bridge) &&
+                (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&
+                            (target->ghostHouse() || target->ghostSideRoom())))) {
                 rooms.push_back(std::move(target));
             }
         }

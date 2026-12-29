@@ -1266,6 +1266,30 @@ struct Controls {
     static Controls stairsRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : stairs(tick - lagoonRunTicks);
     }
+    // Enter the first side room, hit the swinging block, catch its
+    // mushroom, and take the return door back into the lower hall.
+    static constexpr unsigned parlorTicks = 2080, parlorRunTicks = lagoonRunTicks + parlorTicks;
+    static Controls parlor(unsigned tick) {
+        if (tick < stairsTicks) {
+            return stairs(tick);
+        }
+        if (tick < 1061 || (tick >= 1613 && tick < 1629)) {
+            return {0, false, false, -1};
+        }
+        if (tick < 1397) {
+            return {-1, true};
+        }
+        if (tick >= 1447 && tick < 1521) {
+            return {1, true};
+        }
+        if (tick >= 1629 && tick < parlorTicks) {
+            return {1, true};
+        }
+        return {0, false, tick >= 1420 && tick < 1445};
+    }
+    static Controls parlorRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : parlor(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1742,6 +1766,7 @@ struct Item {
     int rise; // remaining distance below the top of its source block
     unsigned age = 0;
     bool pending = false;
+    bool flung = false;
 };
 
 struct Koopa {
@@ -1778,6 +1803,10 @@ struct Bump {
     std::uint16_t result;
     bool brick;
     bool entering = true;
+    // Signed step plus one, zero for an ordinary vertical bump.
+    std::int8_t orbit = 0;
+    std::array<std::int16_t, 2> turn() const;
+    Body pose() const;
 };
 
 struct GroundPound {
@@ -2113,6 +2142,7 @@ class Stage {
     }
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     bool submergedDeath = false;
+    std::uint8_t growthDelay = 0;
     int cameraX, cameraY;
     PathScroll scroll;
     Bellows bellows;
@@ -2128,7 +2158,7 @@ class Stage {
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
     // True when the descending foot caught a corner at the side probe.
-    enum class Probes { Player, BothFeet, CenterFoot };
+    enum class Probes { Player, BothFeet, CenterFoot, Flung };
     template <Probes kind> bool move(Body &b);
     void replace(int x, int y, std::uint16_t tile);
     void spawn(Course::ViewOrigin);
@@ -2393,19 +2423,24 @@ public:
         // A door on both sides plays the destination's opening and
         // closing clips around the colour fade before control resumes.
         static constexpr unsigned emerge = 2 * opening + fade + 11;
-        bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false;
+        bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false,
+             house = false;
         unsigned age = 0, closeAt = 0, transferAt = 0, exitWait = 0;
+        // The Ghost House reveals the room before the door starts to open.
+        unsigned revealHold() const {
+            return paired ? emerge + (house ? 41 : 0) : passage ? 41 : arena ? 44 : 0;
+        }
         // An unpaired exit stands on the floor and takes its first
         // simulation step on the last update of the reveal.
         unsigned netReveal() const {
-            return paired ? reveal + emerge : reveal - 1;
+            return paired ? reveal + revealHold() : reveal - 1;
         }
         void schedule(unsigned approach, bool fromNets) {
             closeAt = opening + approach + fade;
             // The third tower loads its arena one step earlier than
             // either of the previous two on a clean boot.
             unsigned arenaHold = fromNets ? 119 : 120;
-            transferAt = closeAt + (bridge ? 142 : arena ? arenaHold : drop ? 131 : passage ? 115 : 66);
+            transferAt = closeAt + (bridge ? 142 : arena ? arenaHold : drop ? 131 : passage ? 115 : house ? 94 : 66);
         }
     } door;
     struct Cannon {
