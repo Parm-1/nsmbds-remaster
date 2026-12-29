@@ -1029,7 +1029,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool paragoombas = false, batteries = false;
+    bool paragoombas = false, batteries = false, nets = false;
     bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1047,6 +1047,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
+            nets |= room->netTower();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
             groundPlants |= !room->groundPlants.empty();
@@ -1121,11 +1122,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -1192,6 +1194,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             for (unsigned i = 0; i < character.paddle.size(); ++i) {
                 character.paddle[i] = player(finishing, 61, 2 * i);
+            }
+        }
+        if (nets) {
+            // gStartAnimationTable rows 0x70, 0x71, 0x74 and 0x75.
+            // A single set of poses serves both faces of the net.
+            character.netWait = player(finishing, 34, 0, Pose::View::Front);
+            for (unsigned i = 0; i < character.climb.size(); ++i) {
+                character.climb[i] = player(finishing, 33, 5 * i, Pose::View::Front);
+                character.across[i] = player(finishing, 38, 5 * i, Pose::View::Front);
+            }
+            for (unsigned i = 0; i < character.punch.size(); ++i) {
+                character.punch[i] = player(finishing, 37, 3 * i, Pose::View::Front);
             }
         }
         if (cannons) {
@@ -1321,6 +1335,42 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             p.animate(wave, 4 * i, parent);
             banner.shape(p, 1, 0, 0, 0);
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
+        }
+    }
+    if (nets) {
+        // One resident strip, split at the pivot to match the two DS
+        // quads. Vulkan projects its six vertices from the turn alone.
+        Resource image{cart.file(FILE_ENEMY_I_KAITEN_AMI_NSBTX)};
+        TextureBank wire(gpu, image.at(image.word(16)), 0x6b000, 0x17e00);
+        auto m = wire.material(0, 0);
+        unsigned base = cache.vertices.size();
+        panel.first = cache.indices.size();
+        for (int x : {-96, 0, 96}) {
+            for (int y : {32, -32}) {
+                cache.vertices.push_back(
+                    {{float(x), float(y), 0, 1}, float(96 + x), float(32 - y), 0xffffffffu, m.texture, m.palette});
+            }
+        }
+        for (auto i : {0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5}) {
+            cache.indices.push_back(g3::Index(i));
+        }
+        panel = cache.finish(panel, base);
+        panel.yaw = panel.curved = true;
+
+        Model ball(gpu, cart.file(FILE_ENEMY_BILIKYU_NSBMD), 0, 0x6d000, 0x17e20);
+        Pose pose(Pose::View::Front);
+        constexpr unsigned bones[] = {0, 0, 1, 1, 1};
+        pose.animate(Resource{cart.file(FILE_ENEMY_BILIKYU_NSBCA)}.at(20).item(0), 0, bones);
+        ball.shape(pose, 1, 0, 0, 0);
+        ball.shape(pose, 1, 1, 0, 0);
+        spark = cache.append(pose, 1.f);
+        Resource discharge{cart.file(FILE_ENEMY_ELEC_NSBMD)};
+        TextureBank arcs(gpu, discharge.at(discharge.word(20)), 0x6d200, 0x17ea0);
+        for (unsigned i = 0; i < electricity.size(); ++i) {
+            base = cache.vertices.size();
+            g3::Actor a{unsigned(cache.indices.size()), 0, {}};
+            cache.rectangle(base, arcs.material(i, 0), -16, -16, 16, 16);
+            electricity[i] = cache.finish(a, base);
         }
     }
     if (cannons || hasBellows) {
@@ -2498,6 +2548,104 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
     }
 }
 
+void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
+    for (auto &lift : stage.pulleys) {
+        int left = lift.origin.x - int(view.x), y = lift.origin.y - int(view.y);
+        int right = left + lift.origin.spacing;
+        if (left >= 282 || right < -26) {
+            continue;
+        }
+        auto link = crossbar;
+        link.anchor = {float(left + 4), float(y - 8), (right - left - 8) / 16.f, 0.72f};
+        visible.push_back(link);
+        auto wheel = pulleyWheel;
+        wheel.turn = fixedTurn(lift.angle);
+        for (int side : {0, 1}) {
+            int x = side ? right : left;
+            if (x < -26 || x >= 282) {
+                continue;
+            }
+            wheel.anchor = {float(x + (side ? -4 : 4)), float(y - 4), 1, 0.68f};
+            visible.push_back(wheel);
+            auto line = cable;
+            line.anchor = {float(x), float(y - 4), 1, 0.72f};
+            line.scaleY = (4 + ((lift.length(side) + 4095) >> 12)) / 16.f;
+            visible.push_back(line);
+            int top = ((lift.top(side) + 4095) >> 12) - int(view.y);
+            if (top < 196 && top > -20) {
+                auto draw = pulleyLift;
+                draw.anchor = {float(x), float(top + 8), 1, 0.65f};
+                draw.turn = lift.platforms[side].turn;
+                visible.push_back(draw);
+            }
+        }
+    }
+    for (auto &s : stage.activeSprings()) {
+        float x = s.x - view.x, y = s.y - view.y;
+        if (x < -48 || x > 304 || y < -s.height - 12 || y > 196) {
+            continue;
+        }
+        auto draw = springs[s.height / 16 - 1];
+        draw.anchor = {x, y, 1, 0.65f};
+        draw.scaleY = s.displacement / 4096.f;
+        visible.push_back(draw);
+    }
+    for (auto &m : stage.mushrooms) {
+        if (!m.active) {
+            continue;
+        }
+        float x = m.x / float(Body::unit) - view.x, y = m.base / float(Body::unit) - view.y;
+        float h = m.height / float(Body::unit);
+        float tip = x - m.turn[1] * h / 8192.f, radius = 34.f + m.width * 16;
+        if (std::max(x + 16, tip + radius) < 0 || std::min(x - 16, tip - radius) > 256 || y < -radius ||
+            y - h - radius > 192) {
+            continue;
+        }
+        auto draw = platforms[m.texture][m.width];
+        draw.anchor = {x, y, 1, 0.68f};
+        draw.turn = m.turn;
+        draw.scaleY = h;
+        visible.push_back(draw);
+    }
+}
+
+void Models::drawNets(const Stage &stage, g3::Camera view) {
+    const auto &net = stage.net;
+    for (unsigned i = 0; i < stage.room().netPanels.size(); ++i) {
+        auto at = stage.room().netPanels[i];
+        int x = at.x - int(view.x), y = at.y - int(view.y);
+        if (x < -104 || x > 360 || y < -52 || y > 244) {
+            continue;
+        }
+        auto &strip = visible.emplace_back(panel);
+        // A stationary panel needs only the sign of its horizontal
+        // scale. Leave turn at zero to skip vertex projection.
+        unsigned bit = 1u << i;
+        bool reversed = net.flipped & bit;
+        strip.anchor = {float(x), float(y), reversed ? -1.f : 1.f, 0.48f};
+        if (net.turning == bit) {
+            strip.anchor[2] = 1.f;
+            strip.turn = fixedTurn((reversed ? 0x8000 : 0) + net.angle);
+        }
+    }
+    for (auto &enemy : stage.room().sparks) {
+        int y = enemy.y - int(view.y);
+        if (y < -32 || y > 224) {
+            continue;
+        }
+        Body at = stage.sparkPosition(enemy);
+        bool behind = bool(net.flipped & enemy.panel) !=
+                      (net.turning && net.turning == enemy.panel && net.angle >= 0x4000 && net.angle <= 0xc000);
+        float depth = behind ? 0.72f : 0.31f;
+        float px = float(at.x) / Body::unit - view.x;
+        float py = float(at.y) / Body::unit - view.y;
+        if (px >= -20 && px <= 276 && py >= -16 && py <= 240) {
+            visible.emplace_back(spark).anchor = {px, py, 1.f, depth};
+            visible.emplace_back(electricity[(stage.ticks / 4) & 1]).anchor = {px, py, 1.f, depth - 0.1f};
+        }
+    }
+}
+
 std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     visible.clear();
     if (view.wipePhase() == g3::Camera::blackPhase) {
@@ -2529,6 +2677,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         pose = line.heldTicks <= 36 ? character.grab[(line.heldTicks - 1) / 12] : character.swing[phase >> 13];
         pose.rotateZ = true;
         pose.turn = fixedTurn(stage.facing * line.riderAngle);
+    }
+    if (stage.hasNets()) {
+        const auto &net = stage.net;
+        drawNets(stage, view);
+        if (net.active && !stage.dying()) {
+            unsigned key = (net.frame / 40) % character.climb.size();
+            pose = net.punch ? character.punch[std::min(3u, net.punch / 3)]
+                   : p.vy    ? character.climb[key]
+                   : p.vx    ? character.across[key]
+                             : character.netWait;
+            pose.yaw = true;
+            pose.turn = fixedTurn(net.angle + (net.behind ? 0 : 0x8000));
+        }
     }
     if (stage.hanging && !stage.dying()) {
         pose = stage.handFrame ? character.traverse[(stage.handFrame - 1) / 10] : character.grip;
@@ -2737,7 +2898,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                                      : deathPoseKeys + (tick - Stage::deathPause - 1) / swimDeathStep;
             add(swimDeath.at(key), p, 1, 0.25f);
         } else {
-            add(pose, p, pose.yaw ? 1 : stage.facing, 0.25f);
+            add(pose, p, pose.yaw ? 1 : stage.facing, stage.net.behind ? 0.65f : 0.25f);
         }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
@@ -2762,7 +2923,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.hasMechanisms()) {
         drawMechanisms(stage, view);
     }
-    if (sky && (stage.room().cloudZone || !stage.plants.empty())) {
+    if (sky && stage.hasSkyActors()) {
         for (auto &plant : stage.plants) {
             int extent = plant.extension();
             if (!extent) {
@@ -2903,63 +3064,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
         }
     }
-    for (auto &lift : stage.pulleys) {
-        int left = lift.origin.x - int(view.x), y = lift.origin.y - int(view.y);
-        int right = left + lift.origin.spacing;
-        if (left >= 282 || right < -26) {
-            continue;
-        }
-        auto link = crossbar;
-        link.anchor = {float(left + 4), float(y - 8), (right - left - 8) / 16.f, 0.72f};
-        visible.push_back(link);
-        auto wheel = pulleyWheel;
-        wheel.turn = fixedTurn(lift.angle);
-        for (int side : {0, 1}) {
-            int x = side ? right : left;
-            if (x < -26 || x >= 282) {
-                continue;
-            }
-            wheel.anchor = {float(x + (side ? -4 : 4)), float(y - 4), 1, 0.68f};
-            visible.push_back(wheel);
-            auto line = cable;
-            line.anchor = {float(x), float(y - 4), 1, 0.72f};
-            line.scaleY = (4 + ((lift.length(side) + 4095) >> 12)) / 16.f;
-            visible.push_back(line);
-            int top = ((lift.top(side) + 4095) >> 12) - int(view.y);
-            if (top < 196 && top > -20) {
-                auto draw = pulleyLift;
-                draw.anchor = {float(x), float(top + 8), 1, 0.65f};
-                draw.turn = lift.platforms[side].turn;
-                visible.push_back(draw);
-            }
-        }
-    }
-    for (auto &s : stage.activeSprings()) {
-        float x = s.x - view.x, y = s.y - view.y;
-        if (x < -48 || x > 304 || y < -s.height - 12 || y > 196) {
-            continue;
-        }
-        auto draw = springs[s.height / 16 - 1];
-        draw.anchor = {x, y, 1, 0.65f};
-        draw.scaleY = s.displacement / 4096.f;
-        visible.push_back(draw);
-    }
-    for (auto &m : stage.mushrooms) {
-        if (!m.active) {
-            continue;
-        }
-        float x = m.x / float(Body::unit) - view.x, y = m.base / float(Body::unit) - view.y;
-        float h = m.height / float(Body::unit);
-        float tip = x - m.turn[1] * h / 8192.f, radius = 34.f + m.width * 16;
-        if (std::max(x + 16, tip + radius) < 0 || std::min(x - 16, tip - radius) > 256 || y < -radius ||
-            y - h - radius > 192) {
-            continue;
-        }
-        auto draw = platforms[m.texture][m.width];
-        draw.anchor = {x, y, 1, 0.68f};
-        draw.turn = m.turn;
-        draw.scaleY = h;
-        visible.push_back(draw);
+    if (stage.hasMushroomPlatforms()) {
+        drawMushrooms(stage, view);
     }
     for (auto &coin : stage.starCoins) {
         static constexpr std::array<std::int16_t, 2> turns[] = {
@@ -2984,7 +3090,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
-    if (stage.room().sewerRoom() || !stage.dunes.empty() || !stage.groundPlants.empty()) {
+    if (stage.hasSewerActors()) {
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
             return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||

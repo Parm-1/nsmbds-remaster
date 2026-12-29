@@ -5092,6 +5092,71 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     std::cout << "coast_run_frames=" << Controls::coastRunTicks << " coins=" << s.coins << '\n';
 }
 
+// Branch from the cleared course, keeping the original stage for the
+// alternate 3-2 inputs below. Hash each step against the USA cartridge.
+static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
+    CHECK(Controls::startsNextCourse(Controls::skywayRunTicks) && s.advance());
+    CHECK(s.room().netTower() && s.room().cannons.size() == 3);
+    CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
+    CHECK(s.coins == 93 && s.extraLives == 3 && s.completedStars == 15 && !s.starCoinMask);
+    auto deaths = s.deaths;
+    std::uint32_t hash = 2166136261u;
+    unsigned turns = 0;
+    for (unsigned t = 0; t < Controls::fenceTicks; ++t) {
+        s.step(Controls::fence(t));
+        CHECK(s.ticks == t && !s.dying() && !s.cleared());
+        hash = towerSample(hash, s);
+        turns += s.net.turning != 0;
+        if (t == 492) {
+            CHECK(s.net.active && s.net.turning && !s.net.behind);
+            CHECK(s.player.x == 1296 * Body::unit && !s.player.vx && !s.player.vy);
+        }
+        for (const auto &draw : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x80073c6eu && turns == 64);
+    CHECK(s.net.active && s.net.behind && s.net.flipped && !s.net.turning && !s.net.shock);
+    CHECK(s.player.x == 1360 * Body::unit && s.player.y == 2248 * Body::unit);
+    CHECK(!s.atCheckpoint() && !s.canAdvance() && deaths == s.deaths);
+    std::cout << "fence_run_frames=" << Controls::fenceRunTicks << " coins=" << s.coins << '\n';
+
+    auto alternate = [&](unsigned ticks, auto input) {
+        s.restart();
+        CHECK(!s.net.active && !s.net.flipped && !s.net.behind);
+        std::uint32_t result = 2166136261u;
+        for (unsigned t = 0; t < ticks; ++t) {
+            s.step(input(t));
+            result = towerSample(result, s);
+            s.dirty.clear();
+        }
+        return result;
+    };
+    // Climb sideways into a wall and let go at the lower edge.
+    CHECK(alternate(636, [](unsigned t) {
+              if (t < 357) {
+                  return Controls::fence(t);
+              }
+              return Controls{int(t >= 412 && t < 537), false, false, t < 537 ? -1 : t < 621 ? 1 : 0};
+          }) == 0x735ae3b5u);
+    // Catch the net again after jumping into a low ceiling.
+    CHECK(alternate(694, [](unsigned t) {
+              if (t < 447) {
+                  return Controls::fence(t);
+              }
+              return Controls{0, false, (t >= 482 && t < 514) || (t >= 574 && t < 604), -1};
+          }) == 0xf7393189u);
+    // Crossing on the near side makes contact with the electric hazard.
+    CHECK(alternate(630, [](unsigned t) {
+              if (t < 447) {
+                  return Controls::fence(t);
+              }
+              return Controls{int(t >= 485 && t < 565), false, false, t < 485 || (t >= 565 && t < 620) ? -1 : 0};
+          }) == 0xecdd24d5u);
+    CHECK(s.dying() && s.deaths == deaths + 1 && !s.net.active);
+}
+
 static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
     CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
@@ -5177,8 +5242,10 @@ static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(hash == 0xf0066cc6u && scroll == 0x8eef847cu);
     CHECK(s.cleared() && s.goal.timeBonus == 17250 && s.goal.points == 800 && !s.goal.oneUp);
     CHECK(s.coins == 93 && s.extraLives == 3 && s.stomps == 2 && s.deaths == priorDeaths);
-    CHECK(s.starCoinMask == 2 && s.completedStars == 14 && !s.canAdvance());
+    CHECK(s.starCoinMask == 2 && s.completedStars == 14 && s.canAdvance());
     std::cout << "skyway_run_frames=" << Controls::skywayRunTicks << " coins=" << s.coins << '\n';
+
+    fenceClimb(s, models, gpu);
 
     // Jump earlier and brake through the landing on the second cap.
     // On the last jump the small player just clears the underside of
@@ -5225,7 +5292,7 @@ static void skywayClear(Stage &s, Models &models, const Resources &gpu) {
 
 static std::array<Address, 3> skywayRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 16);
+    level.preloadNext(cart, 17);
     struct SandResources final : Resources {
         std::array<g3::Word, 2> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
@@ -6217,9 +6284,10 @@ constexpr unsigned boundaries[]{0,
                                 Controls::driftRunTicks,
                                 Controls::mummyRunTicks,
                                 Controls::coastRunTicks,
-                                Controls::treetopsRunTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3",    "tower",  "1-4",   "1-5",   "castle", "2-1",     "2-2",
-                                      "2-3", "2-4", "wheels", "blocks", "drift", "mummy", "coast",  "treetops"};
+                                Controls::skywayRunTicks,
+                                Controls::fenceRunTicks};
+constexpr std::string_view sections[]{"1-1", "1-2", "1-3",    "tower",  "1-4",   "1-5",   "castle", "2-1",    "2-2",
+                                      "2-3", "2-4", "wheels", "blocks", "drift", "mummy", "coast",  "skyway", "fence"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -6240,9 +6308,10 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr CpuRoute skywayReplay{"skyway-run", std::size(sections), Controls::skywayRun, Controls::skywayRunTicks,
-                                "skyway"};
-constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections), Controls::treetopsRun};
+constexpr CpuRoute fenceReplay{"fence-run", std::size(sections), Controls::fenceRun};
+constexpr CpuRoute skywayReplay{"skyway-run", std::size(sections) - 1, Controls::skywayRun};
+constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections) - 1, Controls::treetopsRun,
+                                  Controls::treetopsRunTicks, "treetops"};
 constexpr CpuRoute coastReplay{"coast-run", 16, Controls::coastRun};
 constexpr CpuRoute jetsReplay{"jets-run", 16, Controls::jetsRun, Controls::jetsRunTicks, "jets"};
 constexpr CpuRoute shoalReplay{"shoal-run", 16, Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
@@ -6286,7 +6355,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "skyway-run") {
+    if (route.name == "fence-run") {
+        CHECK(skipped == (prepare ? 5528u : 0u));
+        CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
+        CHECK(stage.ticks == 600 && stage.coins == 93 && !stage.stomps && stage.completedStars == 15);
+        CHECK(stage.net.active && stage.net.flipped && stage.net.behind && !stage.net.turning);
+        CHECK(stage.player.x == 1360 * Body::unit && stage.player.y == 2248 * Body::unit);
+    } else if (route.name == "skyway-run") {
         CHECK(skipped == (prepare ? 5471u : 0u));
         CHECK(!stage.deaths);
         CHECK(stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
@@ -6515,9 +6590,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
-                     option == "--benchmark-skyway";
+                     option == "--benchmark-skyway" || option == "--benchmark-fence";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-skyway"     ? skywayReplay
+        CpuRoute route = option == "--benchmark-fence"      ? fenceReplay
+                         : option == "--benchmark-skyway"   ? skywayReplay
                          : option == "--benchmark-treetops" ? treetopsReplay
                          : option == "--benchmark-coast"    ? coastReplay
                          : option == "--benchmark-jets"     ? jetsReplay
@@ -6536,11 +6612,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2 || benchmark || option == "--coverage") {
-        std::cerr
-            << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
-               "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-               "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-               "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway] ROM]\n";
+        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
+                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
+                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
+                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
+                     "benchmark-fence] ROM]\n";
         return 2;
     }
     pacing();
@@ -6652,5 +6728,7 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, treetopsReplay);
         cpuSample<false>(cart, skywayReplay);
         cpuSample<true>(cart, skywayReplay);
+        cpuSample<false>(cart, fenceReplay);
+        cpuSample<true>(cart, fenceReplay);
     }
 }

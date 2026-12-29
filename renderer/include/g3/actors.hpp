@@ -33,6 +33,8 @@ struct Actor {
     bool rotateZ = false;
     // Curved platforms use scaleY for stalk length in native pixels.
     // The anchor is its base and turn is the cap rotation.
+    // With yaw alone, this bit selects a 192x64 rotating net.
+    // Its pivot is the centre of the strip and projection depth is 256.
     bool curved = false;
     // With rotateZ and yaw both set, pitch the side view first, then
     // turn in depth using anchor[2] and scaleY as yaw cosine and sine.
@@ -330,6 +332,15 @@ public:
                 float extent = std::abs(a.turn[1] / 4096.f) * box.depth;
                 x0 = std::min(box.left * c, box.right * c) - extent;
                 x1 = std::max(box.left * c, box.right * c) + extent;
+                if (a.yaw && a.curved) {
+                    // The near edge can grow as the far edge shrinks.
+                    // Bound both at the nearest depth, including the
+                    // two centre vertices. Use the same scale as Vulkan.
+                    float factor = 256.f / (256.f - 96.f * std::abs(a.turn[1] / 4096.f));
+                    cover(a, x0 * factor, x1 * factor, box.top * factor, box.bottom * factor);
+                    finish(a);
+                    continue;
+                }
             }
             if (a.swapAxes) {
                 cover(a, box.top, box.bottom, x0, x1);

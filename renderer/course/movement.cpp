@@ -103,7 +103,7 @@ template <class T, class Update> void advanceAndErase(std::vector<T> &actors, Up
 // The eight foot, head and side sensors often touch the same cell. All
 // offsets are whole pixels, so the pixel within the player's 16x16 cell
 // determines the exact list even when the position has a fractional part.
-consteval auto coinContacts(const TileBoundsRecord (&bounds)[3]) {
+consteval auto coinContacts(const TileBoundsRecord (&bounds)[4]) {
     std::array<std::uint32_t, 256> cells{};
     for (int y = 0; y < 16; ++y) {
         for (int x = 0; x < 16; ++x) {
@@ -308,13 +308,22 @@ void Stage::place(const Course::Entrance *entry) {
         return e.view == course->viewId && e.targetArea && (e.door() || e.pipe() != Pipe::None);
     });
     roomRules.treetops = course->treetopsCourse();
+    roomRules.nets = course->netTower();
+    roomRules.cloud = course->cloudCourse();
+    roomRules.sewer = course->sewerRoom();
+    roomRules.dune = course->duneCourse();
+    roomRules.battery = course->batteryHall();
+    roomRules.secondTower = course->secondTower();
+    roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery;
+    roomRules.lowLanding = roomRules.sewer || course->squareRoom();
+    roomRules.launchCamera = roomRules.cloud || roomRules.nets;
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
     bool fixedHorizon =
         roomRules.treetops || (course->coastCourse() && (course->address.area == 1 || course->underwater));
-    roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon;
-    roomRules.insetProbes = roomRules.walkingBounds || course->sewerRoom();
+    roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
+    roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
     roomRules.aquatic =
         course->fishCapacity() || !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty();
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
@@ -385,10 +394,14 @@ void Stage::place(const Course::Entrance *entry) {
     player.grounded = (flags(player.x, player.y) & solid) != 0;
     facing = 1;
     hanging = false;
+    net = {};
+    for (const auto &spark : course->sparks) {
+        net.lowest = std::max(net.lowest, (spark.y + 10) * unit);
+    }
     handFrame = 0;
     held = runHeld = startFall = jumping = false;
     jumpStage = jumpChain = turnTicks = turned = 0;
-    dunes.assign(course->dunes.size(), Dune{course->batteryHall()});
+    dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
@@ -467,7 +480,7 @@ void Stage::place(const Course::Entrance *entry) {
         auto &plant = plants.emplace_back(PipePlant{rim});
         // Horizontal and vertical mouths in the sand course use
         // different waits between emergence and retraction.
-        if (course->duneCourse()) {
+        if (roomRules.dune) {
             plant.exposed = rim.horizontal() ? 66 : 58;
         }
     }
@@ -516,7 +529,7 @@ void Stage::place(const Course::Entrance *entry) {
         auto &m = mushrooms.emplace_back(spawn);
         // During the entrance the visible mushrooms advance once
         // before the first player-controlled frame.
-        if (m.inRange(viewX, 0, false, (course->cloudCourse() || roomRules.treetops) ? 304 : 320)) {
+        if (m.inRange(viewX, 0, false, (roomRules.cloud || roomRules.treetops) ? 304 : 320)) {
             m.active = true;
             // World 3-2 runs that update during its entrance step.
             if (!roomRules.treetops) {
@@ -530,6 +543,9 @@ void Stage::place(const Course::Entrance *entry) {
                                 !ropes.empty() || !wheels.empty() || !squares.empty() || !hoppers.empty();
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
+    roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
+    roomRules.skyActors = course->cloudZone || !plants.empty();
+    roomRules.sewerActors = roomRules.sewer || !dunes.empty() || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.mechanisms = course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
@@ -557,7 +573,7 @@ void Stage::place(const Course::Entrance *entry) {
         cameraX = at.x - 96;
         leadLimited = cameraX <= course->left;
     }
-    if (course->cloudCourse()) {
+    if (roomRules.launchCamera) {
         cameraY = course->top + course->height - 192;
         upperFollow = course->walking.upper * unit;
         lowerFollow = course->walking.lower * unit;
@@ -605,7 +621,7 @@ void Stage::place(const Course::Entrance *entry) {
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
     }
-    if ((course->sewerRoom() || course->batteryHall() || course->mummyRoom()) && entry && !entry->slideEntry()) {
+    if ((roomRules.sewer || roomRules.battery || course->mummyRoom()) && entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
         cameraY = at.y - course->walking.upper;
@@ -641,8 +657,8 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead = 0;
         leadLimited = true;
         cameraX = at.x - 128;
-        cameraY = entry->y - (course->cloudCourse() ? course->walking.lower : 144);
-        if (course->secondTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
+        cameraY = entry->y - (roomRules.cloud ? course->walking.lower : 144);
+        if (roomRules.secondTower && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
             cameraX = entry->cameraOrigin.x;
             cameraY = entry->cameraOrigin.y;
         }
@@ -741,7 +757,7 @@ bool Stage::enterPassage(Controls input) {
     transit.targetY = -target.y;
     if (contact.door) {
         door.entering = true;
-        door.drop = course->batteryHall() && destination->mummyRoom();
+        door.drop = roomRules.battery && destination->mummyRoom();
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
@@ -769,8 +785,8 @@ int Stage::touchCannon(int oldX, int oldY, Controls input) {
             p.grounded = true;
             // The pipe tests the feet after this tick's horizontal
             // motion, including the final step of a running approach.
-            if (input.vertical > 0 && pound.phase == GroundPound::Phase::None && p.x - 5 * unit > x - tileSize &&
-                p.x + 4 * unit < x + tileSize) {
+            if (rim.vertical && input.vertical > 0 && pound.phase == GroundPound::Phase::None &&
+                p.x - 5 * unit > x - tileSize && p.x + 4 * unit < x + tileSize) {
                 cannon = {Cannon::Align, &rim};
                 p.vx = p.vy = 0;
                 p.grounded = false;
@@ -910,7 +926,7 @@ void Stage::advanceSand(const Body &before) {
         }
         // The lowering surface switches states on the event tick.
         // Displacement starts on its next update.
-        if (state.remaining && (!course->batteryHall() || state.remaining < duration)) {
+        if (state.remaining && (!roomRules.battery || state.remaining < duration)) {
             events.set(at.event);
         }
         if (at.retracts && state.remaining && state.remaining <= duration - 8) {
@@ -925,7 +941,7 @@ void Stage::advanceSand(const Body &before) {
             p.grounded = true;
             // The switch retracts in two steps. On the first step
             // the player drops immediately onto the moving cap.
-            groundTimer = course->batteryHall() && !pressed ? 1 : SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+            groundTimer = roomRules.battery && !pressed ? 1 : SLOT_PLAYER_GROUND_CONTACT_FRAMES;
             startFall = false;
             if (!pressed) {
                 ++state.contacts;
@@ -986,12 +1002,149 @@ void Stage::advanceSand(const Body &before) {
     }
 }
 
+// TileContact::ProbeBodyCornerTiles uses two columns and rounds the
+// upward-positive DS coordinates down before negating the row.
+bool Stage::touchesNet(int x, int y) const {
+    auto mesh = [](unsigned value) { return (value & 0x4000000) && value >= 0x4000002; };
+    constexpr auto half = gPowerBoundsSetRow0[3].mThirdValues[0];
+    static_assert(half == gPowerBoundsSetRows1256[3].mThirdValues[0]);
+    int left = x - half - unit, right = x + half;
+    int row = y + unit - 1;
+    return mesh(flags(left, row)) || ((left >> 16) != (right >> 16) && mesh(flags(right, row)));
+}
+
+static int netReach(Form form) {
+    return (form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256)[3].mFirst;
+}
+
+// RotatedStrip::ProjectRotatedPoint projects from 256 pixels away.
+// Round the signed fixed12 result of FX_Div, including negative offsets.
+static Body projectNet(Course::Spawn pivot, int dx, int dy, int z, std::uint16_t angle) {
+    auto [c, s] = fixedTurn(angle);
+    int depth = 256 * unit + scaled(dx, s) - scaled(z, c);
+    auto project = [depth](int offset) { return int((((std::int64_t(offset) << 32) / depth) + 0x800) >> 12); };
+    return {pivot.x * unit + project(scaled(dx, c) + scaled(z, s)), pivot.y * unit + project(dy)};
+}
+
+// AdvanceNetOrPeaPlantMove and AdvanceNetAttack. Up catches the net
+// on the descent. Pressing Run strikes it. Holding Run climbs faster.
+bool Stage::advanceNet(Controls input, bool pressed) {
+    auto &p = player;
+    if (net.release) {
+        net.release = false;
+        p.vy = 0;
+    }
+    if (!net.active) {
+        if (input.vertical >= 0 || p.vy < 0 || (!p.vy && !p.grounded && !(flags(p.x, p.y - height()) & solid)) ||
+            !touchesNet(p.x, p.y - netReach(form))) {
+            return false;
+        }
+        net.active = true;
+        jumpChain = groundTimer = turnTicks = turned = 0;
+        wallLaunch = wallRising = jumping = false;
+        p.vx = p.vy = 0;
+    } else if (net.turning) {
+        net.angle += net.step;
+        auto pivot = course->netPanels[std::countr_zero(net.turning)];
+        p = projectNet(pivot, net.dx, net.dy, 0, net.angle);
+        if (net.angle == 0x8000) {
+            net.behind = !net.behind;
+            net.flipped ^= net.turning;
+            net.turning = 0;
+            net.angle = 0;
+        }
+        return true;
+    } else if (net.punch || (input.run && !runHeld)) {
+        p.vx = p.vy = 0;
+        if (++net.punch == 14) {
+            auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+            for (unsigned i = 0; i < course->netPanels.size(); ++i) {
+                auto pivot = course->netPanels[i];
+                int dx = p.x - pivot.x * unit, dy = p.y - pivot.y * unit;
+                if (std::abs(dx) + box.halfWidth <= 96 * unit && std::abs(dy - box.y) + box.halfHeight <= 32 * unit) {
+                    net.turning = 1u << i;
+                    net.dx = dx;
+                    net.dy = dy;
+                    net.step = (dx < 0) == net.behind ? 0x200 : -0x200;
+                    break;
+                }
+            }
+            net.punch = 0;
+        }
+        return true;
+    } else if (pressed || (p.grounded && input.vertical >= 0) ||
+               (!touchesNet(p.x, p.y - netReach(form)) && !touchesNet(p.x, p.y - unit))) {
+        net.active = false;
+        net.frame = 0;
+        p.vy = pressed ? -stats.mJumpSpeed : p.vy;
+        net.release = !pressed;
+        jumping = pressed;
+        return false;
+    }
+    p.vx = input.direction * (input.run ? 0x1400 : 0xe00);
+    if (p.vx && (flags(p.x + input.direction * 8 * unit, p.y - 4 * unit) & solid)) {
+        p.vx = 0;
+    }
+    p.vy = input.vertical * (input.run ? 0x1800 : unit);
+    p.grounded = false;
+    net.frame = p.vx || p.vy ? net.frame + (input.run ? 15 : 12) : 0;
+    return true;
+}
+
+void Stage::resolveNet() {
+    auto &p = player;
+    int reach = netReach(form);
+    if (p.vy < 0 && !touchesNet(p.x, p.y - reach) && touchesNet(p.x, p.y - unit)) {
+        p.y = ((p.y - reach + tileSize - 1) & -tileSize) + reach;
+    }
+}
+
+Body Stage::sparkPosition(const Course::Spark &spark) const {
+    Body at{spark.x * unit, spark.y * unit};
+    if (!spark.panel) {
+        return at;
+    }
+    auto pivot = course->netPanels[std::countr_zero(spark.panel)];
+    bool behind = net.flipped & spark.panel;
+    if (behind) {
+        at.x = 2 * pivot.x * unit - at.x;
+    }
+    if (net.turning == spark.panel) {
+        return projectNet(pivot, at.x - pivot.x * unit, at.y - pivot.y * unit, (behind ? -20 : 20) * unit, net.angle);
+    }
+    return at;
+}
+
+bool Stage::touchSparks() {
+    if (net.turning || protection || exitProtection || star) {
+        return false;
+    }
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    if (player.y - box.y - box.halfHeight >= net.lowest) {
+        return false;
+    }
+    for (const auto &spark : course->sparks) {
+        if (std::abs(player.y - box.y - spark.y * unit) >= box.halfHeight + 10 * unit ||
+            net.behind != bool(net.flipped & spark.panel)) {
+            continue;
+        }
+        if (std::abs(player.x - sparkPosition(spark).x) < box.halfWidth + 10 * unit) {
+            net.active = false;
+            player.vx = player.vy = 0;
+            net.shock = form == Form::Small ? 30 : 60;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Stage::followTower(int previous, bool guided) {
+    // Use the high follow lines while climbing a net.
     // SegmentChain switches follow records after the 16 carry steps
     // and one angle step. Keep the launch limits on the zero-speed
     // apex tick, when advanceCannon has just released the player.
-    bool alternate = (cannon.phase == Cannon::Carry && cannon.frame >= 17) || cannon.phase == Cannon::Launch ||
-                     (guided && cannon.phase == Cannon::Free);
+    bool alternate = net.active || (cannon.phase == Cannon::Carry && cannon.frame >= 17) ||
+                     cannon.phase == Cannon::Launch || (guided && cannon.phase == Cannon::Free);
     auto lines = alternate ? course->launching : course->walking;
     auto approach = [](int &current, int pixels) {
         current += std::clamp(pixels * unit - current, -unit / 2, unit / 2);
@@ -1816,7 +1969,7 @@ void Stage::spawn(Course::ViewOrigin view) {
     nextActorX = firstWalker ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
     // Normal walker tests exclude the right edge. In 3-2 both
     // walkers and red Koopas include the 56-pixel boundary.
-    int walkerReach = 256 + (roomRules.treetops ? 56 : (course->duneCourse() ? 56 : 64) - 1);
+    int walkerReach = 256 + (roomRules.treetops ? 56 : (roomRules.dune ? 56 : 64) - 1);
     while (next < course->walkers.size()) {
         auto &at = course->walkers[next];
         int edge = at.x - walkerReach + (at.winged ? 2 : 0);
@@ -1832,7 +1985,7 @@ void Stage::spawn(Course::ViewOrigin view) {
         const auto &p = course->koopas[nextKoopa];
         // In the dunes the red ledge patrols enter the active list
         // one tile closer to the viewport than the flying patrols.
-        int margin = (course->duneCourse() && p.red && !p.winged) ? 48 : 64;
+        int margin = (roomRules.dune && p.red && !p.winged) ? 48 : 64;
         if (course->slideChute) {
             // The vertical passage orders Koopas by row instead.
             if (p.y >= view.y + 192 + 62) {
@@ -2139,7 +2292,7 @@ void Stage::advanceIronBalls(int viewX) {
         // Breaking through a block counts as a contact but does not
         // move the ball back to the top of the destroyed tile.
         ball.incline = 0;
-        if (!hit && course->batteryHall()) {
+        if (!hit && roomRules.battery) {
             for (size_t i = 0; i < dunes.size(); ++i) {
                 auto at = course->dunes[i];
                 int local = p.x - at.x * unit;
@@ -2325,7 +2478,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     }
     // Leaving a ledge during a rise can bring the trailing shoulder
     // into the opposite wall. Preserve the velocity away from the wall.
-    if (controlled && b.vy < 0 && b.vx < 0 && (course->sewerRoom() || course->duneCourse()) &&
+    if (controlled && b.vy < 0 && b.vx < 0 && (roomRules.sewer || roomRules.dune) &&
         (flags(x + side, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int right = ((x + side) & -tileSize) - side - 1;
         x = std::max(right, (x & -unit) - unit - 1);
@@ -2334,7 +2487,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // the ledge pushes right by at most two pixels. The leading
     // sensor still samples the position before that displacement.
     int pushed = 0;
-    if (controlled && b.vy < 0 && b.vx > 0 && (sandJump || course->ironHall() || course->batteryHall()) &&
+    if (controlled && b.vy < 0 && b.vx > 0 && (sandJump || course->ironHall() || roomRules.battery) &&
         (flags(x - 8 * unit, y - upper) & solid) && !(flags(x, y - upper) & solid)) {
         int left = ((x - 8 * unit) & -tileSize) + tileSize + 8 * unit;
         pushed = std::min(left, (x & -unit) + 2 * unit) - x;
@@ -2351,7 +2504,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
     bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 &&
-                  depth < (course->duneCourse() || course->blockCourse() ? 2 : 1) * unit &&
+                  depth < (roomRules.dune || course->blockCourse() ? 2 : 1) * unit &&
                   (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
     if (corner) {
         lowerWall = false;
@@ -2554,7 +2707,7 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             }
             auto info = flags(probe, top);
             // The castle overhang occupies the upper half of its tile.
-            if (controlled && info == 0x08000003 && course->batteryHall() && (top & (tileSize - 1)) < 8 * unit) {
+            if (controlled && info == 0x08000003 && roomRules.battery && (top & (tileSize - 1)) < 8 * unit) {
                 y = std::max(y, (top & -tileSize) + 7 * unit + height);
                 b.vy = 0;
                 break;
@@ -3430,7 +3583,7 @@ void Stage::advanceMushrooms(int viewX, int viewY) {
     auto &p = player;
     // In the desert and treetops these start one tile later
     // than in the forest. The first visible swing depends on this step.
-    int rightMargin = (course->cloudCourse() || roomRules.treetops) ? 304 : 320;
+    int rightMargin = (roomRules.cloud || roomRules.treetops) ? 304 : 320;
     for (auto &m : mushrooms) {
         if (!m.inRange(viewX, viewY, spin.active, rightMargin)) {
             if (m.active) {
@@ -5517,6 +5670,22 @@ void Stage::step(Controls input) {
             return;
         }
     }
+    // AdvanceEShockThenDamage pauses other actors one step after
+    // contact. The course timer continues throughout the shock.
+    if (net.shock) {
+        ticks += net.shock == (form == Form::Small ? 30u : 60u);
+        if (!--net.shock) {
+            // Ground movement runs once as control returns, just before
+            // the death pose or power-down takes over.
+            int vx = accelerate(0, input, false, flat, 0), vy = gravity(0, input.jump);
+            player.x += vx;
+            player.y += vy;
+            hitHazard();
+            player.vx = vx;
+            player.vy = vy;
+        }
+        return;
+    }
     if (requested != form) {
         changeForm(requested);
         return;
@@ -5667,8 +5836,10 @@ void Stage::step(Controls input) {
         pendulum.grip = 0;
         pendulum.cooldown = 10;
     }
-    bool pounding = !pendulum.grip && !jumpBoard.timer && !hanging && !submerged && !guided && !spinning && !dropping &&
-                    advancePound(input);
+    bool climbing = roomRules.nets && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
+    bool controlled = climbing || guided;
+    bool pounding = !controlled && !pendulum.grip && !jumpBoard.timer && !hanging && !submerged && !spinning &&
+                    !dropping && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -5766,7 +5937,7 @@ void Stage::step(Controls input) {
             p.vy = -0x3800;
         }
         p.vy = gravity(p.vy, input.jump);
-    } else if (!pounding && !guided) {
+    } else if (!controlled && !pounding) {
         if (skidding && (!p.grounded || !input.direction || input.direction * p.vx >= 0)) {
             if (p.vx) {
                 facing = p.vx > 0 ? 1 : -1;
@@ -5783,7 +5954,7 @@ void Stage::step(Controls input) {
                     // AdvanceSquat starts turning on the release step.
                     turned = 0;
                     // Releasing a wall on a landing allows immediate acceleration.
-                    bool atWall = !p.vx && course->sewerRoom() && (flags(p.x, p.y) & 0x80000000u) &&
+                    bool atWall = !p.vx && roomRules.sewer && (flags(p.x, p.y) & 0x80000000u) &&
                                   (flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid);
                     turnTicks = atWall ? 0 : downHeld && !p.vx ? 2 : 3;
                 }
@@ -5835,11 +6006,11 @@ void Stage::step(Controls input) {
                 turnTicks = 8;
                 turned = 7;
             }
-        } else if ((turnTicks || (course->duneCourse() && !input.direction && facing * p.vx < 0)) && p.grounded &&
+        } else if ((turnTicks || (roomRules.dune && !input.direction && facing * p.vx < 0)) && p.grounded &&
                    p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
-            if (riding && course->batteryHall() && floorShape != flat) {
+            if (riding && roomRules.battery && floorShape != flat) {
                 brake = scaled(brake, gSlopeBrakeScales[floorShape][p.vx < 0]);
             }
             p.vx -= std::clamp(p.vx, -brake, brake);
@@ -5865,7 +6036,7 @@ void Stage::step(Controls input) {
         } else {
             turnTicks = turned = 0;
             p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
-                              riding ? boardAngle : 0, false, riding && course->batteryHall());
+                              riding ? boardAngle : 0, false, riding && roomRules.battery);
         }
         if (startFall) {
             p.vy = 0;
@@ -5900,7 +6071,7 @@ void Stage::step(Controls input) {
     downHeld = !input.direction && input.vertical > 0;
     // A fireball can still be in flight after losing the power-up.
     if (form == Form::Fire || fireDelay || !shots.empty()) {
-        updateShots(!pounding && !guided && input.run && !runHeld);
+        updateShots(!controlled && !pounding && input.run && !runHeld);
     }
     runHeld = input.run;
     bool falling = !p.grounded && !groundTimer;
@@ -5911,6 +6082,9 @@ void Stage::step(Controls input) {
         if (move<Probes::Player>(p)) {
             // Resolving a fractional side overlap doesn't start a hard landing.
             falling = false;
+        }
+        if (climbing) {
+            resolveNet();
         }
         if (doorFall && !p.grounded) {
             // A free door exit takes four startup steps. Vertical speed
@@ -5923,7 +6097,7 @@ void Stage::step(Controls input) {
         }
         // Landing on a moving slope while steering against the airborne
         // velocity starts the same short turn as a grounded reversal.
-        if (course->batteryHall() && riding && !before.grounded && p.grounded && p.vx * input.direction < 0) {
+        if (roomRules.battery && riding && !before.grounded && p.grounded && p.vx * input.direction < 0) {
             turnTicks = 3;
         }
         if (!course->cannons.empty() && !guided) {
@@ -5932,9 +6106,12 @@ void Stage::step(Controls input) {
             pipeSide = touchBatteries(before);
         }
     }
+    if (roomRules.nets && touchSparks()) {
+        return;
+    }
     // Upward-facing tower spikes are solid tile 0x124. Damage
     // follows floor resolution, including the two side foot sensors.
-    if (p.grounded && course->secondTower() && !star && !protection && !exitProtection &&
+    if (p.grounded && roomRules.secondTower && !star && !protection && !exitProtection &&
         (flags(p.x - 5 * unit, p.y) == 0x10010002 || flags(p.x + 4 * unit, p.y) == 0x10010002)) {
         if (form == Form::Small) {
             die();
@@ -5946,7 +6123,7 @@ void Stage::step(Controls input) {
         return;
     }
     bool gateContact = false;
-    if (course->sewerRoom()) {
+    if (roomRules.sewer) {
         gateContact = advanceChute(before, diving);
         diving = pound.phase == GroundPound::Phase::Dive;
     }
@@ -5958,7 +6135,7 @@ void Stage::step(Controls input) {
     }
     // The entry probe runs after motion. The plunge brake is already
     // visible on this tick, before AdvanceSwim starts on the next one.
-    if (course->duneCourse() && course->water && !submerged && !p.grounded && p.vy > 0x3000 &&
+    if (roomRules.dune && course->water && !submerged && !p.grounded && p.vy > 0x3000 &&
         p.y - centre >= course->water->level * unit - waterRise) {
         p.vy = unit;
     }
@@ -5973,7 +6150,7 @@ void Stage::step(Controls input) {
         p.vy = 0;
         slideFall = false;
     }
-    if (p.grounded || p.vy <= 0 || spinning || pounding || guided || submerged) {
+    if (p.grounded || p.vy <= 0 || spinning || pounding || controlled || submerged) {
         slideSide = wallGrace = 0;
     } else {
         // An established slide under a low overhang lasts until the
@@ -5981,8 +6158,8 @@ void Stage::step(Controls input) {
         bool towardWall = !wallCooldown && input.direction;
         // The one-way landings in the vertical sewer shafts break a
         // wall slide within one tile, just as the solid floor does.
-        bool landingBelow = (course->sewerRoom() || course->squareRoom()) && (flags(p.x, p.y + tileSize) & 0x80000000u);
-        bool holdSlide = course->water || course->blockCourse() || course->batteryHall();
+        bool landingBelow = roomRules.lowLanding && (flags(p.x, p.y + tileSize) & 0x80000000u);
+        bool holdSlide = roomRules.holdSlide;
         auto below = towardWall || (wallGrace && holdSlide) ? flags(p.x, p.y + tileSize) : 0u;
         bool atFloor = landingBelow || (below & solid) || (below & 0x8000f000u) == 0x80003000u;
         if (wallGrace && (!--wallGrace || landingBelow || (holdSlide && atFloor))) {
@@ -6004,7 +6181,7 @@ void Stage::step(Controls input) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact =
-                before.vx * input.direction > 0 && (before.x + before.vx != p.x || (course->batteryHall() && !p.vx));
+                before.vx * input.direction > 0 && (before.x + before.vx != p.x || (roomRules.battery && !p.vx));
             int upperProbe = roomRules.insetProbes ? (form == Form::Small ? 11 : 19) * unit : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
@@ -6210,7 +6387,7 @@ void Stage::step(Controls input) {
     if (course->cloudZone && !leadLimited) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
-    if (course->sewerRoom()) {
+    if (roomRules.sewer) {
         followChute(old.y, before, gateContact);
         if (!course->sideExits.empty()) {
             crossSideExit(before);
@@ -6220,7 +6397,7 @@ void Stage::step(Controls input) {
         cameraX = scroll.x.pos >> 12;
         cameraY = scroll.y.pos >> 12;
     } else if (roomRules.lead) {
-        if (course->cloudCourse() && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
+        if (roomRules.launchCamera && cannon.phase != Cannon::Free && cannon.phase != Cannon::Launch) {
             int target = cannon.pipe->x - 128 + (cameraLead >> 12);
             cameraX = old.x + std::clamp(target - old.x, -1, 1);
         } else if (!firstStep) {
@@ -6246,7 +6423,8 @@ void Stage::step(Controls input) {
         }
         // A ground-level jump leaves the horizon fixed. Track the launch
         // to the high pipe and follow the descent until the view bottoms out.
-        if (course->cloudCourse() && (guided || old.y < course->top + course->height - 192 || p.row() < old.y)) {
+        if (roomRules.nets ||
+            (roomRules.cloud && (guided || old.y < course->top + course->height - 192 || p.row() < old.y))) {
             followTower(old.y, guided);
         }
     } else if (ropes.empty() && !course->bridge) {
@@ -6341,7 +6519,7 @@ void Stage::step(Controls input) {
     }
     bool died = false;
     advanceAndErase(enemies, [&](Walker &e) {
-        bool dunes = course->duneCourse();
+        bool dunes = roomRules.dune;
         // Backtracking past the active margin can release the newest
         // spawn. Re-arm its cursor so a second approach starts afresh.
         if (dunes && e.origin < course->walkers.size() && next == e.origin + 1 && e.column() > old.x + 346 &&

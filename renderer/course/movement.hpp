@@ -372,7 +372,8 @@ struct Controls {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
-               tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks;
+               tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
+               tick == skywayRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -980,6 +981,24 @@ struct Controls {
         return {1, true,
                 jump(740) || jump(824) || jump(875) || jump(951) || jump(1009) || jump(1451) || jump(1521) ||
                     jump(1581) || jump(1669) || jump(2311) || jump(2426)};
+    }
+    // World 3 Tower. Jump to the centre pipe, catch three nets and
+    // turn the wide panel. Hold Up and Run to climb behind the sparks.
+    static constexpr unsigned fenceTicks = 601, fenceRunTicks = skywayRunTicks + fenceTicks;
+    static Controls fence(unsigned tick) {
+        if (!tick) {
+            return {};
+        }
+        if (tick < 90) {
+            return {1, true, tick >= 36 && tick < 76};
+        }
+        if (tick < 214) {
+            return {0, false, false, 1};
+        }
+        return {0, tick >= 447, (tick >= 325 && tick < 360) || (tick >= 402 && tick < 432), -1};
+    }
+    static Controls fenceRun(unsigned tick) {
+        return tick < skywayRunTicks ? skywayRun(tick) : fence(tick - skywayRunTicks);
     }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
@@ -1623,10 +1642,15 @@ class Stage {
     bool wasGrounded = false;
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
-            desert, encounter, passages, treetops;
+            desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower, holdSlide,
+            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors;
     } roomRules{};
     bool enterPassage(Controls);
     bool advanceEncounter(Controls);
+    bool touchesNet(int x, int y) const;
+    bool advanceNet(Controls, bool pressed);
+    void resolveNet();
+    bool touchSparks();
     void advanceDoor();
     void advanceBridge(const Body &before);
     void bridgeSequence();
@@ -1864,6 +1888,18 @@ public:
     std::vector<PipePlant> plants;
     std::vector<Swooper> swoopers;
     std::vector<WaterCurrent> currents;
+    bool hasMushroomPlatforms() const {
+        return roomRules.mushroomPlatforms;
+    }
+    bool hasSkyActors() const {
+        return roomRules.skyActors;
+    }
+    bool hasSewerActors() const {
+        return roomRules.sewerActors;
+    }
+    bool hasNets() const {
+        return roomRules.nets;
+    }
     bool hasDesertActors() const {
         return roomRules.desert;
     }
@@ -1950,6 +1986,16 @@ public:
     std::vector<Button> sandButtons;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     unsigned redTicks = 0;
+    struct NetGrip {
+        bool active = false, behind = false, release = false;
+        int lowest = 0; // lowest spark edge in fixed12
+        unsigned shock = 0;
+        unsigned frame = 0, punch = 0;
+        unsigned flipped = 0, turning = 0;
+        int step = 0, dx = 0, dy = 0;
+        std::uint16_t angle = 0;
+    } net;
+    Body sparkPosition(const Course::Spark &spark) const;
     // Ceiling hand-over-hand travel, in half animation frames.
     bool hanging = false;
     unsigned handFrame = 0;
@@ -1980,7 +2026,7 @@ public:
     } door;
     struct Cannon {
         enum Phase { Free, Align, Sink, Carry, Launch } phase = Free;
-        const Course::Spawn *pipe = nullptr;
+        const Course::LaunchPipe *pipe = nullptr;
         unsigned frame = 0;
     } cannon;
     std::array<std::int16_t, 2> slideTurn() const;

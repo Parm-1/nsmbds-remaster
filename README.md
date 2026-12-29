@@ -24,7 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**17 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-2-rocking-mushrooms) clears seven courses in World 1, eight in World 2 and two in World 3. It reaches the castle in World 3-2 after 64,897 gameplay updates with 93 coins, 15 Star Coins, three extra lives and no deaths.
+**17 of 86 main-world course slots have a verified clear.** The native replay clears seven courses in World 1, eight in World 2 and two in World 3. The longest route, `fence-run`, continues into [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets). After 65,498 gameplay updates it reaches the top of the first rotating panel with 93 coins, 15 Star Coins, three extra lives and no deaths.
+
+To try the tower opening on its own, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip the nets and press Run to flip the panel. The upper tower and boss remain unfinished.
 
 [World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Run `skyway` to replay the clear, or use `treetops` for the shorter checkpoint test.
 

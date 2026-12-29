@@ -17,6 +17,9 @@ class Models {
         std::array<g3::Actor, 12> run{};
         std::array<g3::Actor, 8> swim{}, traverse{};
         g3::Actor grip{};
+        std::array<g3::Actor, 8> climb{}, across{};
+        std::array<g3::Actor, 4> punch{};
+        g3::Actor netWait{};
         std::array<g3::Actor, 8> swing{};
         std::array<g3::Actor, 9> paddle{};
         g3::Actor floatPose{};
@@ -36,6 +39,8 @@ class Models {
     g3::Actor currentBubble{};
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
+    g3::Actor panel{}, spark{};
+    std::array<g3::Actor, 2> electricity{};
     g3::Actor pump{}, cork{}, rightSign{};
     std::array<g3::Actor, 3> arrows{};
     struct Sewer {
@@ -130,6 +135,8 @@ class Models {
     std::unique_ptr<std::array<g3::Actor, 12>> wings;
     std::unique_ptr<std::array<g3::Actor, 16>> flyingWalk;
     std::vector<g3::Actor> visible;
+    void drawMushrooms(const Stage &, g3::Camera);
+    void drawNets(const Stage &, g3::Camera);
     void drawMechanisms(const Stage &, g3::Camera);
 
 public:

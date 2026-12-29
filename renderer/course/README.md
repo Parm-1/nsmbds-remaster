@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-2-rocking-mushrooms) clears 17 of 86 main-world course slots, seven in World 1, eight in World 2 and two in World 3. There are 69 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-2-rocking-mushrooms) clears 17 of 86 main-world course slots, seven in World 1, eight in World 2 and two in World 3. The linked route continues into [World 3 Tower](#world-3-tower-climbing-nets), one of the 69 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1163,6 +1163,29 @@ The linked replay matches the clean USA reference for player position, velocity,
 #### Door transition cost
 
 The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
+
+### World 3 Tower climbing nets
+
+Press Enter after clearing World 3-2 or load course slot `3-8` directly. Jump onto the centre pipe and hold Down to launch. Hold Up on the way down to grab a net. Jump between the first three nets. When the player is fully inside the wide panel, press Run to turn it and keep holding Up and Run to climb the other side.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-8
+build/linux/course/g3_course --rom "$rom" --play --route fence --frames 601 --headless
+build/linux/course/g3_course --rom "$rom" --play --route fence-run --frames 65498 --headless
+build/linux/course/g3_course_core_tests --benchmark-fence "$rom"
+build/linux/course/g3_course_tests --verify-fence "$rom" --scale 4
+```
+
+| Route | Starts in | Updates | Coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `fence` | 3-8 | 601 | 0 | 0 | 0 |
+| `fence-run` | 1-1 | 65,498 | 93 | 15 | 3 |
+
+Both routes stop at (1360, 2248) with 487 seconds left. This is a partial course. The [cartridge comparison](../play/README.md#world-3-tower-climbing-nets) checks the opening through the first turn. The [simulation tests](core_tests.cpp) hash the player position, velocity, form, coins, Star Coin count and timer on every update. They also cover climbing into a wall, reattaching after a jump into a ceiling and touching a spark on the near side.
+
+[Course loading](course.cpp) finds the two panel pivots and attaches sparks whose collision boxes fit inside a panel. The [C++ simulation](movement.cpp) uses the cartridge's contact probes and fixed-point projection during the 64-step turn. [Vulkan](../shaders/actor.vert) projects a six-vertex strip on the GPU. The strip stays resident and a stationary panel needs only a horizontal scale of +1 or −1. The [redraw bounds](../include/g3/actors.hpp) include the magnified near edge.
+
+Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, climbing Koopas, upper rooms and boss still need work. The standalone player renders the gameplay screen in full at 4:3.
 
 ### World 3-2 rocking mushrooms
 

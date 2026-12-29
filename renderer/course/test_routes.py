@@ -103,6 +103,10 @@ for section, ticks in [('treetops', 740), ('skyway', 2899)]:
     report = ''.join(f'route={section}-run section={name} ticks={n} {timings}\n' for name, n in chain)
     report += f'route={section}-run ticks={61998 + ticks} {timings}\n'
     assert parse_replay(report, section + '-run')[section]['ticks'] == ticks
+tower_sections = drift_sections + [('mummy', 5268), ('coast', 4828), ('skyway', 2899), ('fence', 601)]
+tower_report = ''.join(f'route=fence-run section={name} ticks={n} {timings}\n' for name, n in tower_sections)
+tower_report += f'route=fence-run ticks=65498 {timings}\n'
+assert parse_replay(tower_report, 'fence-run')['fence']['ticks'] == 601
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -237,9 +241,12 @@ jets = route('jets')
 jets_run = route('jets-run')
 coast = route('coast')
 coast_run = route('coast-run')
+fence = route('fence')
+fence_run = route('fence-run')
 skyway = route('skyway')
 skyway_run = route('skyway-run')
 treetops = route('treetops')
+assert fence_run == skyway_run + fence and len(fence_run) == 65498
 assert skyway[:len(treetops)] == treetops and skyway_run == coast_run + skyway and len(skyway_run) == 64897
 treetops_run = route('treetops-run')
 assert treetops_run == coast_run + treetops and len(treetops_run) == 62738
@@ -277,6 +284,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('jets', '3-1', 3000, jets),
                                     ('coast', '3-1', 4828, coast),
                                     ('treetops', '3-2', 740, treetops),
+                                    ('fence', '3-8', 601, fence),
                                     ('skyway', '3-2', 2899, skyway),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
@@ -323,7 +331,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (jets, 0xe4e29dd2), (jets_run, 0xc63f2979),
                        (coast, 0xb018c749), (coast_run, 0x95463f0a),
                        (treetops, 0x165d6395), (treetops_run, 0xcbe8a362),
-                       (skyway, 0xd7557e10), (skyway_run, 0x01d44281)):
+                       (skyway, 0xd7557e10), (skyway_run, 0x01d44281),
+                       (fence, 0xff66ba2f), (fence_run, 0x4364fb5b)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

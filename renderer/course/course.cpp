@@ -372,6 +372,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.stones.clear();
     c.dryBones.clear();
     c.cannons.clear();
+    c.netPanels.clear();
+    c.sparks.clear();
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();
@@ -783,8 +785,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
              (dword(entry, 8) == 0x10 && c.secondTower() && address.area == 3))) {
             c.towerBoss = Course::Spawn{x + 8, y + 16};
         }
-        if (kind == 0xbd && !word(entry, 6) && dword(entry, 8) == 4) {
-            c.cannons.push_back({x + 16, y - 48});
+        if (kind == 0xbd && !word(entry, 6)) {
+            auto variant = dword(entry, 8);
+            if (variant == 4 || (c.netTower() && (variant == 0 || variant == 3))) {
+                c.cannons.push_back({x + 16, y - 48, variant == 4});
+            }
+        }
+        if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
+            !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            if (kind == 0xe0 && !param) {
+                require(c.netPanels.size() < 32, "Too many rotating nets");
+                c.netPanels.push_back({x + 96, y + 32});
+            } else if (kind == 0x6d && !(param & ~0x30u)) {
+                c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
+            }
         }
         // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
@@ -886,10 +901,23 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (!c.groundPlants.empty()) {
         readPlantHeads(c);
     }
+
+    // KaitenAmi carries only fully enclosed Bilikyu colliders. Both
+    // anchors are stationary, so resolve attachments once at load.
+    for (auto &spark : c.sparks) {
+        for (unsigned i = 0; i < c.netPanels.size(); ++i) {
+            auto pivot = c.netPanels[i];
+            if (std::abs(spark.x - pivot.x) <= 96 - 10 && std::abs(spark.y - pivot.y) <= 32 - 10) {
+                spark.panel = 1u << i;
+                break;
+            }
+        }
+    }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() || c.blockCourse() ||
-        c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.coastCourse() || !c.ropes.empty()) {
+    if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
+        c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.coastCourse() ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1101,6 +1129,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().treetopsCourse()) {
+            following = std::make_unique<Level>(cart, Address{3, 8, 1});
         } else if (start().coastCourse()) {
             following = std::make_unique<Level>(cart, Address{3, 2, 1});
         } else if (start().ironHall()) {

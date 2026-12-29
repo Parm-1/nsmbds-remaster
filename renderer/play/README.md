@@ -367,6 +367,19 @@ The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,
 
 Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
+#### World 3 Tower climbing nets
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route fence --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route fence-run --runs 2
+```
+
+The [native tower opening](../course/README.md#world-3-tower-climbing-nets) ends after the player turns the first wide panel and climbs behind the sparks. The DS reference plays through World 3-2 and spends 999 frames on the transition to the tower. The first tower input is at frame 89,020 from boot, counting from zero. `fence` times the final 601 updates. `fence-run` times 65,498 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,919 transition frames and four repeated display frames.
+
+Compare performance within these limits. The reference runs the DS software renderer and both screens. The native player draws one Vulkan view and implements part of the tower. The two cameras differ during the pipe launch.
+
 #### World 3-2 rocking mushrooms
 
 Use the [native course player](../course/README.md#world-3-2-rocking-mushrooms) for the 2,899-update clear or the full 64,897-update sequence from World 1-1. For a shorter comparison, `treetops` and `treetops-run` still end at the checkpoint.

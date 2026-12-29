@@ -95,7 +95,12 @@ void main() {
         vec2 cs = vec2(turn) / 4096.0;
         mat2 rotation = mat2(cs.x,-cs.y,cs.y,cs.x);
         local.xz = rotation * local.xz;
-        if ((appearance & 0x20000000u) == 0u) {
+        if ((appearance & 0x60000000u) == 0x60000000u) {
+            // RotatedStrip::UpdateStripVertices. The strip uses the
+            // same 256 pixel projection as the carried player.
+            local.xy *= 256.0 / (256.0 - local.z);
+            local.z *= 0.125;
+        } else if ((appearance & 0x20000000u) == 0u) {
             // The Star Coin spins about Y with its own environment map.
             vec3 normal = vec3(coord,position.w);
             normal.xz = rotation * normal.xz;

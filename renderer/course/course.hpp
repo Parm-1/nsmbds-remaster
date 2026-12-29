@@ -56,6 +56,9 @@ struct Course {
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
+    bool netTower() const {
+        return address.world == 3 && address.course == 8 && address.area == 1 && viewId == 0;
+    }
     bool secondTower() const {
         return address.world == 2 && address.course == 8;
     }
@@ -71,14 +74,14 @@ struct Course {
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
                wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || coastCourse() ||
-               treetopsCourse() || (sewerCourse() && address.area == 1 && goal);
+               treetopsCourse() || netTower() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || coastCourse() || treetopsCourse();
+               mummyRoom() || coastCourse() || treetopsCourse() || netTower();
     }
     bool slideChute = false;
     struct SideExit {
@@ -156,7 +159,17 @@ struct Course {
     };
     std::vector<WalkerSpawn> walkers;
     std::vector<Spawn> seesaws, launchers, dryBones;
-    std::vector<Spawn> cannons; // vertical launch pipes, centre of rim
+    struct LaunchPipe {
+        int x, y; // centre of rim
+        bool vertical = true;
+    };
+    std::vector<LaunchPipe> cannons;
+    struct Spark {
+        int x, y;
+        unsigned panel = 0; // bit of the panel that carries this spark
+    };
+    std::vector<Spark> sparks;
+    std::vector<Spawn> netPanels;
     struct Follow {
         int upper, lower; // distances from the top of the view, in pixels
     };
