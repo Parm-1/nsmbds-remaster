@@ -146,6 +146,8 @@ The CPU advances fixed-point gameplay and prepares the visible scene. The render
 
 The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. When a redraw mixes complete rows with individual tiles, the CPU sends one byte per complete row and the shader derives its 32 columns. In [five Linux replays](renderer/course/README.md#measuring-tile-list-traffic), this reduced terrain list uploads by 32.8% while shading the same 5.34 million tiles.
 
+The renderer also [reuses Vulkan dispatch dimensions](renderer/course/README.md#reusing-terrain-dispatches). Across the 18-course `tower3-run` replay, the CPU wrote 68.8% fewer bytes to the indirect terrain commands. Both builds dispatched the same 19.49 million terrain workgroups.
+
 The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
 The [actor vertex layouts](renderer/course/README.md#compare-actor-vertex-layouts) share texture coordinates and animation attributes across poses. On the 67,137-update `loft-run` replay, the same 425,701 vertices and their indices occupy 15.75 MB in the direct layout, 9.19 MB in the shared layout and 7.55 MB with `--actor-vertices compact`. The compact option preserves the original coordinate bits and uses Vulkan’s normalized color conversion. These figures measure resident data. Hardware timing and energy use remain open questions.

@@ -1527,7 +1527,9 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
 | `vram_upload_bytes` | Bytes staged and copied to device VRAM after trimming unchanged ends of dirty page runs |
 | `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
-| `terrain_id_bytes` | Bytes the CPU wrote for terrain tile IDs, complete row IDs and the dispatch header. A retained list can issue workgroups with zero new bytes |
+| `terrain_dispatches` | Terrain compute dispatches after warmup. A submission can skip terrain while updating the actor layer |
+| `terrain_dispatch_bytes` | Bytes the CPU wrote to the indirect terrain commands. Each dispatch can reuse all three words, change just the height or replace all 12 bytes |
+| `terrain_id_bytes` | Bytes the CPU wrote for terrain tile IDs, complete row IDs and the list header. A retained list can issue workgroups with zero new bytes |
 | `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |
@@ -2116,7 +2118,28 @@ Both lists run from the bottom upward. For the complete rows, group `i` reads by
 
 For example, a full bottom row, two tiles on row 22 and two HUD tiles on row 0 require five ID bytes and 36 groups. The header holds 32, followed by two counts of 2. Moving just the HUD can replace its two bytes while leaving the bottom tiles and row ID in place.
 
-The CPU keeps two 16-bit end positions per row alongside the 24 masks, 192 bytes per upload slot. It compares four masks at a time before locating the first changed row. The host writes new full row IDs directly into mapped memory. Partial rows use a scratch buffer so overlapping eight-byte stores cannot overwrite the row IDs. A geometry submission invalidates the slot. The [portable tests](core_tests.cpp) decode the two lists and check every mask bit. The [Vulkan tests](tests.cpp) use collision tint to detect missing and extra writes on both workgroup sizes.
+Each upload slot keeps 24 masks and 25 pairs of 16-bit end positions, totaling 196 bytes on the CPU. The last pair always contains zeroes, so the same lookup handles both a retained prefix and a rebuild from the bottom row. It compares four masks at a time before locating the first changed row. The host writes new full row IDs directly into mapped memory. Partial rows use a scratch buffer so overlapping eight-byte stores cannot overwrite the row IDs. A geometry submission invalidates the tile lists. The [portable tests](core_tests.cpp) decode the two lists and check every mask bit. The [Vulkan tests](tests.cpp) use collision tint to detect missing and extra writes on both workgroup sizes.
+
+#### Reusing terrain dispatches
+
+Each of the three Vulkan upload slots keeps its own copy of the last `VkDispatchIndirectCommand`. A width of 32 selects a grid. A width of one selects the tile list. Both use a depth of one. After the slot fence signals, the CPU can write just the height when the number of rows or listed tiles changes. The indirect command lives beyond the geometry upload range, so a geometry pass can invalidate the lists and leave the command intact.
+
+The 1× headless `tower3-run` replay on Linux x86-64 covered 68,854 gameplay ticks. Of 62,774 submissions, 310 needed no terrain pass. The [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/ac53a832fb04755792d59fad2e8fc6b7edd5a7af) wrote 12 bytes for each of the 62,464 dispatches. The [updated renderer](https://github.com/Parm-1/nsmbds-remaster/commit/d4706df07367bd977b33a119bb53e64bf44efe43) wrote **233,896 bytes instead of 749,568** for those commands, a **68.8% reduction**. Both versions dispatched 19,494,176 workgroups and wrote 11,264,923 bytes of tile IDs and list headers.
+
+| Change within one slot | Dispatches | Bytes per dispatch |
+| --- | ---: | ---: |
+| Same dimensions | 9,560 | 0 |
+| Height only | 50,119 | 4 |
+| Grid to list or list to grid | 2,785 | 12 |
+
+To reproduce the command totals with a local ROM, run the following from the repository root. Compare `terrain_dispatch_bytes` with `12 × terrain_dispatches`. The player excludes warmup from both counters.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route tower3-run --frames 68854 \
+  --headless --scale 1 --skip-unchanged --near-mask on --actor-vertices shared --terrain-threads 32 --timestamps
+```
+
+The portable packer now keeps its row and output indices at pointer width. An isolated x86-64 Callgrind test with GCC 14 replayed the same damage masks, including 32 warmup submissions. Preparing tile lists and indirect commands in simulated upload memory took 43,879,460 instructions, down from 46,304,273 (5.2%). The list headers, IDs and indirect commands matched the previous build byte for byte across all 62,806 submissions on x86-64 and under ARM64 emulation. These measurements cover CPU work and mapped writes. Frame time, GPU memory traffic and energy use need separate measurements on the target hardware.
 
 #### Measuring tile list traffic
 
