@@ -1806,6 +1806,27 @@ static void shortDrop() {
     }
 }
 
+static void zeroPanelContact() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 320;
+    room->spawnX = 104;
+    room->spawnY = 176;
+    for (int row = 0; row < 12; ++row) {
+        std::fill_n(room->terrain.cells[row], 16, 1);
+    }
+    // The same zero panel can be solid or empty in different tilesets.
+    for (bool solid : {true, false}) {
+        room->terrain.flags[0] = solid ? 0x10000u : 0u;
+        Stage s(*room);
+        s.player = {104 * u, 191 * u, 0, 2 * u};
+        s.step({});
+        CHECK(s.player.grounded == solid);
+        CHECK(solid ? s.player.y == 192 * u : s.player.y > 192 * u);
+    }
+}
+
 static void runningTurn() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -7041,6 +7062,7 @@ int main(int argc, char **argv) {
     stoneKicks();
     bridgeFight();
     shortDrop();
+    zeroPanelContact();
     runningTurn();
     surfaceColors();
     stoneColors();
