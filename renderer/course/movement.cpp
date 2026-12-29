@@ -722,8 +722,11 @@ void Stage::place(const Course::Entrance *entry) {
     if (!currents.empty()) {
         int left = viewOrigin().x;
         firstCurrent = lastCurrent =
-            std::ranges::lower_bound(course->currents, left - 64, {}, &Course::Current::x) - course->currents.begin();
+            std::ranges::lower_bound(course->currents, left - 144, {}, &Course::Current::x) - course->currents.begin();
         selectCurrents(viewOrigin());
+        for (size_t i = firstCurrent; i < lastCurrent; ++i) {
+            currents[i].ready = currents[i].inRange(viewOrigin());
+        }
     }
     if (!course->angledCoins.empty()) {
         spawnAngledCoins(viewOrigin());
@@ -1708,7 +1711,7 @@ void WaterCurrent::advance(CourseRandom &random) {
 
 Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
     // CurrentParticle decelerates by 0x700 until the first step
-    // with reversed velocity. Both directions then drift upwards.
+    // with reversed velocity. Sideways bubbles drift back towards the pipe.
     static constexpr auto travel = [] {
         std::array<int, 21> offsets{};
         int speed = gParticleStartSpeedsVertical[0];
@@ -1720,35 +1723,58 @@ Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
     }();
     unsigned t = (age & 15) + index * 16;
     const auto &bubble = bubbles[index];
-    auto offset = gParticleStartOffsets[origin.down];
-    int x = origin.x + bubble.column + gParticleSwayOffsets[(ticks >> 2) & 3];
-    int y = origin.y * unit - offset[1] + (origin.down ? 1 : -1) * travel[std::min(t, 20u)];
+    auto offset = gParticleStartOffsets[origin.direction];
+    int lateral = bubble.column + gParticleSwayOffsets[(ticks >> 2) & 3];
+    int distance = travel[std::min(t, 20u)];
+    int drift = 0;
     if (t > 20) {
         // Count increments with (phase & 0x30) set. A 40-tick
         // lifetime can only cross the interval [16,63] once.
         int phase = bubble.drift;
-        y -= (std::clamp(phase + int(t) - 20, 15, 63) - std::max(phase, 15)) * unit;
+        drift = (std::clamp(phase + int(t) - 20, 15, 63) - std::max(phase, 15)) * unit;
     }
-    return {x * unit + offset[0], y};
+    if (origin.horizontal()) {
+        int dx = origin.direction == Course::Current::Right ? distance - drift : drift - distance;
+        return {origin.x * unit + offset[0] + dx, (origin.y - lateral) * unit - offset[1]};
+    }
+    int dy = origin.direction == Course::Current::Down ? distance : -distance;
+    return {(origin.x + lateral) * unit + offset[0], origin.y * unit - offset[1] + dy - drift};
+}
+
+bool WaterCurrent::inRange(Course::ViewOrigin view) const {
+    // The eight-by-two tile bounds are centred two tiles downstream.
+    // Object creation uses a 48 x 32 margin and a half-open top edge.
+    // IsBoundsOutsideViewPadded retains a live jet out to 80 x 192.
+    int x = origin.x - view.x, y = origin.y - view.y;
+    bool sideways = origin.horizontal();
+    if (sideways) {
+        x += origin.direction == Course::Current::Right ? 32 : -32;
+    } else {
+        y += origin.direction == Course::Current::Down ? 32 : -32;
+    }
+    int mx = (ready ? 80 : 48) + (sideways ? 64 : 16);
+    int my = (ready ? 192 : 32) + (sideways ? 16 : 64);
+    return x >= -mx && x <= 256 + mx && y >= -my + !ready && y <= 192 + my;
 }
 
 void Stage::selectCurrents(Course::ViewOrigin view) {
     int left = view.x;
-    // Enter with a 64-pixel margin and retire at 96. Keep the active
-    // range contiguous when backtracking or emerging from a side room.
-    while (firstCurrent && currents[firstCurrent - 1].origin.x >= left - 64) {
-        auto &jet = currents[--firstCurrent];
-        jet.ready = jet.origin.y <= view.y + 320;
+    // Only inspect origins close enough for the longest sideways jet.
+    while (firstCurrent && currents[firstCurrent - 1].origin.x >= left - 144) {
+        --firstCurrent;
     }
-    while (lastCurrent < currents.size() && currents[lastCurrent].origin.x <= left + 320) {
-        auto &jet = currents[lastCurrent++];
-        jet.ready = jet.origin.y <= view.y + 320;
+    while (lastCurrent < currents.size() && currents[lastCurrent].origin.x <= left + 400) {
+        ++lastCurrent;
     }
-    while (firstCurrent < lastCurrent && currents[firstCurrent].origin.x < left - 96) {
-        currents[firstCurrent++].age = 0;
+    while (firstCurrent < lastCurrent && currents[firstCurrent].origin.x < left - 176) {
+        auto &jet = currents[firstCurrent++];
+        jet.age = 0;
+        jet.ready = false;
     }
-    while (lastCurrent > firstCurrent && currents[lastCurrent - 1].origin.x > left + 352) {
-        currents[--lastCurrent].age = 0;
+    while (lastCurrent > firstCurrent && currents[lastCurrent - 1].origin.x > left + 432) {
+        auto &jet = currents[--lastCurrent];
+        jet.age = 0;
+        jet.ready = false;
     }
 }
 
@@ -1757,16 +1783,32 @@ void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int cen
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
     }
+    selectCurrents(view);
     for (size_t i = firstCurrent; i < lastCurrent; ++i) {
         auto &jet = currents[i];
-        // A deep shaft can reveal a lower pipe after an adjacent
-        // higher one. Start its particle clock on the following update.
-        if (!jet.ready) {
-            jet.ready = jet.origin.y <= view.y + 320;
+        bool active = jet.ready;
+        jet.ready = jet.inRange(view);
+        if (!active) {
             continue;
         }
         jet.advance(underwaterRandom);
-        auto [x, y, down] = jet.origin;
+        if (!jet.ready) {
+            jet.age = 0;
+            continue;
+        }
+        auto [x, y, direction] = jet.origin;
+        if (jet.origin.horizontal()) {
+            bool right = direction == Course::Current::Right;
+            if (std::abs(before.y - box.y - y * unit) < 14 * unit + box.halfHeight &&
+                std::abs(before.x - (x + (right ? 48 : -48)) * unit) < 48 * unit + box.halfWidth &&
+                std::abs(player.vx) < 2 * unit) {
+                int distance = std::abs(player.x - (x + (right ? 32 : 0)) * unit) / tileSize;
+                int push = gPushByDistance[std::min(distance, 7)];
+                player.vx += right ? -push : push;
+            }
+            continue;
+        }
+        bool down = direction == Course::Current::Down;
         // Contact is latched before movement. The impulse changes
         // velocity for the next update, with distance sampled now.
         if (std::abs(before.x - x * unit) >= 14 * unit + box.halfWidth ||
@@ -1778,7 +1820,6 @@ void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int cen
         int push = gPushByDistance[std::min(distance, 7)];
         player.vy += down ? -push : push;
     }
-    selectCurrents(view);
 }
 
 namespace {
@@ -2186,7 +2227,12 @@ void Stage::moveBlooper(Blooper &b) {
             int distance = player.y - p.y;
             // GetSlotPlayerNodePosRaised adds eight pixels to the
             // head joint. AdvanceSink compares another 16 above it.
-            int head = form == Form::Small ? (swimming ? 9 : 10) * unit + unit / 2 : 16 * unit;
+            // Wading lowers the small player's joint from its idle
+            // height. Swimming lowers it further.
+            int head = 16 * unit;
+            if (form == Form::Small) {
+                head = swimming ? 9 * unit + unit / 4 : 10 * unit + (player.vx ? 0 : unit / 2);
+            }
             if (distance < head + 24 * unit || (!b.riseTimer && std::abs(distance) < 48 * unit)) {
                 bool left = player.x < p.x;
                 if (++b.rises == 3) {
@@ -5898,6 +5944,9 @@ void Stage::swim(Controls input, bool pressed) {
     bool standing = p.grounded && (swimming || !pressed);
     bool rebound = std::exchange(swimRebound, false);
     strokeTicks = !swimming || (input.jump != held) || standing ? 0 : strokeTicks + 1;
+    // A grounded reversal from rest spends one tick changing facing
+    // before the wading target speed takes effect.
+    bool turning = standing && !p.vx && input.direction == -facing;
     swimming = !standing;
     alwaysRise = false;
     if (input.direction) {
@@ -5927,7 +5976,7 @@ void Stage::swim(Controls input, bool pressed) {
     const auto &a = gAccelerationTable;
     // The DS compares sign bits. From zero, a leftward stroke
     // spends one update braking before normal acceleration starts.
-    int target = input.direction * limit;
+    int target = turning ? 0 : input.direction * limit;
     int step = !target                                         ? a.mUnderSurfaceNoTargetAcceleration
                : (target ^ p.vx) < 0 || std::abs(p.vx) > limit ? a.mUnderSurfaceBrakeAcceleration
                                                                : a.mUnderSurfaceAcceleration;

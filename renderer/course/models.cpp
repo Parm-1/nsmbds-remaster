@@ -3469,10 +3469,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (stage.hasAquaticActors()) {
         for (const auto &jet : stage.activeCurrents()) {
-            // The furthest column is 12 pixels from the centre, plus
-            // one pixel of sway and the four-pixel half width.
-            int x = jet.origin.x - int(view.x);
-            if (x <= -17 || x >= 256 + 17) {
+            if (!jet.age || !jet.visible(jet.origin.x - int(view.x), jet.origin.y - int(view.y))) {
                 continue;
             }
             for (unsigned i = 0, n = jet.count(); i < n; ++i) {

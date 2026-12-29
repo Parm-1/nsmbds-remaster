@@ -293,7 +293,10 @@ struct Course {
     };
     struct Current {
         int x, y; // Centre of the pipe opening, in pixels.
-        bool down;
+        enum Direction : std::uint8_t { Up, Down, Right, Left } direction;
+        bool horizontal() const {
+            return direction == Right || direction == Left;
+        }
     };
     std::vector<Current> currents;
     std::vector<AngledCoin> angledCoins;

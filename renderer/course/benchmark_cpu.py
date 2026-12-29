@@ -40,7 +40,7 @@ skyway_sections, skyway_checkpoints, _ = ROUTES['skyway-run']
 for name in ('fence', 'dodge', 'doorway', 'loft', 'tower3'):
     ROUTES[name + '-run'] = (skyway_sections + (name,), skyway_checkpoints + (name + '-run',),
                             '--benchmark-' + name)
-for name in ('reef', 'coral'):
+for name in ('reef', 'coral', 'surge'):
     ROUTES[name + '-run'] = (skyway_sections + ('tower3', name), skyway_checkpoints + ('tower3-run', name + '-run'),
                             '--benchmark-' + name)
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),

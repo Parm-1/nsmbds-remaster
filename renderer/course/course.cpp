@@ -624,6 +624,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                         }
                     }
                 }
+                // The reef's upper marker has no matching end. Extending
+                // it to the room edge traps the camera below the return route.
+                if (c.reefCourse() && right == c.left + c.width && settings == 0x10000000u) {
+                    continue;
+                }
                 bool floor = settings == 0 || settings == 0x1000 || c.blockCourse();
                 // The second desert exit uses stepped markers. The lower
                 // edge of the view sits one or two tiles below the marker.
@@ -889,14 +894,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             unsigned side = (param >> 4) & 3;
             c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
-        // The vertical water currents originate at the centre of a
-        // two-tile rim. The downward emitter starts below the second tile.
-        if (c.beachCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !dword(entry, 8)) {
+        // WaterCurrent starts at the centre of a two-tile pipe rim.
+        if (c.beachCourse() && address.area == 2 && kind >= 0x30 && kind <= (c.reefCourse() ? 0x33 : 0x31) &&
+            !dword(entry, 8)) {
             // CourseTableRecord::mCourseFlags enables the first group
             // of pipe jets on entry to the reef. Later switches are separate.
             unsigned event = word(entry, 6);
             if (!event || (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
-                c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
+                static constexpr int dx[] = {16, 16, 32, 0}, dy[] = {0, 32, 16, 16};
+                auto direction = static_cast<Course::Current::Direction>(kind - 0x30);
+                c.currents.push_back({x + dx[direction], y + dy[direction], direction});
             }
         }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
@@ -990,7 +997,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
     std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
-    std::ranges::sort(c.currents, {}, &Course::Current::x);
+    // Several jets can share a column. Give simultaneous emissions a
+    // deterministic order across standard library implementations.
+    std::ranges::sort(c.currents, {}, [](const auto &p) { return std::pair{p.x, p.y}; });
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.bloopers, {}, &Course::Spawn::x);

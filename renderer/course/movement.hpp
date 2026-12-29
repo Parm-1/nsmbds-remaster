@@ -1162,6 +1162,21 @@ struct Controls {
     static Controls coralRun(unsigned tick) {
         return tick < tower3RunTicks ? tower3Run(tick) : coral(tick - tower3RunTicks);
     }
+    static constexpr unsigned surgeTicks = 2304, surgeRunTicks = tower3RunTicks + surgeTicks;
+    static Controls surge(unsigned tick) {
+        if (tick < coralTicks) {
+            return coral(tick);
+        }
+        if (tick == coralTicks || tick >= surgeTicks) {
+            return {};
+        }
+        // Walk out of the alcove, then stroke past the checkpoint
+        // and into the opposing jets above the return shaft.
+        return {1, false, tick >= 1870 && (tick - 1870) % 22 < 4};
+    }
+    static Controls surgeRun(unsigned tick) {
+        return tick < tower3RunTicks ? tower3Run(tick) : surge(tick - tower3RunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1355,6 +1370,19 @@ struct WaterCurrent {
     void advance(CourseRandom &random);
     unsigned count() const {
         return std::min(age / 16, (age & 15) < 8 ? 3u : 2u);
+    }
+    bool inRange(Course::ViewOrigin view) const;
+    bool visible(int x, int y) const {
+        // Cull the entire plume before projecting a bubble. The initial
+        // offset plus flight reaches <82 pixels, with up to 19 more
+        // pixels of upward drift. Include sway and the sprite radius.
+        using C = Course::Current;
+        if (origin.horizontal()) {
+            int dx = origin.direction == C::Right ? x : 256 - x;
+            return y > -17 && y < 192 + 17 && dx > -86 && dx < 256 + 4;
+        }
+        int dy = origin.direction == C::Down ? y : 192 - y;
+        return x > -17 && x < 256 + 17 && dy > -105 && dy < 192 + 4;
     }
     Body particle(unsigned index, unsigned ticks) const;
 };

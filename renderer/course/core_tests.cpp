@@ -1148,7 +1148,7 @@ static void deepWaterSpawns() {
     // Deep records precede shallow ones in the same horizontal window.
     room->bloopers = {{128, 488}, {208, 128}};
     room->angledCoins = {{136, 320, 1448, 1448}, {168, 80, 1448, 1448}};
-    room->currents = {{160, 464, false}, {192, 128, false}};
+    room->currents = {{160, 464, Course::Current::Up}, {192, 128, Course::Current::Up}};
     room->fish = {{120, 128, false, 0x400}, {200, 128, false}};
     Stage s(*room);
     CHECK(s.bloopers.size() == 1 && s.bloopers.front().body.x == 208 * u);
@@ -1201,16 +1201,23 @@ static void movingCoinTrails() {
 static void currentBubbles() {
     constexpr int u = Body::unit;
     CourseRandom random{41}, expected = random;
-    WaterCurrent up{{30, 144, false}}, down{{30, 48, true}};
-    auto other = random;
+    WaterCurrent up{{30, 144, Course::Current::Up}}, down{{30, 48, Course::Current::Down}};
+    using C = Course::Current;
+    WaterCurrent right{{30, 96, C::Right}}, left{{190, 96, C::Left}};
+    auto other = random, east = random, west = random;
     for (unsigned t = 1; t <= 80; ++t) {
         up.advance(random);
         down.advance(other);
+        right.advance(east);
+        left.advance(west);
         if (!(t & 15)) {
             int x = 30 - 12 + int(expected.choose(24));
             expected.choose(49);
             CHECK(up.particle(0, 0).x == x * u && up.particle(0, 4).x == (x + 1) * u);
             CHECK(up.particle(0, 0).y == 140 * u && down.particle(0, 0).y == 52 * u);
+            CHECK(right.particle(0, 0).x == 34 * u && left.particle(0, 0).x == 186 * u);
+            CHECK(right.particle(0, 0).y == (126 - x) * u && left.particle(0, 4).y == (125 - x) * u);
+            CHECK(east.state == expected.state && west.state == expected.state);
         }
         CHECK(random.state == expected.state && other.state == expected.state);
         unsigned active = 0;
@@ -1225,16 +1232,24 @@ static void currentBubbles() {
     // Check the closed form against the per-update DS particle loop.
     // Cover the drift pause on either side of phases 16 and 64.
     for (unsigned phase = 0; phase <= 48; ++phase) {
-        int y = 140 * u, speed = 8 * u;
+        int y = 140 * u, speed = 8 * u, drift = 0;
         bool drifting = false;
         unsigned timer = phase;
         for (unsigned t = 0; t < 40; ++t) {
             up.age = 16 + t;
             up.bubbles[t / 16].drift = std::uint8_t(phase);
             CHECK(up.particle(t / 16, 0).y == y);
+            right.age = left.age = up.age;
+            right.bubbles[t / 16].drift = left.bubbles[t / 16].drift = std::uint8_t(phase);
+            // Horizontal particles reverse their drift at the end of
+            // flight. Compare every drift phase to the iterative update.
+            int travel = 140 * u - y - 2 * drift;
+            CHECK(right.particle(t / 16, 0).x == 34 * u + travel);
+            CHECK(left.particle(t / 16, 0).x == 186 * u - travel);
             if (drifting) {
                 if (++timer & 0x30) {
                     y -= u;
+                    drift += u;
                 }
             } else {
                 y -= speed;
@@ -1280,7 +1295,8 @@ static void currentContacts() {
     room->underwater = true;
     room->spawnX = 32;
     room->spawnY = 80;
-    room->currents = {{64, 112, false}, {160, 16, true}, {832, 112, false}};
+    room->currents = {
+        {64, 112, Course::Current::Up}, {160, 16, Course::Current::Down}, {832, 112, Course::Current::Up}};
     Stage s(*room);
     auto sample = [&](int x) {
         s.player = {x * u, 80 * u};
@@ -5668,7 +5684,7 @@ static void swimReef(Stage s, Models &models, const Resources &gpu) {
             CHECK(s.room().bloopers.size() == 5 && s.room().angledCoins.size() == 11);
             CHECK(s.room().rightSigns.size() == 2 && s.room().rightSigns[0].x == 280);
             CHECK(s.room().rightSigns[1].x == 824 && s.room().rightSigns[1].small && !s.room().rightSigns[0].small);
-            CHECK(s.room().scrollLimits.size() == 2 && s.room().currents.size() == 5);
+            CHECK(s.room().scrollLimits.size() == 1 && s.room().currents.size() == 21);
             CHECK(std::ranges::count(s.room().fish, 0x400, &Course::FishSpawn::speed) == 6);
         }
         if (t >= 373) {
@@ -5748,6 +5764,47 @@ static void swimReef(Stage s, Models &models, const Resources &gpu) {
     CHECK(squids == 444 && patrol == 0x1de19770u);
     CHECK(s.player.grounded && s.ticks == 1519 && s.remainingFixed() == 1908344);
     std::cout << "coral_run_frames=" << Controls::coralRunTicks << " coins=" << s.coins << '\n';
+
+    // Keep the pre-checkpoint restart below independent of this branch.
+    // Compare player, camera and projected bubbles across all four flows.
+    {
+        Stage run = s;
+        motion = scroll = 2166136261u;
+        unsigned projected = 0, shown = 0;
+        std::uint32_t bubbles = motion;
+        for (unsigned t = Controls::coralTicks; t < Controls::surgeTicks; ++t) {
+            run.step(Controls::surge(t));
+            auto view = run.camera();
+            motion = mix(towerSample(motion, run), run.ticks);
+            scroll = mix(mix(scroll, view.x), view.y);
+            CHECK(run.deaths == deaths && !run.dying() && !run.cleared() && run.starCoinMask == 1);
+            CHECK(run.atCheckpoint() == (t >= 2132));
+            CHECK(run.coins == (97u + (t >= 1903) + (t >= 2224) + (t >= 2232)) % 100);
+            CHECK(run.extraLives == 3u + (t >= 2232));
+            for (const auto &jet : run.activeCurrents()) {
+                bool visible = jet.visible(jet.origin.x - int(view.x), jet.origin.y - int(view.y));
+                for (unsigned i = 0; i < jet.count(); ++i) {
+                    projected += visible;
+                    auto p = jet.particle(i, run.ticks);
+                    int x = p.column() - int(view.x), y = p.row() - int(view.y);
+                    if (x > -4 && x < 260 && y > -4 && y < 196) {
+                        CHECK(visible);
+                        bubbles = mix(mix(mix(bubbles, t), x), y);
+                        ++shown;
+                    }
+                }
+            }
+            for (auto &draw : models.draw(run, view)) {
+                CHECK(gpu.coverage.valid(draw));
+            }
+            run.dirty.clear();
+        }
+        CHECK(motion == 0x9fb35422u && scroll == 0x903f52b1u);
+        CHECK(shown == 4140 && bubbles == 0x6dc73504u && projected <= 5137);
+        CHECK(run.player.vx == -2608 && run.ticks == 2063 && run.remainingFixed() == 1858296);
+        std::cout << "surge_run_frames=" << Controls::surgeRunTicks << " coins=" << run.coins << " bubbles=" << shown
+                  << '\n';
+    }
 
     // Stay on the seafloor. The second ascent now goes right. The
     // Blooper lands on the column and holds the last resting frame.
@@ -6541,7 +6598,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=coral-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=surge-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -7209,6 +7266,7 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned towerSections = std::size(sections) - 1;
+constexpr CpuRoute surgeReplay{"surge-run", std::size(sections), Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", std::size(sections), Controls::coralRun, Controls::coralRunTicks, "coral"};
 constexpr CpuRoute reefReplay{"reef-run", std::size(sections), Controls::reefRun};
 constexpr CpuRoute fenceReplay{"fence-run", towerSections, Controls::fenceRun, Controls::fenceRunTicks, "fence"};
@@ -7306,7 +7364,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "coral-run") {
+    if (route.name == "surge-run") {
+        CHECK(skipped == (prepare ? 6188u : 0u));
+        CHECK(stage.room().reefCourse() && stage.room().underwater && stage.atCheckpoint() && stage.transfers == 1);
+        CHECK(stage.player.x == 7015104 && stage.player.y == 142400 && stage.swimming);
+        CHECK(!stage.coins && stage.completedStars == 15 && stage.extraLives == 4 && stage.starCoinMask == 1);
+    } else if (route.name == "coral-run") {
         CHECK(skipped == (prepare ? 6188u : 0u));
         CHECK(stage.room().reefCourse() && stage.room().underwater && stage.transfers == 1);
         CHECK(stage.player.x == 1224 * Body::unit && stage.player.y == 496 * Body::unit && stage.player.grounded);
@@ -7582,9 +7645,11 @@ int main(int argc, char **argv) {
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
                      option == "--benchmark-doorway" || option == "--benchmark-loft" ||
-                     option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral";
+                     option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
+                     option == "--benchmark-surge";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-coral"      ? coralReplay
+        CpuRoute route = option == "--benchmark-surge"      ? surgeReplay
+                         : option == "--benchmark-coral"    ? coralReplay
                          : option == "--benchmark-reef"     ? reefReplay
                          : option == "--benchmark-tower3"   ? tower3Replay
                          : option == "--benchmark-loft"     ? loftReplay
@@ -7615,7 +7680,7 @@ int main(int argc, char **argv) {
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
-                     "benchmark-reef|benchmark-coral] ROM]\n";
+                     "benchmark-reef|benchmark-coral|benchmark-surge] ROM]\n";
         return 2;
     }
     pacing();
