@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues to the first switch and the ledge below the staircase. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues over the timed staircase and across the pit to the first interior door. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1224,34 +1224,61 @@ The [change tracker](frame_changes.hpp) reads the iris texture in eight-line ban
 
 ### World 3 Ghost House
 
-The World 3 map takes the normal 3-3 exit to the Ghost House. The cartridge lists this course as `3-7`. Run right along the lower passage, jump onto the orange switch, then run back left and jump onto the ledge below the stairs.
+The normal exit from World 3-3 leads to the Ghost House, course `3-7` in the cartridge tables. Run along the lower passage and jump on the orange switch. Double back to the ledge and jump right up the steps. When the switch expires, the far staircase turns into a steep slide. Jump the pit at the bottom to reach the first interior door.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 720 --scale 4
-build/linux/course/g3_course --rom "$rom" --play --route foyer --frames 408 --window-height 720 --scale 4
-build/linux/course/g3_course_core_tests --benchmark-foyer "$rom"
-build/linux/course/g3_course_tests --verify-foyer "$rom" --scale 4 --compact
-build/linux/course/g3_course_tests --verify-foyer-run "$rom" --scale 1 --compact
+build/linux/course/g3_course --rom "$rom" --play --route stairs --frames 1047 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-stairs "$rom"
+build/linux/course/g3_course_tests --verify-stairs "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compact
 ```
 
-| Native replay | Updates | Coins | Total Star Coins | Extra lives | Deaths |
+| Native replay | Updates | Stop | Coins | Total Star Coins | Extra lives |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `foyer` | 408 | Lower ledge | 0 | 0 | 0 |
+| `foyer-run` | 74,029 | Lower ledge | 9 | 16 | 4 |
+| `stairs` | 1,047 | First interior door | 10 | 0 | 0 |
+| `stairs-run` | 74,668 | First interior door | 19 | 16 | 4 |
+
+Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The short replay stops at (412, 1216) with 391 seconds remaining. The extended replay stops at (1425, 1200) with 377 seconds remaining.
+
+The [loader](course.cpp) reads the camera stop, both switch placements, the event relay and the six panels controlled by flag 14. The [simulation](movement.cpp) checks idle switches only when the player can reach them. A pressed switch continues counting down offscreen. The outer half of each step uses an eight-pixel collision boundary. A foot can catch a corner and settle over two updates. The [model loader](models.cpp) shares the slide pose with the World 2 sewer and the switch poses with moving sand.
+
+| Input, counting from zero | What changes |
+| ---: | --- |
+| 227 | The player lands on the switch. |
+| 231 | The 540-update timer starts and slopes become solid steps. |
+| 247, 251, 255 | The stair graphics fade in. |
+| 445–714 | The player lands on the first step and makes eight short jumps to the top. |
+| 771 | The far staircase becomes a slope again. |
+| 787, 791, 795 | The graphics fade out while the player slides. |
+| 875–1046 | Two jumps collect the last two coins and the player runs up to the door. |
+
+The [core tests](core_tests.cpp) compare fixed-point movement, clock, inventory and camera hashes with an instrumented melonDS replay. They also check all four images, two alternate jump cadences, a restart with the switch active, a jump attempt during the forced slide and a 1,430-update sequence with two launches from the returning switch.
+
+**Current limit.** The route stops outside the first door. Travel through it, ghost encounters, later rooms and the exit remain incomplete. The Ghost House contributes no verified clear. Pixel comparisons check incremental Vulkan rendering against a full native redraw. They do not establish visual parity with the DS.
+
+#### Scattered terrain updates
+
+The loader places each fade image in six 8×8 characters shared by mirrored panels and both collision states. Vulkan bakes those panels with the room. Changing the step updates 16-bit cell references without uploading new textures or rebuilding the atlas.
+
+[Vulkan::Impl::uploadVram](../src/vulkan.cpp) tracks up to 128 cell edits. For batches with only cell changes it combines repeated and neighboring 32-bit words, including both halves of a word when just one cell changed. It checks both camera positions for visible damage. Larger batches and mixed writes retain the general page upload path.
+
+For this comparison, the same Linux player and staircase simulation were linked against the previous Vulkan backend (`03ae43c`) and the current one. Both used Mesa software Vulkan at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The counters below exclude the initial room upload.
+
+| Replay | Previous VRAM bytes | New VRAM bytes | Reduction | Previous terrain workgroups | New terrain workgroups |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `foyer` | 408 | 0 | 0 | 0 | 0 |
-| `foyer-run` | 74,029 | 9 | 16 | 4 | 0 |
+| `foyer` | 85,616 | 1,328 | 98.4% | 173,580 | 170,710 |
+| `stairs` | 171,272 | 2,696 | 98.4% | 547,105 | 544,001 |
 
-Both replays finish at (412, 1216) with 391 seconds on the clock. The longer replay continues from `lagoon-run` and carries the World 3-3 Star Coin into the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same 408 inputs at the end of both DS recordings.
-
-The [loader](course.cpp) reads the right camera stop and two orange switch placements. The [simulation](movement.cpp) skips contact tests for idle switches outside the player's horizontal path. A pressed switch keeps ticking even after the player leaves. The [renderer](models.cpp) reuses the three switch poses and can load them independently of the moving sand in World 2.
-
-On the linked route, input 0 moves the player before the timer advances. Counting from zero, the first contact is at 227 and the 540-update timer starts at 231. An alternate test keeps the player on the cap through upward launches at 771 and 1,349. The [core tests](core_tests.cpp) check player and camera samples against melonDS over the 408-update route and the 1,430-update alternate.
-
-**Current limit.** The next jump onto the staircase diverges from the reference at update 440 in a longer test. The stairs, later rooms, enemies and exit remain incomplete. The Ghost House contributes no verified clear. Pixel tests compare incremental and full native renders, so they cannot establish visual parity with the DS.
+Tracking the full batch of 98 cells accounts for the lower workgroup count. Combining edits into word ranges accounts for the smaller transfers. Both versions rendered 1,009 frames of `stairs` with zero atlas rebuilds during play. These counters measure terrain work and VRAM copies. They do not measure total memory bandwidth, frame time or battery use.
 
 #### Visibility mask uploads
 
 Each Vulkan frame slot holds two 96-byte masks. One marks tiles with no foreground and the other marks transparent near scenery. [Vulkan::Impl::prepareTiles](../src/vulkan.cpp) compares the top and bottom 12 rows independently against the slot's CPU copy. A change confined to one half requires a 48-byte write. The first dispatch after a geometry upload still initializes both halves. The shader layout and tile selection stay the same.
 
-The following headless Linux x86-64 runs used Mesa lavapipe at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The two builds differed only in the projection update. The byte counts include visibility masks, origins and row offsets written to the mapped Vulkan buffer.
+These earlier headless Linux x86-64 measurements predate the staircase animation. They used Mesa lavapipe at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The two builds differed only in the projection update. The byte counts include visibility masks, origins and row offsets written to the mapped Vulkan buffer.
 
 | Route | Whole-mask bytes | Split-mask bytes | Reduction | Terrain workgroups in each run |
 | --- | ---: | ---: | ---: | ---: |
@@ -1729,7 +1756,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `projected_distant_groups`, `projected_near_groups` | With `--timestamps`, dispatched tiles with a shared horizontal offset for each background. Divide each count by `terrain_groups` when nonzero. A tile can count for both layers |
 | `terrain_threads` | Threads per terrain workgroup, either 32 or 64 |
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
-| `vram_upload_bytes` | Bytes staged and copied to device VRAM after trimming unchanged ends of dirty page runs |
+| `vram_upload_bytes` | Bytes staged and copied to device VRAM for changed cell words or trimmed page runs |
 | `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
 | `terrain_dispatches` | Terrain compute dispatches after warmup. A submission can skip terrain while updating the actor layer |
 | `terrain_dispatch_bytes` | Bytes the CPU wrote to the indirect terrain commands. Each dispatch can reuse all three words, change just the height or replace all 12 bytes |

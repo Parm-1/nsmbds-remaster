@@ -369,23 +369,25 @@ Rebuild `g3_play` with the updated benchmark script. The previous approach resta
 
 #### World 3 Ghost House
 
-Use `foyer` to time the run from the entrance to the first orange switch and back to the ledge below the stairs. Use `foyer-run` for the same section after 19 native clears. The [native port](../course/README.md#world-3-ghost-house) still needs the staircase and later rooms.
+Use `stairs` for the timed switch, eight jumps, downhill slide and pit crossing. Use `stairs-run` to include the preceding 19 clears. The [native replay](../course/README.md#world-3-ghost-house) ends outside the first interior door.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route foyer --runs 2
+  --native-course build/linux/course/g3_course --native-route stairs --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route foyer-run --runs 2
+  --native-course build/linux/course/g3_course --native-route stairs-run --runs 2
 ```
 
-Both routes generate the same 100,735-frame DS input recording. After the 3-3 clear, the recording spends 952 frames crossing the map and entering the house. The first playable input is at frame 100,327, counting from zero. It moves the player one update before the clock starts.
+After the 3-3 flag, the recording spends 952 untimed frames crossing the map and entering the house. The first playable input is at DS frame 100,327, counting from zero. The two `stairs` routes generate the same 101,374-frame recording. Their final interval contains 1,047 inputs. The shorter `foyer` pair uses the first 408 of those inputs and stops at the ledge below the stairs.
 
 | Route | Timed gameplay updates | Intervals | Native coins | Native Star Coins | Native extra lives |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `foyer` | 408 | 1 | 0 | 0 | 0 |
 | `foyer-run` | 74,029 | 25 | 9 | 16 | 4 |
+| `stairs` | 1,047 | 1 | 10 | 0 | 0 |
+| `stairs-run` | 74,668 | 25 | 19 | 16 | 4 |
 
-The direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked timing keeps all 24 intervals from `lagoon-run` and adds the 408 inputs in the house. Both native routes end in area 1, view 0 at (412, 1216) with no deaths. The short route checks the handoff and switch. Use the longer route for sustained hardware comparisons.
+A direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked benchmark keeps all 24 intervals from `lagoon-run` and adds one for the Ghost House. Both `stairs` variants end at (1425, 1200) in area 1, view 0 with 377 seconds remaining and no deaths. The final ten coins come from the slide and the pit jump.
 
 #### World 3-3 underwater entrance
 
