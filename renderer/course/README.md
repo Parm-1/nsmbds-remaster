@@ -1256,7 +1256,7 @@ On the 69,454-update `reef-run` route, the [previous build](https://github.com/P
 
 A separate Linux x86-64 Callgrind measurement used the same replay loop in both builds, compiled with GCC 14.2 at `-O3`. Counting started after cartridge loading and model setup. The loop advanced simulation, built actor lists, tracked scenery and counted the requested tiles, including room transitions. It used 315,859,979 instructions, down 0.31% from 316,833,010. This excludes the Vulkan driver. The tracker requested 50,621 fewer scenery tiles. The final GPU reduction is smaller because actors can still require those tiles.
 
-Skipping part of a full row can turn a single row ID into a list of individual tiles. Across the route the CPU wrote an extra 35,851 bytes of tile lists and 320 bytes of dispatch data. The number of dispatches stayed at 62,939.
+The earlier packet format used in this test could turn a single row ID into a list of individual tiles when part of the row was skipped. Across the route the CPU wrote an extra 35,851 bytes of tile lists and 320 bytes of dispatch data. The number of dispatches stayed at 62,939.
 
 The [pixel check](tests.cpp) compares every update with a full native redraw. These counts measure submitted work on Linux with Mesa software Vulkan. Frame time and power use on a physical GPU remain unmeasured. Run the player and pixel check from the repository root with your own USA cartridge dump.
 
@@ -1644,7 +1644,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
 | `terrain_dispatches` | Terrain compute dispatches after warmup. A submission can skip terrain while updating the actor layer |
 | `terrain_dispatch_bytes` | Bytes the CPU wrote to the indirect terrain commands. Each dispatch can reuse all three words, change just the height or replace all 12 bytes |
-| `terrain_id_bytes` | Bytes the CPU wrote for terrain tile IDs, complete row IDs and the list header. A retained list can issue workgroups with zero new bytes |
+| `terrain_id_bytes` | Bytes the CPU wrote for individual terrain tiles, four-tile runs and the list header. A retained list can issue workgroups with zero new bytes |
 | `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |
@@ -2280,7 +2280,7 @@ The [tile packer](../include/g3/terrain.hpp) uses a pointer-sized index during p
 
 Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. The two layers have independent offset tables, so updating one leaves the other resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 
-The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and 768 bytes of storage for tile and row IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
+The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and 768 bytes of storage for tile and run IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 
 The header’s last two words at bytes 328 and 332 hold the distant and near map origins. Decode each independently. With bit 31 set, bits 0–8 hold X and bits 9–17 hold Y. Add `line * 512` and mask with `0x3ffff` before applying the horizontal offset within the line. With bit 31 clear, the word holds only Y and the shader consults the horizontal table.
 
@@ -2292,21 +2292,45 @@ At byte 1,296, `emptyNear[6]` holds 24 unsigned 32-bit masks in top-to-bottom or
 
 Vulkan shades one 8 × 8 tile per workgroup. When only complete rows starting at the top need redrawing, the host dispatches a 32-column grid. Each group knows its tile coordinates without a list. An empty update needs no terrain dispatch.
 
-All other updates use one column of workgroups. The [host](../include/g3/terrain.hpp) lists each complete row once, and the [compute shader](../shaders/terrain.comp) derives its 32 columns. For a partial row the host lists only the affected tiles. This keeps the exact coverage, dispatch count and camera buffer size. Vulkan and the translated Metal kernels use the same layout.
+On a mixed update, the [CPU](../include/g3/terrain.hpp) examines aligned sets of four adjacent tiles in each row. If all four changed, it sends a single byte for that run. Otherwise it sends a byte per changed tile. The [Vulkan shader](../shaders/terrain.comp) still shades exactly one tile per workgroup. It can now reconstruct a group of four even on a mostly empty row.
 
 | Camera byte offset | Contents |
 | ---: | --- |
-| 320 | Number of workgroups covering complete rows, a multiple of 32 |
-| 324 | Two little-endian 16-bit counts for partial rows. The first counts tiles in rows 16–23. The second counts tiles in rows 8–23 |
+| 320 | Number of workgroups assigned to runs, a multiple of four |
+| 324 | Two little-endian 16-bit ends for individual tile IDs. The first counts tiles in rows 16–23 and the second counts tiles in rows 8–23 |
 | 328, 332 | Distant and near map origins |
-| 336 | Up to 744 partial tile IDs, at most 31 per row |
-| 1,080 | Up to 24 complete row IDs, each in the range 0–23 |
+| 336 | Up to 576 individual tile IDs, at most 24 per row |
+| 912 | Up to 192 run IDs, at most eight per row |
 
-Both lists run from the bottom upward. For the complete rows, group `i` reads byte `1080 + (i >> 5)` and shades column `i & 31`. The remaining groups subtract the complete-row group count to get a tile index. Each partial tile byte contains the column in bits 0–4 and the row within its eight-row band in bits 5–7. Add eight to the row for each count at offset 324 greater than the tile index. Equal counts indicate an empty middle band.
+The first workgroups draw runs. Group `i` reads the byte at `912 + (i >> 2)`, multiplies it by four and adds `i & 3`. The result is a screen tile index from 0 to 767, with X in the low five bits. The remaining groups subtract the run workgroup count to get a byte index starting at 336. Each byte stores X in the low five bits and the row within an eight-row band in the high three bits. The two end positions select the band.
 
-For example, a full bottom row, two tiles on row 22 and two HUD tiles on row 0 require five ID bytes and 36 groups. The header holds 32, followed by two counts of 2. Moving just the HUD can replace its two bytes while leaving the bottom tiles and row ID in place.
+For example, marking columns 8–11 and 31 on row 23 needs two ID bytes. The first four workgroups share run ID 186. The fifth reads tile ID 255 in the bottom band. A full row in a mixed update needs eight run IDs, up from one row ID in the previous format. A grid of complete rows starting at the top still needs no IDs.
 
-Each upload slot keeps 24 masks and 25 pairs of 16-bit end positions, totaling 196 bytes on the CPU. The last pair always contains zeroes, so the same lookup handles both a retained prefix and a rebuild from the bottom row. It compares four masks at a time before locating the first changed row. The host writes new full row IDs directly into mapped memory. Partial rows use a scratch buffer so overlapping eight-byte stores cannot overwrite the row IDs. A geometry submission invalidates the tile lists. The [portable tests](core_tests.cpp) decode the two lists and check every mask bit. The [Vulkan tests](tests.cpp) use collision tint to detect missing and extra writes on both workgroup sizes.
+Both sequences start at the bottom of the screen. Each of the three upload slots keeps 24 masks and 25 pairs of 16-bit end positions, totaling 196 CPU bytes. A change to the top HUD can leave the lower screen's IDs in place. The CPU rebuilds only the portion above the first difference, including the changed row. It writes the two changed ranges and any changed header directly to the upload buffer. The camera uniform stays at 1,392 bytes.
+
+#### Four-tile runs on the 19-course replay
+
+The baseline is [`ff3cbe5`](https://github.com/Parm-1/nsmbds-remaster/commit/ff3cbe588fa2d7419b5fc6f1a36f5e886d3af903). Both Linux x86-64 players ran the same USA cartridge and 69,454 updates at 1× on Mesa llvmpipe. They skipped 6,188 unchanged frames and dispatched 19,349,990 terrain workgroups. The same 11,082,491 groups skipped the foreground and 6,983,687 skipped the near background.
+
+| Work on `reef-run` | Previous | Four-tile runs | Change |
+| --- | ---: | ---: | ---: |
+| Terrain list and header bytes in the headless player | 11,238,876 | 6,511,872 | −42.06% |
+| List and header bytes in a replay of scenery masks for layered windows | 9,191,490 | 5,438,846 | −40.83% |
+| CPU instructions for the headless list and simulated uploads | 42,815,154 | 58,919,515 | +37.61% |
+| CPU instructions for the window list, simulated uploads and counting occupied actor tiles | 73,806,669 | 53,124,376 | −28.02% |
+
+The CPU tests used GCC 14.2 at `-O3` for baseline x86-64 and Callgrind. They replayed the recorded damage masks from 63,266 rendered updates and 32 warmup submissions through three simulated slots. The headless path includes actors in terrain damage. The layered window uses the scenery masks before actor damage and counts the tiles that could need an actor overlay. The two paths start with different inputs.
+
+Finding four-tile runs costs more CPU instructions than identifying complete rows. On the layered window path, counting all 24 mask rows together more than offset that cost on this build. The portable implementation sums counts in byte lanes. Builds with hardware population count can process two rows per instruction. ARM64 NEON counts six vectors and sums them once. These measurements exclude simulation, the driver and frame timing. They describe bytes written by the host and CPU work in the specified routines. Power and frame time still need testing on a physical GPU.
+
+The [portable tests](core_tests.cpp) independently decode cached lists, including a screen containing 576 singles and a screen containing 192 runs. The [Vulkan tests](tests.cpp) redraw selected tiles in red over a black background and check every pixel. To reproduce the player counters, set `previous` to the earlier player and `rom` to your own USA cartridge dump.
+
+```sh
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" \
+  --rom "$rom" --route reef-run --scale 1 --terrain-threads 32 --actor-vertices compact \
+  --near-mask on --skip-unchanged --timestamps --runs 3
+build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
+```
 
 #### Reusing terrain dispatches
 
@@ -2331,7 +2355,7 @@ The portable packer now keeps its row and output indices at pointer width. An is
 
 #### Measuring tile list traffic
 
-These 1× headless Linux replays used `--skip-unchanged --terrain-threads 32 --near-mask on` on Mesa llvmpipe. The [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/1b133a24190f4db375b080a349f41b54e4693473) listed each tile individually on mixed updates. Both builds finished with the same player state, frame submissions, terrain workgroup counts and final images.
+This earlier comparison used the complete-row encoding that preceded [four-tile runs](#four-tile-runs-on-the-19-course-replay). The 1× headless Linux replays used `--skip-unchanged --terrain-threads 32 --near-mask on` on Mesa llvmpipe. The [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/1b133a24190f4db375b080a349f41b54e4693473) listed each tile individually on mixed updates. Both builds finished with the same player state, frame submissions, terrain workgroup counts and final images.
 
 | Route | Updates | Submissions | Terrain groups | Previous bytes | New bytes | Reduction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

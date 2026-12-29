@@ -154,7 +154,7 @@ The port [tracks the space occupied by moving actors](renderer/course/README.md#
 
 When the camera pans sideways, the native port can reuse pixels on opaque platforms with repeating horizontal bands. Over [69,454 gameplay updates](renderer/course/README.md#terrain-work-during-horizontal-camera-movement), Vulkan dispatched 43,752 fewer terrain workgroups (0.22%). The smaller redraw regions increased tile list and header traffic by 0.32%.
 
-The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. When a redraw mixes complete rows with individual tiles, the CPU sends one byte per complete row and the shader derives its 32 columns. In [five Linux replays](renderer/course/README.md#measuring-tile-list-traffic), this reduced terrain list uploads by 32.8% while shading the same 5.34 million tiles.
+The [Vulkan terrain shader](renderer/course/README.md#four-tile-runs-on-the-19-course-replay) can locate four adjacent tiles from one byte. This reduced terrain list uploads by **42.06%** on the same 19-course replay. Packing the lists takes more CPU instructions. Faster counting of actor tiles offset that cost in a separate Linux x86-64 test of the layered window path.
 
 The renderer also [reuses Vulkan dispatch dimensions](renderer/course/README.md#reusing-terrain-dispatches). Across the 18-course `tower3-run` replay, the CPU wrote 68.8% fewer bytes to the indirect terrain commands. Both builds dispatched the same 19.49 million terrain workgroups.
 
