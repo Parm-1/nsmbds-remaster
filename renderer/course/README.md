@@ -1186,6 +1186,11 @@ build/linux/course/g3_course --rom "$rom" --play --route fence --frames 600 --he
 build/linux/course/g3_course --rom "$rom" --play --route fence-run --frames 65497 --headless
 build/linux/course/g3_course_core_tests --benchmark-fence "$rom"
 build/linux/course/g3_course_core_tests --benchmark-dodge "$rom"
+build/linux/course/g3_course --rom "$rom" --play --route doorway --frames 1600 --headless
+build/linux/course/g3_course --rom "$rom" --play --route doorway-run --frames 66497 --headless
+build/linux/course/g3_course_core_tests --benchmark-doorway "$rom"
+build/linux/course/g3_course_tests --verify-doorway "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-doorway-run "$rom" --scale 1
 build/linux/course/g3_course_tests --verify-fence "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-dodge "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-dodge-run "$rom" --scale 1
@@ -1198,6 +1203,14 @@ python3 renderer/course/benchmark.py --rom "$rom" --route dodge --scale 1 --comp
 | `fence-run` | 1-1 | 65,497 | 93 | 15 | 3 |
 | `dodge` | 3-8 | 700 | 0 | 0 | 0 |
 | `dodge-run` | 1-1 | 65,597 | 93 | 15 | 3 |
+| `doorway` | 3-8 | 1,600 | 0 | 0 | 0 |
+| `doorway-run` | 1-1 | 66,497 | 93 | 15 | 3 |
+
+After the red Koopa, climb down and left. Use the small ledge to jump onto the centre net. Line up with the one-tile opening, jump through it and run left. Climb behind the Star Coin, jump onto the brick and head to the upper left door. Press Up while standing still to enter.
+
+The doorway routes stop at (49.47, 1864) in view 2 with 470 seconds left. The player stays behind the mesh through the transfer. A return through the same door leads back to view 0. Neither route reaches the checkpoint. The 1,600 inputs include the door animations. The level clock pauses for 238 updates, so the last zero-based scene tick is 1,361.
+
+Use `--benchmark-doorway` to isolate these 1,600 updates in the CPU report. The complete run includes all 66,497 updates. The renderer reuses the opening and closing poses on both sides of the door. Placed coins use the existing sprite atlas. The loader marks nearby cells in the pickup index so distant coins require no individual collision tests.
 
 Use `--benchmark-dodge` to measure CPU time per update for simulation alone and for simulation plus scene preparation. The `dodge` row isolates the final 700 updates. The total includes all 65,597 updates and excludes Vulkan submission and presentation.
 
@@ -1205,9 +1218,9 @@ The fence routes stop at (1360, 2248) with 487 seconds left. The dodge routes ad
 
 [Course loading](course.cpp) finds the two panel pivots and attaches sparks whose collision boxes fit inside a panel. The [C++ simulation](movement.cpp) uses the cartridge's contact probes and fixed-point projection during the 64-step turn. [Vulkan](../shaders/actor.vert) projects a six-vertex strip on the GPU. The strip stays resident and a stationary panel needs only a horizontal scale of +1 or −1. The [redraw bounds](../include/g3/actors.hpp) include the magnified near edge.
 
-Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, upper rooms and boss still need work. The standalone player renders the gameplay screen in full at 4:3.
+Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, the rest of the upper rooms and the boss still need work. The standalone player renders the gameplay screen in full at 4:3.
 
-Seven horizontal climbing Koopas patrol the fixed nets in the entrance room. The loader finds the ends of each net once. The CPU tracks position, facing, depth and animation phase. Contact switches sides as a turn begins, while the drawn shell crosses the net halfway through. The Vulkan renderer shares one 25-pose walk cycle and one 4-bit texture across both colours, selecting the palette and turn per instance. The tests compare 441 visible enemy samples from a USA cartridge replay, including position, facing, angle, depth and animation phase. A separate jump straight up checks the first lethal contact. Vertical patrols and other ways of attacking the climbers still need separate checks.
+Seven horizontal climbing Koopas patrol the fixed nets in the entrance room. The loader finds the ends of each net once. The CPU tracks position, facing, depth and animation phase. Contact switches sides as a turn begins, while the drawn shell crosses the net halfway through. The Vulkan renderer shares one 25-pose walk cycle and one 4-bit texture across both colours, selecting the palette and turn per instance. The tests check 441 visible patrol samples through `dodge` and 1,890 through `doorway`, including position, facing, angle, depth and animation phase. A separate jump straight up checks the first lethal contact. Vertical patrols, enemies carried by moving panels and other ways of attacking the climbers still need separate checks.
 
 ### World 3-2 rocking mushrooms
 

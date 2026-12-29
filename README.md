@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**17 of 86 main-world course slots have a verified clear.** The native replay clears seven courses in World 1, eight in World 2 and two in World 3. The longest route, `dodge-run`, continues into [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets). After 65,597 gameplay updates it passes a red climbing Koopa on the back of the net with 93 coins, 15 Star Coins, three extra lives and no deaths.
+**17 of 86 main-world course slots have a verified clear.** The native replay clears seven courses in World 1, eight in World 2 and two in World 3. The longest route, `doorway-run`, reaches the second room of [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets). After 66,497 gameplay updates the player is climbing behind the next net with 93 coins, 15 Star Coins, three extra lives and no deaths.
 
-To try the tower opening on its own, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip the nets and press Run to flip the panel. Jump up and steer right to dodge the red Koopa. The upper tower and boss remain unfinished.
+To try the tower opening on its own, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip the nets and press Run to flip the panel. Jump up and steer right to dodge the red Koopa. The `doorway` replay continues through the left door. The rest of the climb and the boss remain unfinished.
 
 [World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) now includes the pulley crossings, both traveling mushrooms and the flying Koopas before the goal. Run `skyway` to replay the clear, or use `treetops` for the shorter checkpoint test.
 
@@ -131,6 +131,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`fence-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 through the first panel turn | 65,497 |
 | [`dodge`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower past the red climbing Koopa | 700 |
 | [`dodge-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 past the red climbing Koopa | 65,597 |
+| [`doorway`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower through the left door to the next net | 1,600 |
+| [`doorway-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 to the second room of World 3 Tower | 66,497 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
