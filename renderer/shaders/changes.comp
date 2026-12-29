@@ -116,38 +116,47 @@ int shiftEdge(uint boundary) {
 }
 #endif
 
-// One indirect quad per contiguous run. The fragment shader also
-// samples the scenery through any transparent part of the overlay.
-void actorRun(uint id,uint covered,uint lane) {
-    if ((covered & ((1u<<lane)>>1))!=0u) return;
-    uint length=uint(findLSB(~(covered>>lane)));
+// Neighboring groups see the same row mask in the camera buffer.
+// Only the first covered column emits a quad. For a completely full
+// row findLSB returns -1, which becomes 32 after the unsigned clamp.
+void actorRun(uint id,uint activeRow) {
+    uint column=id&31u;
+    if ((activeRow & ((1u<<column)>>1))!=0u) return;
+    uint length=min(uint(findLSB(~(activeRow>>column))),32u);
     bool wipe=(camera.view.w&0x30000000u)!=0u && (camera.view.w&0xff00u)!=0u;
     uint at=atomicAdd(prev.actorCount,1u);
     uint blend=(camera.view.w>>7)&1u;
-    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<13)|(blend<<14);
+    prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<15)|(blend<<16);
 }
 
 void main() {
     uint lane=gl_LocalInvocationIndex;
     uint group=gl_WorkGroupID.x;
-    uint bits=255u;
+    uint mask=~0u;
     if (mode.reset==0u) {
         if (camera.windowGrid.x==96u) {
             // Dense work keeps the group index implicit. A zero
             // header mask selects the array of 24 distinct row masks.
-            uint masks=camera.windowGrid.w;
-            if (masks==0u) masks=camera.groups[group>>4][(group>>2)&3u];
-            bits=(masks>>((group&3u)*8u))&255u;
+            mask=camera.windowGrid.w;
+            if (mask==0u) mask=camera.groups[group>>4][(group>>2)&3u];
         } else {
             uint pair=camera.groups[group>>3][(group>>1)&3u];
             uint entry=(pair>>((group&1u)*16u))&65535u;
-            bits=entry&255u;
+            // Sparse groups come in pairs in a single uniform word.
+            // Reuse its other half only for a live group on this row.
+            // Gaps stay zero. No previous-frame padding can extend a run.
+            uint other=(pair>>(((group&1u)^1u)*16u))&65535u;
+            mask=(entry&255u)<<((entry>>8&3u)*8u);
+            if ((group^1u)<camera.windowGrid.x && (entry>>10)==(other>>10))
+                mask|=(other&255u)<<((other>>8&3u)*8u);
             group=entry>>8;
         }
     }
     uint row=group>>2, first=(group&3u)*8u;
     uint x=first*8u+lane;
-    uint covered=mode.layered!=0u ? bits & (camera.rows[row>>2][row&3u]>>first) : 0u;
+    uint bits=(mask>>first)&255u;
+    uint activeRow=mode.layered!=0u ? mask & camera.rows[row>>2][row&3u] : 0u;
+    uint covered=(activeRow>>first)&255u;
     bool actorOnly=mode.reset==0u && covered==bits;
     // One owner per group. Keep the overlay state of undamaged tiles
     // until this particular swapchain image needs them again.
@@ -165,7 +174,7 @@ void main() {
     // A uniform exit before both workgroup barriers. New snapshots
     // still seed the entire LCD, including the area behind actors.
     if (actorOnly) {
-        if (lane<8u && (covered&(1u<<lane))!=0u) actorRun(row*32u+first+lane,covered,lane);
+        if (lane<8u && (covered&(1u<<lane))!=0u) actorRun(row*32u+first+lane,activeRow);
         return;
     }
     uint y=row*8u;
@@ -194,7 +203,7 @@ void main() {
         uvec2 boxes=uvec2(0u);
         if ((bits&bit)!=0u) {
             if ((covered&bit)!=0u) {
-                actorRun(row*32u+first+lane,covered,lane);
+                actorRun(row*32u+first+lane,activeRow);
             } else if (mode.reset!=0u || (former&bit)!=0u) {
                 // Removing an overlay always restores the whole tile.
                 boxes.x=0xffffu;

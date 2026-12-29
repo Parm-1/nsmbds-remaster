@@ -463,7 +463,8 @@ void checkSwapchain() {
                     auto frames = after.comparedWindows - before.comparedWindows;
                     CHECK(frames > 0);
                     CHECK(after.drawnOverlayTiles - before.drawnOverlayTiles == frames * (768 / step));
-                    CHECK(after.overlayRuns - before.overlayRuns == frames * (step == 1 ? 96 : 384));
+                    // A full row can span all four comparison groups.
+                    CHECK(after.overlayRuns - before.overlayRuns == frames * (step == 1 ? 24 : 384));
                 };
                 runPattern(2);
                 runPattern(1);

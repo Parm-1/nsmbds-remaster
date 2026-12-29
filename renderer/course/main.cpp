@@ -708,7 +708,9 @@ int main(int argc, char **argv) try {
                       << " window_work_bytes=" << stats.windowWorkBytes - warmup.windowWorkBytes
                       << " reused_window_plans=" << stats.reusedWindowPlans - warmup.reusedWindowPlans
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
-                      << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles;
+                      << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles
+                      << " overlay_upload_runs=" << stats.overlayUploadRuns - warmup.overlayUploadRuns
+                      << " overlay_upload_bytes=" << stats.overlayUploadBytes - warmup.overlayUploadBytes;
             if (opt.timestamps) {
                 std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels
                           << " background_tiles=" << stats.backgroundTiles - warmup.backgroundTiles

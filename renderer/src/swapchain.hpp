@@ -22,7 +22,7 @@ enum class Scanout { Software, Screens, Terrain, Layers };
 // actor layer without a GPU history pass.
 struct TileDraw {
     vk::DrawIndirectCommand draw{4, 0, 0, 0};
-    uint32_t ids[32 * 24];
+    uint32_t ids[ActorCoverage::maxOverlayRuns];
 };
 static_assert(offsetof(TileDraw, ids) == sizeof(vk::DrawIndirectCommand));
 
@@ -80,6 +80,7 @@ template <unsigned Slots> class Swapchain {
     std::array<vk::RectLayerKHR, WindowRegions::capacity> cachedRegions;
     unsigned regionCount = 0;
     uint64_t regionPixels = 0, reusedPlans = 0;
+    uint64_t overlayUploadRuns = 0, overlayUploadBytes = 0;
     WindowTileMode tileMode;
     bool tiled = false;
     uint64_t groups = 0, actorOnly = 0, skipped = 0, tiles = 0, splits = 0, runs = 0, actorTiles = 0, actorRuns = 0;
@@ -270,8 +271,9 @@ public:
             uint32_t touched = batch.backgroundStats & 65535u, splitTiles = batch.backgroundStats >> 16;
             if (splitTiles > touched || (splitTiles && tileMode != WindowTileMode::Split) ||
                 !valid(touched + splitTiles, batch.draw.instanceCount, history.maxRuns) ||
-                !valid(drawn, batch.actors.instanceCount, WindowHistory::maxActorRuns) ||
-                coveredGroups > std::min(WindowWork::capacity, batch.actors.instanceCount) || touched + drawn > 768 ||
+                batch.actors.instanceCount > WindowHistory::maxActorRuns || batch.actors.instanceCount > drawn ||
+                drawn > 32 * batch.actors.instanceCount || coveredGroups > std::min(WindowWork::capacity, drawn) ||
+                coveredGroups > 4 * batch.actors.instanceCount || touched + drawn > 768 ||
                 batch.shaded > uint64_t(touched) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
@@ -349,6 +351,8 @@ public:
         stats.backgroundRuns = runs;
         stats.drawnOverlayTiles = actorTiles;
         stats.overlayRuns = actorRuns;
+        stats.overlayUploadBytes = overlayUploadBytes;
+        stats.overlayUploadRuns = overlayUploadRuns;
     }
     bool partial() const {
         return partialFrame;
@@ -453,9 +457,12 @@ public:
             // Only the direct path needs a host-generated list. The
             // same list can repaint this slot until its actors change.
             TileDraw tiles;
-            tiles.draw.instanceCount = ActorCoverage::listTiles(f.coverage.tiles, tiles.ids);
+            tiles.draw.instanceCount = ActorCoverage::listRuns(f.coverage.tiles, tiles.ids);
             tiles.draw.firstVertex = f.overlayFlags * 4u;
-            std::memcpy(f.tileData, &tiles, sizeof(tiles.draw) + tiles.draw.instanceCount * sizeof(uint32_t));
+            auto bytes = sizeof(tiles.draw) + tiles.draw.instanceCount * sizeof(uint32_t);
+            std::memcpy(f.tileData, &tiles, bytes);
+            overlayUploadBytes += bytes;
+            overlayUploadRuns += tiles.draw.instanceCount;
             f.prepareTiles = false;
         }
         auto &rec = image.recordings[slot][variant];

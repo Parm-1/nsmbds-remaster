@@ -457,7 +457,19 @@ At 720p a single 8 × 8 tile covers 900 output pixels. If one tile changes near 
 
 The fourth 32-bit push constant in [the comparison shader](../shaders/changes.comp) carries the grouping rule. Both Vulkan and the translated Metal functions use `0` for joined runs, `1` for halves and `2` for exact edges. Only the exact rule permits a second rectangle in split mode.
 
-By default the two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. The actor list needs at most 384 runs because it always joins neighboring occupied tiles within each group. An actor run packs the starting tile, width minus one, screen transition flag and water blending flag into bits 0–9, 10–12, 13 and 14 respectively. The vertex shader expands it into a quad spanning one to eight tiles. Direct presentation, including repaints, uses a list of individual tiles prepared by the host on demand. Interactive play needs no GPU readback.
+By default the two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. Each comparison group covers eight consecutive tiles and contributes at most four disjoint actor runs. The actor list still needs at most 384 entries.
+
+#### Joining actor overlays across comparison groups
+
+The GPU intersects the affected tiles with the actor coverage mask. Only the first covered column in a run emits a quad. A dense dispatch shares a whole 32-tile row, so one quad can cover all four groups. A sparse dispatch checks the two entries already in each 32-bit camera word. They can join when both are live, touch each other and belong to the same row. A missing group, a gap or an unpaired last entry ends the run. This preserves each group's ownership of its own history and needs no synchronization between groups.
+
+The [vertex shader](../shaders/present.vert) and its generated Metal counterpart use the same 32-bit layout. Bits 0–9 hold the starting tile in raster order, bits 10–14 hold the width minus one, bit 15 marks a transition and bit 16 enables water blending. Direct presentation and repaints use the same origin and width, with the flags supplied by the indirect draw's first vertex. The [host list](../include/g3/actors.hpp) holds at most 16 runs per row. Its allocation per frame slot fell from 3,088 to 1,552 bytes, including the 16-byte draw command.
+
+On the 700-update `dodge` replay, the 720p window at 3× and the 1080p window at 4× both drew 66,330 actor tiles across 664 GPU comparison passes. Joining across groups reduced overlay quads from 15,441 to 9,994 (35.3%). Both builds checked 45,941 groups and uploaded 28,410 bytes of comparison data. These counts measure submitted work on Mesa llvmpipe. The effect on GPU time and energy needs hardware measurements.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --route dodge --window-height 1080 --scale 4 --timestamps --runs 1
+```
 
 To measure both paths on the same GPU, alternate run order with
 
@@ -1459,6 +1471,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |
 | `overlay_frames`, `overlay_tiles` | High-resolution actor frames and total occupied tiles before checking window damage. Includes frames without a comparison. At 1× both layers share one compute pass |
+| `overlay_upload_runs`, `overlay_upload_bytes` | Host-generated actor runs and bytes copied for direct presentation, including each 16-byte indirect command. Reusing a list adds no writes |
 | `drawn_overlay_tiles`, `overlay_runs` | With `--timestamps`, tiles and instanced quads in the GPU-selected actor draws. These counters cover only `compared_windows` and exclude direct presentation |
 | `partial_presents` | Window submissions with a nonempty update covering less than the game view, including devices without incremental presentation |
 | `present_regions` | Rectangles submitted as incremental presentation hints during gameplay. Zero when the extension is unavailable |

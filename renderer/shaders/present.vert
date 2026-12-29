@@ -12,8 +12,8 @@ void main() {
     uvec2 cell=uvec2(id&31u,(id>>5)&31u);
     // Both paths pass wipe and premultiplied overlay flags. GPU runs
     // pack them above the width, direct draws use the first vertex.
-    uint width=1u+((id>>10)&7u);
-    tile=ivec4(cell,width,(id>>13)|uint(gl_VertexIndex>>2));
+    uint width=1u+((id>>10)&31u);
+    tile=ivec4(cell,width,(id>>15)|uint(gl_VertexIndex>>2));
     uv=vec2(cell+corner*uvec2(width,1u))/vec2(32,24);
 #else
     // Nearest sampling chooses the higher texel at a half-pixel tie.

@@ -404,6 +404,38 @@ static void retainedProjections() {
     }
 }
 
+static void overlayRuns() {
+    using g3::ActorCoverage;
+    auto check = [](const g3::TerrainDamage &mask) {
+        std::array<std::uint32_t, ActorCoverage::maxOverlayRuns> runs;
+        auto n = ActorCoverage::listRuns(mask.tiles, runs);
+        g3::TerrainDamage decoded;
+        for (unsigned i = 0; i < n; ++i) {
+            auto word = runs[i];
+            unsigned x = word & 31, y = (word >> 5) & 31, width = (word >> 10) + 1;
+            CHECK(y < 24 && width <= 32 - x);
+            auto bits = (~0u >> (32 - width)) << x;
+            CHECK(!(decoded.tiles[y] & bits));
+            decoded.tiles[y] |= bits;
+        }
+        CHECK(decoded.tiles == mask.tiles);
+        return n;
+    };
+    CHECK(check({}) == 0);
+    CHECK(check(g3::TerrainDamage::full()) == 24);
+    g3::TerrainDamage mask;
+    for (unsigned x = 0; x < 32; ++x) {
+        for (unsigned end = x + 1; end <= 32; ++end) {
+            mask.tiles[23] = (~0u << x) & (~0u >> (32 - end));
+            CHECK(check(mask) == 1);
+        }
+    }
+    mask.tiles.fill(0xaaaaaaaa);
+    CHECK(check(mask) == ActorCoverage::maxOverlayRuns);
+    mask.tiles.fill(0x55555555);
+    CHECK(check(mask) == ActorCoverage::maxOverlayRuns);
+}
+
 static void clearRectangles() {
     auto check = [](const g3::TerrainDamage &coverage) {
         g3::ActorClearRects rects(coverage);
@@ -6747,6 +6779,7 @@ int main(int argc, char **argv) {
     actorEdges();
     retainedProjections();
     clearRectangles();
+    overlayRuns();
     actorHistory();
     boardCoverage();
     curvedCoverage();

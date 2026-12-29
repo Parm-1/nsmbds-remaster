@@ -2,6 +2,7 @@
 #include "g3/vulkan.hpp"
 #include "check.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <span>
@@ -299,6 +300,55 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     }
     g3::Index indices[] = {0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7, 8, 9, 10, 9, 10, 11};
     gpu.loadActors(vertices, indices);
+    if (mode == g3::WindowTileMode::Off || mode == g3::WindowTileMode::Joined) {
+        // Alternate colors across all three group boundaries. Both the
+        // indirect CPU list and the GPU-generated list use one full row.
+        std::array<g3::Actor, 32> stripe;
+        std::array<Square, 32> expected;
+        for (unsigned i = 0; i < stripe.size(); ++i) {
+            stripe[i] = {6 * (i & 1), 6, {float(8 * i), 64, 1, .5f}};
+            expected[i] = {8 * i, 64, i & 1 ? 0xff0000u : 0x00ff00u};
+        }
+        auto check = [&](const g3::TerrainDamage &damage, unsigned tiles, unsigned runs) {
+            // Age the damage on every swapchain image before counting.
+            for (int i = 0; i < 8; ++i) {
+                gpu.presentTerrain({}, stripe, damage);
+            }
+            gpu.wait();
+            auto start = gpu.terrainStats();
+            for (int i = 0; i < 8; ++i) {
+                gpu.presentTerrain({}, stripe, damage);
+            }
+            gpu.wait();
+            auto end = gpu.terrainStats();
+            if (mode == g3::WindowTileMode::Off) {
+                CHECK(end.overlayUploadRuns - start.overlayUploadRuns == 8);
+                CHECK(end.overlayUploadBytes - start.overlayUploadBytes == 8 * 20);
+            } else {
+                CHECK(end.comparedWindows - start.comparedWindows == 8);
+                CHECK(end.drawnOverlayTiles - start.drawnOverlayTiles == 8 * tiles);
+                CHECK(end.overlayRuns - start.overlayRuns == 8 * runs);
+            }
+            verify(window.handle(), width, height, 0, expected);
+        };
+        check(g3::TerrainDamage::full(), 32, 1);
+        if (mode == g3::WindowTileMode::Joined) {
+            g3::TerrainDamage damage;
+            // Adjacent partners merge. A final unpaired group must
+            // ignore the stale fourth entry in the upload slot.
+            damage.tiles[8] = 0x00ffffff;
+            check(damage, 24, 2);
+            damage.tiles[8] = 0xff0000ff;
+            check(damage, 16, 2);
+            // The pair crosses a row boundary. Only row eight has actors.
+            damage.tiles[7] = 0xff000000;
+            damage.tiles[8] = 0x000000ff;
+            check(damage, 8, 1);
+        }
+        std::printf("wide_overlay_verified=%ux%u direct=%u\n", width, height,
+                    unsigned(mode == g3::WindowTileMode::Off));
+        return;
+    }
     Square squares[] = {{8, 8, 0x00ff00}, {248, 184, 0x00ff00}, {40, 64, 0x00ff00}, {24, 64, 0xff0000}};
     g3::Actor actors[] = {{0, 6, {8, 8, 1, .5f}}, {0, 6, {248, 184, 1, .5f}},
                           {0, 6, {40, 64, 1, .5f}}, {6, 6, {24, 64, 1, .25f}}};
@@ -406,6 +456,8 @@ int main() {
     checkWindow(720, g3::WindowTileMode::Joined);
     // Non-power-of-two internal scale at a fractional presentation ratio.
     checkActors(1080, 3, g3::WindowTileMode::Auto);
+    checkActors(1080, 3, g3::WindowTileMode::Off);
+    checkActors(1080, 3, g3::WindowTileMode::Joined);
     // The longer background list changes the offset of the actor list.
     checkActors(1080, 4, g3::WindowTileMode::Split);
     // The indirect clear list follows both direct overlay IDs and GPU

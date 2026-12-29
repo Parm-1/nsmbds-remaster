@@ -82,6 +82,29 @@ def check_submissions(fields, ticks, skip):
         raise SystemExit('Unexpected number of submitted frames')
 
 
+def check_overlay_runs(fields, background):
+    if 'drawn_overlay_tiles' not in fields:
+        return
+    drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
+    actor_only = int(fields.get('actor_only_groups', 0))
+    # One quad may span all four comparison groups on the same row.
+    if (not 0 <= quads <= drawn <= 32 * quads or drawn > int(fields['overlay_tiles'])
+            or not 0 <= actor_only <= min(drawn, 4 * quads, int(fields.get('window_groups', drawn)))
+            or background + drawn > 768 * int(fields['compared_windows'])
+            or ('window_groups' in fields and background + drawn > 8 * int(fields['window_groups']))):
+        raise SystemExit('Inconsistent actor tile or run count')
+
+
+def check_overlay_upload(fields):
+    if 'overlay_upload_bytes' not in fields:
+        return
+    quads = int(fields['overlay_upload_runs'])
+    # Four bytes per run plus a 16-byte indirect draw for each list.
+    header_bytes = int(fields['overlay_upload_bytes']) - 4 * quads
+    if header_bytes < 0 or header_bytes % 16 or not 0 <= quads <= (header_bytes // 16) * 384:
+        raise SystemExit('Inconsistent direct overlay upload size')
+
+
 def check_actor_mesh(fields, requested=None):
     """Check resident bank size separately from per-frame instance writes."""
     try:
@@ -269,6 +292,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         fine = int(fields.get('fine_windows', 0))
         if min(half, fine) < 0 or half + fine > compared:
             raise SystemExit('Inconsistent window grouping counts')
+    check_overlay_upload(fields)
     if 'late_ticks' in fields:
         late = int(fields['late_ticks'])
         worst = int(fields['worst_late_us'])
@@ -322,14 +346,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                     and splits <= 768 * int(fields.get('fine_windows', 0))
                     and 0 <= runs <= tiles + splits <= 8 * runs):
                 raise SystemExit('Inconsistent window tile, split or run count')
-            if 'drawn_overlay_tiles' in fields:
-                drawn, quads = int(fields['drawn_overlay_tiles']), int(fields['overlay_runs'])
-                actor_only = int(fields.get('actor_only_groups', 0))
-                if (not 0 <= quads <= drawn <= 8 * quads or drawn > int(fields['overlay_tiles'])
-                        or not 0 <= actor_only <= min(quads, int(fields.get('window_groups', quads)))
-                        or tiles + drawn > 768 * int(fields['compared_windows'])
-                        or ('window_groups' in fields and tiles + drawn > 8 * int(fields['window_groups']))):
-                    raise SystemExit('Inconsistent actor tile or run count')
+            check_overlay_runs(fields, tiles)
         fields['background_pixels'] = str(available - skipped)
     state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
@@ -637,7 +654,8 @@ def compare(args, route):
                 'window_pixels', 'compared_windows', 'half_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
                 'reused_window_plans',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_splits', 'background_runs',
-                'overlay_frames', 'overlay_tiles', 'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',
+                'overlay_frames', 'overlay_tiles', 'overlay_upload_runs', 'overlay_upload_bytes',
+                'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',
                 'late_ticks', 'worst_late_us', 'pacing_recovered_us', 'pacing_pending_us', 'pacing_dropped_us'):
         for name, group in samples.items():
             if key in group[0]:

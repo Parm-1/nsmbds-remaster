@@ -95,6 +95,8 @@ struct TerrainStats {
     std::uint64_t reusedWindowPlans = 0;
     std::uint64_t backgroundTiles = 0, backgroundSplits = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;
+    // Host-generated lists for direct window draws, including the draw header.
+    std::uint64_t overlayUploadRuns = 0, overlayUploadBytes = 0;
     // Timed window comparisons only. Direct repaints are excluded.
     std::uint64_t drawnOverlayTiles = 0, overlayRuns = 0;
     // Accumulated scene time for submissions that rebuilt the terrain

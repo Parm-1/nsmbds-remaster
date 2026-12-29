@@ -3,7 +3,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from benchmark import ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_submissions, paired_times
+from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
+                       check_overlay_upload, check_submissions, paired_times)
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -44,6 +45,29 @@ for mode, rendered, skip in [('0', '2', False), ('1', '4', True), ('1', '0', Tru
         pass
     else:
         raise AssertionError((mode, rendered, skip))
+
+# A full overlay spans 96 workgroups but needs only 24 quads.
+full = dict(drawn_overlay_tiles='768', overlay_runs='24', actor_only_groups='96',
+            overlay_tiles='768', compared_windows='1', window_groups='96')
+check_overlay_runs(full, 0)
+check_overlay_runs(dict(full, overlay_runs='384'), 0)
+check_overlay_upload(dict(overlay_upload_runs='24', overlay_upload_bytes='112'))
+check_overlay_upload(dict(overlay_upload_runs='384', overlay_upload_bytes='1552'))
+for edit in [dict(overlay_runs='23'), dict(actor_only_groups='97'),
+             dict(overlay_runs='1', drawn_overlay_tiles='32', actor_only_groups='5')]:
+    try:
+        check_overlay_runs(dict(full, **edit), 0)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(edit)
+for runs, size in [(385, 1556), (1, 4), (1, 21), (24, 80)]:
+    try:
+        check_overlay_upload(dict(overlay_upload_runs=runs, overlay_upload_bytes=size))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError((runs, size))
 
 # Two fresh draws upload 16 bytes plus one word per rectangle. A third
 # pass reuses a list from its own slot.

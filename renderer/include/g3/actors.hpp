@@ -142,13 +142,30 @@ public:
         return int(poses[a.pose].mesh.baseVertex);
     }
 
-    // Preserve the raster order of the native tile grid. The window
-    // pass draws one instanced quad per set bit, including partial rows.
+    // Individual tile IDs in raster order.
     static unsigned listTiles(std::span<const std::uint32_t, 24> rows, std::span<std::uint32_t, 32 * 24> out) {
         unsigned count = 0;
         for (unsigned y = 0; y < rows.size(); ++y) {
             for (auto bits = rows[y]; bits; bits &= bits - 1) {
                 out[count++] = y * 32 + std::countr_zero(bits);
+            }
+        }
+        return count;
+    }
+
+    // A row has at most 16 disjoint runs. The direct presentation
+    // path uses the same 10-bit origin and 5-bit width as changes.comp.
+    static constexpr unsigned maxOverlayRuns = 16 * 24;
+    static unsigned listRuns(std::span<const std::uint32_t, 24> rows, std::span<std::uint32_t, maxOverlayRuns> out) {
+        unsigned count = 0;
+        for (unsigned y = 0; y < rows.size(); ++y) {
+            for (auto bits = rows[y]; bits;) {
+                unsigned x = std::countr_zero(bits);
+                // Carry through the run. An overflow ends at column 32.
+                auto next = bits + (1u << x);
+                unsigned width = std::countr_zero(next) - x;
+                out[count++] = (y * 32 + x) | ((width - 1) << 10);
+                bits &= next;
             }
         }
         return count;
