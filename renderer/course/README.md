@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues over the timed staircase and across the pit to the first interior door. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues over the timed staircase, through the first side room and back into the lower hall. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1226,12 +1226,14 @@ The [change tracker](frame_changes.hpp) reads the iris texture in eight-line ban
 
 The normal exit from World 3-3 leads to the Ghost House, course `3-7` in the cartridge tables. Run along the lower passage and jump on the orange switch. Double back to the ledge and jump right up the steps. When the switch expires, the far staircase turns into a steep slide. Jump the pit at the bottom to reach the first interior door.
 
+Stand in front of the door and press Up without holding Left or Right. In the side room, run left and jump under the question block. It swings outward and throws a Super Mushroom against the wall. Follow the mushroom up the slope to catch it, then press Up at the door to return to the hall. Run right to continue downstairs.
+
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 720 --scale 4
-build/linux/course/g3_course --rom "$rom" --play --route stairs --frames 1047 --window-height 720 --scale 4
-build/linux/course/g3_course_core_tests --benchmark-stairs "$rom"
-build/linux/course/g3_course_tests --verify-stairs "$rom" --scale 4 --compact
-build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compact
+build/linux/course/g3_course --rom "$rom" --play --route parlor --frames 2080 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-parlor "$rom"
+build/linux/course/g3_course_tests --verify-parlor "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-parlor-run "$rom" --scale 1 --compact
 ```
 
 | Native replay | Updates | Stop | Coins | Total Star Coins | Extra lives |
@@ -1240,8 +1242,10 @@ build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compac
 | `foyer-run` | 74,029 | Lower ledge | 9 | 16 | 4 |
 | `stairs` | 1,047 | First interior door | 10 | 0 | 0 |
 | `stairs-run` | 74,668 | First interior door | 19 | 16 | 4 |
+| `parlor` | 2,080 | Lower hall after returning as Super Mario | 10 | 0 | 0 |
+| `parlor-run` | 75,701 | Lower hall after returning as Super Mario | 19 | 16 | 4 |
 
-Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The short replay stops at (412, 1216) with 391 seconds remaining. The extended replay stops at (1425, 1200) with 377 seconds remaining.
+Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs` and `parlor` pairs end with 391, 377 and 368 seconds remaining, respectively.
 
 The [loader](course.cpp) reads the camera stop, both switch placements, the event relay and the six panels controlled by flag 14. The [simulation](movement.cpp) checks idle switches only when the player can reach them. A pressed switch continues counting down offscreen. The outer half of each step uses an eight-pixel collision boundary. A foot can catch a corner and settle over two updates. The [model loader](models.cpp) shares the slide pose with the World 2 sewer and the switch poses with moving sand.
 
@@ -1254,10 +1258,38 @@ The [loader](course.cpp) reads the camera stop, both switch placements, the even
 | 771 | The far staircase becomes a slope again. |
 | 787, 791, 795 | The graphics fade out while the player slides. |
 | 875–1046 | Two jumps collect the last two coins and the player runs up to the door. |
+| 1047–1350 | The door opens, the level clock pauses and the camera moves to area 2, view 1. |
+| 1429–1486 | The left block swings, launches the mushroom and sends it bouncing off the wall onto the slope. |
+| 1529–1571 | The player grows into Super Mario. The level clock keeps running. |
+| 1613–1922 | The return door opens and the camera moves back to area 1, view 0. |
+| 1923–2079 | The player runs down to the lower hall with 368 seconds remaining. |
 
 The [core tests](core_tests.cpp) compare fixed-point movement, clock, inventory and camera hashes with an instrumented melonDS replay. They also check all four images, two alternate jump cadences, a restart with the switch active, a jump attempt during the forced slide and a 1,430-update sequence with two launches from the returning switch.
 
-**Current limit.** The route stops outside the first door. Travel through it, ghost encounters, later rooms and the exit remain incomplete. The Ghost House contributes no verified clear. Pixel comparisons check incremental Vulkan rendering against a full native redraw. They do not establish visual parity with the DS.
+The three side-room tests hold Right for 72, 73 and 74 updates after the block strike. The first misses the mushroom. The other two catch it on different updates and return as Super Mario. The tests check 6,228 player and camera samples in all, plus the mushroom’s position and velocity for 93 updates from launch through the chase.
+
+The benchmark stops at (1814, 1264). Hold Right to reach the second orange switch. Its raised side stops the player at x = 1816. Jump onto the cap to raise the stairs again. The core test continues for another 250 updates through this press and the run past the second door.
+
+**Current limit.** The right block’s Boo, other ghost encounters, the later rooms and the exit remain incomplete. The Ghost House contributes no verified clear. Pixel comparisons check incremental Vulkan rendering against a full native redraw. They do not establish visual parity with the DS.
+
+#### Room changes
+
+The [loader](course.cpp) follows paired entrances by area and view. The [door action](movement.cpp) aligns the player with the opening and holds the course clock through the transfer. The return trip preserves inventory and brings the camera back without an initial look-ahead. While the iris is completely closed, [frame preparation](frame_changes.hpp) updates camera and terrain history with an empty actor list.
+
+The foreground map has 256 rows of 512 cells each. One 4 KiB page holds four rows. On a room change the [Vulkan uploader](../src/vulkan.cpp) compares each changed page with its CPU copy, skips identical rows and trims the rest to aligned 32-bit words. A second write to the same page before submission falls back to the enclosing range. The first load, full redraw reference and DS display path retain ordinary page copies.
+
+| Replay | Previous VRAM upload bytes | With row trimming | Reduction |
+| --- | ---: | ---: | ---: |
+| `parlor` | 223,888 | 90,056 | 59.8% |
+| `lagoon` | 327,724 | 271,628 | 17.1% |
+| `stairs` | 2,696 | 2,696 | 0% |
+
+These are post-warmup `vram_upload_bytes` from Linux x86-64 with Mesa llvmpipe, using the same gameplay code with both uploaders. The `stairs` control stays in a single room. The counters measure copy volume. Hardware frame time and energy use need separate measurements.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --headless --route parlor --frames 2080 \
+  --scale 1 --skip-unchanged --near-mask on --actor-vertices compact --terrain-threads 32 --timestamps
+```
 
 #### Scattered terrain updates
 

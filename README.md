@@ -26,7 +26,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 **19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. The `lagoon-run` replay goes from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
 
-The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `stairs` replay presses the orange switch, climbs the steps, slides down the far side and jumps the pit to reach the first interior door. Door travel, ghosts and the rest of the house are still in progress.
+The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. It then enters the first side room, catches a Super Mushroom and comes back through the same door. Ghost encounters, the rest of the house and its exit are still in progress.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -153,12 +153,16 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`foyer-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the first Ghost House switch | 74,029 |
 | [`stairs`](renderer/course/README.md#world-3-ghost-house) | World 3 Ghost House staircase, slide and first interior door | 1,047 |
 | [`stairs-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears to the first Ghost House door | 74,668 |
+| [`parlor`](renderer/course/README.md#world-3-ghost-house) | Ghost House side room, Super Mushroom and return to the hall | 2,080 |
+| [`parlor-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the Ghost House round trip | 75,701 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 
 The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
+
+During [room changes](renderer/course/README.md#room-changes), Vulkan copies the changed part of each map row. On the `parlor` replay this cut measured VRAM uploads from 223,888 to 90,056 bytes. The CPU skips building actor lists while the door transition covers the entire screen.
 
 The [Ghost House staircase](renderer/course/README.md#scattered-terrain-updates) changes 98 map cells at once. Vulkan keeps every image in the terrain atlas, uploads the changed map entries in small runs and redraws only the visible parts of the stairs.
 
@@ -224,6 +228,8 @@ build/linux/course/g3_course_tests --verify-foyer "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-foyer-run "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-stairs "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-parlor "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-parlor-run "$rom" --scale 1 --compact
 ```
 
 ## Nintendo DS decompilation
