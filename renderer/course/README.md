@@ -1479,7 +1479,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `terrain_invocations` | The benchmark multiplies `terrain_groups` by `terrain_threads` to count shader invocations |
 | `vram_upload_bytes` | Bytes staged and copied to device VRAM after trimming unchanged ends of dirty page runs |
 | `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
-| `terrain_id_bytes` | Bytes the CPU copied for Vulkan terrain tile IDs and their band boundaries. A retained list can issue workgroups with zero new bytes |
+| `terrain_id_bytes` | Bytes the CPU wrote for terrain tile IDs, complete row IDs and the dispatch header. A retained list can issue workgroups with zero new bytes |
 | `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |
@@ -1991,11 +1991,11 @@ For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × N g
 
 The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
 
-The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. The [tile packer](../include/g3/terrain.hpp) uses a pointer-sized index during packing and keeps the compact 16-bit row ends in each slot. In an x86-64 Callgrind test with GCC 14, replaying the 64,897 gameplay masks plus 33 warmup submissions took 47,516,046 instructions, down from 50,024,989. This measures list preparation and copies to a simulated upload buffer. Both versions wrote exactly 14,023,476 bytes of tile IDs and band boundaries.
+The [tile packer](../include/g3/terrain.hpp) uses a pointer-sized index during packing. An earlier optimization baked each group’s horizontal tile offsets into the lookup table. In an x86-64 Callgrind test with GCC 14, replaying the 64,897 gameplay masks plus 33 warmup submissions took 47,516,046 instructions, down from 50,024,989. This measures list preparation and copies to a simulated upload buffer. Both versions wrote exactly 14,023,476 bytes of tile IDs and band boundaries.
 
 Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. The two layers have independent offset tables, so updating one leaves the other resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 
-The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
+The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and 768 bytes of storage for tile and row IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 
 The header’s last two words at bytes 328 and 332 hold the distant and near map origins. Decode each independently. With bit 31 set, bits 0–8 hold X and bits 9–17 hold Y. Add `line * 512` and mask with `0x3ffff` before applying the horizontal offset within the line. With bit 31 clear, the word holds only Y and the shader consults the horizontal table.
 
@@ -2005,11 +2005,48 @@ At byte 1,296, `emptyNear[6]` holds 24 unsigned 32-bit masks in top-to-bottom or
 
 ### Encoding terrain tile positions
 
-The 32 × 24 grid divides into three horizontal bands of eight rows. Each band contains exactly 256 tiles. The [host](../include/g3/terrain.hpp) writes one byte per tile in bottom-to-top row order, with columns ascending inside each row. Bits 0–4 contain the column. Bits 5–7 contain the row within its band. A 2,304-byte lookup table expands eight mask bits into offsets and a count. A 64-bit word combines the offsets with the row and column group. Complete rows starting at the top of the display still bypass the list.
+Vulkan shades one 8 × 8 tile per workgroup. When only complete rows starting at the top need redrawing, the host dispatches a 32-column grid. Each group knows its tile coordinates without a list. An empty update needs no terrain dispatch.
 
-The first two 32-bit words at byte offset 320 give the exclusive ends of the bottom band and the combined bottom and middle bands. IDs start at byte offset 336. For each workgroup the [terrain shader](../shaders/terrain.comp) extracts a byte from a 32-bit word. Each boundary greater than the workgroup index contributes eight to the row number. Empty bands can have equal boundaries. For example, if there are three tiles in the bottom band and none in the middle, both boundaries are 3. Workgroups 0 through 2 use rows 16–23 and index 3 starts the top band. This works with standard Vulkan 1.1 uniform buffers.
+All other updates use one column of workgroups. The [host](../include/g3/terrain.hpp) lists each complete row once, and the [compute shader](../shaders/terrain.comp) derives its 32 columns. For a partial row the host lists only the affected tiles. This keeps the exact coverage, dispatch count and camera buffer size. Vulkan and the translated Metal kernels use the same layout.
 
-Each slot retains 144 bytes of row masks and end positions on the CPU. When the slot comes back, the host skips matching rows from the bottom and rewrites the list from the first differing row onward. The host updates the two boundary words together only when they change or the slot needs initialization. Geometry submissions invalidate both. The shader still processes every listed tile, so a color change within a tile remains visible even when the list stays the same.
+| Camera byte offset | Contents |
+| ---: | --- |
+| 320 | Number of workgroups covering complete rows, a multiple of 32 |
+| 324 | Two little-endian 16-bit counts for partial rows. The first counts tiles in rows 16–23. The second counts tiles in rows 8–23 |
+| 328, 332 | Distant and near map origins |
+| 336 | Up to 744 partial tile IDs, at most 31 per row |
+| 1,080 | Up to 24 complete row IDs, each in the range 0–23 |
+
+Both lists run from the bottom upward. For the complete rows, group `i` reads byte `1080 + (i >> 5)` and shades column `i & 31`. The remaining groups subtract the complete-row group count to get a tile index. Each partial tile byte contains the column in bits 0–4 and the row within its eight-row band in bits 5–7. Add eight to the row for each count at offset 324 greater than the tile index. Equal counts indicate an empty middle band.
+
+For example, a full bottom row, two tiles on row 22 and two HUD tiles on row 0 require five ID bytes and 36 groups. The header holds 32, followed by two counts of 2. Moving just the HUD can replace its two bytes while leaving the bottom tiles and row ID in place.
+
+The CPU keeps two 16-bit end positions per row alongside the 24 masks, 192 bytes per upload slot. It compares four masks at a time before locating the first changed row. The host writes new full row IDs directly into mapped memory. Partial rows use a scratch buffer so overlapping eight-byte stores cannot overwrite the row IDs. A geometry submission invalidates the slot. The [portable tests](core_tests.cpp) decode the two lists and check every mask bit. The [Vulkan tests](tests.cpp) use collision tint to detect missing and extra writes on both workgroup sizes.
+
+#### Measuring tile list traffic
+
+These 1× headless Linux replays used `--skip-unchanged --terrain-threads 32 --near-mask on` on Mesa llvmpipe. The [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/1b133a24190f4db375b080a349f41b54e4693473) listed each tile individually on mixed updates. Both builds finished with the same player state, frame submissions, terrain workgroup counts and final images.
+
+| Route | Updates | Submissions | Terrain groups | Previous bytes | New bytes | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `run` | 450 | 449 | 112,559 | 88,778 | 75,355 | 15.1% |
+| `doorway` | 1,600 | 1,512 | 602,943 | 303,409 | 182,455 | 39.9% |
+| `hall` | 1,988 | 1,988 | 1,117,483 | 447,073 | 240,360 | 46.2% |
+| `coast` | 4,828 | 4,546 | 1,531,227 | 1,349,797 | 931,570 | 31.0% |
+| `drain` | 5,305 | 4,870 | 1,973,684 | 1,398,576 | 982,705 | 29.7% |
+| **Total** | 14,171 | 13,365 | 5,337,896 | 3,587,633 | 2,412,445 | 32.8% |
+
+An isolated x86-64 Callgrind replay of the five sets of damage masks, including 32 warmup submissions per route, used 8,599,646 instructions for list preparation and simulated uploads, down from 9,752,987 (11.8%). These counts describe one part of CPU work. All threads in a workgroup take the same new branch when decoding a list. The table measures bytes written by the host. Driver transfers, frame time and energy use depend on the device.
+
+To compare two release builds, set `previous` to the older player and run the same route and options on both.
+
+```sh
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course \
+    --previous "$previous" --route doorway --scale 1 --skip-unchanged \
+    --terrain-threads 32 --near-mask on --runs 5
+```
+
+#### Earlier tile encoding
 
 These historical counts isolate the change to byte IDs using the same 1× headless replays as [1066d8b](https://github.com/Parm-1/nsmbds-remaster/commit/1066d8b999c00189920b88057106592a370e33c2). They include the boundary words in every update. The number of workgroups stayed the same during that change. See [incremental rendering](#verify-incremental-rendering) for the later reductions from scrolling.
 
@@ -2018,6 +2055,8 @@ These historical counts isolate the change to byte IDs using the same 1× headle
 | `stars` | 626,306 | 1,052,040 | 546,052 | 48.1% |
 | `relay` | 1,567,921 | 2,713,084 | 1,396,006 | 48.5% |
 | `ridge` | 4,465,259 | 6,585,882 | 3,389,493 | 48.5% |
+
+#### Actor visibility and lighting
 
 Automatic and instanced modes use the same bounds calculation for tile coverage and visibility. Even one visible strip of a rotating platform retains the whole mesh. The renderer keeps every projection in the image history so a hidden actor can reappear in its original slot. Automatic mode only copies the draw list when it needs to remove hidden meshes. Instanced mode groups consecutive visible instances with identical indices, base vertex and scissor. It preserves submission order. At a pipe mouth, the player gets a separate scissor to hide the portion inside the pipe at every internal scale.
 

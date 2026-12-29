@@ -140,7 +140,9 @@ The headless reference player boots once per run. Its timer excludes startup, ma
 
 The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
 
-The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
+The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. When a redraw mixes complete rows with individual tiles, the CPU sends one byte per complete row and the shader derives its 32 columns. In [five Linux replays](renderer/course/README.md#measuring-tile-list-traffic), this reduced terrain list uploads by 32.8% while shading the same 5.34 million tiles.
+
+The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
 The [shared actor vertex layout](renderer/course/README.md#compare-actor-vertex-layouts) stores repeated texture coordinates and animation attributes once. On the 65,597-update replay, the resident mesh data drops from 15.28 MB to 8.93 MB with the same positions, colors and triangle indices. Compare both layouts with `--compare-actor-vertices` in the course benchmark.
 
