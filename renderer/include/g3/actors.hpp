@@ -13,6 +13,11 @@ namespace g3 {
 // use the same run against different regions of the vertex buffer.
 struct ActorPose {
     unsigned first, count, baseVertex;
+    // Empty borders in local sprite pixels, before instance mirroring.
+    // Keep the mesh intact so subpixel UV interpolation stays identical.
+    struct Insets {
+        std::uint8_t left, right, bottom, top;
+    } transparent{};
 };
 
 struct Actor {
@@ -154,6 +159,16 @@ public:
                     ahead = i + 1;
                 }
                 box.include(local[i].position);
+            }
+            // Y increases upwards in model space. Trim only the coverage
+            // used for damage, compositing and offscreen rejection.
+            auto inset = m.transparent;
+            box.left += inset.left;
+            box.right -= inset.right;
+            box.top += inset.bottom;
+            box.bottom -= inset.top;
+            if (box.left > box.right || box.top > box.bottom) {
+                throw std::invalid_argument("invalid transparent actor border");
             }
             // Choose a single octagon only for nearly centered, round
             // meshes. Long platforms still benefit from separate strips.

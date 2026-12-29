@@ -505,8 +505,27 @@ struct Cache {
         }
         gpu.writePalette(address, std::as_bytes(std::span(colors)));
     }
-    Word sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, unsigned width = 16,
-                bool padded = false) {
+    // OBJ index zero is transparent in every palette. Bound the nonzero
+    // texels once, before generating mirrored or rising variants.
+    struct Sprite {
+        Word texture;
+        unsigned x, y, right, bottom;
+        static Sprite bounds(Word texture, Bytes texels, unsigned width) {
+            Sprite s{texture, width, unsigned(texels.size() / width), 0, 0};
+            for (unsigned i = 0; i < texels.size(); ++i) {
+                if (texels[i]) {
+                    auto x = i % width, y = i / width;
+                    s.x = std::min(s.x, x);
+                    s.y = std::min(s.y, y);
+                    s.right = std::max(s.right, x + 1);
+                    s.bottom = std::max(s.bottom, y + 1);
+                }
+            }
+            return s;
+        }
+    };
+    Sprite sprite(g3::ActorUpload &gpu, Bytes source, unsigned offset, unsigned height = 16, unsigned width = 16,
+                  bool padded = false) {
         std::array<std::uint8_t, 32 * 32> pixels;
         if (padded ? (width != height || (width != 8 && width != 16))
                    : ((width != 16 && width != 32) || (height != 16 && height != 32))) {
@@ -531,14 +550,24 @@ struct Cache {
         gpu.writeTexture(spriteBase, std::as_bytes(texels));
         auto attr = (spriteBase / 8) | ((width / 16) << 20) | ((height / 16) << 23) | (4u << 26) | (1u << 29);
         spriteBase += texels.size();
-        return attr;
+        return Sprite::bounds(attr, texels, width);
     }
 
-    g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false,
-                   int bottom = 0) {
-        float width = float(8u << ((texture >> 20) & 7));
-        float height = float(8u << ((texture >> 23) & 7)) - bottom;
-        return spriteRect(texture, palette, width, rows, left, height, flip, 0, 0);
+    g3::Actor quad(Sprite s, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false, int bottom = 0) {
+        unsigned width = 8u << ((s.texture >> 20) & 7);
+        int height = int(8u << ((s.texture >> 23) & 7)) - bottom;
+        auto draw = spriteRect(s.texture, palette, width, rows, left, height, flip, 0, 0);
+        if (s.y < rows && s.right) {
+            // A rising item exposes the top rows first. OBJ flips act
+            // on UVs in the mesh, independently of the instance mirror.
+            auto &inset = poses[draw.pose].transparent;
+            inset = {std::uint8_t(s.x), std::uint8_t(width - s.right), std::uint8_t(rows - std::min(rows, s.bottom)),
+                     std::uint8_t(s.y)};
+            if (flip) {
+                std::swap(inset.left, inset.right);
+            }
+        }
+        return draw;
     }
 
     g3::Actor spriteRect(Word texture, unsigned palette, float width, float rows, float left, float top, bool flip,
@@ -588,7 +617,7 @@ struct Cache {
         gpu.writeTexture(wingBase, std::as_bytes(std::span(pixels).first(width * 32)));
         auto texture = (wingBase / 8) | ((width == 32 ? 2u : 3u) << 20) | (2u << 23) | (4u << 26) | (1u << 29);
         wingBase += width * 32;
-        return quad(texture, 2, 32, -origin, false, 1);
+        return quad(Sprite::bounds(texture, std::span(pixels).first(width * 32), width), 2, 32, -origin, false, 1);
     }
 
     // Reuse the same material and geometry for all instances of a
@@ -1096,7 +1125,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool paragoombas = false, batteries = false, nets = false;
+    bool hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
     bool wormFight = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1160,6 +1189,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
                                     room->ghostSideRoom());
             });
+            hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
@@ -1194,17 +1224,17 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             capacity = std::max(
                 capacity,
                 room->rightSigns.size() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
-                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
-                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
-                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
-                    (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
-                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->pumpkins.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
+                    room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
+                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
+                    3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() +
+                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -1331,6 +1361,22 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         enemy.shape(p, 1, 0, 0);
         enemy.shape(p, 5, 1, 1);
         walk[i] = cache.append(p, 1.f);
+    }
+    if (hasPumpkins) {
+        Model model(gpu, cart.file(FILE_ENEMY_KABOCHAN_NSBMD), 0, 0x46600, 0x4600);
+        auto clip = Resource{cart.file(FILE_ENEMY_KABOCHAN_NSBCA)}.at(20).item(0);
+        constexpr unsigned parents[]{0, 0, 0};
+        pumpkin = std::make_unique<Pumpkins>();
+        for (unsigned cracked : {0u, 1u}) {
+            bakeClip((*pumpkin)[cracked], clip, Pose::View::Front, parents, true, [&](Pose &p) {
+                model.shape(p, 0, 1, 1 + cracked, 0xf0000);
+                model.shape(p, 1, 0, 0, 0xf0000);
+                auto draw = cache.append(p, 0x1200 / 4096.f);
+                draw.yaw = true;
+                draw.paletteShift = cracked * 0x20;
+                return draw;
+            });
+        }
     }
     if (hasRightSign) {
         Model sign(gpu, cart.file(FILE_ENEMY_YAJIRUSI_R_NSBMD), 0, 0x46400, 0x17d00);
@@ -2353,8 +2399,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
-    Word cap = cache.sprite(gpu, contents, 0, 16, 16, true);
-    auto rising = [&](Rising &out, Word tex, unsigned palette) {
+    auto cap = cache.sprite(gpu, contents, 0, 16, 16, true);
+    auto rising = [&](Rising &out, Cache::Sprite tex, unsigned palette) {
         // Clip the emerging sprite to the top of the block in geometry.
         for (unsigned i = 0; i < 16; ++i) {
             out[i] = cache.quad(tex, palette, i + 1);
@@ -2389,7 +2435,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     if (hall && !hall->bubbles.empty()) {
         auto sprites = unpack(cart.file(bubbleFile));
-        Word textures[5];
+        Cache::Sprite textures[5];
         for (unsigned i = 0; i < std::size(textures); ++i) {
             textures[i] = cache.sprite(gpu, sprites, i * 256);
         }
@@ -2400,7 +2446,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     auto tiles = unpack(cart.file(koopaFile));
     static_assert(std::size(koopaFrames) == std::tuple_size_v<decltype(koopa)>);
-    std::array<Word, std::size(koopaFrames)> textures{};
+    std::array<Cache::Sprite, std::size(koopaFrames)> textures{};
     for (unsigned i = 0; i < koopa.size(); ++i) {
         auto [offset, height, left, flip] = koopaFrames[i];
         auto first = std::find_if(koopaFrames, koopaFrames + i, [&](auto frame) { return frame.offset == offset; });
@@ -3605,6 +3651,20 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 draw.turn = fixedTurn(f.angle);
             }
         }
+    }
+    for (auto &p : stage.pumpkins) {
+        if (!p.active()) {
+            continue;
+        }
+        float x = p.body.x / float(Body::unit) - view.x, y = p.body.y / float(Body::unit) - view.y;
+        if (x < -16 || x > 272 || y < -8 || y > 224) {
+            continue;
+        }
+        auto &draw = visible.emplace_back((*pumpkin)[p.cracked][p.frame]);
+        float scale = p.scale / float(Body::unit);
+        draw.anchor = {x, y, scale, 0.75f};
+        draw.scaleY = scale;
+        draw.turn = fixedTurn(p.yaw);
     }
     for (auto &e : stage.enemies) {
         auto &pose = e.winged ? (*flyingWalk)[(e.wait ? 8 : 0) + e.animation / 4] : walk[stage.ticks / 5 % walk.size()];

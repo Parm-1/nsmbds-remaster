@@ -45,6 +45,7 @@ for name in ('reef', 'coral', 'surge', 'lagoon'):
                             '--benchmark-' + name)
 lagoon_sections, lagoon_checkpoints, _ = ROUTES['lagoon-run']
 ROUTES['foyer-run'] = (lagoon_sections + ('foyer',), lagoon_checkpoints + ('foyer-run',), '--benchmark-foyer')
+ROUTES['pumpkin-run'] = (lagoon_sections + ('pumpkin',), lagoon_checkpoints + ('pumpkin-run',), '--benchmark-pumpkin')
 ROUTES['parlor-run'] = (lagoon_sections + ('parlor',), lagoon_checkpoints + ('parlor-run',), '--benchmark-parlor')
 ROUTES['stairs-run'] = (lagoon_sections + ('stairs',), lagoon_checkpoints + ('stairs-run',), '--benchmark-stairs')
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),

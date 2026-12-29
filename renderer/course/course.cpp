@@ -417,6 +417,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.chomps.clear();
     c.bloopers.clear();
     c.boos.clear();
+    c.pumpkins.clear();
     c.kelp.clear();
     c.bitePath.clear();
     c.rightSigns.clear();
@@ -595,6 +596,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // ObjWakame uses an anchor four pixels below the tile.
         if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
+        }
+        if ((c.ghostHouse() || c.ghostSideRoom()) && kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
+            c.pumpkins.push_back({x + 8, y + 16});
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.

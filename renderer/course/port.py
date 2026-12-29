@@ -121,6 +121,7 @@ contact = (root / 'src/ov000/tile_contact.cpp').read_text()
 goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
 goomba = (root / 'src/ov010/goomba.cpp').read_text()
+pumpkin = (root / 'src/ov071/kabochan.cpp').read_text()
 koopa = (root / 'src/ov010/koopa_troopa.cpp').read_text()
 junior = (root / 'src/ov028/koopa_jr.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
@@ -155,6 +156,7 @@ for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection', 'gJumpVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),
+                      (pumpkin, ['gKabochanAngleYTable', 'gKabochanAngleYPerCallByFacing']),
                       (junior, ['gKoopaJrRunSpeedPerCallOther', 'gKoopaJrSlowSpeedPerCallOther',
                                 'gKoopaJrRunVelocityXOtherLow', 'gKoopaJrRunVelocityXOtherMid',
                                 'gKoopaJrRunVelocityXOtherHigh', 'gKoopaJrGuardTimerStarts']),
@@ -200,6 +202,7 @@ parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact
 for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
                       (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
+                      (pumpkin, ['gKabochanColliderParams']),
                       (koopa, ['gKoopaTroopaColliderParams']),
                       (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
     for name in names:

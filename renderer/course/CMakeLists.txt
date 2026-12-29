@@ -9,7 +9,7 @@ add_custom_command(OUTPUT worm.inc matching.inc movement.inc spin.inc koopa.inc
     DEPENDS port.py "${root}/src/ov010/quad_grid.cpp" "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/main/course_entries.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
         "${root}/src/ov000/tile_map_view_display_layers.cpp" "${root}/include/ov000/tile_map_view_ov000.h"
         "${root}/src/ov011/slot_player_facing_power_acceleration.cpp" "${root}/src/ov010/slot_player.cpp" "${root}/include/ov010/slot_player.h"
-        "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov010/koopa_troopa.cpp"
+        "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov071/kabochan.cpp" "${root}/src/ov010/koopa_troopa.cpp"
         "${root}/src/ov087/water_current.cpp"
         "${root}/src/ov010/content_object.cpp" "${root}/src/ov011/file_table_slot_oam_entries.cpp"
         "${root}/src/ov000/tile_contact.cpp" "${root}/include/ov000/tile_contact.h" "${root}/include/main/text_reader_and_canvas.h"

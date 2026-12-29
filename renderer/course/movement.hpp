@@ -1290,6 +1290,31 @@ struct Controls {
     static Controls parlorRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : parlor(tick - lagoonRunTicks);
     }
+    // Bounce off the two outside pumpkins, hold Jump through the
+    // Star Coin, then cross back to break both and leave by the door.
+    static constexpr unsigned pumpkinTicks = 3300, pumpkinRunTicks = lagoonRunTicks + pumpkinTicks;
+    static Controls pumpkin(unsigned tick) {
+        if (tick < parlorTicks) {
+            return parlor(tick);
+        }
+        if (tick < 2305) {
+            bool right = tick < 2095 || tick >= 2245;
+            return {int(right), right, tick >= 2086 && tick < 2095};
+        }
+        if (tick < 2609) {
+            return {0, false, false, -int(tick < 2390)};
+        }
+        if (tick < 2770) {
+            return {1, true, tick >= 2617 && tick < 2732};
+        }
+        if (tick < 2950) {
+            return {-1, true, tick >= 2803 && tick < 2893};
+        }
+        return {0, false, false, -int(tick < 3035)};
+    }
+    static Controls pumpkinRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : pumpkin(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1524,6 +1549,20 @@ struct CheepChomp {
     void patrol(unsigned ticks);
     void chase(const Body &player, bool lockAim);
     void turn();
+};
+
+struct Pumpkin {
+    Body body;
+    enum State : std::uint8_t { Dormant, Walking, Turning, Defeated } state = Dormant;
+    static constexpr unsigned frames = 30;
+    std::uint8_t frame = 0, pulse = 0;
+    bool cracked = false;
+    std::int16_t yaw = 0, scale = Body::unit;
+    bool active() const {
+        return state == Walking || state == Turning;
+    }
+    void turn();
+    void animate();
 };
 
 struct Boo {
@@ -2080,6 +2119,8 @@ class Stage {
     void spawnBloopers(Course::ViewOrigin view);
     void moveBlooper(Blooper &b);
     void wakeBoo(Boo &boo, int x, int y);
+    void spawnPumpkins(Course::ViewOrigin view, int reach = 312);
+    void advancePumpkins(Course::ViewOrigin view, bool contact, bool diving = false);
     void spawnBoos(Course::ViewOrigin view);
     void advanceBoos(Course::ViewOrigin view, bool contact);
     void advanceBloopers(Course::ViewOrigin view);
@@ -2305,6 +2346,7 @@ public:
     auto activeKelp() const {
         return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
     }
+    std::vector<Pumpkin> pumpkins;
     std::vector<Boo> boos;
     std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;

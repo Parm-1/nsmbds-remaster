@@ -337,6 +337,26 @@ static void atlasBatches() {
 }
 
 static void coverage() {
+    {
+        // A 32x16 OBJ with a 12x8 visible rectangle. Mirror it about
+        // the original pivot, then hide everything except padding.
+        g3::Vertex quad[] = {{{-16, 0}}, {{16, 0}}, {{-16, 16}}, {{16, 16}}};
+        g3::Index triangles[] = {0, 1, 2, 2, 1, 3};
+        g3::ActorPose pose[] = {{0, 6, 0, {4, 16, 2, 6}}};
+        g3::ActorCoverage sprites(quad, triangles, pose);
+        g3::Actor actor[] = {{0, 6, {16, 18, 1, 0.5f}}};
+        std::uint32_t mask[24]{};
+        auto clip = sprites.mask(mask, actor);
+        CHECK(clip.left == 4 && clip.right == 16 && clip.top == 8 && clip.bottom == 16);
+        CHECK(!mask[0] && mask[1] == 3 && !mask[2]);
+        actor[0].anchor[2] = -1;
+        clip = sprites.mask(mask, actor);
+        CHECK(clip.left == 16 && clip.right == 28 && mask[1] == 15);
+        actor[0].anchor[0] = 256;
+        CHECK(!sprites.mask(mask, actor).right);
+        pose[0].transparent.right = 29;
+        expectError<std::invalid_argument>([&] { g3::ActorCoverage bad(quad, triangles, pose); });
+    }
     // Two disjoint meshes, including a much larger shape in the same bank.
     g3::Vertex vertices[] = {{{0, 0, -8}}, {{2, 0, 8}}, {{0, 2}}, {{0, 0}}, {{120, 0}}, {{0, 120}}};
     g3::Index indices[] = {0, 1, 2};
@@ -6044,6 +6064,55 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
     CHECK(returning.count == 250 && returning.hash == 0x4e069d64u);
 }
 
+// The first and last pumpkin each take two hits. Hash active actors
+// left-to-right so placement order and allocation order are irrelevant.
+static void visitPumpkins(Stage &s, Models &models, const Resources &gpu) {
+    for (bool wait : {true, false}) {
+        s.restart();
+        s.dirty.clear();
+        std::uint32_t motion = 2166136261u, patrol = motion;
+        for (unsigned t = 0; t < (wait ? 3061u : Controls::pumpkinTicks); ++t) {
+            s.step(wait && t >= 2609 ? Controls{} : Controls::pumpkin(t));
+            auto view = s.camera();
+            if (t >= 2609) {
+                motion = reefHash(reefHash(reefHash(towerSample(motion, s), s.ticks), view.x), view.y);
+                for (const auto &draw : models.draw(s, view)) {
+                    CHECK(gpu.coverage.valid(draw));
+                }
+            }
+            if (!wait && t >= 2609 && t <= 2951) {
+                CHECK(s.room().viewId == 2 && s.pumpkins.size() == 4);
+                std::array<std::array<int, 9>, 4> active{};
+                unsigned count = 0;
+                for (auto &p : s.pumpkins) {
+                    if (p.active()) {
+                        auto &b = p.body;
+                        active[count++] = {
+                            b.x, b.y, b.vx, b.vy, p.cracked, p.yaw, (p.scale * 0x1200 + 2048) >> 12, p.frame, p.pulse};
+                    }
+                }
+                CHECK(count == (t < 2857 ? 4u : t < 2921 ? 3u : 2u));
+                std::sort(active.begin(), active.end());
+                for (unsigned i = 4 - count; i < 4; ++i) {
+                    for (int v : active[i]) {
+                        patrol = reefHash(patrol, v);
+                    }
+                }
+                CHECK(s.starCoinMask == unsigned(t >= 2688));
+            }
+            s.dirty.clear();
+        }
+        if (wait) {
+            CHECK(s.dying() && s.form == Form::Small && motion == 0xb92b6406u);
+        } else {
+            CHECK(!s.dying() && s.room().ghostHouse() && s.doors == 4);
+            CHECK(s.coins == 27 && s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 1);
+            CHECK(motion == 0xcf80215cu);
+            CHECK(patrol == 0x77ed93bcu);
+        }
+    }
+}
+
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -6099,6 +6168,9 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     secondHouseDoor(run);
     visitParlor(run, models, gpu);
     std::cout << "parlor_run_frames=" << Controls::parlorRunTicks << " doors=" << run.doors << " coins=" << run.coins
+              << '\n';
+    visitPumpkins(run, models, gpu);
+    std::cout << "pumpkin_run_frames=" << Controls::pumpkinRunTicks << " doors=" << run.doors << " coins=" << run.coins
               << '\n';
     return exit;
 }
@@ -7704,6 +7776,8 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute pumpkinReplay{"pumpkin-run", std::size(sections), Controls::pumpkinRun, Controls::pumpkinRunTicks,
+                                 "pumpkin"};
 constexpr CpuRoute parlorReplay{"parlor-run", std::size(sections), Controls::parlorRun, Controls::parlorRunTicks,
                                 "parlor"};
 constexpr CpuRoute stairsReplay{"stairs-run", std::size(sections), Controls::stairsRun, Controls::stairsRunTicks,
@@ -7808,7 +7882,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "parlor-run") {
+    if (route.name == "pumpkin-run") {
+        CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 4);
+        CHECK(stage.form == Form::Super && stage.player.x == 1920 * Body::unit && stage.player.y == 1264 * Body::unit);
+        CHECK(stage.ticks == 2037 && stage.remainingFixed() == 1447500 && stage.stomps == 4);
+        CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 1);
+    } else if (route.name == "parlor-run") {
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 2);
         CHECK(stage.form == Form::Super && stage.player.x == 7433181 && stage.player.y == 1264 * Body::unit);
         CHECK(stage.ticks == 1427 && stage.remainingFixed() == 1503436);
@@ -8112,9 +8191,11 @@ int main(int argc, char **argv) {
                      option == "--benchmark-doorway" || option == "--benchmark-loft" ||
                      option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
                      option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer" ||
-                     option == "--benchmark-stairs" || option == "--benchmark-parlor";
+                     option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
+                     option == "--benchmark-pumpkin";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-parlor"     ? parlorReplay
+        CpuRoute route = option == "--benchmark-pumpkin"    ? pumpkinReplay
+                         : option == "--benchmark-parlor"   ? parlorReplay
                          : option == "--benchmark-stairs"   ? stairsReplay
                          : option == "--benchmark-foyer"    ? foyerReplay
                          : option == "--benchmark-lagoon"   ? lagoonReplay
@@ -8151,7 +8232,7 @@ int main(int argc, char **argv) {
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
                      "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs|"
-                     "benchmark-parlor]"
+                     "benchmark-parlor|benchmark-pumpkin]"
                      " ROM]\n";
         return 2;
     }

@@ -389,6 +389,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     firstKelp = lastKelp = 0;
     nextBooTarget = 0;
+    pumpkins.assign(course->pumpkins.size(), {});
     boos.assign(course->boos.size(), {});
     if (course->ghostSideRoom()) {
         boos.reserve(boos.size() + 1);
@@ -1469,6 +1470,9 @@ void Stage::advanceDoor() {
             player.vy = player.grounded && !crest ? 2 * unit : 0;
             doorStartup = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+            if (!pumpkins.empty()) {
+                advancePumpkins(viewOrigin(), false);
+            }
             if (!boos.empty()) {
                 advanceBoos(viewOrigin(), false);
             }
@@ -1512,6 +1516,8 @@ void Stage::advanceDoor() {
         if (house) {
             cameraLead = 0;
             leadLimited = false;
+            // The door populates one extra column before the reveal.
+            spawnPumpkins(viewOrigin(), 328);
         } else if (paired) {
             // The destination keeps the player on the same face of the net.
             net.behind = behind;
@@ -2380,6 +2386,149 @@ void Stage::wakeBoo(Boo &boo, int x, int y) {
     boo.facing = player.column() < boo.body.column() ? -1 : 1;
     boo.targetOffset = offsets[nextBooTarget];
     nextBooTarget = (nextBooTarget + 1) & 7;
+}
+
+void Stage::spawnPumpkins(Course::ViewOrigin view, int reach) {
+    for (size_t i = 0; i < pumpkins.size(); ++i) {
+        auto &p = pumpkins[i];
+        auto at = course->pumpkins[i];
+        if (p.state != Pumpkin::Dormant || at.x <= view.x - 56 || at.x > view.x + reach || at.y <= view.y - 32 ||
+            at.y > view.y + 248) {
+            continue;
+        }
+        bool left = player.x < at.x * unit;
+        p = {};
+        p.body = {at.x * unit, at.y * unit, left ? -0x800 : 0x800};
+        p.yaw = gKabochanAngleYTable[left];
+        p.state = Pumpkin::Walking;
+    }
+}
+
+void Pumpkin::turn() {
+    if (state == Walking) {
+        body.vx = -body.vx;
+        state = Turning;
+    }
+}
+
+void Pumpkin::animate() {
+    // Kabochan::AdvanceFlipFacingAndRotateYaw pauses only horizontal
+    // motion. The rig keeps walking at the current speed.
+    if (state == Turning) {
+        bool left = body.vx < 0;
+        yaw += gKabochanAngleYPerCallByFacing[left];
+        if (yaw == gKabochanAngleYTable[left]) {
+            state = Walking;
+        }
+    }
+    frame = (frame + (cracked ? 2 : 1)) % frames;
+    scale = Body::unit;
+    if (pulse) {
+        // UpdatePulse decays the step *before* every eighth sample.
+        --pulse;
+        int decay = ((32 - pulse) / 8) * 0x30;
+        int offset = 4 - std::abs(int(pulse & 7) - 4);
+        scale += decay + offset * (0x120 - decay);
+    }
+}
+
+void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) {
+    constexpr auto box = gKabochanColliderParams;
+    for (auto &p : pumpkins) {
+        if (!p.active()) {
+            continue;
+        }
+        auto &b = p.body;
+        bool turning = p.state == Pumpkin::Turning;
+        p.animate();
+        b.vy = std::min(b.vy + 0x300, 8 * unit);
+        int speed = b.vx;
+        int direction = speed < 0 ? -1 : 1;
+        if (turning) {
+            b.vx = 0;
+        } else if (b.grounded) {
+            auto floor = flags(b.x, b.y);
+            if ((floor & 0x2000ff) == 0x20000a) {
+                floor = flags(b.x, b.y - tileSize);
+            }
+            unsigned shape = floor & 255;
+            if ((floor & 0x200000) && shape < std::size(slopeSteps)) {
+                b.vx = scaled(speed, slopeSteps[shape].cosine);
+            }
+        }
+        move<Probes::CenterFoot>(b);
+        b.vx = speed;
+        if (!turning && (flags(b.x + direction * box.halfWidth - (direction < 0 ? unit : 0), b.y - box.y) & solid)) {
+            p.turn();
+        }
+        if (b.x < (view.x - 88) * unit || b.x > (view.x + 344) * unit || b.y > (view.y + 456) * unit) {
+            p.state = Pumpkin::Dormant;
+        }
+    }
+    // All contacts use the completed movement pass. A cracked pumpkin
+    // can catch the one in front without making it reverse as well.
+    for (size_t i = 0; i < pumpkins.size(); ++i) {
+        auto &p = pumpkins[i];
+        if (!p.active()) {
+            continue;
+        }
+        auto &b = p.body;
+        for (size_t j = 0; j < i; ++j) {
+            auto &other = pumpkins[j];
+            if (!other.active() || std::abs(b.x - other.body.x) >= 2 * box.halfWidth ||
+                std::abs(b.y - other.body.y) >= 2 * box.halfHeight) {
+                continue;
+            }
+            if ((other.body.x - b.x) * std::int64_t(b.vx) > 0) {
+                p.turn();
+            }
+            if ((b.x - other.body.x) * std::int64_t(other.body.vx) > 0) {
+                other.turn();
+            }
+        }
+        if (!contact) {
+            continue;
+        }
+        const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        int overlap = player.y - (b.y - box.y - box.halfHeight);
+        if (std::abs(player.x - b.x) >= bounds.halfWidth + box.halfWidth || overlap <= 0 ||
+            player.y - bounds.y - bounds.halfHeight >= b.y) {
+            continue;
+        }
+        if (star) {
+            p.state = Pumpkin::Defeated;
+        } else if (!exitProtection && !transform &&
+                   (diving || (!player.grounded && overlap > 1 &&
+                               overlap < gStompReachLimits[player.vy >= 0 || afterStomp][0]))) {
+            ++stomps;
+            if (!diving) {
+                bounceFromEnemy();
+            }
+            if (p.cracked || diving) {
+                p.state = Pumpkin::Defeated;
+            } else {
+                p.cracked = true;
+                p.pulse = 32;
+                b.vx *= 2;
+            }
+        } else if (!exitProtection && !transform && !protection && !deathTicks) {
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                requested = Form::Small;
+                // Two recovery steps precede the first vulnerable timer update.
+                growthDelay = 3;
+                protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE + 2;
+            }
+            bool left = player.x < b.x;
+            int speed = p.state == Pumpkin::Turning ? 0x800 : std::abs(b.vx);
+            b.vx = left ? -speed : speed;
+            p.yaw = gKabochanAngleYTable[left];
+            p.state = Pumpkin::Walking;
+        }
+    }
+    spawnPumpkins(view);
 }
 
 void Stage::spawnBoos(Course::ViewOrigin view) {
@@ -6545,6 +6694,9 @@ void Stage::step(Controls input) {
     // pause. On release the player moves one step before actors resume.
     if (growthDelay > 1) {
         if (requested != form) {
+            if (requested == Form::Small && !pumpkins.empty()) {
+                advancePumpkins(viewOrigin(), false);
+            }
             changeForm(requested);
         }
         ++ticks;
@@ -6628,6 +6780,9 @@ void Stage::step(Controls input) {
         enterPassage(input)) {
         // On the large door's entry tick the player is already safe,
         // but the ball still completes its last step before the freeze.
+        if (!pumpkins.empty()) {
+            advancePumpkins(viewOrigin(), false);
+        }
         if (!boos.empty()) {
             advanceBoos(viewOrigin(), false);
         }
@@ -6840,6 +6995,9 @@ void Stage::step(Controls input) {
                     // Releasing a wall on a landing allows immediate acceleration.
                     bool atWall = !p.vx && roomRules.sewer && (flags(p.x, p.y) & 0x80000000u) &&
                                   (flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid);
+                    if (!p.vx && course->ghostSideRoom() && course->viewId == 2) {
+                        atWall = flags(p.x + (facing < 0 ? -9 : 8) * unit, p.y - 4 * unit) & solid;
+                    }
                     turnTicks = atWall ? 0 : downHeld && !p.vx ? 2 : 3;
                 }
             }
@@ -7371,6 +7529,12 @@ void Stage::step(Controls input) {
     }
     if (!batteries.empty()) {
         advanceBatteries(old.x, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (!pumpkins.empty()) {
+        advancePumpkins(old, true, diving);
         if (deathTicks || transform) {
             return;
         }
