@@ -228,6 +228,7 @@ constexpr unsigned instanceOffset = actorOffset + maxActors * sizeof(ActorDraw);
 constexpr unsigned countOffset = (vramSize + vertexBytes + indexBytes + 3) & ~3u;
 static_assert(instanceOffset + maxActors * sizeof(ActorInstance) <= countOffset);
 constexpr unsigned dispatchOffset = countOffset + sizeof(uint32_t);
+static_assert(sizeof(vk::DispatchIndirectCommand) == 12 && offsetof(vk::DispatchIndirectCommand, y) == 4);
 constexpr unsigned tileOffset = dispatchOffset + sizeof(vk::DispatchIndirectCommand);
 
 constexpr unsigned uploadBytes(bool layered) {
@@ -498,6 +499,9 @@ struct Slot {
     vk::Extent2D lcdSize;
     bool lcdReady = false;
     TerrainDamage::TileCache tileCache;
+    // The indirect command lives beyond the shared geometry range, so
+    // it survives a geometry pass even when the tile list does not.
+    vk::DispatchIndirectCommand terrainDispatch{};
     // Host copies let us compare without reading write-combined Vulkan memory.
     TerrainDamage foreground;
     // Cache exactly what was uploaded, including the tagged origins.
@@ -1605,7 +1609,20 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
             }
         }
     }
-    std::memcpy(slot.upload.mapped + dispatchOffset, &dispatch, sizeof(dispatch));
+    // Width selects grid or list addressing. Within either mode only
+    // the height can change. A zero cached width initializes all words.
+    auto &saved = slot.terrainDispatch;
+    auto *command = slot.upload.mapped + dispatchOffset;
+    if (saved.x != dispatch.x) {
+        std::memcpy(command, &dispatch, sizeof(dispatch));
+        saved = dispatch;
+        stats.terrainDispatchBytes += sizeof(dispatch);
+    } else if (saved.y != dispatch.y) {
+        std::memcpy(command + offsetof(vk::DispatchIndirectCommand, y), &dispatch.y, sizeof(dispatch.y));
+        saved.y = dispatch.y;
+        stats.terrainDispatchBytes += sizeof(dispatch.y);
+    }
+    ++stats.terrainDispatches;
     stats.terrainGroups += dispatch.x * dispatch.y;
     return true;
 }

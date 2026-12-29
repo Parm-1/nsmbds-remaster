@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
-                       check_overlay_upload, check_submissions, paired_times)
+                       check_overlay_upload, check_submissions, check_terrain_dispatches, paired_times)
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -50,6 +50,20 @@ for mode, rendered, skip in [('0', '2', False), ('1', '4', True), ('1', '0', Tru
         pass
     else:
         raise AssertionError((mode, rendered, skip))
+
+# A renderer predating dispatch counters can still be the baseline.
+grid = dict(rendered_frames='3', terrain_groups='1536')
+check_terrain_dispatches(grid)
+for written in (0, 4, 12, 16, 24):
+    check_terrain_dispatches(dict(grid, terrain_dispatches='2', terrain_dispatch_bytes=str(written)))
+check_terrain_dispatches(dict(grid, terrain_groups='0', terrain_dispatches='0', terrain_dispatch_bytes='0'))
+for count, written in [(1, 0), (4, 12), (2, -4), (2, 3), (2, 28)]:
+    try:
+        check_terrain_dispatches(dict(grid, terrain_dispatches=str(count), terrain_dispatch_bytes=str(written)))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError((count, written))
 
 # A full overlay spans 96 workgroups but needs only 24 quads.
 full = dict(drawn_overlay_tiles='768', overlay_runs='24', actor_only_groups='96',

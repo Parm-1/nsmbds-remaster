@@ -76,6 +76,8 @@ struct TerrainStats {
     // Staged VRAM transfers and the same edits rounded out to whole pages.
     std::uint64_t vramUploadBytes = 0, vramPageBytes = 0;
     std::uint64_t terrainGroups = 0, terrainIdBytes = 0;
+    // Terrain compute commands and host writes to their indirect dimensions.
+    std::uint64_t terrainDispatches = 0, terrainDispatchBytes = 0;
     std::uint64_t terrainProjectionBytes = 0, reusedProjectionBytes = 0;
     // Timed runs only. Tiles that can skip each layer's lookups.
     std::uint64_t emptyForegroundGroups = 0, emptyNearGroups = 0;

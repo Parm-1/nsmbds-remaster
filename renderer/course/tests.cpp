@@ -1770,6 +1770,9 @@ static void pixels() {
     CHECK(rgb(0) != 251);
     gpu.submitTerrain({16, 16, 2, 0}, true);
     CHECK(rgb(2) == (251 << 16) && rgb(4) == (251 << 8));
+    // Each slot initializes its own indirect command, even for identical grids.
+    CHECK(gpu.terrainStats().terrainDispatches == 3);
+    CHECK(gpu.terrainStats().terrainDispatchBytes == 3 * 12);
     // The same byte ID can refer to three different vertical positions.
     // Change the camera so the red pixel lands in the selected band.
     // On row zero, 512 lower tiles precede the single top tile.
@@ -1885,6 +1888,10 @@ static void pixels() {
         CHECK(rgb(0) == (251 << 8));
     }
     CHECK(gpu.terrainStats().terrainGroups - groups == 6);
+    auto idle = gpu.terrainStats();
+    gpu.submitTerrain(hud, true, {}, none);
+    CHECK(gpu.terrainStats().terrainDispatches == idle.terrainDispatches);
+    CHECK(gpu.terrainStats().terrainDispatchBytes == idle.terrainDispatchBytes);
     // A single complete row and a vertical strip both contain 32
     // groups. The dispatch width selects the addressing mode. Change
     // shapes on every submission, including when the ring wraps.
@@ -1896,8 +1903,12 @@ static void pixels() {
     for (int i = 0; i < 12; ++i) {
         auto view = hud;
         view.setCounters(i % 2 ? 27 : 28, 400);
+        auto before = gpu.terrainStats().terrainDispatchBytes;
         gpu.submitTerrain(view, true, {}, i % 2 ? top : strip);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+        if (i >= 3) {
+            CHECK(gpu.terrainStats().terrainDispatchBytes == before + 12);
+        }
     }
     CHECK(gpu.terrainStats().terrainGroups - reuse.terrainGroups == 32 * 12);
     CHECK(gpu.terrainStats().reusedCommands >= reuse.reusedCommands + 9);
@@ -1913,6 +1924,7 @@ static void pixels() {
     auto bytes = gpu.terrainStats().terrainIdBytes;
     auto projection = gpu.terrainStats().terrainProjectionBytes;
     auto retained = gpu.terrainStats().reusedProjectionBytes;
+    auto dispatch = gpu.terrainStats();
     ground.tiles[0] = 3;
     for (int i = 0; i < 6; ++i) {
         hud.setCounters(i % 2 ? 27 : 28, 400);
@@ -1920,6 +1932,10 @@ static void pixels() {
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * 2);
+    // One extra tile changes only Y on the first lap. The second lap
+    // reuses all three commands, even as the counter pixels change.
+    CHECK(gpu.terrainStats().terrainDispatches - dispatch.terrainDispatches == 6);
+    CHECK(gpu.terrainStats().terrainDispatchBytes - dispatch.terrainDispatchBytes == 3 * 4);
     CHECK(gpu.terrainStats().terrainProjectionBytes == projection);
     CHECK(gpu.terrainStats().reusedProjectionBytes - retained >= 6 * 200);
     // A geometry submission overwrites the same upload range. Returning
@@ -1930,12 +1946,16 @@ static void pixels() {
     }
     gpu.submitTerrain(hud, true);
     bytes = gpu.terrainStats().terrainIdBytes;
+    dispatch = gpu.terrainStats();
     for (int i = 0; i < 6; ++i) {
         hud.setCounters(i % 2 ? 27 : 28, 400);
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 1 + sizeof(g3::TerrainDamage::TileHeader)));
+    // Geometry left the commands intact. Only the slot that drew the
+    // full grid above must switch back to the list shape.
+    CHECK(gpu.terrainStats().terrainDispatchBytes - dispatch.terrainDispatchBytes == 12);
     CHECK(gpu.terrainStats().terrainProjectionBytes - projection >= 3 * 200);
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.

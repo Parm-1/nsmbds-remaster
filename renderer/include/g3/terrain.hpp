@@ -75,7 +75,9 @@ struct TerrainDamage {
             std::uint16_t tiles, rows;
         };
         std::array<std::uint32_t, 24> masks{};
-        std::array<End, 24> ends{};
+        // ends[y] counts the IDs from row 23 through row y. The extra
+        // zero entry starts a rebuild when even the bottom row changed.
+        std::array<End, 25> ends{};
 
         // The first groups handle complete rows. Two exclusive ends
         // recover the high bits of the remaining bottom-up tile IDs.
@@ -95,7 +97,8 @@ struct TerrainDamage {
     // tiles in scratch space because packRow uses overlapping stores.
     // Neither path reads back from the mapped buffer.
     Upload prepareUpload(BandIds &out, TileCache &slot, std::span<std::byte, 24> rowIds) const {
-        unsigned rows = tiles.size();
+        // Keep row and ID indices pointer-sized through the packing loop.
+        std::size_t rows = tiles.size();
         // Skip four matching rows at a time, then locate the exact boundary.
         while (rows >= 4 && std::memcmp(tiles.data() + rows - 4, slot.masks.data() + rows - 4, 16) == 0) {
             rows -= 4;
@@ -103,9 +106,8 @@ struct TerrainDamage {
         while (rows && slot.masks[rows - 1] == tiles[rows - 1]) {
             --rows;
         }
-        auto first = rows == tiles.size() ? TileCache::End{} : slot.ends[rows];
-        std::size_t count = first.tiles;
-        unsigned full = first.rows;
+        auto first = slot.ends[rows];
+        std::size_t count = first.tiles, full = first.rows;
         while (rows) {
             --rows;
             slot.masks[rows] = tiles[rows];
@@ -116,7 +118,7 @@ struct TerrainDamage {
             }
             slot.ends[rows] = {std::uint16_t(count), std::uint16_t(full)};
         }
-        return {first.tiles, unsigned(count), first.rows, full};
+        return {first.tiles, unsigned(count), first.rows, unsigned(full)};
     }
 
     unsigned packTiles(TileIds &out) const {
@@ -130,7 +132,7 @@ struct TerrainDamage {
 private:
     // Bake the horizontal group into each byte-mask lookup. All four
     // groups then need only the same row value to form their tile IDs.
-    template <class Id> std::size_t packRow(std::array<Id, 32 * 24> &out, std::size_t count, unsigned y) const {
+    template <class Id> std::size_t packRow(std::array<Id, 32 * 24> &out, std::size_t count, std::size_t y) const {
         auto bits = tiles[y];
         if (!bits) {
             return count;

@@ -695,6 +695,8 @@ int main(int argc, char **argv) try {
                   << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups
+                  << " terrain_dispatches=" << stats.terrainDispatches - warmup.terrainDispatches
+                  << " terrain_dispatch_bytes=" << stats.terrainDispatchBytes - warmup.terrainDispatchBytes
                   << " terrain_threads=" << stats.terrainThreads << " near_mask=" << nearMask
                   << " vram_upload_bytes=" << stats.vramUploadBytes - warmup.vramUploadBytes
                   << " vram_page_bytes=" << stats.vramPageBytes - warmup.vramPageBytes
