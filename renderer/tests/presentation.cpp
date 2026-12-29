@@ -136,10 +136,13 @@ void checkWindowWork() {
         dense.tiles[row] = 0x8001ff80u ^ ((row + 1) << 24);
     }
     CHECK(check(dense) == 112);
-    for (unsigned group = 0; group < 96; ++group) {
-        auto hole = dense;
-        hole.tiles[group / 4] &= ~(255u << (8 * (group % 4)));
-        CHECK(check(hole) == 206);
+    // A missing group can shift any following full row by one entry.
+    for (const auto &source : {dense, g3::TerrainDamage::full()}) {
+        for (unsigned group = 0; group < 96; ++group) {
+            auto hole = source;
+            hole.tiles[group / 4] &= ~(255u << (8 * (group % 4)));
+            CHECK(check(hole) == 206);
+        }
     }
     for (unsigned mask = 1; mask <= 255; ++mask) {
         g3::TerrainDamage combined;

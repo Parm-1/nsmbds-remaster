@@ -134,11 +134,11 @@ void verify(SDL_Window *window, unsigned width, unsigned height, unsigned frame,
     }
 }
 
-void checkWindow(unsigned height, g3::WindowTileMode mode) {
+void checkWindow(unsigned height, g3::WindowTileMode mode, unsigned scale = 1) {
     unsigned width = height * 16 / 9;
-    g3::SDLWindow window("G3 window pixels", width, height, false, false, 1, false, g3::Presenter::Vulkan);
+    g3::SDLWindow window("G3 window pixels", width, height, false, false, scale, false, g3::Presenter::Vulkan);
     CHECK(window.drawable().width == width && window.drawable().height == height);
-    g3::Vulkan gpu(1, true, &window, g3::DevicePreference::LowPower, mode);
+    g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower, mode);
     auto terrain = pattern();
     gpu.loadTerrain(*terrain);
     auto show = [&](unsigned frame, const g3::TerrainDamage &damage = g3::TerrainDamage::full()) {
@@ -153,6 +153,10 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
     auto before = show(0);
     auto after = show(1);
     auto comparisons = after.comparedWindows - before.comparedWindows;
+    CHECK(after.windowSnapshotBytes == 256 * 192 * (scale == 1 ? 4 : 2));
+    auto read = after.windowSnapshotReadBytes - before.windowSnapshotReadBytes;
+    // A newly acquired image can seed a snapshot without reading it.
+    CHECK(read && read % after.windowSnapshotBytes == 0 && read <= comparisons * after.windowSnapshotBytes);
     bool joined = mode == g3::WindowTileMode::Joined;
     bool halves = !joined && height < 1080;
     CHECK(comparisons && after.fineWindows - before.fineWindows == (!joined && !halves ? comparisons : 0));
@@ -274,6 +278,38 @@ void checkWindow(unsigned height, g3::WindowTileMode mode) {
                 width * height * (splitting || halves || shift ? 12 : 6), static_cast<unsigned long long>(area));
 }
 
+// The three colors have the same high five bits in each channel.
+// Only the last is representable by the DS palette. A comparison that
+// simply truncates a collision tint would miss these transitions.
+void checkTints() {
+    constexpr unsigned width = 1280, height = 720, scale = 2;
+    g3::SDLWindow window("G3 snapshot colors", width, height, false, false, scale, false, g3::Presenter::Vulkan);
+    g3::Vulkan gpu(scale, true, &window, g3::DevicePreference::LowPower);
+    auto terrain = pattern();
+    for (unsigned i = 1; i <= 3; ++i) {
+        std::fill_n(terrain->panels[i], 4, (1u << 12) | (40u + i));
+        std::fill_n(terrain->characters + (40 + i) * 64, 64, i);
+        terrain->flags[i] = i < 3 ? 0x10000 : 0;
+    }
+    terrain->palette[8192 + 256 + 1] = 0;
+    terrain->palette[8192 + 256 + 2] = 1;
+    terrain->palette[8192 + 256 + 3] = 16 | (8 << 5) | (4 << 10);
+    gpu.loadTerrain(*terrain);
+    auto show = [&](unsigned panel, unsigned color) {
+        gpu.updateCell(0, 0, panel);
+        for (unsigned i = 0; i < 12; ++i) {
+            gpu.presentTerrain({0, 0, i, 1}, {}, g3::TerrainDamage::full());
+        }
+        gpu.wait();
+        Square cell[] = {{0, 0, color}, {8, 0, color}, {0, 8, color}, {8, 8, color}};
+        verify(window.handle(), width, height, 0, cell);
+    };
+    show(1, 0x804020);
+    show(2, 0x844020);
+    show(3, 0x824120);
+    show(1, 0x804020);
+}
+
 // Exercise the separate actor attachment through the swapchain.
 // The last square passes over the third one, leaves and returns.
 void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
@@ -368,6 +404,7 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     show(4, 24, true);
     show(0, 24);
     auto stats = gpu.terrainStats();
+    CHECK(stats.windowSnapshotBytes == (mode == g3::WindowTileMode::Off ? 0 : 256 * 192 * 2));
     CHECK(stats.overlayFrames == 6 && stats.overlayTiles == 22);
     if (clears == g3::ActorClears::Rectangles) {
         // Two isolated corner tiles in every pass. The two actors in
@@ -454,6 +491,11 @@ int main() {
         checkActors(height, 4, g3::WindowTileMode::Auto);
     }
     checkWindow(720, g3::WindowTileMode::Joined);
+    // The same single-pixel edits must select identical rows and columns
+    // with two vertical neighbors in each snapshot word.
+    checkWindow(720, g3::WindowTileMode::Auto, 2);
+    checkWindow(1080, g3::WindowTileMode::Split, 4);
+    checkTints();
     // Non-power-of-two internal scale at a fractional presentation ratio.
     checkActors(1080, 3, g3::WindowTileMode::Auto);
     checkActors(1080, 3, g3::WindowTileMode::Off);

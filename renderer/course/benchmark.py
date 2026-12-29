@@ -97,6 +97,25 @@ def check_submissions(fields, ticks, skip):
         raise SystemExit('Unexpected number of submitted frames')
 
 
+def check_window_snapshot(fields, scale):
+    # Older players do not report snapshot storage or reads.
+    if 'window_snapshot_bytes' not in fields:
+        if 'window_snapshot_read_bytes' in fields:
+            raise SystemExit('Missing window snapshot size')
+        return
+    size = int(fields['window_snapshot_bytes'])
+    tile = 64 * (4 if scale == 1 else 2)
+    if size not in (0, 768 * tile) or (not size and int(fields['compared_windows'])):
+        raise SystemExit('Inconsistent window snapshot size')
+    if 'window_snapshot_read_bytes' in fields:
+        # Seeding a snapshot reads nothing. Each comparison group can
+        # read at most eight tiles, excluding the current actor overlay.
+        reads = int(fields['window_snapshot_read_bytes'])
+        limit = 8 * int(fields['window_groups']) - int(fields['drawn_overlay_tiles'])
+        if reads % tile or not 0 <= reads <= limit * tile:
+            raise SystemExit('Inconsistent window snapshot reads')
+
+
 def check_overlay_runs(fields, background):
     if 'drawn_overlay_tiles' not in fields:
         return
@@ -315,6 +334,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         fine = int(fields.get('fine_windows', 0))
         if min(half, fine) < 0 or half + fine > compared:
             raise SystemExit('Inconsistent window grouping counts')
+    check_window_snapshot(fields, scale)
     check_overlay_upload(fields)
     if 'late_ticks' in fields:
         late = int(fields['late_ticks'])
@@ -686,7 +706,7 @@ def compare(args, route):
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',
                 'window_pixels', 'compared_windows', 'half_windows', 'fine_windows', 'window_groups', 'window_work_bytes',
-                'reused_window_plans',
+                'reused_window_plans', 'window_snapshot_bytes', 'window_snapshot_read_bytes',
                 'skipped_window_pixels', 'background_pixels', 'background_tiles', 'background_splits', 'background_runs',
                 'overlay_frames', 'overlay_tiles', 'overlay_upload_runs', 'overlay_upload_bytes',
                 'drawn_overlay_tiles', 'overlay_runs', 'actor_only_groups',

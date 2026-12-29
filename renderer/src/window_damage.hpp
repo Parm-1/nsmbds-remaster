@@ -62,19 +62,31 @@ struct alignas(16) WindowWork {
 
 private:
     void pack(const TerrainDamage &damage) {
-        for (unsigned row = 0; row < damage.tiles.size(); ++row) {
+        // Keep the output cursor at pointer width until the final count.
+        std::size_t n = 0;
+        for (std::size_t row = 0; row < damage.tiles.size(); ++row) {
             auto bits = damage.tiles[row];
             if (!bits) {
+                continue;
+            }
+            // A sparse dispatch can still have many complete rows.
+            // Their four destinations are known before the first store.
+            if (bits == ~0u) {
+                for (unsigned i = 0; i < 4; ++i) {
+                    groups[n + i] = std::uint16_t(((row * 4 + i) << 8) | 255u);
+                }
+                n += 4;
                 continue;
             }
             for (unsigned i = 0; i < 4; ++i) {
                 auto mask = (bits >> (8 * i)) & 255u;
                 // At most one entry per group. Overwrite an empty
                 // group's unused slot on the next iteration.
-                groups[count] = std::uint16_t(((row * 4 + i) << 8) | mask);
-                count += mask != 0;
+                groups[n] = std::uint16_t(((row * 4 + i) << 8) | mask);
+                n += mask != 0;
             }
         }
+        count = std::uint32_t(n);
     }
 };
 static_assert(sizeof(WindowWork) == 208 && offsetof(WindowWork, groups) == 16);

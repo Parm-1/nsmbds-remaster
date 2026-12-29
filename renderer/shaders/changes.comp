@@ -2,6 +2,9 @@
 // Compare the native image against this swapchain image's last presentation.
 // Each group handles eight tiles. Adjacent lanes check adjacent columns.
 layout(local_size_x=64) in;
+// At higher scales actors have their own attachment. Only the native
+// scenery needs a snapshot. The 1x composite can contain arbitrary RGBA.
+layout(constant_id=0) const bool pairedHistory=false;
 layout(binding=0) uniform sampler2D lcd;
 layout(std140,binding=3) uniform Camera {
     uvec4 view;
@@ -21,7 +24,7 @@ layout(std430,set=1,binding=0) buffer History {
     uint runs[768], actors[384];
 #endif
     uint overlaid[96];
-    uint pixels[49152];
+    uint pixels[];
 } prev;
 // When measuring, pitch is the on-screen size of an 8x8 tile in pixels.
 layout(push_constant) uniform Mode { uint reset, layered, pitch, grouping; } mode;
@@ -129,6 +132,33 @@ void actorRun(uint id,uint activeRow) {
     prev.actors[at]=id|((length-1u)<<10)|(uint(wipe)<<15)|(blend<<16);
 }
 
+// Invert terrain.comp's (channel << 3) | (channel >> 3) exactly.
+// Only RGB reaches the opaque scenery draw. Overlay draws always sample
+// the live LCD for alpha, including HUD priority and transition opacity.
+// A fade or collision tint can introduce any 8-bit value. Mark it for
+// a fresh draw on every comparison, even against another marked pixel.
+uint sceneryKey(uint x,uint y) {
+    uint c=packUnorm4x8(texelFetch(lcd,ivec2(x,y),0));
+    uint rgb=((c>>3)&31u)|((c>>6)&992u)|((c>>9)&31744u);
+    return (c&0x070707u)==((c>>6)&0x030303u) ? rgb : 0x8000u;
+}
+
+// Each lane owns four vertical pairs. Adjacent lanes still access
+// adjacent words. A pair never crosses an 8x8 ownership boundary.
+uint comparePairs(uint x,uint y) {
+    uint delta=0u;
+    for (uint i=0u;i<8u;i+=2u) {
+        uint index=((y+i)>>1)*256u+x;
+        uint pair=sceneryKey(x,y+i)|(sceneryKey(x,y+i+1u)<<16);
+        uint diff=mode.reset!=0u ? ~0u : pair^prev.pixels[index];
+        if (diff!=0u) prev.pixels[index]=pair;
+        diff|=pair&0x80008000u;
+        uint changed=uint((diff&65535u)!=0u)|(uint((diff>>16)!=0u)<<1);
+        delta|=changed<<i;
+    }
+    return delta;
+}
+
 void main() {
     uint lane=gl_LocalInvocationIndex;
     uint group=gl_WorkGroupID.x;
@@ -165,10 +195,11 @@ void main() {
         former=old;
         uint next=(old&~bits)|covered;
         if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
-        if (mode.pitch!=0u && covered!=0u) {
-            // At most 768 tiles and 96 groups per frame. Count both
-            // with one atomic per group, including disjoint runs.
-            atomicAdd(prev.actorStats,uint(bitCount(covered))|(uint(actorOnly)<<16));
+        if (mode.pitch!=0u) {
+            // At most 768 overlay tiles, 768 snapshot reads in tile
+            // units and 96 actor-only groups. A reset needs no reads.
+            uint reads=mode.reset!=0u ? 0u : uint(bitCount(bits&~covered));
+            atomicAdd(prev.actorStats,uint(bitCount(covered))|(reads<<10)|(uint(actorOnly)<<20));
         }
     }
     // A uniform exit before both workgroup barriers. New snapshots
@@ -182,12 +213,16 @@ void main() {
     // Seed the entire snapshot on reset. Later, covered tiles can
     // leave the old background in place until it is visible again.
     if (mode.reset!=0u || ((bits & ~covered) & (1u<<(lane>>3)))!=0u) {
-        for (uint i=0u;i<8u;i++) {
-            uint index=(y+i)*256u+x;
-            uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
-            if (mode.reset!=0u || rgba!=prev.pixels[index]) {
-                delta|=1u<<i;
-                prev.pixels[index]=rgba;
+        if (pairedHistory) {
+            delta=comparePairs(x,y);
+        } else {
+            for (uint i=0u;i<8u;i++) {
+                uint index=(y+i)*256u+x;
+                uint rgba=packUnorm4x8(texelFetch(lcd,ivec2(x,y+i),0));
+                if (mode.reset!=0u || rgba!=prev.pixels[index]) {
+                    delta|=1u<<i;
+                    prev.pixels[index]=rgba;
+                }
             }
         }
     }

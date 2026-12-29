@@ -718,6 +718,7 @@ int main(int argc, char **argv) try {
                       << " fine_windows=" << stats.fineWindows - warmup.fineWindows
                       << " window_groups=" << stats.windowGroups - warmup.windowGroups
                       << " window_work_bytes=" << stats.windowWorkBytes - warmup.windowWorkBytes
+                      << " window_snapshot_bytes=" << stats.windowSnapshotBytes
                       << " reused_window_plans=" << stats.reusedWindowPlans - warmup.reusedWindowPlans
                       << " overlay_frames=" << stats.overlayFrames - warmup.overlayFrames
                       << " overlay_tiles=" << stats.overlayTiles - warmup.overlayTiles
@@ -725,6 +726,8 @@ int main(int argc, char **argv) try {
                       << " overlay_upload_bytes=" << stats.overlayUploadBytes - warmup.overlayUploadBytes;
             if (opt.timestamps) {
                 std::cout << " skipped_window_pixels=" << stats.skippedWindowPixels - warmup.skippedWindowPixels
+                          << " window_snapshot_read_bytes="
+                          << stats.windowSnapshotReadBytes - warmup.windowSnapshotReadBytes
                           << " background_tiles=" << stats.backgroundTiles - warmup.backgroundTiles
                           << " background_splits=" << stats.backgroundSplits - warmup.backgroundSplits
                           << " background_runs=" << stats.backgroundRuns - warmup.backgroundRuns

@@ -4,7 +4,8 @@ import subprocess
 import sys
 
 from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
-                       check_overlay_upload, check_submissions, check_terrain_dispatches, paired_times)
+                       check_overlay_upload, check_submissions, check_terrain_dispatches, check_window_snapshot,
+                       paired_times)
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -64,6 +65,24 @@ for count, written in [(1, 0), (4, 12), (2, -4), (2, 3), (2, 28)]:
         pass
     else:
         raise AssertionError((count, written))
+
+# Only seven of these eight tiles can read a previous background.
+snapshot = dict(window_snapshot_bytes='98304', compared_windows='1', window_groups='1',
+                window_snapshot_read_bytes='896', drawn_overlay_tiles='1')
+check_window_snapshot({}, 4)
+check_window_snapshot(snapshot, 4)
+check_window_snapshot(dict(snapshot, window_snapshot_read_bytes='0'), 2)
+check_window_snapshot(dict(snapshot, window_snapshot_bytes='196608', window_snapshot_read_bytes='1792'), 1)
+check_window_snapshot(dict(window_snapshot_bytes='0', compared_windows='0'), 3)
+for edit in [dict(window_snapshot_bytes='0'), dict(window_snapshot_bytes='196608'),
+             dict(window_snapshot_read_bytes='1024'), dict(window_snapshot_read_bytes='127'),
+             dict(window_snapshot_read_bytes='-128')]:
+    try:
+        check_window_snapshot(dict(snapshot, **edit), 3)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(edit)
 
 # A full overlay spans 96 workgroups but needs only 24 quads.
 full = dict(drawn_overlay_tiles='768', overlay_runs='24', actor_only_groups='96',

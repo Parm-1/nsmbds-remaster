@@ -31,8 +31,8 @@ enum class ActorVertices { Auto, Direct, Shared, Compact };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
 // Retained preserves color outside a tile-aligned update rectangle.
-// Rectangles packs occupied runs across identical rows into an indirect draw.
-// RetainedRectangles draws just the occupied runs inside a partial repaint.
+// Rectangles joins matching runs across adjacent rows in an indirect draw.
+// RetainedRectangles can preserve stationary actors between disjoint edits.
 enum class ActorClears { Bounds, Rows, Spans, Retained, Rectangles, RetainedRectangles };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
@@ -94,6 +94,8 @@ struct TerrainStats {
     std::uint64_t actorOnlyGroups = 0;
     // Host writes for the window comparison dispatch and masks.
     std::uint64_t windowWorkBytes = 0;
+    // Snapshot storage per swapchain image and logical reads in timed comparisons.
+    std::uint64_t windowSnapshotBytes = 0, windowSnapshotReadBytes = 0;
     std::uint64_t reusedWindowPlans = 0;
     std::uint64_t backgroundTiles = 0, backgroundSplits = 0, backgroundRuns = 0;
     std::uint64_t overlayFrames = 0, overlayTiles = 0;

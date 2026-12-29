@@ -79,7 +79,7 @@ template <unsigned Slots> class Swapchain {
     WindowPlan windowPlan;
     std::array<vk::RectLayerKHR, WindowRegions::capacity> cachedRegions;
     unsigned regionCount = 0;
-    uint64_t regionPixels = 0, reusedPlans = 0;
+    uint64_t regionPixels = 0, reusedPlans = 0, snapshotReads = 0;
     uint64_t overlayUploadRuns = 0, overlayUploadBytes = 0;
     WindowTileMode tileMode;
     bool tiled = false;
@@ -235,7 +235,7 @@ template <unsigned Slots> class Swapchain {
 public:
     Swapchain(Surface &w, vk::PhysicalDevice physical, vk::Device d, vk::Queue q, vk::SurfaceKHR s,
               vk::CommandPool pool, bool incremental, WindowTileMode mode, unsigned scale)
-        : window(w), gpu(physical), device(d), queue(q), surface(s), history(mode), tileMode(mode),
+        : window(w), gpu(physical), device(d), queue(q), surface(s), history(mode, scale), tileMode(mode),
           incremental(incremental), pool(pool) {
         auto formats = gpu.getSurfaceFormatsKHR(surface);
         auto selected = std::find_if(formats.begin(), formats.end(), [](auto f) {
@@ -267,13 +267,14 @@ public:
             auto valid = [](uint32_t count, uint32_t runs, uint32_t limit) {
                 return runs <= limit && runs <= count && count <= 8 * runs;
             };
-            uint32_t drawn = batch.actorStats & 65535u, coveredGroups = batch.actorStats >> 16;
+            uint32_t drawn = batch.actorStats & 1023u, reads = (batch.actorStats >> 10) & 1023u;
+            uint32_t coveredGroups = batch.actorStats >> 20;
             uint32_t touched = batch.backgroundStats & 65535u, splitTiles = batch.backgroundStats >> 16;
             if (splitTiles > touched || (splitTiles && tileMode != WindowTileMode::Split) ||
                 !valid(touched + splitTiles, batch.draw.instanceCount, history.maxRuns) ||
                 batch.actors.instanceCount > WindowHistory::maxActorRuns || batch.actors.instanceCount > drawn ||
                 drawn > 32 * batch.actors.instanceCount || coveredGroups > std::min(WindowWork::capacity, drawn) ||
-                coveredGroups > 4 * batch.actors.instanceCount || touched + drawn > 768 ||
+                coveredGroups > 4 * batch.actors.instanceCount || touched + drawn > 768 || reads + drawn > 768 ||
                 batch.shaded > uint64_t(touched) * f.tilePixels) {
                 throw std::runtime_error("Invalid Vulkan window tile count");
             }
@@ -282,6 +283,7 @@ public:
             splits += splitTiles;
             runs += batch.draw.instanceCount;
             actorOnly += coveredGroups;
+            snapshotReads += reads * 64 * history.pixelBytes;
             actorTiles += drawn;
             actorRuns += batch.actors.instanceCount;
             f.tilePixels = 0;
@@ -344,6 +346,8 @@ public:
         stats.windowGroups = groups;
         stats.actorOnlyGroups = actorOnly;
         stats.windowWorkBytes = workBytes;
+        stats.windowSnapshotBytes = history.snapshotBytes();
+        stats.windowSnapshotReadBytes = snapshotReads;
         stats.reusedWindowPlans = reusedPlans;
         stats.skippedWindowPixels = skipped;
         stats.backgroundTiles = tiles;

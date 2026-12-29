@@ -10,29 +10,33 @@
 
 namespace g3 {
 // Two indirect draws, their tile runs, the last overlay mask and a 256x192
-// RGBA8 image per swapchain entry. A dynamic offset selects the image
+// snapshot per swapchain entry. A dynamic offset selects the image
 // independently of the producer slot. Vulkan 1.1 permits 256-byte alignment.
 class WindowHistory {
 public:
     struct Batch {
         vk::DrawIndirectCommand draw{4, 0, 0, 0};
         vk::DrawIndirectCommand actors{4, 0, 0, 0};
-        // Each stats word counts tiles in the low half. The high half
-        // counts split tiles for scenery and actor-only groups for overlays.
+        // The scenery word counts tiles and splits in two 16-bit halves.
+        // The overlay word holds three counts packed by changes.comp.
         uint32_t backgroundStats = 0, shaded = 0, actorStats = 0;
     };
     static_assert(offsetof(Batch, actors) == 16 && offsetof(Batch, backgroundStats) == 32 && sizeof(Batch) == 44);
     // The shader's fixed array length also determines the offset of
     // the actor list. Select both once for the lifetime of the window.
     static constexpr uint32_t tiles = WindowWork::capacity * 8;
-    const uint32_t maxRuns;
-    explicit WindowHistory(WindowTileMode mode) : maxRuns(mode == WindowTileMode::Split ? 2 * tiles : tiles) {}
+    const uint32_t maxRuns, pixelBytes;
+    WindowHistory(WindowTileMode mode, unsigned scale)
+        : maxRuns(mode == WindowTileMode::Split ? 2 * tiles : tiles), pixelBytes(scale > 1 ? 2 : 4) {}
     static constexpr uint32_t maxActorRuns = WindowWork::capacity * 4;
+    uint32_t snapshotBytes() const {
+        return buffer ? 256 * 192 * pixelBytes : 0;
+    }
 
 private:
     static_assert(offsetof(WindowWork, repeated) == sizeof(vk::DispatchIndirectCommand));
     const uint32_t bytes =
-        sizeof(Batch) + (maxRuns + maxActorRuns + WindowWork::capacity + 256 * 192) * sizeof(uint32_t);
+        sizeof(Batch) + (maxRuns + maxActorRuns + WindowWork::capacity) * sizeof(uint32_t) + 256 * 192 * pixelBytes;
     const uint32_t stride = (bytes + 255) & ~255u;
     vk::UniqueDescriptorSetLayout historyLayout;
     vk::UniquePipelineLayout layout;
@@ -65,7 +69,13 @@ public:
             layout = device.createPipelineLayoutUnique({{}, sets, mode});
             auto code = maxRuns == tiles ? std::span<const uint32_t>(changes) : std::span<const uint32_t>(splitChanges);
             auto module = device.createShaderModuleUnique({{}, code.size_bytes(), code.data()});
-            pipeline = device.createComputePipelineUnique({}, {{}, {{}, stage, *module, "main"}, *layout}).value;
+            // At scale > 1 the actor draw samples the live LCD separately.
+            // Only the opaque scenery comparison uses the packed keys.
+            const VkBool32 paired = pixelBytes == 2;
+            const vk::SpecializationMapEntry entry(0, 0, sizeof(paired));
+            const vk::SpecializationInfo params(1, &entry, sizeof(paired), &paired);
+            vk::PipelineShaderStageCreateInfo shader({}, stage, *module, "main", &params);
+            pipeline = device.createComputePipelineUnique({}, {{}, shader, *layout}).value;
         }
         using Flags = vk::BufferUsageFlagBits;
         auto usage = Flags::eStorageBuffer | Flags::eIndirectBuffer | Flags::eVertexBuffer | Flags::eTransferDst |
