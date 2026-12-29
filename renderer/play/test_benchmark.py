@@ -157,7 +157,7 @@ class CourseBenchmark(unittest.TestCase):
         elif route in ('shore', 'shoal', 'jets', 'coast'):
             segments = [(79296, ticks)]
         elif route == 'reef':
-            segments = [(94605, ticks)]
+            segments = [(94606, 268), (94876, 332)]
         elif route == 'tower3':
             segments = [(89021, 2753), (91776, 1204)]
         elif route in ('fence', 'dodge', 'doorway', 'loft'):
@@ -184,7 +184,7 @@ class CourseBenchmark(unittest.TestCase):
             prefix = [(4200, 3116), (8306, 2956), (12251, 2373), (15657, 6072), (23255, 2036),
                       (26397, 2608), (30229, 4223), (36111, 2357), (39348, 1896), (42142, 5305),
                       (48354, 3382), (52682, 4575), (58754, 2247), (62140, 8756), (72079, 5268), (79296, 4828), (85122, 2899),
-                      (89021, 2753), (91776, 1204), (94605, 600)]
+                      (89021, 2753), (91776, 1204), (94606, 268), (94876, 332)]
             remaining = ticks
             segments = []
             for start, count in prefix:
@@ -595,11 +595,15 @@ class CourseBenchmark(unittest.TestCase):
         with patch.object(benchmark, 'course_inputs', side_effect=[full[-600:], full, full]):
             movie = benchmark.course_movie('course', 'reef')
             self.assertEqual(movie, benchmark.course_movie('course', 'reef-run'))
-        self.assertEqual(len(movie), 91005)
+        self.assertEqual(len(movie), 91008)
         self.assertEqual(movie[88780 + 1301:88780 + 1305], [4078] * 4)
-        self.assertEqual(list(benchmark.gameplay_segments('reef')), [(94605, 600)])
+        self.assertEqual(movie[90405], 4095)
+        self.assertEqual(movie[90406:90674], full[-600:-332])
+        self.assertEqual(movie[90674:90676], [full[-333]] * 2)
+        self.assertEqual(movie[90676:], full[-332:])
+        self.assertEqual(list(benchmark.gameplay_segments('reef')), [(94606, 268), (94876, 332)])
         segments = list(benchmark.gameplay_segments('reef-run'))
-        self.assertEqual(segments, list(benchmark.gameplay_segments('tower3-run')) + [(94605, 600)])
+        self.assertEqual(segments, list(benchmark.gameplay_segments('tower3-run')) + [(94606, 268), (94876, 332)])
         self.assertEqual([k for start, n in segments for k in movie[start-4200:start-4200+n]], full)
         for fault in ('doors', 'checkpoint', 'state', 'view'):
             with self.assertRaises(SystemExit):
