@@ -698,6 +698,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
             c.waterSwitch = {x, y, word(entry, 6)};
         }
+        // The reef's repeatable blue switch clears an initially set
+        // current flag for the standard timed interval.
+        if (c.reefCourse() && address.area == 2 && kind == 0x6b && dword(entry, 8) == 0x1100 && word(entry, 6) &&
+            word(entry, 6) <= 16) {
+            c.waterSwitch = {x, y, word(entry, 6)};
+        }
         // ScrollingQuadGrid sets both surface heights to zero on
         // creation of either sea layer. Resolve it once per view.
         if (kind == 0x13c || kind == 0x13d) {
@@ -903,7 +909,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (!event || (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
                 static constexpr int dx[] = {16, 16, 32, 0}, dy[] = {0, 32, 16, 16};
                 auto direction = static_cast<Course::Current::Direction>(kind - 0x30);
-                c.currents.push_back({x + dx[direction], y + dy[direction], direction});
+                c.currents.push_back({x + dx[direction], y + dy[direction], direction, std::uint8_t(event)});
             }
         }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects

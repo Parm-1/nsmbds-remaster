@@ -371,13 +371,12 @@ void Stage::place(const Course::Entrance *entry) {
     angledCoins.reserve(course->movingCoinCapacity());
     nextAngledCoin = 0;
     pendingCoins.clear();
-    pendingBloopers.clear();
+    spawnedBloopers.assign(course->bloopers.size(), 0);
     if (course->height > 192) {
         pendingCoins.reserve(course->angledCoins.size());
-        pendingBloopers.reserve(course->bloopers.size());
     }
     fish.clear();
-    nextFish = nextChomp = nextBlooper = 0;
+    nextFish = nextChomp = firstBlooper = 0;
     kelp.clear();
     kelp.reserve(course->kelp.size());
     for (auto at : course->kelp) {
@@ -429,6 +428,7 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
+    currentPause = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
     waterRise = 0;
@@ -571,7 +571,7 @@ void Stage::place(const Course::Entrance *entry) {
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
     roomRules.skyActors = course->cloudZone || !plants.empty();
-    roomRules.sewerActors = roomRules.sewer || !dunes.empty() || !groundPlants.empty();
+    roomRules.sewerActors = roomRules.sewer || course->waterSwitch || !dunes.empty() || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.mechanisms = course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
@@ -1721,7 +1721,7 @@ Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
         }
         return offsets;
     }();
-    unsigned t = (age & 15) + index * 16;
+    unsigned t = (age & 15) + driftTicks + index * 16;
     const auto &bubble = bubbles[index];
     auto offset = gParticleStartOffsets[origin.direction];
     int lateral = bubble.column + gParticleSwayOffsets[(ticks >> 2) & 3];
@@ -1743,8 +1743,8 @@ Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
 
 bool WaterCurrent::inRange(Course::ViewOrigin view) const {
     // The eight-by-two tile bounds are centred two tiles downstream.
-    // Object creation uses a 48 x 32 margin and a half-open top edge.
-    // IsBoundsOutsideViewPadded retains a live jet out to 80 x 192.
+    // Creation uses a 48 x 32 margin with open left and top edges.
+    // IsBoundsOutsideViewPadded retains a live jet out to 80 x 256.
     int x = origin.x - view.x, y = origin.y - view.y;
     bool sideways = origin.horizontal();
     if (sideways) {
@@ -1753,8 +1753,8 @@ bool WaterCurrent::inRange(Course::ViewOrigin view) const {
         y += origin.direction == Course::Current::Down ? 32 : -32;
     }
     int mx = (ready ? 80 : 48) + (sideways ? 64 : 16);
-    int my = (ready ? 192 : 32) + (sideways ? 16 : 64);
-    return x >= -mx && x <= 256 + mx && y >= -my + !ready && y <= 192 + my;
+    int my = (ready ? 256 : 32) + (sideways ? 16 : 64);
+    return x >= -mx + !ready && x <= 256 + mx && y >= -my + !ready && y <= 192 + my;
 }
 
 void Stage::selectCurrents(Course::ViewOrigin view) {
@@ -1778,12 +1778,49 @@ void Stage::selectCurrents(Course::ViewOrigin view) {
     }
 }
 
+// Block::AdvanceActivate depresses the cap after two contacts, then
+// clears the first flag while the player drops onto the lowered cap.
+void Stage::advanceCurrentSwitch(const Body &before) {
+    auto at = *course->waterSwitch;
+    if (currentPause && !--currentPause) {
+        switchContacts = 0;
+    }
+    bool pressed = switchContacts >= 2;
+    if (pressed && switchContacts < 5 && ++switchContacts == 4) {
+        currentPause = currentPauseTicks;
+    }
+    auto &p = player;
+    int x = at.x * unit;
+    int top = (at.y + (pressed ? 13 : 1)) * unit;
+    if (p.vy >= 0 && p.x >= x - 4 * unit && p.x < x + 21 * unit && before.y < top + 4 * unit && p.y >= top) {
+        p.y = top;
+        p.vy = 2 * unit;
+        p.grounded = true;
+        groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+        startFall = false;
+        if (!pressed) {
+            ++switchContacts;
+        }
+    } else if (!pressed) {
+        switchContacts = 0;
+        if (p.y > top + 3 * unit && p.y - height() < top + tileSize) {
+            int edge = x + (p.vx > 0 ? -8 : 24) * unit;
+            if ((p.vx > 0 && before.x <= edge && p.x > edge) || (p.vx < 0 && before.x >= edge && p.x < edge)) {
+                p.x = edge;
+                p.vx = 0;
+            }
+        }
+    }
+}
+
 void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int centre) {
     auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
     }
     selectCurrents(view);
+    // The switch takes effect on the next actor update.
+    const unsigned pausedEvent = currentPause && currentPause != currentPauseTicks ? course->waterSwitch->event : 0;
     for (size_t i = firstCurrent; i < lastCurrent; ++i) {
         auto &jet = currents[i];
         bool active = jet.ready;
@@ -1791,12 +1828,24 @@ void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int cen
         if (!active) {
             continue;
         }
+        // WaterCurrent advances existing bubbles even when its event
+        // is off. Freeze the emission phase and age out the last three
+        // bubbles without sampling the random stream or applying force.
+        if (pausedEvent && jet.origin.event == pausedEvent) {
+            if (!jet.ready) {
+                jet.age = 0;
+            } else if (jet.age >= 16 && ++jet.driftTicks >= 40) {
+                jet.age &= 15;
+            }
+            continue;
+        }
+        jet.driftTicks = 0;
         jet.advance(underwaterRandom);
         if (!jet.ready) {
             jet.age = 0;
             continue;
         }
-        auto [x, y, direction] = jet.origin;
+        auto [x, y, direction, event] = jet.origin;
         if (jet.origin.horizontal()) {
             bool right = direction == Course::Current::Right;
             if (std::abs(before.y - box.y - y * unit) < 14 * unit + box.halfHeight &&
@@ -1818,6 +1867,14 @@ void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int cen
         }
         int distance = std::abs(player.y - centre - (y + (down ? 32 : 0)) * unit) / tileSize;
         int push = gPushByDistance[std::min(distance, 7)];
+        if (!down && before.grounded && player.grounded && !swimming) {
+            // TryForceSwim cancels the downward contact velocity before
+            // applying the upward impulse on the first wading update.
+            player.grounded = false;
+            swimming = true;
+            player.vy = 0;
+            groundTimer = 0;
+        }
         player.vy += down ? -push : push;
     }
 }
@@ -2166,8 +2223,25 @@ void Stage::selectKelp(int left) {
 }
 
 void Stage::spawnBloopers(Course::ViewOrigin view) {
-    enterWaterView(course->bloopers, nextBlooper, pendingBloopers, view, 72, 248,
-                   [&](const auto &at) { bloopers.push_back({{at.x * unit, at.y * unit}}); });
+    // A returning camera can uncover a retired placement from either
+    // side. Keep a cursor on the first nearby column. Deep placements
+    // wait independently and a defeated enemy stays defeated.
+    const auto &records = course->bloopers;
+    while (firstBlooper && records[firstBlooper - 1].x > view.x - 72) {
+        --firstBlooper;
+    }
+    while (firstBlooper < records.size() && records[firstBlooper].x <= view.x - 72) {
+        ++firstBlooper;
+    }
+    for (size_t i = firstBlooper; i < records.size() && records[i].x <= view.x + 328; ++i) {
+        const auto &at = records[i];
+        if (!spawnedBloopers[i] && at.y <= view.y + 248) {
+            auto &b = bloopers.emplace_back();
+            b.body = {at.x * unit, at.y * unit};
+            b.source = std::uint16_t(i);
+            spawnedBloopers[i] = 1;
+        }
+    }
 }
 
 // ov025/gesso.cpp, AdvanceSink and AdvanceRise. Positive Y is down
@@ -2196,10 +2270,10 @@ void Stage::moveBlooper(Blooper &b) {
     }
     p.grounded = landed;
     if (p.vx) {
-        int reach = p.vx > 0 ? radius : -radius;
+        int reach = p.vx > 0 ? radius - unit : -radius;
         int edge = p.x + reach;
         if (flags(edge, p.y) & solid) {
-            p.x = (edge & -tileSize) + (p.vx > 0 ? 0 : tileSize) - reach;
+            p.x = (edge & -tileSize) + (p.vx > 0 ? -1 : tileSize) - reach;
         }
     }
     if (b.motion == Blooper::Rise) {
@@ -2231,7 +2305,8 @@ void Stage::moveBlooper(Blooper &b) {
             // height. Swimming lowers it further.
             int head = 16 * unit;
             if (form == Form::Small) {
-                head = swimming ? 9 * unit + unit / 4 : 10 * unit + (player.vx ? 0 : unit / 2);
+                head =
+                    swimming ? 9 * unit + (player.vy > 0 ? 5 : 1) * unit / 8 : 10 * unit + (player.vx ? 0 : unit / 2);
             }
             if (distance < head + 24 * unit || (!b.riseTimer && std::abs(distance) < 48 * unit)) {
                 bool left = player.x < p.x;
@@ -2261,11 +2336,13 @@ void Stage::advanceBloopers(Course::ViewOrigin view) {
     advanceAndErase(bloopers, [&](Blooper &b) {
         auto &p = b.body;
         int offset = p.column() - left;
-        if (offset < -160 || offset > 416) {
+        if (offset < -96 || offset > 352) {
+            int spawn = course->bloopers[b.source].x - left;
+            if (spawn > -72 && spawn <= 328) {
+                return false;
+            }
+            spawnedBloopers[b.source] = 0;
             return true;
-        }
-        if (offset < -96) {
-            return false;
         }
         moveBlooper(b);
         if (!shots.empty()) {
@@ -5999,7 +6076,7 @@ void Stage::swim(Controls input, bool pressed) {
     bool braking = enteringWater;
     enteringWater = entering || (braking && p.vy > 0x400);
     int fall = enteringWater ? -unit : input.jump ? 0x800 : 0x1800;
-    int previousTarget = entering ? -gVerticalTargetTables[0][0] : braking ? -unit : fall;
+    int previousTarget = entering ? -gVerticalTargetTables[0][0] : braking ? -unit : held ? 0x800 : 0x1800;
     int acceleration = -gVerticalAccelerationTables[0][p.vy <= 0 ? 4 : p.vy > previousTarget ? 6 : 5];
     p.vy += std::clamp(fall - p.vy, -acceleration, acceleration);
 }
@@ -6600,6 +6677,8 @@ void Stage::step(Controls input) {
     }
     if (course->water) {
         advanceWater(before);
+    } else if (course->waterSwitch && course->underwater) {
+        advanceCurrentSwitch(before);
     }
     if (!dunes.empty()) {
         advanceSand(before);
@@ -6960,8 +7039,8 @@ void Stage::step(Controls input) {
         if (!course->kelp.empty()) {
             selectKelp(old.x);
         }
-        if (!bloopers.empty() || !pendingBloopers.empty() ||
-            (nextBlooper < course->bloopers.size() && course->bloopers[nextBlooper].x <= old.x + 328)) {
+        if (!bloopers.empty() || (firstBlooper && course->bloopers[firstBlooper - 1].x > old.x - 72) ||
+            (firstBlooper < course->bloopers.size() && course->bloopers[firstBlooper].x <= old.x + 328)) {
             advanceBloopers(old);
             if (deathTicks || transform) {
                 return;

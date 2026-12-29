@@ -294,6 +294,7 @@ struct Course {
     struct Current {
         int x, y; // Centre of the pipe opening, in pixels.
         enum Direction : std::uint8_t { Up, Down, Right, Left } direction;
+        std::uint8_t event = 0;
         bool horizontal() const {
             return direction == Right || direction == Left;
         }

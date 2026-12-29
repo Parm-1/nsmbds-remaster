@@ -1776,7 +1776,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     bool hasWater = std::ranges::any_of(surfaces, [](auto pool) { return pool; });
-    if (chute || dunes || groundPlants || hasWater) {
+    if (chute || dunes || groundPlants || hasWater || waterSwitch) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
@@ -3312,7 +3312,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
-        if (room.redSwitch || room.waterSwitch) {
+        if (room.redSwitch || (room.waterSwitch && !outside(*room.waterSwitch, 24, 32))) {
             unsigned state = stage.switchContacts < 3 ? 0 : stage.switchContacts < 5 ? 1 : 2;
             auto &buttons = room.redSwitch ? sewer->redButton : sewer->button;
             int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;
@@ -3469,7 +3469,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (stage.hasAquaticActors()) {
         for (const auto &jet : stage.activeCurrents()) {
-            if (!jet.age || !jet.visible(jet.origin.x - int(view.x), jet.origin.y - int(view.y))) {
+            if (jet.age < 16 || !jet.visible(jet.origin.x - int(view.x), jet.origin.y - int(view.y))) {
                 continue;
             }
             for (unsigned i = 0, n = jet.count(); i < n; ++i) {

@@ -1177,6 +1177,64 @@ struct Controls {
     static Controls surgeRun(unsigned tick) {
         return tick < tower3RunTicks ? tower3Run(tick) : surge(tick - tower3RunTicks);
     }
+    static constexpr unsigned lagoonTicks = 4767, lagoonRunTicks = tower3RunTicks + lagoonTicks;
+    static Controls lagoon(unsigned tick) {
+        if (tick < surgeTicks) {
+            return surge(tick);
+        }
+        if (tick >= lagoonTicks) {
+            return {};
+        }
+        // Retreat down the shaft, press the switch, then swim through
+        // the lower passage while the jets are disabled.
+        if (tick < 2384) {
+            return {-1};
+        }
+        if (tick < 2394) {
+            return {};
+        }
+        if (tick < 2640) {
+            return {1};
+        }
+        if (tick < 2665) {
+            return {-1};
+        }
+        if (tick < 2720) {
+            return {1};
+        }
+        if (tick < 3000) {
+            return {1, false, (tick - 2720) % 22 < 4};
+        }
+        if (tick < 3265) {
+            return {1};
+        }
+        if (tick < 3312) {
+            return {1, false, (tick - 3265) % 17 < 4};
+        }
+        if (tick < 3340) {
+            return {1};
+        }
+        if (tick < 3440) {
+            return {1, false, (tick - 3340) % 33 < 4};
+        }
+        if (tick < 3640) {
+            return {1, false, (tick - 3440) % 20 < 4};
+        }
+        if (tick < 3937) {
+            return {1, false, (tick - 3640) % 33 < 4};
+        }
+        // Enter the ceiling pipe and jump across the beach to the flag.
+        if (tick < 3970) {
+            return {1, false, (tick - 3937) % 18 < 4, -1};
+        }
+        if (tick < 4196) {
+            return {0, false, false, -1};
+        }
+        return {1, true, (tick >= 4212 && tick < 4238) || (tick >= 4253 && tick < 4293)};
+    }
+    static Controls lagoonRun(unsigned tick) {
+        return tick < tower3RunTicks ? tower3Run(tick) : lagoon(tick - tower3RunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1365,11 +1423,13 @@ struct WaterCurrent {
         std::uint8_t column, drift;
     };
     std::array<Bubble, 3> bubbles{};
+    std::uint8_t driftTicks = 0;
     bool ready = false;
     unsigned age = 0;
     void advance(CourseRandom &random);
     unsigned count() const {
-        return std::min(age / 16, (age & 15) < 8 ? 3u : 2u);
+        unsigned t = (age & 15) + driftTicks;
+        return std::min(age / 16, t >= 40 ? 0u : 1 + (39 - t) / 16);
     }
     bool inRange(Course::ViewOrigin view) const;
     bool visible(int x, int y) const {
@@ -1418,6 +1478,7 @@ struct Blooper {
     enum Motion : unsigned char { Rise, Sink, Rest };
     Motion motion = Sink;
     unsigned char halfFrame = 0, sinkTimer = 18, riseTimer = 32, rises = 0;
+    std::uint16_t source = 0;
     int scaleY = Body::unit;
     int targetX = 0;
     static constexpr unsigned frames[] = {19, 18, 14};
@@ -1935,6 +1996,7 @@ class Stage {
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     size_t firstCurrent = 0, lastCurrent = 0;
     void selectCurrents(Course::ViewOrigin view);
+    void advanceCurrentSwitch(const Body &before);
     void advanceCurrents(Course::ViewOrigin view, const Body &before, int centre);
     void spawnAngledCoins(Course::ViewOrigin view);
     void advanceAngledCoins(Course::ViewOrigin view);
@@ -2147,7 +2209,8 @@ public:
     }
     std::vector<MovingCoin> angledCoins;
     size_t nextAngledCoin = 0;
-    std::vector<size_t> pendingCoins, pendingBloopers;
+    std::vector<size_t> pendingCoins;
+    std::vector<std::uint8_t> spawnedBloopers;
     std::vector<Fish> fish;
     // Root positions never move. Only store the tick at which each
     // plant became active. The renderer can skip offscreen animations.
@@ -2164,7 +2227,7 @@ public:
         return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
     }
     std::vector<Blooper> bloopers;
-    size_t nextBlooper = 0;
+    size_t firstBlooper = 0;
     CheepChomp chomp;
     size_t nextChomp = 0;
     std::vector<FishSchool> fishSchools;
@@ -2235,6 +2298,8 @@ public:
     };
     std::vector<Button> sandButtons;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
+    static constexpr unsigned currentPauseTicks = 0x36 * 10;
+    unsigned currentPause = 0;
     unsigned redTicks = 0;
     struct NetGrip {
         bool active = false, behind = false, release = false;
