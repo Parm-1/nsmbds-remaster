@@ -317,11 +317,18 @@ struct TerrainCommands {
     struct Key {
         unsigned draws;
         bool keep, shade, wipe, capture, clipped, partial, blend;
-        bool operator==(const Key &) const = default;
+        // Compare one word per candidate. All seven state bits are
+        // independent and the validated draw count fits above them.
+        // Render area and per-draw scissors are checked separately.
+        constexpr unsigned tag() const {
+            static_assert(maxActors <= (~0u >> 7));
+            return (draws << 7) | (unsigned(keep) << 6) | (unsigned(shade) << 5) | (unsigned(wipe) << 4) |
+                   (unsigned(capture) << 3) | (unsigned(clipped) << 2) | (unsigned(partial) << 1) | unsigned(blend);
+        }
     };
     struct Entry {
         vk::UniqueCommandBuffer cmd;
-        Key key{};
+        unsigned tag = 0, pixels = 0;
         vk::Rect2D area;
         std::vector<Actor::Clip> clips;
     };
@@ -364,11 +371,12 @@ struct TerrainCommands {
             return hit;
         }
         // Prefer a tighter fit once a match consumes over half the budget.
+        const unsigned tag = key.tag();
         unsigned limit = clear.limit;
         unsigned i = used;
         for (unsigned j = 0; j < used; ++j) {
             const auto &entry = entries[recent[j]];
-            if (entry.key != key || pixelsIn(entry.area) > limit || !covers(entry.area, clear.required)) {
+            if (entry.tag != tag || entry.pixels > limit || !covers(entry.area, clear.required)) {
                 continue;
             }
             if (key.clipped && !std::equal(actors.begin(), actors.end(), entry.clips.begin(),
@@ -376,10 +384,17 @@ struct TerrainCommands {
                 continue;
             }
             i = j;
-            if (pixelsIn(entry.area) <= clear.target) {
+            if (entry.pixels <= clear.target) {
+                // The most recent command is already first. Reuse it
+                // without touching the eviction order or allocator.
+                if (!j) {
+                    area = entry.area;
+                    cmd = *entry.cmd;
+                    return true;
+                }
                 break;
             }
-            limit = pixelsIn(entry.area) - 1;
+            limit = entry.pixels - 1;
         }
         const bool hit = i < used;
         if (!hit) {
@@ -387,15 +402,15 @@ struct TerrainCommands {
             used = i + 1;
         }
         auto index = recent[i];
-        while (i) {
-            recent[i] = recent[i - 1];
-            --i;
+        if (i) {
+            std::move_backward(recent.begin(), recent.begin() + i, recent.begin() + i + 1);
+            recent[0] = index;
         }
-        recent[0] = index;
         auto &entry = entries[index];
         if (!hit) {
-            entry.key = key;
+            entry.tag = tag;
             entry.area = clear.fresh();
+            entry.pixels = pixelsIn(entry.area);
             entry.clips.clear();
             if (key.clipped) {
                 entry.clips.reserve(actors.size());
