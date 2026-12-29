@@ -300,7 +300,9 @@ The player allocates trace storage before timing and writes the file after the q
 
 The [camera tracker](frame_changes.hpp) marks 8 × 8 tiles affected by animated panels, moving background bands, the counters and the moving edge of a pipe transition. During a door transition Vulkan samples a 128 × 128 mask decoded at load time. The camera tracker includes the old and new mask bounds so the black area outside them stays untouched. During paced play the window keeps its last image if both scenery and actors are unchanged. In a combined image, moving or removing an actor also marks its old and new tiles. At higher window scales the actors have their own layer, so they can move without repainting the scenery.
 
-When a room loads, the tracker stores the animation type of each panel in one byte and identifies the layers that can scroll while the camera rests. It also maps the five coin and timer digits to tile columns using the ROM layout. With the camera still, a single digit change marks two or four tiles across the top two rows. Showing or hiding the counters also marks their fixed symbols. These masks combine with any moving background and actor tiles.
+When a room loads, the tracker classifies the animations in each 16 × 16 panel. It maps the five coin and timer digits to tile columns using the ROM layout. With the camera still, a single digit change marks two or four tiles across the top two rows. Showing or hiding the counters also marks their fixed symbols. These masks combine with any moving background and actor tiles.
+
+The port keeps linked rooms resident. When two consecutive rooms have identical panel tables, [FrameChanges](frame_changes.hpp) can reuse the animation types. Reusing the foreground masks also requires identical character data. The two background maps, their characters and the scroll rates on every line must match before the tracker can reuse the background masks. A new room always starts with a full redraw and fresh cell, camera and actor history. Loading into the same room object forces reclassification.
 
 When the camera rests and a background scrolls, the tracker checks the edges of the sampled tiles in each moving layer. A flat strip of sky can stay on screen while a cloud moves across it. The tracker advances the scroll position even when every pixel stays the same, so the next check covers just the latest step. A jump of more than eight background pixels redraws the affected band. Foreground animations and map edits still mark their own tiles.
 
@@ -312,7 +314,11 @@ For each 128 × 64 region of camera positions, the CPU caches four ways a screen
 
 The shader needs only the **current** foreground. For example, when a platform scrolls out of a tile, Vulkan restores the background there and skips the cell map and panel atlas reads. A 96-byte mask records where all 64 pixels can skip those reads. Actors, counters and scrolling layers still draw. The mask remains valid while the camera rests. Cell edits invalidate it. The collision view needs panel flags even on invisible tiles, so it disables the shortcut. The full redraw path disables it too.
 
-On room entry the CPU packs occupancy and opaque fill for each 16 × 16 panel into four bytes. The table uses 6 KiB per active tracker. Combining four adjacent panels gives eight columns of each mask at once. When rebuilding the nearby coverage cache after a camera move or map edit, the tracker can skip four empty cells with one 64-bit test. The two cached masks take 272 bytes each.
+On room entry the CPU stores an eight-byte record per panel. Six bytes describe visible ink, solid colour and repeating horizontal strips for the two halves of the panel. The 1,536 records take 12 KiB. Combining four adjacent panels gives eight columns of each mask at once. When rebuilding the nearby coverage cache after a camera move or map edit, the tracker can skip four empty cells with one 64-bit test.
+
+A platform with a bright top edge and a dark underside can slide sideways without changing any visible pixels. For a **horizontal pan**, each scanline must repeat the same opaque colour across the whole camera step. The tracker selects one common strip for upper panel halves and another for lower halves. A step of one to eight pixels crosses one or two boundaries between 8 × 8 characters. Each boundary must join matching strips, including on the second row of characters if the screen tile straddles two rows. Two 272-byte masks hold those results.
+
+Animation, transparent pixels, a palette mismatch or a change in vertical orientation prevent strip reuse. Horizontal flips preserve a constant row. Vertical and diagonal movement still require the stricter solid-colour check. [Portable tests](core_tests.cpp) cover all eight alignments and step sizes in both directions, the map seam, cell edits and room changes.
 
 The tracker shares a horizontal scroll offset with the [terrain shader](../shaders/terrain.comp) when it can prove that the same offset applies to all eight lines of a tile row. The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for each visible pixel. The first line precedes the first horizontal blank. It can share the offset for lines 1–7 when both phases land on the same whole pixel. Otherwise the shader computes each line separately.
 
@@ -1237,6 +1243,28 @@ build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
 Both replays finish in area 2 near (298, 170). The [native tests](core_tests.cpp) check the simultaneous player and camera transfer at update 268 and the coin at 479, counting from zero. They compare player state and camera position across all 600 updates with [the melonDS reference](../play/README.md#world-3-3-underwater-entrance). A separate check covers the first Blooper's movement and animation over 227 updates. Staying near the floor changes the direction of its second ascent and leads to two different pickups.
 
 The [simulation](movement.cpp) implements the sink, rise and rest states of [solitary Bloopers](../../src/ov025/gesso.cpp). It estimates the player's head height from the body and swimming state so collision updates can run without drawing a frame. [Kelp](../../src/ov025/obj_wakame.cpp) keeps an activation time while the camera is nearby. The renderer selects a pose only for visible plants. The later rooms, groups of Bloopers, underwater lighting and some particles still need work. The Vulkan checks compare incremental rendering to a full native redraw. They cannot establish visual parity with the DS.
+
+#### Terrain work during horizontal camera movement
+
+On the 69,454-update `reef-run` route, the [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/d1b0b2745e4b8f77e25cee76a32c0c36e8904fd3) and the current build both submitted 63,266 frames. The incremental renderer dispatched **43,752 fewer terrain workgroups** (0.22%), saving 2,800,128 native pixel evaluations across the route.
+
+| 1× headless Vulkan, compact actor vertices | Before | After |
+| --- | ---: | ---: |
+| Terrain workgroups | 19,620,455 | 19,576,703 |
+| Tile list and header bytes written | 11,344,369 | 11,380,220 |
+| Indirect dispatch bytes written | 235,600 | 235,920 |
+
+A separate Linux x86-64 Callgrind measurement used the same replay loop in both builds, compiled with GCC 14.2 at `-O3`. Counting started after cartridge loading and model setup. The loop advanced simulation, built actor lists, tracked scenery and counted the requested tiles, including room transitions. It used 315,859,979 instructions, down 0.31% from 316,833,010. This excludes the Vulkan driver. The tracker requested 50,621 fewer scenery tiles. The final GPU reduction is smaller because actors can still require those tiles.
+
+Skipping part of a full row can turn a single row ID into a list of individual tiles. Across the route the CPU wrote an extra 35,851 bytes of tile lists and 320 bytes of dispatch data. The number of dispatches stayed at 62,939.
+
+The [pixel check](tests.cpp) compares every update with a full native redraw. These counts measure submitted work on Linux with Mesa software Vulkan. Frame time and power use on a physical GPU remain unmeasured. Run the player and pixel check from the repository root with your own USA cartridge dump.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route reef-run --frames 69454 \
+  --headless --scale 1 --actor-vertices compact --skip-unchanged --near-mask on
+build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
+```
 
 #### Sharing animation poses during loading
 
