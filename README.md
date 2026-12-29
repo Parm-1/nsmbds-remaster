@@ -24,7 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. It now runs from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
+**19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. The `lagoon-run` replay goes from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
+
+The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `foyer` replay presses the first orange switch and returns to the ledge below the stairs. The staircase and the rest of the house are still in progress.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -147,12 +149,16 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`surge-run`](renderer/play/README.md#world-3-3-underwater-entrance) | World 1-1 through the upper currents in World 3-3 | 71,158 |
 | [`lagoon`](renderer/course/README.md#world-3-3-underwater-entrance) | World 3-3 through the timed switch, return pipe and course clear | 4,767 |
 | [`lagoon-run`](renderer/play/README.md#world-3-3-underwater-entrance) | World 1-1 through 19 consecutive clears | 73,621 |
+| [`foyer`](renderer/course/README.md#world-3-ghost-house) | World 3 Ghost House entrance, switch and return jump | 408 |
+| [`foyer-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the first Ghost House switch | 74,029 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
 ## How the Vulkan renderer reduces work
 
 The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
+
+The [Vulkan backend](renderer/course/README.md#visibility-mask-uploads) keeps the upper and lower halves of its tile visibility masks in each frame slot. Updating only the halves that change reduced projection uploads by 11.4% in World 3-3 and 1.5% at the Ghost House entrance. Hardware frame time and power still need measurement.
 
 In [World 3-3](renderer/course/README.md#world-3-3-underwater-entrance), the CPU keeps active currents running offscreen because their random choices affect enemies. The renderer can skip every bubble in a plume that lies outside the view. During the measured swim to the exit pipe, that check avoided 13,004 of 24,224 bubble projections (53.7%) and preserved all 8,815 visible positions. Linux x86-64 Callgrind counted 4.3% fewer instructions for simulation and scene preparation with the check enabled.
 
@@ -210,6 +216,8 @@ build/linux/course/g3_course_tests --verify-mummy "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-jets "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-lagoon "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-lagoon-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-foyer "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-foyer-run "$rom" --scale 1 --compact
 ```
 
 ## Nintendo DS decompilation

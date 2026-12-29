@@ -367,6 +367,26 @@ The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,
 
 Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
+#### World 3 Ghost House
+
+Use `foyer` to time the run from the entrance to the first orange switch and back to the ledge below the stairs. Use `foyer-run` for the same section after 19 native clears. The [native port](../course/README.md#world-3-ghost-house) still needs the staircase and later rooms.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route foyer --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route foyer-run --runs 2
+```
+
+Both routes generate the same 100,735-frame DS input recording. After the 3-3 clear, the recording spends 952 frames crossing the map and entering the house. The first playable input is at frame 100,327, counting from zero. It moves the player one update before the clock starts.
+
+| Route | Timed gameplay updates | Intervals | Native coins | Native Star Coins | Native extra lives |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `foyer` | 408 | 1 | 0 | 0 | 0 |
+| `foyer-run` | 74,029 | 25 | 9 | 16 | 4 |
+
+The direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked timing keeps all 24 intervals from `lagoon-run` and adds the 408 inputs in the house. Both native routes end in area 1, view 0 at (412, 1216) with no deaths. The short route checks the handoff and switch. Use the longer route for sustained hardware comparisons.
+
 #### World 3-3 underwater entrance
 
 ```sh

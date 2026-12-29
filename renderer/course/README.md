@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues to the first switch and the ledge below the staircase. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1221,6 +1221,49 @@ The linked replay matches the clean USA reference for player position, velocity,
 #### Door transition cost
 
 The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
+
+### World 3 Ghost House
+
+The World 3 map takes the normal 3-3 exit to the Ghost House. The cartridge lists this course as `3-7`. Run right along the lower passage, jump onto the orange switch, then run back left and jump onto the ledge below the stairs.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route foyer --frames 408 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-foyer "$rom"
+build/linux/course/g3_course_tests --verify-foyer "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-foyer-run "$rom" --scale 1 --compact
+```
+
+| Native replay | Updates | Coins | Total Star Coins | Extra lives | Deaths |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `foyer` | 408 | 0 | 0 | 0 | 0 |
+| `foyer-run` | 74,029 | 9 | 16 | 4 | 0 |
+
+Both replays finish at (412, 1216) with 391 seconds on the clock. The longer replay continues from `lagoon-run` and carries the World 3-3 Star Coin into the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same 408 inputs at the end of both DS recordings.
+
+The [loader](course.cpp) reads the right camera stop and two orange switch placements. The [simulation](movement.cpp) skips contact tests for idle switches outside the player's horizontal path. A pressed switch keeps ticking even after the player leaves. The [renderer](models.cpp) reuses the three switch poses and can load them independently of the moving sand in World 2.
+
+On the linked route, input 0 moves the player before the timer advances. Counting from zero, the first contact is at 227 and the 540-update timer starts at 231. An alternate test keeps the player on the cap through upward launches at 771 and 1,349. The [core tests](core_tests.cpp) check player and camera samples against melonDS over the 408-update route and the 1,430-update alternate.
+
+**Current limit.** The next jump onto the staircase diverges from the reference at update 440 in a longer test. The stairs, later rooms, enemies and exit remain incomplete. The Ghost House contributes no verified clear. Pixel tests compare incremental and full native renders, so they cannot establish visual parity with the DS.
+
+#### Visibility mask uploads
+
+Each Vulkan frame slot holds two 96-byte masks. One marks tiles with no foreground and the other marks transparent near scenery. [Vulkan::Impl::prepareTiles](../src/vulkan.cpp) compares the top and bottom 12 rows independently against the slot's CPU copy. A change confined to one half requires a 48-byte write. The first dispatch after a geometry upload still initializes both halves. The shader layout and tile selection stay the same.
+
+The following headless Linux x86-64 runs used Mesa lavapipe at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The two builds differed only in the projection update. The byte counts include visibility masks, origins and row offsets written to the mapped Vulkan buffer.
+
+| Route | Whole-mask bytes | Split-mask bytes | Reduction | Terrain workgroups in each run |
+| --- | ---: | ---: | ---: | ---: |
+| `lagoon` | 458,888 | 406,424 | 11.4% | 1,896,944 |
+| `foyer` | 40,588 | 39,964 | 1.5% | 170,625 |
+
+To repeat the measurement, compare `projection_bytes` and `reused_projection_bytes` with the same inputs and flags in both builds. These counters measure host writes. Device bandwidth, energy and frame time require separate hardware tests.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --headless --route lagoon --frames 4767 \
+  --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
+```
 
 ### World 3-3 underwater entrance
 
