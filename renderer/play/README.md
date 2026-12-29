@@ -382,6 +382,10 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route doorway --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route doorway-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route loft --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route loft-run --runs 2
 ```
 
 The [native tower opening](../course/README.md#world-3-tower-climbing-nets) includes the first wide panel, the sparks and the net-climbing Koopas. The DS reference plays through World 3-2 and spends 1,000 frames on the transition to the tower. The first tower input is at frame 89,021 from boot, counting from zero. `fence` times the final 600 updates. `fence-run` times 65,497 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,920 transition frames and four repeated display frames.
@@ -389,6 +393,8 @@ The [native tower opening](../course/README.md#world-3-tower-climbing-nets) incl
 Choose `dodge` to include the jump past the red climber. It times 700 updates starting at the same frame. The linked `dodge-run` measures 65,597 updates across the same 21 intervals. Both replay 89,721 DS frames from a fresh save. The native tests also check the alternate jump that hits the climber.
 
 Choose `doorway` to time the first 1,600 tower updates, including the passage through the upper left door. Both players reach the next net in view 2. The DS reference runs 90,621 frames from boot. The linked `doorway-run` times 66,497 updates across 21 intervals. The door animation counts toward elapsed gameplay even while the level clock is stopped. The native tests also take the door back to the entrance room.
+
+Choose `loft` to include the vertical climbing Koopas and the second door. Both players reach view 3 with 459 seconds left. The DS replay runs 91,261 frames from boot. The isolated route times the final 2,240 updates starting at frame 89,021. The linked `loft-run` measures 67,137 updates across 21 gameplay intervals. The native coverage test checks movement and the course clock against the replay on every tower update.
 
 Compare performance within these limits. The reference runs the DS software renderer and both screens. The native player draws one Vulkan view and implements part of the tower. The two cameras differ during the pipe launch.
 
