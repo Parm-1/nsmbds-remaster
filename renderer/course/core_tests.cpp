@@ -6963,7 +6963,9 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
     if (route.name == "reef-run") {
-        CHECK(skipped == (prepare ? 6187u : 0u));
+        // The simultaneous camera and room change saves one otherwise
+        // redundant frame during the blackout (6,080 before 3-3, 108 here).
+        CHECK(skipped == (prepare ? 6188u : 0u));
         CHECK(stage.room().reefCourse() && stage.room().underwater && stage.transfers == 1);
         CHECK(stage.player.x == 1222320 && stage.player.y == 700256 && stage.swimming && stage.ticks == 359);
         CHECK(stage.coins == 94 && stage.completedStars == 15 && stage.extraLives == 3 && !stage.starCoinMask);
