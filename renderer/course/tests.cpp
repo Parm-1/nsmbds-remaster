@@ -1499,10 +1499,13 @@ static void projectionPixels(unsigned scale) {
     // Warm all three slots at x=0. At x=1 only the distant layer moves.
     // Fall back to per-line sampling there, then move the near layer alone.
     g3::TerrainScroll scroll;
-    auto submit = [&](unsigned x, unsigned distant, unsigned near) {
+    auto submit = [&](unsigned x, unsigned distant, unsigned near, unsigned split = 24) {
         g3::Camera view{x, 0};
         scroll.rows[0].fill(distant);
         scroll.rows[1].fill(near);
+        if (split < scroll.rows[0].size()) {
+            scroll.rows[0][split] = 0;
+        }
         auto before = sparse.terrainStats().terrainProjectionBytes;
         for (unsigned i = 0; i < 3; ++i) {
             sparse.submitTerrain(view, true, {}, g3::TerrainDamage::full(), {}, scroll);
@@ -1511,12 +1514,28 @@ static void projectionPixels(unsigned scale) {
         }
         return sparse.terrainStats().terrainProjectionBytes - before;
     };
-    submit(0, 1, 1);
-    constexpr auto layerBytes = 3 * sizeof(scroll.rows[0]);
-    CHECK(submit(1, 2, 1) == layerBytes);
-    CHECK(submit(1, 0, 1) == layerBytes);
-    CHECK(submit(2, 0, 2) == layerBytes);
+    submit(0, 0, 0);
+    constexpr auto word = 3 * sizeof(scroll.top[0]);
+    constexpr auto table = 3 * sizeof(scroll.rows[0]);
+    CHECK(submit(0, 1, 1) == 2 * word);
+    CHECK(submit(1, 2, 1) == word);
+    CHECK(submit(1, 0, 1) == word);
+    CHECK(submit(2, 0, 2) == word);
     CHECK(submit(2, 0, 2) == 0);
+
+    // A single unknown row disables the fast path. Switching to two
+    // uniform layers and back must keep the last mixed table resident.
+    CHECK(submit(2, 3, 2, 23) == table);
+    CHECK(submit(511, 512, 256) == 2 * word);
+    CHECK(submit(2, 3, 2, 23) == 2 * word);
+    CHECK(submit(2, 3, 2, 0) == table);
+
+    // The HBlank rate at line 190 changes only the final scanline.
+    terrain.layers[0].rows[190].horizontalRate = 0;
+    for (auto gpu : {&sparse, &full}) {
+        gpu->loadTerrain(terrain);
+    }
+    submit(7, 8, 4, 23);
 }
 
 static void coveredPixels(unsigned scale) {

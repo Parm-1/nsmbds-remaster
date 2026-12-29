@@ -41,6 +41,19 @@ struct TerrainScroll {
     // A set bit proves all 64 near-layer samples are transparent.
     // Zero is the safe fallback for per-scanline scroll and full redraws.
     std::array<std::uint32_t, 24> emptyNear{};
+
+    // The two map words in the camera buffer normally contain just Y.
+    // When all rows have the same known X, supply the complete 512x512
+    // texel address instead. Zero offsets in the table require HBlank.
+    static constexpr std::uint32_t uniformOrigin = 1u << 31;
+    std::uint32_t mapOrigin(unsigned layer) const {
+        const auto &offsets = rows[layer];
+        auto y = top[layer] & 511u;
+        if (!offsets.front() || !std::equal(offsets.begin() + 1, offsets.end(), offsets.begin())) {
+            return y;
+        }
+        return uniformOrigin | (y << 9) | ((offsets.front() - 1u) & 511u);
+    }
 };
 static_assert(sizeof(TerrainScroll) == 200);
 

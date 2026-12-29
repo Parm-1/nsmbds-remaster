@@ -189,7 +189,7 @@ static_assert(sizeof(TileList) == 48 * 16); // std140 uvec4 tileIds[48]
 static_assert(sizeof(TerrainDamage::BandEnds) == 8);
 constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(WindowWork);
 static_assert(windowBytes == 320);
-// The two boundaries and the two vertical scroll origins share a uvec4.
+// The two band boundaries and two map origins share a uvec4.
 constexpr unsigned topOffset = windowBytes + sizeof(TerrainDamage::BandEnds);
 constexpr unsigned listOffset = windowBytes + 16;
 constexpr unsigned emptyOffset = listOffset + sizeof(TileList);
@@ -441,7 +441,10 @@ struct Slot {
     TerrainDamage::TileCache tileCache;
     // Host copies let us compare without reading write-combined Vulkan memory.
     TerrainDamage foreground;
-    TerrainScroll scroll;
+    // Cache exactly what was uploaded, including the tagged origins.
+    decltype(TerrainScroll::top) origins{};
+    decltype(TerrainScroll::rows) offsets{};
+    decltype(TerrainScroll::emptyNear) emptyNear{};
     bool projectionValid = false;
     ActorUploads actorUploads;
     bool shading = false;
@@ -1495,14 +1498,17 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
         stats.terrainProjectionBytes += sizeof(next);
     };
     update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
-    update(topOffset, slot.scroll.top, scroll.top);
-    // The two layers can scroll at different rates. A subpixel step
-    // on one layer need not rewrite its 24 offsets with the other one.
     for (unsigned i = 0; i < scroll.rows.size(); ++i) {
-        update(scrollOffset + i * sizeof(scroll.rows[i]), slot.scroll.rows[i], scroll.rows[i]);
+        auto origin = scroll.mapOrigin(i);
+        update(topOffset + i * sizeof(origin), slot.origins[i], origin);
+        // Initialize each slot after geometry. Uniform pans can then
+        // leave its last mixed table intact until the layer needs it.
+        if (!slot.projectionValid || !(origin & TerrainScroll::uniformOrigin)) {
+            update(scrollOffset + i * sizeof(scroll.rows[i]), slot.offsets[i], scroll.rows[i]);
+        }
     }
     if (stats.nearMask) {
-        update(nearOffset, slot.scroll.emptyNear, scroll.emptyNear);
+        update(nearOffset, slot.emptyNear, scroll.emptyNear);
     }
     slot.projectionValid = true;
     if (queries) {

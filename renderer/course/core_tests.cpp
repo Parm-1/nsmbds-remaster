@@ -2566,6 +2566,13 @@ static void checkProjection(const g3::Terrain &terrain, const g3::TerrainScroll 
         const auto &layer = terrain.layers[i];
         unsigned dy = (view.y - layer.bottomCameraY) * layer.verticalRate;
         unsigned top = (layer.offset + (dy >> 12)) & 511;
+        auto origin = scroll.mapOrigin(i);
+        const auto &offsets = scroll.rows[i];
+        bool common = offsets[0] && std::ranges::all_of(offsets, [&](auto x) { return x == offsets[0]; });
+        CHECK(bool(origin & g3::TerrainScroll::uniformOrigin) == common);
+        if (!common) {
+            CHECK(origin == (scroll.top[i] & 511u));
+        }
         for (unsigned y = 0; y < 192; ++y) {
             unsigned encoded = scroll.rows[i][y / 8];
             if (encoded) {
@@ -2574,6 +2581,10 @@ static void checkProjection(const g3::Terrain &terrain, const g3::TerrainScroll 
                 auto rate = layer.rows[(top + y - delay) & 511];
                 unsigned dx = (view.x - layer.left) * rate.horizontalRate + (view.frame + delay) * rate.velocity;
                 CHECK(encoded == 1 + ((dx >> 12) & 511));
+                if (common) {
+                    unsigned address = ((top + y) & 511u) * 512 + ((dx >> 12) & 511u);
+                    CHECK(((origin + y * 512) & 0x3ffffu) == address);
+                }
             }
         }
     }

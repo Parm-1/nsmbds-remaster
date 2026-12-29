@@ -1475,7 +1475,11 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 
 ### Measure scroll uploads
 
-The near and distant layers can move at different rates. Each frame slot keeps two 48-byte tables of horizontal offsets. When only one layer changes, [the Vulkan renderer](../src/vulkan.cpp) writes just that layer’s offsets. The GPU still reads the same camera uniform. Per-scanline sampling remains available for rows that span multiple scroll rates.
+The near and distant layers can move at different rates. When all 24 tile rows on a layer share a known horizontal offset, [the renderer](../src/vulkan.cpp) packs X and Y into one four-byte map origin. [The Vulkan shader](../shaders/terrain.comp) advances that address by 512 texels per line and wraps at the map edge. It skips the horizontal offset table for that layer.
+
+A single unknown or different offset selects the ordinary 48-byte table. Rows crossing a scroll-rate change still use individual scanlines. Each frame slot initializes both tables after a geometry submission and keeps the last table for each layer during uniform motion. Returning to the same mixed offsets can reuse that table. `reused_projection_bytes` counts matching data only when the renderer checks it. A bypassed table adds nothing to either byte counter.
+
+On the 65,497-update `fence-run` replay at 1×, this reduced projection writes from 6,509,304 to 4,049,616 bytes (37.8%) with near-layer masking disabled. Both builds dispatched 18,753,292 terrain groups and wrote 14,132,673 bytes of tile IDs. The test compared the final RGB image and gameplay state with [the previous build](https://github.com/Parm-1/nsmbds-remaster/commit/1c2c3bc3d59a01771c8db29d563e759967c9c0b1). These counts measure host writes into mapped memory.
 
 To compare builds, set `old` to the previous player and `rom` to your cartridge dump. The [benchmark](benchmark.py) reports `projection_bytes` and `reused_projection_bytes` for each build. It checks the final pixels and player state before reporting timings.
 
@@ -1918,7 +1922,9 @@ Each frame slot also keeps host copies of the foreground and near masks, map ori
 
 The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 
-The header’s last two words at bytes 328 and 332 hold the distant and near layers’ unsigned vertical map origins. At byte 1,200, `projectedX[6]` packs 24 little-endian unsigned 16-bit entries per layer, distant first and top row first. Encode a common horizontal map offset of 0–511 as 1–512. Use zero for any row whose offset is unknown or varies by scanline. Clear the 96-byte table to use the per-line path everywhere. Update the offsets for the current camera even when the tile IDs stay unchanged.
+The header’s last two words at bytes 328 and 332 hold the distant and near map origins. Decode each independently. With bit 31 set, bits 0–8 hold X and bits 9–17 hold Y. Add `line * 512` and mask with `0x3ffff` before applying the horizontal offset within the line. With bit 31 clear, the word holds only Y and the shader consults the horizontal table.
+
+At byte 1,200, `projectedX[6]` packs 24 little-endian unsigned 16-bit entries per layer, distant first and top row first. Encode a common horizontal map offset of 0–511 as 1–512. Use zero for any row whose offset is unknown or varies by scanline. Clear both origin flags and the 96-byte table to use the per-line path everywhere. Update the offsets for the current camera even when the tile IDs stay unchanged.
 
 At byte 1,296, `emptyNear[6]` holds 24 unsigned 32-bit masks in top-to-bottom order. A set bit skips the near layer for one 8 × 8 tile, starting at the left edge with bit zero. Supply zero for unknown coverage, including any row with a zero near offset. Vulkan and the translated Metal kernels use the same layout. Boolean specialization constant 3 (Metal function constant 3) defaults to true. Set it to false for direct sampling without a mask. The 48-byte actor records follow this uniform. Geometry and course rendering share the same upload allocation.
 
