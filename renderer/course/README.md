@@ -339,6 +339,10 @@ For each character the tracker measures the width of its constant left and right
 
 Compared with [b3d5152](https://github.com/Parm-1/nsmbds-remaster/commit/b3d51529553dde382f2f6988e41029a921fb7080), an x86-64 Callgrind replay of the 64,897 `skyway-run` updates used 256,880,587 instructions before and 251,246,649 after (2.19% fewer). This measured native simulation and scene preparation, including room changes. It excluded Vulkan submission. Camera masks and offsets matched through 135,168 additional camera updates across all 176 areas, with near-layer masking on and off.
 
+The [pan tracker](pan_damage.hpp) reads a second row of character masks only when the samples cross a row boundary. When checking near-layer coverage, a 32-column view starting at column 0 through 32 fits in one right shift. Later starts rotate the 64-bit source so the opposite edge stays visible. Vertical motion still keeps the extra column needed for unaligned samples.
+
+On the same x86-64 simulation and scene replay, these changes reduced the count from 251,246,649 to 249,370,657 instructions (0.75%). The [coverage test](core_tests.cpp) checks every horizontal starting pixel at eight vertical alignments against the source characters. The replay count measures CPU work before Vulkan submission. Elapsed time varies with the device.
+
 The tracker projects a whole band of equal scroll rates at once. For a single rate with no time-dependent movement, one projection covers all 192 lines. The two maps use 9,856 extra bytes in the active room for the additional offsets, including their wrapping rows. These edge masks stay on the CPU. Vulkan receives the existing list of affected tiles without extra passes or texture reads.
 
 The tracker discards distant changes only when every near character touched by an 8 × 8 output tile is opaque in the new view. It then adds the near layer’s own changes, including any newly exposed pixels. Equal scanline rates share one projection even across the 512-line map seam. Screen lines zero and one share a rate entry but sample different ticks. The first tile row can use the shortcut when those ticks select the same wrapped column and all seven rate entries agree. Rows crossing a rate change retain their distant updates.
@@ -1520,7 +1524,7 @@ When entering a room, the portable renderer also skips empty panel references if
 
 The native player accepts `--terrain-threads auto`, `32` or `64`. Automatic mode reads the Vulkan subgroup size once at startup. It uses 32 threads per tile on devices with subgroups of up to 32 lanes and 64 threads on wider devices. This keeps a 64-lane subgroup occupied on GPUs that use one. The best setting can depend on the driver, so measure on the target hardware.
 
-In the [terrain compute shader](../shaders/terrain.comp), a 32-thread group assigns two pixels on the same scanline to each invocation. They share the actor coverage test and each active background layer’s row offset. The shader wraps the two X coordinates independently at column 512 so neither spills into the next row. The 64-thread version calculates offsets only for layers visible behind each pixel. Both versions handle partial scroll bands, digit coverage and pipe wipes per pixel.
+In the [terrain compute shader](../shaders/terrain.comp), a 32-thread group assigns two pixels on the same scanline to each invocation. The shader resolves counters, wipes and foreground for both pixels first. If either pixel still needs the near background, it calculates one shared row offset and samples only the exposed columns. It repeats that check for the distant layer after applying the near layer. The two X coordinates wrap independently at column 512. The 64-thread version handles one pixel per invocation.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route sky --compare-terrain-threads --scale 1 --timestamps --runs 4
@@ -1530,6 +1534,20 @@ python3 renderer/course/benchmark.py --rom "$rom" --route run --compare-terrain-
 The benchmark alternates `single` (64 threads) and `paired` (32 threads). It checks the device, final pixels, player state, frames rendered, terrain groups and atlas rebuilds before comparing timings. The [incremental rendering tests](#verify-incremental-rendering) force 32 threads for the incremental path and 64 for the full redraw, comparing every frame.
 
 The paired shader uses a 4 × 8 workgroup. Each invocation decodes the tile once, then shades columns X and X+4 of one row. Adjacent lanes access consecutive texels. The two pixels still sample their own colors, animation, scrolling layers, counters, transitions and actors. The camera uniform, tile IDs and dispatch dimensions stay the same, and the CPU sends no extra frame data.
+
+#### Skipping hidden backgrounds
+
+The [paired pixel test](tests.cpp) gives the four left pixels to the HUD, foreground, near layer and distant layer in turn. Their partners four columns to the right need different samples. The two backgrounds wrap at different columns. Both workgroup sizes run all four combinations of projected and per-scanline offsets.
+
+On the 64,897-tick `skyway-run` route, a diagnostic shader counted calls to `rowOrigin` and compared them with the [previous paired shader](https://github.com/Parm-1/nsmbds-remaster/blob/d406a49a17388d53babad7910a9becf9fb8cd48c/renderer/shaders/terrain.comp). The previous shader calculated the distant offset in every invocation and the near offset whenever the tile passed its near-layer mask.
+
+| Background | Previous calculations | Visible samples only | Reduction |
+| --- | ---: | ---: | ---: |
+| Distant | 593,574,912 | 189,008,690 | 68.16% |
+| Near | 386,742,976 | 254,518,457 | 34.19% |
+| Both | 980,317,888 | 443,527,147 | 54.76% |
+
+The diagnostic ran offscreen at 1× on Linux x86-64 with Mesa llvmpipe, 32 threads per tile and near masking enabled. It included 32 warmup frames and one final capture. Counting each layer once per workgroup if any lane needed its offset gives 30,634,934 before and 15,418,506 after. The normal player has no shader counters. These figures measure calculations inside the same dispatches. Hardware timing and battery use require separate measurements.
 
 #### Sharing a foreground panel lookup
 

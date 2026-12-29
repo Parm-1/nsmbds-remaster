@@ -2763,8 +2763,10 @@ static void nearFootprints() {
     auto room = ProjectionFixture::makeRoom();
     auto &t = room->terrain;
     FrameChanges masked(t), direct(t, false);
+    // Sweep every starting column, including the last nonwrapping
+    // 32-column view and the first one that needs the opposite edge.
     for (unsigned top = 504; top < 512; ++top) {
-        for (unsigned left = 504; left < 512; ++left) {
+        for (unsigned left = 0; left < 512; ++left) {
             for (auto *changes : {&masked, &direct}) {
                 changes->updateScene({2 * left, top}, {}, false);
                 CHECK(changes->updateScene({2 * left + 1, top}, {}, false));

@@ -206,35 +206,23 @@ uint transmission(uvec2 p) {
     return (wipe[v*4u+(u>>2)]>>((u&3u)*8u))&255u;
 }
 
-// Wrap X independently so a pair crossing column 511 stays on the same row.
-uint sampleBackdrop(uint layer, uvec2 p, uint origin) {
-    if (gl_WorkGroupSize.x!=4u) origin=rowOrigin(layer,p);
-    return backdrop[layer][(origin&~511u)|((origin+p.x)&511u)];
-}
-
 // A 32-lane invocation shades columns x and x+4. Keep the first
 // pixel's atlas address so we can advance within the same 16x16 panel.
 // The low nibble is the column. An invalid address always forces a
 // map lookup, including when the first pixel was HUD ink or a wipe.
 const uint noPanel=~0u;
-uint shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool covered, uint previous) {
+struct Pixel {
+    uint color, address, fade;
+};
+Pixel sampleSurface(uvec2 p, bool foreground, uint previous) {
     uint fade=255u;
     uint ink=counterPixel(p);
     if (wiping) {
         fade=transmission(p);
         if (fade==0u) ink=0xff000000u;
     }
-    if (ink!=0u) {
-#if defined(WINDOW) && !defined(ACTORS)
-        // Only the layered window path needs priority in the alpha
-        // channel. Captures and fully composed frames remain opaque.
-        if ((view.options&0x40000000u)!=0u) ink &= 0x00ffffffu;
-#endif
-        for(uint dy=0;dy<scale;++dy)
-            for(uint dx=0;dx<scale;++dx)
-                storePixel(p*scale+uvec2(dx,dy),ink);
-        return noPanel;
-    }
+    // Keep HUD ink and fully black wipe pixels ahead of the actor layer.
+    if (ink!=0u) return Pixel(ink,noPanel,fade);
     uint color=0u, address=0u;
     if (foreground) {
         if ((previous&15u)<12u) {
@@ -249,8 +237,34 @@ uint shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool co
         if((color&0xff000000u)==animated)
             color=sampleAnimated(color);
     }
-    if(color==0 && nearLayer) color=sampleBackdrop(1u,p,origins.y);
-    if(color==0) color=sampleBackdrop(0u,p,origins.x);
+    return Pixel(color,address,fade);
+}
+
+// Both columns use the same scanline. Resolve its origin only if a
+// background texel is visible, and wrap each X separately at column 512.
+void fillBackdrop(uint layer, uvec2 p, inout uint left, inout uint right) {
+    bool needLeft=left==0u;
+    bool needRight=gl_WorkGroupSize.x==4u && right==0u;
+    if (!needLeft && !needRight) return;
+    uint origin=rowOrigin(layer,p);
+    uint row=origin&~511u, x=origin+p.x;
+    if (needLeft) left=backdrop[layer][row|(x&511u)];
+    if (needRight) right=backdrop[layer][row|((x+4u)&511u)];
+}
+
+void outputPixel(uvec2 p, Pixel pixel, bool covered) {
+    uint color=pixel.color, address=pixel.address, fade=pixel.fade;
+    if (address==noPanel) {
+#if defined(WINDOW) && !defined(ACTORS)
+        // Only the layered window path needs priority in the alpha
+        // channel. Captures and fully composed frames remain opaque.
+        if ((view.options&0x40000000u)!=0u) color &= 0x00ffffffu;
+#endif
+        for(uint dy=0;dy<scale;++dy)
+            for(uint dx=0;dx<scale;++dx)
+                storePixel(p*scale+uvec2(dx,dy),color);
+        return;
+    }
     if((view.options&1u)!=0 && (flags[address>>8]&0x10000u)!=0)
         color=((color&0xfefefeu)>>1)+0x204080u;
 
@@ -276,13 +290,12 @@ uint shadePixel(uvec2 p, bool foreground, bool nearLayer, uvec2 origins, bool co
                 }
                 storePixel(p*scale+uvec2(dx,dy), actor.a>0.0 ? packUnorm4x8(actor) : color);
             }
-        return address;
+        return;
     }
 #endif
     for(uint dy=0;dy<scale;++dy)
         for(uint dx=0;dx<scale;++dx)
             storePixel(p*scale+uvec2(dx,dy), color);
-    return address;
 }
 void main() {
     // The dispatch width is uniform across all groups. A full row
@@ -305,14 +318,15 @@ void main() {
 #ifdef ACTORS
     covered=(view.rows[tile.y>>2][tile.y&3u]&bit)!=0u;
 #endif
-    // The two pixels in a 32-lane invocation share scanline offsets.
-    // Leave the 64-lane path lazy when the foreground covers a layer.
-    uvec2 origins=uvec2(0);
-    if (gl_WorkGroupSize.x==4u) {
-        origins.x=rowOrigin(0u,p);
-        if (nearLayer) origins.y=rowOrigin(1u,p);
-    }
-    uint address=shadePixel(p,foreground,nearLayer,origins,covered,noPanel);
-    if (gl_WorkGroupSize.x==4u) shadePixel(p+uvec2(4,0),foreground,nearLayer,origins,covered,address);
+    // Resolve both foreground samples before looking through either.
+    // The 64-thread specialization only needs the first pixel.
+    Pixel first=sampleSurface(p,foreground,noPanel);
+    Pixel second=first;
+    uvec2 q=p+uvec2(4,0);
+    if (gl_WorkGroupSize.x==4u) second=sampleSurface(q,foreground,first.address);
+    if (nearLayer) fillBackdrop(1u,p,first.color,second.color);
+    fillBackdrop(0u,p,first.color,second.color);
+    outputPixel(p,first,covered);
+    if (gl_WorkGroupSize.x==4u) outputPixel(q,second,covered);
 }
 #endif

@@ -269,15 +269,20 @@ class PanDamage {
         return step;
     }
 
-    // The next 32 columns fit in the low half after rotation. An
-    // unaligned sample can straddle the next row of characters.
+    // Vertical damage can include a 33rd column. Keep it through the
+    // rotation, and read a second row only when the sample crosses one.
     struct Sample {
         const std::uint64_t *row;
-        unsigned shift, extraY;
+        unsigned shift;
+        bool extraY;
         Sample(const Map::Edges &edges, unsigned x, unsigned y, bool extra)
             : row(edges.data() + y / 8), shift(x / 8), extraY(extra) {}
         std::uint64_t operator()(unsigned r) const {
-            return std::rotr(row[r] | row[r + extraY], shift);
+            auto bits = row[r];
+            if (extraY) {
+                bits |= row[r + 1];
+            }
+            return std::rotr(bits, shift);
         }
     };
 
@@ -286,7 +291,10 @@ class PanDamage {
         unsigned shift;
         Coverage(const Background &edges, unsigned x, unsigned y) : row(edges.rows(x, y)), shift((x / 8) & 63) {}
         std::uint32_t operator()(unsigned r) const {
-            return std::uint32_t(std::rotr(row[r], shift));
+            auto bits = row[r];
+            // Coverage needs exactly 32 columns. Only views starting
+            // past column 32 wrap to the low bits of the source row.
+            return std::uint32_t(shift <= 32 ? bits >> shift : std::rotr(bits, shift));
         }
     };
 

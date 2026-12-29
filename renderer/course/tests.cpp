@@ -1183,6 +1183,57 @@ static void panelEdges(g3::Vulkan &gpu) {
     }
 }
 
+static void backdropPairs(g3::Vulkan &gpu) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    auto &t = *terrain;
+    // The distant row starts at (508,8), the near row at (510,0).
+    // Each wraps at a different column within the same workgroup.
+    for (auto &layer : t.layers) {
+        for (auto &rate : layer.rows) {
+            rate.horizontalRate = 4096;
+        }
+    }
+    t.layers[0].offset = 8;
+    t.layers[1].left = -2;
+    t.distant[64 + 63] = 2;
+    t.distant[64] = 3;
+    for (unsigned x = 0; x < 8; ++x) {
+        unsigned tile = x < 4 ? 2 : 3;
+        t.characters[32768 + tile * 64 + ((508 + x) & 7)] = x + 1;
+        t.palette[12288 + x + 1] = (x + 1) << 10;
+    }
+    t.near[0] = 1;
+    t.characters[32768 + 64] = t.characters[32768 + 64 + 3] = 9;
+    t.palette[12288 + 9] = 31 << 5;
+
+    // At x=0..3 the HUD, foreground, near and distant layers win in turn.
+    // Their partners at x+4 need far, near, far and far respectively.
+    t.counters.columns[0] = 0x8000;
+    t.counters.characters[0] = 1;
+    t.counters.palette[1] = 31 | (31 << 5);
+    t.cells[0][31] = 1;
+    t.panels[1][1] = 40;
+    t.characters[40 * 64 + 5] = 1;
+    t.palette[8192 + 1] = 31;
+    gpu.loadTerrain(t);
+    g3::Camera camera{508, 0};
+    camera.setCounters(0, 400);
+    constexpr unsigned rgb[] = {0xfbfb, 0xfb, 0xfb00, 32 << 16, 40 << 16, 0xfb00, 56 << 16, 65 << 16};
+    for (unsigned projected = 0; projected < 4; ++projected) {
+        g3::TerrainScroll scroll;
+        scroll.top[0] = 8;
+        scroll.rows[0][0] = projected & 1 ? 509 : 0;
+        scroll.rows[1][0] = projected & 2 ? 511 : 0;
+        gpu.submitTerrain(camera, true, {}, g3::TerrainDamage::full(), {}, scroll);
+        auto pixels = gpu.pixels();
+        for (unsigned x = 0; x < std::size(rgb); ++x) {
+            g3::Word actual;
+            std::memcpy(&actual, pixels.data() + x * 4, 4);
+            CHECK(actual == (0xff000000u | rgb[x]));
+        }
+    }
+}
+
 static void atlasPixels(g3::TerrainThreads threads) {
     // Put the last character in each layer through all four flip modes.
     // Include a transparent word, isolated transparent bytes and index 255.
@@ -1230,6 +1281,7 @@ static void atlasPixels(g3::TerrainThreads threads) {
         }
     }
     panelEdges(gpu);
+    backdropPairs(gpu);
 }
 
 static void atlasUpdates() {
