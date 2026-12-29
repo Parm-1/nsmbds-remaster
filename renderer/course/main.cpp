@@ -93,6 +93,8 @@ constexpr Route routes[] = {
     {"dodge-run", Controls::dodgeRun, Controls::dodgeRunTicks, "1-1", 17},
     {"doorway", Controls::doorway, Controls::doorwayTicks, "3-8"},
     {"doorway-run", Controls::doorwayRun, Controls::doorwayRunTicks, "1-1", 17},
+    {"loft", Controls::loft, Controls::loftTicks, "3-8"},
+    {"loft-run", Controls::loftRun, Controls::loftRunTicks, "1-1", 17},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
@@ -153,7 +155,8 @@ struct Options {
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
                         "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, "
                         "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
-                        "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway or doorway-run");
+                        "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
+                        "loft or loft-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -305,7 +308,8 @@ struct Options {
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
                        "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
-                       "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run]"
+                       "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
+                       "loft|loft-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "

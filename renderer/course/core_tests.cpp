@@ -5216,8 +5216,8 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
     const auto &patrols = s.room().netKoopas;
     CHECK(patrols.size() == 7 && s.netKoopas.size() == 7);
-    CHECK(patrols[0].left == 1054 && patrols[0].right == 1139 && !patrols[0].red);
-    CHECK(patrols[4].left == 1310 && patrols[4].right == 1395 && patrols[4].red);
+    CHECK(patrols[0].low == 1054 && patrols[0].high == 1139 && !patrols[0].red);
+    CHECK(patrols[4].low == 1310 && patrols[4].high == 1395 && patrols[4].red);
     CHECK(s.coins == 93 && s.extraLives == 3 && s.completedStars == 15 && !s.starCoinMask);
     auto deaths = s.deaths;
     std::uint32_t hash = 2166136261u;
@@ -5231,14 +5231,14 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         CHECK(active.size() == s.netKoopas.size());
         for (size_t i = 0; i < active.size(); ++i) {
             const auto &k = s.netKoopas[i];
-            int y = active[i].y;
+            int y = k.y - int(view.y) * Body::unit;
             int x = k.x - int(view.x) * Body::unit;
-            if (!k.facing || k.defeated || y < int(view.y) - 16 || y > int(view.y) + 224 || x < -20 * Body::unit ||
+            if (!k.facing || k.defeated || y < -16 * Body::unit || y > 224 * Body::unit || x < -20 * Body::unit ||
                 x > 276 * Body::unit) {
                 continue;
             }
-            for (int value :
-                 {tick, y, k.x, k.farSide() ? -256 : 128, int(k.behind), int(k.angle), k.frame * 512, k.facing}) {
+            for (int value : {tick, k.y, k.x, k.farSide() ? -256 : 128, int(k.behind), int(k.angle), k.frame * 512,
+                              int(k.facing)}) {
                 patrolHash = (patrolHash ^ std::uint32_t(value)) * 16777619u;
             }
         }
@@ -5258,7 +5258,7 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0xd2085255u && turns == 64 && patrolHash == 0x1e0f67b5u);
+    CHECK(hash == 0xd2085255u && turns == 64 && patrolHash == 0xf2501565u);
     CHECK(s.net.active && s.net.behind && s.net.flipped && !s.net.turning && !s.net.shock);
     CHECK(s.player.x == 1360 * Body::unit && s.player.y == 2248 * Body::unit);
     CHECK(!s.atCheckpoint() && !s.canAdvance() && deaths == s.deaths);
@@ -5285,7 +5285,7 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0x7b0bc3d5u && patrolHash == 0x8637224cu);
+    CHECK(hash == 0x7b0bc3d5u && patrolHash == 0x7b2f149cu);
     CHECK(s.player.x == 1382 * Body::unit + Body::unit / 2 && s.player.y == 2088 * Body::unit);
     CHECK(s.net.active && s.net.behind && !s.net.turning && s.deaths == deaths && s.seconds() == 485);
     std::cout << "dodge_run_frames=" << Controls::dodgeRunTicks << " coins=" << s.coins << '\n';
@@ -5325,10 +5325,67 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == 0x93233f2du && patrolHash == 0x08838ca6u);
+    CHECK(hash == 0x93233f2du && patrolHash == 0x097b1b06u);
     CHECK(s.net.active && !s.net.turning && !s.net.flipped && s.player.x == 202640 && s.player.y == 1864 * Body::unit);
     CHECK(s.ticks == 1361 && s.seconds() == 470 && !s.starCoinMask && !s.placedCoinMask && deaths == s.deaths);
     std::cout << "doorway_run_frames=" << Controls::doorwayRunTicks << " coins=" << s.coins << '\n';
+
+    // The second room has four vertical patrols. Climbing straight
+    // through the lower green one hits its far-side collider.
+    CHECK(s.netKoopas.size() == 11);
+    CHECK(std::count_if(s.room().netKoopas.begin(), s.room().netKoopas.end(), [](auto &k) { return k.vertical; }) == 4);
+    auto direct = s;
+    for (unsigned t = Controls::doorwayTicks; t <= 1750; ++t) {
+        auto input = Controls::loft(t);
+        input.direction = 0;
+        direct.step(input);
+        CHECK(direct.dying() == (t == 1750));
+    }
+    CHECK(direct.deaths == deaths + 1 && direct.player.x == 202640 && direct.player.y == 6480768);
+    for (unsigned t = Controls::doorwayTicks; t < Controls::loftTicks; ++t) {
+        s.step(Controls::loft(t));
+        CHECK(!s.dying() && !s.cleared());
+        hash = towerSample(hash, s);
+        samplePatrols(t);
+        if (t == 1797) {
+            // Hold position for two turns. Both speeds change depth,
+            // jump over the edge and resume their descent.
+            auto resume = s;
+            auto before = patrolHash;
+            for (unsigned wait = t + 1; wait < 2288; ++wait) {
+                s.step({});
+                samplePatrols(wait);
+                s.dirty.clear();
+            }
+            CHECK(patrolHash == 0x95e3b081u && !s.dying() && s.net.active);
+            s = std::move(resume);
+            patrolHash = before;
+        } else if (t == 2133) {
+            CHECK(s.room().viewId == 3 && s.doors == 2 && !s.door.paired && !s.net.behind);
+            CHECK(s.netKoopas.size() == 3 && !s.netKoopas.front().facing);
+        } else if (t == 2134 || t == 2166) {
+            CHECK(s.netKoopas.front().facing && !s.netKoopas.front().frame && !s.player.vy);
+        } else if (t == 2167) {
+            CHECK(!s.door.exitWait && s.netKoopas.front().frame == 12 && s.ticks == 1784);
+            auto moving = s;
+            for (unsigned i = 1; i <= 72; ++i) {
+                moving.step({1, true});
+                if (i <= 4) {
+                    CHECK(moving.player.vx == (i == 4 ? 288 : 0));
+                }
+                moving.dirty.clear();
+            }
+            CHECK(moving.player.x == 4800592 && moving.player.y == 4653056 && moving.camera().x == 1052);
+        }
+        for (const auto &draw : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x46ec4039u && patrolHash == 0xc3eaf8d3u);
+    CHECK(s.ticks == 1856 && s.seconds() == 459 && s.deaths == deaths && s.coins == 93);
+    CHECK(s.player.x == 1064 * Body::unit && s.player.y == 1120 * Body::unit && s.player.grounded);
+    std::cout << "loft_run_frames=" << Controls::loftRunTicks << " coins=" << s.coins << '\n';
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -6519,6 +6576,7 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr CpuRoute fenceReplay{"fence-run", std::size(sections), Controls::fenceRun};
+constexpr CpuRoute loftReplay{"loft-run", std::size(sections), Controls::loftRun, Controls::loftRunTicks, "loft"};
 constexpr CpuRoute doorwayReplay{"doorway-run", std::size(sections), Controls::doorwayRun, Controls::doorwayRunTicks,
                                  "doorway"};
 constexpr CpuRoute dodgeReplay{"dodge-run", std::size(sections), Controls::dodgeRun, Controls::dodgeRunTicks, "dodge"};
@@ -6568,7 +6626,14 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "doorway-run") {
+    if (route.name == "loft-run") {
+        CHECK(skipped == (prepare ? 5585u : 0u));
+        CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
+        CHECK(stage.room().viewId == 3 && stage.doors == 2 && stage.ticks == 1856 && stage.seconds() == 459);
+        CHECK(stage.coins == 93 && !stage.stomps && stage.completedStars == 15 && stage.extraLives == 3);
+        CHECK(stage.player.grounded && !stage.net.active && !stage.net.behind);
+        CHECK(stage.player.x == 1064 * Body::unit && stage.player.y == 1120 * Body::unit);
+    } else if (route.name == "doorway-run") {
         CHECK(skipped == (prepare ? 5559u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.room().viewId == 2 && stage.doors == 1 && stage.ticks == 1361 && stage.seconds() == 470);
@@ -6814,9 +6879,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
-                     option == "--benchmark-doorway";
+                     option == "--benchmark-doorway" || option == "--benchmark-loft";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-doorway"    ? doorwayReplay
+        CpuRoute route = option == "--benchmark-loft"       ? loftReplay
+                         : option == "--benchmark-doorway"  ? doorwayReplay
                          : option == "--benchmark-dodge"    ? dodgeReplay
                          : option == "--benchmark-fence"    ? fenceReplay
                          : option == "--benchmark-skyway"   ? skywayReplay
@@ -6842,7 +6908,7 @@ int main(int argc, char **argv) {
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
-                     "benchmark-fence|--benchmark-dodge|--benchmark-doorway] ROM]\n";
+                     "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft] ROM]\n";
         return 2;
     }
     pacing();

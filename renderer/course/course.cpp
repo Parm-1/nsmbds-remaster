@@ -799,8 +799,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
             !word(entry, 6)) {
             auto param = dword(entry, 8);
-            if (kind == 0xb4 && ((param & ~0x100u) == 0 || (param & ~0x100u) == 0x1001)) {
-                c.netKoopas.push_back({x + 8, y + 16, 0, 0, bool(param & 1), bool(param & 0x100)});
+            if (kind == 0xb4 && ((param & ~0x110u) == 0 || (param & ~0x110u) == 0x1001)) {
+                c.netKoopas.push_back({x + 8, y + 16, 0, 0, bool(param & 1), bool(param & 0x100), bool(param & 0x10)});
             } else if (kind == 0xe0 && !param) {
                 require(c.netPanels.size() < 32, "Too many rotating nets");
                 c.netPanels.push_back({x + 96, y + 32});
@@ -1125,31 +1125,31 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
-    // The seven horizontal NetNokonoko patrols in the entrance room
-    // use fixed nets. Resolve their side probes once, after building the
-    // cell map. No animated panel or movable wall changes these edges.
+    // Each patrol follows one fixed strip. Resolve both probes once
+    // after building the cell map, including nets behind a moving panel.
     for (auto &k : c.netKoopas) {
-        unsigned row = (k.y - 7) / 16;
-        auto mesh = [&](unsigned col) {
-            if (row >= std::size(t.cells) || col >= std::size(t.cells[0])) {
+        unsigned row = (k.y - 7) / 16, column = k.x / 16;
+        auto mesh = [&](unsigned pos) {
+            unsigned y = k.vertical ? pos : row, x = k.vertical ? column : pos;
+            if (y >= std::size(t.cells) || x >= std::size(t.cells[0])) {
                 return false;
             }
-            unsigned id = t.cells[row][col];
-            unsigned f = id < std::size(t.flags) ? t.flags[id] : 0;
-            return Course::isNet(f);
+            auto id = t.cells[y][x];
+            return id < std::size(t.flags) && Course::isNet(t.flags[id]);
         };
-        unsigned left = k.x / 16, right = left + 1;
-        require(mesh(left), "Missing climbing net");
-        while (left && mesh(left - 1)) {
-            --left;
+        unsigned first = k.vertical ? row : column, end = first + 1;
+        require(mesh(first), "Missing climbing net");
+        while (first && mesh(first - 1)) {
+            --first;
         }
-        while (mesh(right)) {
-            ++right;
+        while (mesh(end)) {
+            ++end;
         }
-        // Probe three pixels behind the centre, with one extra pixel
-        // subtracted when facing left. Undo that bias at each end.
-        k.left = int(left) * 16 - 2;
-        k.right = int(right) * 16 + 3;
+        // Side probes reach three pixels behind the centre, with an
+        // extra pixel subtracted on the left. Vertical probes sample
+        // the feet and twelve pixels above them.
+        k.low = int(first) * 16 + (k.vertical ? 12 : -2);
+        k.high = int(end) * 16 + (k.vertical ? 0 : 3);
     }
 }
 

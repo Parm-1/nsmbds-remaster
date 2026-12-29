@@ -396,7 +396,7 @@ void Stage::place(const Course::Entrance *entry) {
         plant.shooting = at.shooting;
     }
     slideSide = 0;
-    wallGrace = wallCooldown = doorFall = 0;
+    wallGrace = wallCooldown = doorStartup = 0;
     wallLaunch = wallRising = false;
     wasGrounded = false;
     flag = {};
@@ -1087,7 +1087,10 @@ bool Stage::advanceNet(Controls input, bool pressed) {
                (!touchesNet(p.x, p.y - netReach(form)) && !touchesNet(p.x, p.y - unit))) {
         net.active = false;
         net.frame = 0;
-        p.vy = pressed ? -stats.mJumpSpeed : p.vy;
+        if (pressed) {
+            // A sideways launch uses the same speed row as a ground jump.
+            p.vy = -(stats.mJumpSpeed + gJumpSpeedAddBySpeedRow[(std::abs(p.vx) >> 11) & 15]);
+        }
         net.release = !pressed;
         jumping = pressed;
         return false;
@@ -1126,8 +1129,72 @@ Body Stage::sparkPosition(const Course::Spark &spark) const {
     return at;
 }
 
-// NetNokonoko::AdvanceMoveAlongXUntilNoFlaggedTile and
-// AdvanceRotateToOtherDepth. Both colours share a single pose cycle.
+// NetNokonoko changes collider depth at the top, then jumps over the
+// edge. The same fixed12 arc applies to both speeds and both faces.
+static void climbNet(Stage::NetKoopa &k, const Course::NetKoopa &at, bool paused) {
+    using Koopa = Stage::NetKoopa;
+    using Motion = Koopa::Motion;
+    constexpr int unit = Body::unit;
+    static constexpr auto arc = [] {
+        std::array<std::int16_t, 21> delta{};
+        int y = 0, velocity = -0x2000;
+        for (auto &step : delta) {
+            velocity += 0x300;
+            step = std::min(velocity, -y);
+            y += step;
+        }
+        return delta;
+    }();
+    unsigned rate = at.red ? 12 : 9;
+    if (paused) {
+        unsigned end = Koopa::duration(k.motion);
+        k.frame = k.motion == Motion::Climb ? (k.frame + rate) % end : std::min(k.frame + rate, end - 1);
+        return;
+    }
+    if (k.motion == Motion::Climb) {
+        int next = k.y - k.facing * (at.red ? 0xc00 : 0x800);
+        if (next > at.high * unit) {
+            k.facing = 1;
+        } else {
+            k.y = next;
+            if (next <= at.low * unit) {
+                k.facing = -1;
+                k.behind = !k.behind;
+                k.motion = Motion::Windup;
+                k.frame = 0;
+                return;
+            }
+        }
+        k.frame += rate;
+        if (k.frame >= Koopa::duration(Motion::Climb)) {
+            k.frame -= Koopa::duration(Motion::Climb);
+        }
+    } else if (k.motion == Motion::Windup) {
+        k.frame += rate;
+        if (k.frame >= Koopa::duration(Motion::Windup)) {
+            k.motion = Motion::Jump;
+            k.frame = k.air = 0;
+        }
+    } else {
+        if (k.turning()) {
+            int step = at.red ? 0x800 : 0x400;
+            k.angle += k.behind ? step : -step;
+        }
+        if (k.air < arc.size()) {
+            k.y += arc[k.air++];
+            if (k.air < arc.size()) {
+                return;
+            }
+        }
+        // The landing animation starts on the first clamped step.
+        k.frame += rate;
+        if (k.frame >= Koopa::duration(Motion::Jump)) {
+            k.motion = Motion::Climb;
+            k.frame = 0;
+        }
+    }
+}
+
 bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
     // The original camera zooms out during the vertical pipe launch.
     // Apply the extra 28 pixels to activation only, keeping the native view.
@@ -1144,44 +1211,50 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
                 continue;
             }
             k.x = at.x * unit;
+            k.y = at.y * unit;
             k.behind = at.behind;
             k.angle = at.behind ? 0 : 0x8000;
-            k.facing = player.x < k.x ? -1 : 1;
+            k.motion = at.vertical ? NetKoopa::Motion::Climb : NetKoopa::Motion::Traverse;
+            k.facing = (at.vertical ? player.y > k.y : player.x < k.x) ? -1 : 1;
             continue;
         }
-        if (at.y > top + 480 || at.y + 288 < top) {
+        if (k.y > (top + 480) * unit || k.y < (top - 288) * unit) {
             k = {};
             continue;
         }
-        bool turning = k.turning();
-        if (!net.turning) {
-            if (turning) {
-                int step = at.red ? 0x800 : 0x400;
-                k.angle += k.facing * (k.behind ? -step : step);
-            } else {
-                int next = k.x + k.facing * (at.red ? 0xc00 : 0x800);
-                if (next < at.left * unit || next >= at.right * unit) {
-                    k.facing = -k.facing;
-                    k.behind = !k.behind;
+        if (at.vertical) {
+            climbNet(k, at, net.turning != 0);
+        } else {
+            bool turning = k.turning();
+            if (!net.turning) {
+                if (turning) {
+                    int step = at.red ? 0x800 : 0x400;
+                    k.angle += k.facing * (k.behind ? -step : step);
                 } else {
-                    k.x = next;
+                    int next = k.x + k.facing * (at.red ? 0xc00 : 0x800);
+                    if (next < at.low * unit || next >= at.high * unit) {
+                        k.facing = -k.facing;
+                        k.behind = !k.behind;
+                    } else {
+                        k.x = next;
+                    }
+                }
+            }
+            // Entering or leaving a turn holds the pose for one update.
+            // The collider is live on both transitions. A panel flip
+            // freezes movement while the animation continues.
+            if (turning == k.turning()) {
+                k.frame += turning ? (at.red ? 12 : 9) : (at.red ? 9 : 6);
+                if (k.frame >= NetKoopa::duration(NetKoopa::Motion::Traverse)) {
+                    k.frame -= NetKoopa::duration(NetKoopa::Motion::Traverse);
                 }
             }
         }
-        // Entering or leaving a turn holds the pose for one update.
-        // The collider is live on both transitions. A panel flip
-        // freezes movement while the animation continues.
-        if (turning == k.turning()) {
-            k.frame += turning ? (at.red ? 12 : 9) : (at.red ? 9 : 6);
-            if (k.frame >= 25 * 8) {
-                k.frame -= 25 * 8;
-            }
-        }
         if (net.turning || net.behind != k.behind || std::abs(player.x - k.x) >= box.halfWidth + 8 * unit ||
-            std::abs(player.y - box.y - (at.y - 11) * unit) >= box.halfHeight + 11 * unit) {
+            std::abs(player.y - box.y - (k.y - 11 * unit)) >= box.halfHeight + 11 * unit) {
             continue;
         }
-        int overlap = player.y - (at.y - 22) * unit;
+        int overlap = player.y - (k.y - 22 * unit);
         if (star || diving || (!net.active && !player.grounded && overlap > 1 && overlap < gStompReachLimits[0][4])) {
             k.defeated = true;
             if (!star && !diving) {
@@ -1260,7 +1333,7 @@ void Stage::advanceDoor() {
     if (door.exitWait) {
         // The scroll and player arrive one update before the destination
         // actors. Patrols then hold their spawn pose until the door closes.
-        if (door.paired && door.exitWait == Door::reveal + Door::emerge) {
+        if ((door.paired || roomRules.nets) && door.exitWait == door.netReveal()) {
             advanceNetKoopas(viewOrigin(), false);
         }
         if (!--door.exitWait) {
@@ -1280,7 +1353,7 @@ void Stage::advanceDoor() {
             }
             player.grounded = (flags(player.x, player.y) & solid) != 0;
             player.vy = player.grounded ? 2 * unit : 0;
-            doorFall = player.grounded ? 0 : 4;
+            doorStartup = !player.grounded || (roomRules.nets && !door.paired) ? 4 : 0;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
             if (door.paired) {
                 advanceNetKoopas(viewOrigin(), false);
@@ -1313,11 +1386,19 @@ void Stage::advanceDoor() {
             player.vy = 2 * unit;
         }
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
+        if (paired || roomRules.nets) {
+            door.exitWait = door.netReveal();
+        }
         if (paired) {
-            door.exitWait += Door::emerge;
             // The destination keeps the player on the same face of the net.
             net.behind = behind;
             facing = direction;
+        } else if (roomRules.nets) {
+            // A standing door exit has no initial 32-pixel look-ahead.
+            // Keep its first simulation step for the end of the reveal.
+            cameraLead = 0;
+            leadLimited = true;
+            entranceStep = false;
         }
     } else if (door.age > Door::opening && door.age <= door.closing()) {
         int dx = std::clamp(transit.targetX - player.x, -unit, unit);
@@ -5741,7 +5822,8 @@ void Stage::step(Controls input) {
     }
     // A standing castle exit accepts input on the last reveal step,
     // one tick before the course timer resumes.
-    bool firstStep = ((door.bridge || door.passage) && door.exitWait == 1) || entranceStep;
+    bool firstStep =
+        entranceStep || (door.exitWait == 1 && (door.bridge || door.passage || (roomRules.nets && !door.paired)));
     entranceStep = false;
     if (door.entering || door.exitWait) {
         held = input.jump;
@@ -5750,6 +5832,12 @@ void Stage::step(Controls input) {
         if (!firstStep) {
             return;
         }
+    }
+    // A standing net-room exit holds input for the same four steps
+    // that a free exit uses for its initial drop. Actors are live.
+    if (doorStartup && player.grounded) {
+        input = {};
+        --doorStartup;
     }
     // Pipe travel blocks the level clock and world animations. The
     // transfer itself advances using simulation ticks, without sleeping.
@@ -6197,14 +6285,14 @@ void Stage::step(Controls input) {
         if (climbing) {
             resolveNet();
         }
-        if (doorFall && !p.grounded) {
+        if (doorStartup && !p.grounded) {
             // A free door exit takes four startup steps. Vertical speed
             // becomes visible to the motion handler on the third step.
             p.y = before.y - gVerticalAccelerationTables[0][0];
-            p.vy = doorFall > 2 ? 0 : -gVerticalAccelerationTables[0][0];
-            --doorFall;
-        } else {
-            doorFall = 0;
+            p.vy = doorStartup > 2 ? 0 : -gVerticalAccelerationTables[0][0];
+            --doorStartup;
+        } else if (!before.grounded) {
+            doorStartup = 0;
         }
         // Landing on a moving slope while steering against the airborne
         // velocity starts the same short turn as a grounded reversal.

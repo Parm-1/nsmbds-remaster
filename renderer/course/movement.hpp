@@ -1057,6 +1057,35 @@ struct Controls {
     static Controls doorwayRun(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : doorway(tick - skywayRunTicks);
     }
+    static constexpr unsigned loftTicks = 2240, loftRunTicks = skywayRunTicks + loftTicks;
+    static Controls loft(unsigned tick) {
+        if (tick < doorwayTicks) {
+            return doorway(tick);
+        }
+        static constexpr Run inputs[] = {
+            // Sidestep the descending climber, then jump across the gap.
+            {45, 0, true, -1},
+            {62, 0, false, -1},
+            {13, -1, false, -1},
+            {13, 0, false, -1},
+            {38, 0, true, -1},
+            {27, 0, false, -1},
+            // Launch right, brake on the ledge and take the door to the third shaft.
+            {17, 1, true, -1},
+            {20, 0, true, -1},
+            {74, 0, false, -1},
+            {45, 1, false, -1},
+            {34, 1, true},
+            {15, -1},
+            {18, 0, false, 0, false},
+            {3, 0, false, -1, false},
+            {216, 0, false, 0, false},
+        };
+        return sprint<inputs>(tick - doorwayTicks);
+    }
+    static Controls loftRun(unsigned tick) {
+        return tick < skywayRunTicks ? skywayRun(tick) : loft(tick - skywayRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1716,7 +1745,7 @@ class Stage {
     void advanceWorm(const Body &before, bool diving);
     void advanceBoss(int oldX, int oldY, bool diving);
     void finishTower();
-    unsigned doorFall = 0;
+    unsigned doorStartup = 0;
     int touchCannon(int oldX, int oldY, Controls);
     void advanceCannon();
     unsigned wallGrace = 0, wallCooldown = 0;
@@ -2055,11 +2084,19 @@ public:
         std::uint16_t angle = 0;
     } net;
     struct NetKoopa {
-        int x = 0; // fixed12
-        int facing = 0; // zero until the spawn enters the activation region
+        enum class Motion : std::uint8_t { Traverse, Climb, Windup, Jump };
+        // The two one-shot clips switch state before their final sample.
+        static constexpr unsigned frames[] = {25, 30, 15, 13};
+        static constexpr unsigned duration(Motion m) {
+            return 8 * frames[unsigned(m)];
+        }
+        int x = 0, y = 0; // fixed12, positive Y down
         std::uint16_t angle = 0x8000;
-        std::uint8_t frame = 0; // eighths of a frame, 25-frame cycle
+        std::int8_t facing = 0; // positive moves right or up, zero until spawn
+        std::uint8_t frame = 0; // animation time in eighths of a frame
         bool behind = false, defeated = false;
+        Motion motion = Motion::Traverse;
+        std::uint8_t air = 0;
         bool turning() const {
             return angle != (behind ? 0 : 0x8000);
         }
@@ -2093,6 +2130,11 @@ public:
         static constexpr unsigned emerge = 2 * opening + fade + 11;
         bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false;
         unsigned age = 0, approach = 0, exitWait = 0;
+        // An unpaired exit stands on the floor and takes its first
+        // simulation step on the last update of the reveal.
+        unsigned netReveal() const {
+            return paired ? reveal + emerge : reveal - 1;
+        }
         unsigned closing() const {
             return opening + approach + fade;
         }

@@ -40,7 +40,7 @@ class Models {
     g3::Actor brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     g3::Actor panel{}, spark{};
-    std::vector<g3::Actor> netKoopa;
+    std::array<std::vector<g3::Actor>, std::size(Stage::NetKoopa::frames)> netKoopa;
     std::array<g3::Actor, 2> electricity{};
     g3::Actor pump{}, cork{}, rightSign{};
     std::array<g3::Actor, 3> arrows{};

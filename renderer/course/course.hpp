@@ -175,8 +175,8 @@ struct Course {
     std::vector<Spawn> netPanels;
     struct NetKoopa {
         int x, y; // centre and feet in native pixels
-        int left, right; // half-open range of the horizontal patrol
-        bool red, behind;
+        int low, high; // horizontal side probes or vertical net edges, in pixels
+        bool red, behind, vertical;
     };
     std::vector<NetKoopa> netKoopas;
     struct Follow {
