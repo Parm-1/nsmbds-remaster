@@ -188,11 +188,12 @@ struct ActorRun {
 // from the slot's actor mask and compact list of scenery updates.
 using TileList = TerrainDamage::BandIds;
 static_assert(sizeof(TileList) == 48 * 16); // std140 uvec4 tileIds[48]
-static_assert(sizeof(TerrainDamage::BandEnds) == 8);
+static_assert(sizeof(TerrainDamage::TileHeader) == 8);
+static_assert(TerrainDamage::rowOffset == 744 && TerrainDamage::rowOffset + 24 == sizeof(TileList));
 constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(WindowWork);
 static_assert(windowBytes == 320);
-// The two band boundaries and two map origins share a uvec4.
-constexpr unsigned topOffset = windowBytes + sizeof(TerrainDamage::BandEnds);
+// Tile dispatch metadata and two map origins share a uvec4.
+constexpr unsigned topOffset = windowBytes + sizeof(TerrainDamage::TileHeader);
 constexpr unsigned listOffset = windowBytes + 16;
 constexpr unsigned emptyOffset = listOffset + sizeof(TileList);
 constexpr unsigned scrollOffset = emptyOffset + sizeof(TerrainDamage);
@@ -1522,20 +1523,21 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     if (std::any_of(rows.begin() + prefix, rows.end(), [](auto bits) { return bits != 0; })) {
         TileList ids;
         auto *base = slot.upload.mapped + vramSize;
-        auto previous = slot.tileCache.bandEnds();
-        // Only nonempty lists use this slot. A zero total also covers
-        // its first use after geometry overwrote the uniform data.
-        bool fresh = slot.tileCache.ends[0] == 0;
-        auto list = damage.prepareUpload(ids, slot.tileCache);
-        auto bands = slot.tileCache.bandEnds();
-        if (fresh || previous != bands) {
-            std::memcpy(base + windowBytes, bands.data(), sizeof(bands));
-            stats.terrainIdBytes += sizeof(bands);
+        auto previous = slot.tileCache.header();
+        // A first list can have a zero header if only the top band
+        // is active. Geometry resets both cached counts to zero.
+        auto end = slot.tileCache.ends[0];
+        std::span<std::byte, sizeof(TileList)> mapped(base + listOffset, sizeof(TileList));
+        auto list = damage.prepareUpload(ids, slot.tileCache, mapped.subspan<TerrainDamage::rowOffset>());
+        auto header = slot.tileCache.header();
+        if ((!end.tiles && !end.rows) || previous != header) {
+            std::memcpy(base + windowBytes, header.data(), sizeof(header));
+            stats.terrainIdBytes += sizeof(header);
         }
         auto bytes = list.count - list.first;
-        std::memcpy(base + listOffset + list.first, ids.data() + list.first, bytes);
-        stats.terrainIdBytes += bytes;
-        dispatch = vk::DispatchIndirectCommand{1, list.count, 1};
+        std::memcpy(mapped.data() + list.first, ids.data() + list.first, bytes);
+        stats.terrainIdBytes += bytes + (list.rowCount - list.firstRow);
+        dispatch = vk::DispatchIndirectCommand{1, list.groups(), 1};
     } else if (!prefix) {
         return false;
     }

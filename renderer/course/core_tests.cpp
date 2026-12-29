@@ -159,31 +159,39 @@ static void packedTiles() {
     }
 
     // Simulate a mapped frame slot. Only the returned range is copied.
-    g3::TerrainDamage::TileCache cache, byteCache;
-    g3::TerrainDamage::TileIds resident{};
+    g3::TerrainDamage::TileCache byteCache;
     g3::TerrainDamage::BandIds packed, bytes{};
     auto upload = [&] {
-        auto list = damage.prepareUpload(ids, cache);
-        auto compact = damage.prepareUpload(packed, byteCache);
-        CHECK(compact.first == list.first && compact.count == list.count);
+        constexpr auto tail = g3::TerrainDamage::rowOffset;
+        auto mapped = std::as_writable_bytes(std::span(bytes));
+        auto compact = damage.prepareUpload(packed, byteCache, mapped.subspan<tail>());
+        CHECK(compact.groups() == damage.packTiles(ids));
+        CHECK(compact.first <= compact.count && compact.count <= g3::TerrainDamage::rowOffset);
+        CHECK(compact.firstRow <= compact.rowCount && compact.rowCount <= 24);
         std::copy(packed.begin() + compact.first, packed.begin() + compact.count, bytes.begin() + compact.first);
-        auto [lower, middle] = byteCache.bandEnds();
-        CHECK(lower <= 256 && lower <= middle && middle <= 512 && middle <= list.count);
-        CHECK(list.first <= list.count && list.count <= ids.size());
-        std::copy(ids.begin() + list.first, ids.begin() + list.count, resident.begin() + list.first);
-        unsigned count = 0;
-        for (unsigned r = 24; r; --r) {
-            for (auto bits = damage.tiles[r - 1]; bits; bits &= bits - 1) {
-                CHECK(count < list.count && resident[count] == (r - 1) * 32 + std::countr_zero(bits));
-                // Decode in dispatch order, including identical low bytes
-                // from rows in different bands and any retained prefix.
-                unsigned band = unsigned(count < lower) + unsigned(count < middle);
-                CHECK(resident[count] == bytes[count] + band * 256);
-                ++count;
+        auto [full, ends] = byteCache.header();
+        unsigned lower = ends & 65535u, middle = ends >> 16;
+        CHECK(full == compact.rowCount * 32);
+        CHECK(lower <= 248 && lower <= middle && middle <= 496 && middle <= compact.count);
+        // Decode the GPU dispatch independently of CPU tile order.
+        // Reconstructing the masks catches omissions and duplicates.
+        g3::TerrainDamage decoded;
+        for (unsigned group = 0; group < compact.groups(); ++group) {
+            unsigned tile;
+            if (group < full) {
+                tile = 32u * bytes[tail + group / 32] + group % 32;
+            } else {
+                unsigned i = group - full;
+                unsigned band = unsigned(i < lower) + unsigned(i < middle);
+                tile = bytes[i] + band * 256;
             }
+            CHECK(tile < ids.size());
+            auto bit = 1u << (tile % 32);
+            CHECK(!(decoded.tiles[tile / 32] & bit));
+            decoded.tiles[tile / 32] |= bit;
         }
-        CHECK(count == list.count);
-        return list.first;
+        CHECK(decoded.tiles == damage.tiles);
+        return compact.first + 32 * compact.firstRow;
     };
     damage = g3::TerrainDamage::full();
     CHECK(upload() == 0 && upload() == 768);
@@ -208,15 +216,22 @@ static void packedTiles() {
     upload();
     damage.tiles[8] ^= 0x01008000u;
     upload();
-    // Exercise both zero and coincident boundaries and the maximum
-    // exclusive ends of 256 and 512, even after an empty list.
+    // Fill every partial row and exercise the last eight-byte store.
+    // Then replace alternating rows, moving both retained prefixes.
+    damage.tiles.fill(0x7fffffffu);
+    upload();
+    CHECK(upload() == 744);
+    for (unsigned r = 0; r < 24; r += 2) {
+        damage.tiles[r] = ~0u;
+        upload();
+    }
+    // Exercise zero and coincident boundaries, including an empty list.
     for (unsigned bands = 0; bands < 8; ++bands) {
         for (unsigned y = 0; y < 24; ++y) {
             damage.tiles[y] = (bands & (1u << (y / 8))) ? ~0u : 0;
         }
         upload();
     }
-    cache = {};
     byteCache = {};
     CHECK(upload() == 0);
 }

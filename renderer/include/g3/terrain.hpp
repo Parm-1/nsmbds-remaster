@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 namespace g3 {
 // Packed little-endian resident course, shared with terrain.comp. Each 16x16
@@ -63,45 +64,59 @@ struct TerrainDamage {
     std::array<std::uint32_t, 24> tiles{};
     using TileIds = std::array<std::uint16_t, 32 * 24>;
 
-    // A band of eight rows fits exactly in a byte. Two
-    // boundaries recover the high bits of all 768 bottom-up IDs.
+    // Partial rows need at most 31 tile IDs each. Use the last 24
+    // bytes for the numbers of complete rows, one byte per row.
     using BandIds = std::array<std::uint8_t, 32 * 24>;
-    using BandEnds = std::array<std::uint32_t, 2>;
+    static constexpr unsigned rowOffset = 31 * 24;
+    using TileHeader = std::array<std::uint32_t, 2>;
 
-    // Per-slot state for a list stored at the front of the upload buffer.
     struct TileCache {
+        struct End {
+            std::uint16_t tiles, rows;
+        };
         std::array<std::uint32_t, 24> masks{};
-        std::array<std::uint16_t, 24> ends{};
+        std::array<End, 24> ends{};
 
-        BandEnds bandEnds() const {
-            return {ends[16], ends[8]};
+        // The first groups handle complete rows. Two exclusive ends
+        // recover the high bits of the remaining bottom-up tile IDs.
+        TileHeader header() const {
+            return {32u * ends[0].rows, ends[16].tiles | (std::uint32_t(ends[8].tiles) << 16)};
         }
     };
     struct Upload {
-        unsigned first, count;
+        unsigned first, count, firstRow, rowCount;
+        unsigned groups() const {
+            return count + 32 * rowCount;
+        }
     };
 
-    // Use a separate cache per destination. BandIds store the low
-    // byte, while TileIds preserve full coordinates for CPU callers.
-    // Start at the bottom where ground often covers the same rows.
-    // Keep the resident prefix up to the first changed row. No mapped
-    // memory reads are needed, including on write-combined memory.
-    template <class Id> Upload prepareUpload(std::array<Id, 32 * 24> &out, TileCache &slot) const {
+    // Keep both resident prefixes up to the first changed row. Full
+    // row IDs go straight to their final offsets. Stage the partial
+    // tiles in scratch space because packRow uses overlapping stores.
+    // Neither path reads back from the mapped buffer.
+    Upload prepareUpload(BandIds &out, TileCache &slot, std::span<std::byte, 24> rowIds) const {
         unsigned rows = tiles.size();
+        // Skip four matching rows at a time, then locate the exact boundary.
+        while (rows >= 4 && std::memcmp(tiles.data() + rows - 4, slot.masks.data() + rows - 4, 16) == 0) {
+            rows -= 4;
+        }
         while (rows && slot.masks[rows - 1] == tiles[rows - 1]) {
             --rows;
         }
-        unsigned first = rows == tiles.size() ? 0 : slot.ends[rows];
-        // Keep the running index pointer-sized through the four table
-        // lookups per row. The list can never exceed 768 IDs.
-        std::size_t count = first;
+        auto first = rows == tiles.size() ? TileCache::End{} : slot.ends[rows];
+        std::size_t count = first.tiles;
+        unsigned full = first.rows;
         while (rows) {
             --rows;
             slot.masks[rows] = tiles[rows];
-            count = packRow(out, count, rows);
-            slot.ends[rows] = std::uint16_t(count);
+            if (tiles[rows] == ~0u) {
+                rowIds[full++] = std::byte(rows);
+            } else {
+                count = packRow(out, count, rows);
+            }
+            slot.ends[rows] = {std::uint16_t(count), std::uint16_t(full)};
         }
-        return {first, unsigned(count)};
+        return {first.tiles, unsigned(count), first.rows, full};
     }
 
     unsigned packTiles(TileIds &out) const {
@@ -125,7 +140,11 @@ private:
             struct Lookup {
                 std::array<Id, 8> offsets[4][256];
                 std::uint8_t counts[256];
+                std::uint64_t rows[24];
             } t{};
+            for (unsigned i = 0; i < 24; ++i) {
+                t.rows[i] = std::uint64_t{0x2020202020202020} * (i & 7);
+            }
             for (unsigned mask = 0; mask < 256; ++mask) {
                 for (auto bits = mask; bits; bits &= bits - 1) {
                     for (unsigned group = 0; group < 4; ++group) {
@@ -136,12 +155,11 @@ private:
             }
             return t;
         }();
-        constexpr auto repeat = std::uint64_t{0x0101010101010101};
-        auto row = repeat * ((y & 7) * 32);
+        auto row = table.rows[y];
         for (unsigned x = 0; x < 32; x += 8) {
             unsigned mask = (bits >> x) & 255;
-            // A whole group fits even with all preceding rows full.
-            // The next store overwrites any unused lanes.
+            // Even a final eight-byte store fits in the scratch array.
+            // Copy only the active bytes to the device.
             auto ids = table.offsets[x >> 3][mask];
             if constexpr (sizeof(Id) == 1) {
                 // Each band restarts the row index after eight rows.

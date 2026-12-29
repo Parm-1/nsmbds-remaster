@@ -57,7 +57,7 @@ layout(std140,binding=4) uniform Camera {
     uint frame, options;
     uvec4 rows[6];
     uvec4 windowWork[13]; // Dispatch header and 96 packed groups
-    uvec4 bandEnds; // Two exclusive tile-list ends and two map origins
+    uvec4 tileHeader; // Complete-row groups, packed band ends and two map origins
     uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
     uvec4 emptyForeground[6]; // One bit per 8x8 tile in the current view
     uvec4 projectedX[6]; // 24 uint16 offsets per layer, distant first
@@ -165,7 +165,7 @@ uint counterPixel(uvec2 p) {
 uint rowOrigin(uint layer, uvec2 p) {
     // A tagged origin covers the whole view. Advance by scanlines
     // and wrap Y at 512 while preserving all nine bits of X.
-    uint origin = view.bandEnds[2u+layer];
+    uint origin = view.tileHeader[2u+layer];
     if ((origin&0x80000000u)!=0u) return (origin+(p.y<<9u))&0x3ffffu;
     // A shared offset is valid only for eight complete scanlines in
     // one band. A split row still uses the DS horizontal-blank timing.
@@ -301,17 +301,25 @@ void outputPixel(uvec2 p, Pixel pixel, bool covered) {
         for(uint dx=0;dx<scale;++dx)
             storePixel(p*scale+uvec2(dx,dy), color);
 }
+uint tileByte(uint index) {
+    uint word=view.tileIds[index>>4][(index>>2)&3u];
+    return (word>>((index&3u)*8u))&255u;
+}
 void main() {
-    // The dispatch width is uniform across all groups. A full row
-    // uses x directly. Single-column dispatches index the tile list by y.
+    // A 32-column dispatch starts at the top left. A single column
+    // dispatches the complete rows first, then the individual tiles.
     uvec2 tile=gl_WorkGroupID.xy;
     if (gl_NumWorkGroups.x==1u) {
-        // One group shades one tile. All lanes share the two
-        // comparisons that identify its eight-row band.
-        uint word=view.tileIds[tile.y>>4][(tile.y>>2)&3u];
-        uint id=(word>>((tile.y&3u)*8u))&255u;
-        uint band=uint(tile.y<view.bandEnds.x)+uint(tile.y<view.bandEnds.y);
-        tile=uvec2(id&31u,(id>>5)+(band<<3));
+        uint full=view.tileHeader.x;
+        if (tile.y<full) {
+            tile=uvec2(tile.y&31u,tileByte(744u+(tile.y>>5)));
+        } else {
+            uint index=tile.y-full;
+            uint id=tileByte(index);
+            uint ends=view.tileHeader.y;
+            uint band=uint(index<(ends&65535u))+uint(index<(ends>>16));
+            tile=uvec2(id&31u,(id>>5)+(band<<3));
+        }
     }
     uvec2 p=tile*8u+gl_LocalInvocationID.xy;
     // Both pixels in every lane share these workgroup-wide decisions.

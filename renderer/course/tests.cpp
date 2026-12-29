@@ -5,6 +5,7 @@
 #include "../tests/check.hpp"
 #include "g3/vulkan.hpp"
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cstring>
 #include <iostream>
@@ -1245,6 +1246,53 @@ static void stonePixels() {
     }
 }
 
+// Tint only the dispatched tiles. Missing or extra workgroups leave
+// the wrong color on the retained image, even in a fully blank room.
+static void terrainRows(g3::Vulkan &gpu) {
+    auto terrain = std::make_unique<g3::Terrain>();
+    terrain->flags[0] = 0x10000;
+    gpu.loadTerrain(*terrain);
+    for (unsigned step = 0; step < 12; ++step) {
+        g3::TerrainDamage damage;
+        unsigned expected = 0;
+        for (unsigned y = 0; y < 24; ++y) {
+            // Exercise disjoint full rows, the last sparse byte, and
+            // a one-row hole that moves between all three bands.
+            unsigned hole = (step / 4) * 8 + 2;
+            auto partial = ~(1u << ((step + y) & 31));
+            auto &row = damage.tiles[y];
+            switch (step % 4) {
+                case 0:
+                    row = y & 1 ? ~0u : 0u;
+                    break;
+                case 1:
+                    row = partial;
+                    break;
+                case 2:
+                    row = y == hole ? 0u : ~0u;
+                    break;
+                default:
+                    row = y < 2 ? partial : y & 1 ? ~0u : 1u;
+                    break;
+            }
+            expected += std::popcount(row);
+        }
+        gpu.submitTerrain({}, true);
+        auto groups = gpu.terrainStats().terrainGroups;
+        gpu.submitTerrain({0, 0, 0, 1}, true, {}, damage);
+        CHECK(gpu.terrainStats().terrainGroups - groups == expected);
+        auto pixels = gpu.pixels();
+        for (unsigned y = 0; y < 192; ++y) {
+            for (unsigned x = 0; x < 256; ++x) {
+                bool tinted = damage.tiles[y / 8] & (1u << (x / 8));
+                g3::Word actual;
+                std::memcpy(&actual, pixels.data() + 4 * (y * 256 + x), 4);
+                CHECK(actual == (tinted ? 0xff204080u : 0xff000000u));
+            }
+        }
+    }
+}
+
 // Each channel identifies a column, row or cell. Move the viewport by
 // one pixel at a time across the last panel and both map wrap points.
 static void panelEdges(g3::Vulkan &gpu) {
@@ -1394,6 +1442,7 @@ static void atlasPixels(g3::TerrainThreads threads) {
             CHECK(unsigned(pixel[3]) == 255);
         }
     }
+    terrainRows(gpu);
     panelEdges(gpu);
     backdropPairs(gpu);
 }
@@ -1859,7 +1908,7 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
-    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (36 + sizeof(g3::TerrainDamage::BandEnds)));
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 1 + sizeof(g3::TerrainDamage::TileHeader)));
     CHECK(gpu.terrainStats().terrainProjectionBytes - projection >= 3 * 200);
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.
