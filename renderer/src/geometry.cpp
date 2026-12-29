@@ -306,6 +306,14 @@ void Geometry::matrix(unsigned op) {
     }
 }
 
+// Course models normally use one white light and a grayscale diffuse
+// and ambient material. Check the registers on writes, including changes
+// between vertices of a primitive. The light mask latches at BEGIN.
+void Geometry::updateLighting() {
+    neutralLight = !specularEmission && lightColors[0] == Vec{1, 1, 1, 0} && diffuse[0] == diffuse[1] &&
+                   diffuse[0] == diffuse[2] && ambient[0] == ambient[1] && ambient[0] == ambient[2];
+}
+
 void Geometry::normal(Word w) {
     Vec n = vector10(w, 1.f / 512);
     if (output == Output::ModelNormals) {
@@ -318,13 +326,19 @@ void Geometry::normal(Word w) {
         t = baseT + uv[1] / 16;
     }
     n = transform(n, model.direction);
+    auto lightDot = [&](const Vec &l) { return n[0] * l[0] + n[1] * l[1] + n[2] * l[2]; };
+    auto channel = [](float v) { return Word(std::min(1.f, v) * 255 + .5f); };
+    if (neutralLight && (activeAttr & 15) == 1) {
+        float brightness = ambient[0] + diffuse[0] * std::max(0.f, -lightDot(lights[0]));
+        color = channel(brightness) * 0x010101u;
+        return;
+    }
     // Decode material channels once per register write. Visit active
     // lights in register order to preserve rounding across additions.
     Vec result = emission;
     for (Word mask = activeAttr & 15; mask; mask &= mask - 1) {
         unsigned i = std::countr_zero(mask);
-        auto &l = lights[i];
-        float dot = n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
+        float dot = lightDot(lights[i]);
         float strength = std::max(0.f, -dot);
         float shine = 0;
         if (specularEmission & 0x7fff) {
@@ -340,7 +354,7 @@ void Geometry::normal(Word w) {
     }
     color = 0;
     for (int j = 0; j < 3; ++j) {
-        color |= Word(std::min(1.f, result[j]) * 255 + .5f) << (8 * j);
+        color |= channel(result[j]) << (8 * j);
     }
 }
 
@@ -406,6 +420,7 @@ void Geometry::execute(unsigned op) {
         case 0x30:
             diffuse = channels(w);
             ambient = channels(w >> 16);
+            updateLighting();
             if (w & 0x8000) {
                 color = rgb(w);
             }
@@ -414,12 +429,14 @@ void Geometry::execute(unsigned op) {
             specularEmission = w;
             specular = channels(w);
             emission = channels(w >> 16);
+            updateLighting();
             return;
         case 0x32:
             lights[w >> 30] = transform(vector10(w, 1.f / 512), model.direction);
             return;
         case 0x33:
             lightColors[w >> 30] = channels(w);
+            updateLighting();
             return;
         case 0x34:
             for (unsigned i = 0; i < 128; ++i) {

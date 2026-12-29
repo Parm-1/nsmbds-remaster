@@ -5,6 +5,59 @@
 
 #include <algorithm>
 
+static void neutralLighting() {
+    // Enabling an extra black light keeps the reference on the multi-light
+    // path without changing any channel.
+    g3::Geometry single, reference;
+    auto send = [&](unsigned op, unsigned word) {
+        single.write(0x04000400 + op * 4, word);
+        reference.write(0x04000400 + op * 4, word);
+    };
+    auto vertex = [&](unsigned z) {
+        send(0x21, z << 20);
+        send(0x25, 0);
+        auto a = single.frame().vertices.back().rgba;
+        CHECK(a == reference.frame().vertices.back().rgba);
+        return a;
+    };
+    send(0x32, 512u << 20);
+    send(0x33, 0x7fff);
+    send(0x30, 0x5ef75ad6);
+    send(0x29, 0x1f00c1);
+    reference.write(0x040004a4, 0x1f00c3);
+    send(0x40, 0);
+    for (unsigned z = 0; z < 1024; ++z) {
+        vertex(z);
+    }
+
+    // Material and light changes take effect immediately. A new polygon
+    // mask only takes effect at the next BEGIN.
+    send(0x29, 0x1f00c0);
+    send(0x30, 0x7fff0000);
+    CHECK(vertex(0) == 0xffffffff);
+    send(0x33, 31);
+    CHECK(vertex(0) == 0xff0000ff);
+    send(0x33, 0x7fff);
+    send(0x30, 0x03e00000);
+    CHECK(vertex(0) == 0xff00ff00);
+    send(0x30, 0x7fff);
+    CHECK(vertex(0) == 0xff000000);
+    send(0x30, 0x7c00);
+    CHECK(vertex(511) == 0xffff0000);
+    send(0x30, 0);
+    send(0x31, 0x03e00000);
+    CHECK(vertex(0) == 0xff00ff00);
+    send(0x31, 31);
+    CHECK(vertex(511) != 0xff000000);
+    send(0x31, 0);
+    send(0x30, 0x7fff0000);
+    CHECK(vertex(0) == 0xffffffff);
+    send(0x41, 0);
+    send(0x40, 0);
+    CHECK(vertex(0) == 0xff000000);
+    send(0x41, 0);
+}
+
 static void lighting() {
     g3::Geometry g;
     auto send = [&](unsigned op, unsigned word) { g.write(0x04000400 + op * 4, word); };
@@ -41,6 +94,7 @@ static void lighting() {
 
 int main() {
     lighting();
+    neutralLighting();
     g3::Geometry g;
     expectError<std::logic_error>([] { reg_G3_COLOR = 0; });
     g3::Capture scope(g);

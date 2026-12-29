@@ -61,6 +61,7 @@ private:
     void feed(Word value);
     void execute(unsigned op);
     void matrix(unsigned op);
+    void updateLighting();
     void normal(Word value);
     void emit();
     void begin(unsigned type);
@@ -81,7 +82,7 @@ private:
     std::array<Transform, 32> stack;
     unsigned level = 0;
     Matrix projection, textureMatrix, savedProjection, savedTexture, clip{};
-    bool dirty = true;
+    bool dirty = true, neutralLight = false;
     Vec point{0, 0, 0, 1};
     float s = 0, t = 0, baseS = 0, baseT = 0;
     Word color = 0xffffff, attr = 0x1f00c0, activeAttr = 0, texture = 0, palette = 0;
