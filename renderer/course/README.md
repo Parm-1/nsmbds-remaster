@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-tower-climbing-nets) clears 18 of 86 main-world course slots, seven in World 1, eight in World 2 and three in World 3. The last clear is World 3 Tower. The other 68 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 18 of 86 main-world course slots, seven in World 1, eight in World 2 and three in World 3. The last clear is World 3 Tower. The next 600 updates cover the entrance to World 3-3. The other 68 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1215,6 +1215,41 @@ The linked replay matches the clean USA reference for player position, velocity,
 #### Door transition cost
 
 The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
+
+### World 3-3 underwater entrance
+
+Start at the beach with `--play --course 3-3`. Jump across the pool, stand on the green pipe and hold Down. Tap Jump underwater to steer beneath the first Blooper. The `reef` route ends just past the first sign. Use `reef-run` to start in World 1-1 and carry the counters through the tower into this room.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-3 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route reef --headless --frames 600 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --route reef-run --headless --frames 69454 --skip-unchanged
+build/linux/course/g3_course_core_tests --benchmark-reef "$rom"
+build/linux/course/g3_course_tests --verify-reef "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
+```
+
+| Route | Gameplay updates | Coins | Star Coins | Extra lives | Deaths |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `reef` | 600 | 1 | 0 | 0 | 0 |
+| `reef-run` | 69,454 | 94 | 15 | 3 | 0 |
+
+Both replays finish in area 2 near (298, 170). The [native tests](core_tests.cpp) check the transfer at update 269 and the coin at 479, counting from zero. They compare player state and camera position across all 600 updates with [the melonDS reference](../play/README.md#world-3-3-underwater-entrance). A separate check covers the first Blooper's movement and animation over 227 updates. Staying near the floor changes the direction of its second ascent and leads to two different pickups.
+
+The [simulation](movement.cpp) implements the sink, rise and rest states of [solitary Bloopers](../../src/ov025/gesso.cpp). It estimates the player's head height from the body and swimming state so collision updates can run without drawing a frame. [Kelp](../../src/ov025/obj_wakame.cpp) keeps an activation time while the camera is nearby. The renderer selects a pose only for visible plants. The later rooms, groups of Bloopers, underwater lighting and some particles still need work. The Vulkan checks compare incremental rendering to a full native redraw. They cannot establish visual parity with the DS.
+
+#### Sharing animation poses during loading
+
+The [model loader](models.cpp) reads the sampling intervals for the translation, rotation and scale channels when it builds the first pose. In the current stepped decoder, every interval is a power of two. Frames within the shortest interval therefore share one pose if the shapes and materials stay fixed. Bloopers, kelp, Cheep Cheeps, Cheep Chomp and net-climbing Koopas use this path. Vulkan receives the same mesh tables and per-frame pose selections.
+
+A Linux x86-64 Callgrind comparison forced one build per frame for the baseline, then enabled sharing. The vertex, index and pose tables matched byte for byte and every frame selected the same pose. Counts cover only the affected animation loading loops.
+
+| Models loaded | Pose builds before → after | CPU instructions before → after | Reduction |
+| --- | ---: | ---: | ---: |
+| World 3-3 | 181 → 94 | 18,438,174 → 8,494,079 | 53.9% |
+| World 1-1 through the start of 3-3 | 405 → 303 | 72,413,289 → 59,085,916 | 18.4% |
+
+These figures describe one-time CPU work. Gameplay frame time, GPU time and power consumption need separate measurements on the target device.
 
 ### World 3 Tower climbing nets
 

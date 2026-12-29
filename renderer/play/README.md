@@ -367,6 +367,19 @@ The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,
 
 Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
+#### World 3-3 underwater entrance
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route reef --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route reef-run --runs 2
+```
+
+Both comparisons boot the DS program, clear World 3 Tower, travel to World 3-3 and enter the green pipe. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start directly at the beach. Use `reef` to time the 600 updates beginning at frame 94,603 from boot, counting from zero. Use `reef-run` to include all 69,454 gameplay updates from World 1-1. Map travel after the boss falls outside both timing windows.
+
+The player swims beneath the first Blooper and collects a coin. The native counter ends at one for the direct start and 94 for the linked replay. Both reach area 2 with no deaths. This segment tests the opening of World 3-3. The original runs both DS screens, while the native player draws one 4:3 view with partial effects.
+
 #### World 3 Tower climbing nets
 
 ```sh

@@ -24,7 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**18 of 86 main-world course slots have a verified clear.** The longest native replay, `tower3-run`, clears seven courses in World 1, eight in World 2 and three in World 3. It ends after the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) with 93 coins, 15 Star Coins, three extra lives and no deaths across 68,854 gameplay updates.
+**18 of 86 main-world course slots have a verified clear.** The longest native replay, `reef-run`, clears seven courses in World 1, eight in World 2 and three in World 3. After the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets), it enters [World 3-3](renderer/course/README.md#world-3-3-underwater-entrance) and swims past the first Blooper. It ends with 94 coins, 15 Star Coins, three extra lives and no deaths after 69,454 gameplay updates.
+
+To try the new stretch, start with `--play --course 3-3`. Cross the pool, press Down on the green pipe and tap Jump to swim. The `reef` replay covers the first 600 updates through the drifting coin and the first sign. The rest of the level is still in progress.
 
 To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold Up to grip a net and press Run to flip the panel. The `doorway` and `loft` replays stop after the first and second doors. Run `tower3` to see all three doors and the stomp and ground pound that finish the fight.
 
@@ -137,6 +139,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`loft-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 to the third room of World 3 Tower | 67,137 |
 | [`tower3`](renderer/play/README.md#world-3-tower-climbing-nets) | World 3 Tower from entrance through the boss fight | 3,957 |
 | [`tower3-run`](renderer/course/README.md#world-3-tower-climbing-nets) | World 1-1 through the World 3 Tower clear | 68,854 |
+| [`reef`](renderer/play/README.md#world-3-3-underwater-entrance) | World 3-3 through the first underwater sign | 600 |
+| [`reef-run`](renderer/course/README.md#world-3-3-underwater-entrance) | World 1-1 through the first swim in World 3-3 | 69,454 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
