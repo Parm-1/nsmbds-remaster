@@ -144,8 +144,19 @@ struct ActorUploads {
 
     unsigned writeDraw(std::byte *dst, unsigned i, const ActorDraw &draw) {
         if (i < capacity) {
-            if (i < validDraws && draws[i] == draw) {
-                return 0;
+            // Poses with identical topology often differ only in their
+            // base vertex. Keep the index range and both instance fields.
+            constexpr auto base = offsetof(ActorDraw, vertexOffset);
+            static_assert(base == 12 && offsetof(ActorDraw, firstInstance) == 16);
+            auto &old = draws[i];
+            if (i < validDraws && std::memcmp(&old, &draw, base) == 0 &&
+                old.firstInstance == draw.firstInstance) {
+                if (old.vertexOffset == draw.vertexOffset) {
+                    return 0;
+                }
+                old.vertexOffset = draw.vertexOffset;
+                std::memcpy(dst + base, &draw.vertexOffset, sizeof(draw.vertexOffset));
+                return sizeof(draw.vertexOffset);
             }
             draws[i] = draw;
             validDraws = std::max(validDraws, i + 1);
@@ -156,23 +167,29 @@ struct ActorUploads {
 
     unsigned writeInstance(std::byte *dst, unsigned i, const ActorInstance &instance) {
         if (i < capacity) {
-            // Position and animation can advance independently while
-            // scale and depth stay fixed. Compare the exact packed bits.
+            // XY, scale/depth and animation change independently. Check
+            // the entire tail once for the common translation-only case.
+            // Compare packed bits, including the sign of a zero scale.
             constexpr unsigned pair = 2 * sizeof(Word);
             constexpr unsigned animation = offsetof(ActorInstance, paletteShift);
             static_assert(offsetof(ActorInstance, anchor) == 0 && animation + pair == sizeof(instance));
             auto *old = reinterpret_cast<std::byte *>(&instances[i]);
             auto *src = reinterpret_cast<const std::byte *>(&instance);
-            if (i < validInstances && std::memcmp(old + pair, src + pair, animation - pair) == 0) {
-                auto update = [&](unsigned at) {
-                    if (std::memcmp(old + at, src + at, pair) == 0) {
+            if (i < validInstances) {
+                auto update = [&](unsigned at, unsigned size) {
+                    if (std::memcmp(old + at, src + at, size) == 0) {
                         return 0u;
                     }
-                    std::memcpy(old + at, src + at, pair);
-                    std::memcpy(dst + at, src + at, pair);
-                    return pair;
+                    std::memcpy(old + at, src + at, size);
+                    std::memcpy(dst + at, src + at, size);
+                    return size;
                 };
-                return update(0) + update(animation);
+                unsigned bytes = update(0, pair);
+                if (std::memcmp(old + pair, src + pair, sizeof(instance) - pair) != 0) {
+                    bytes += update(pair, animation - pair);
+                    bytes += update(animation, pair);
+                }
+                return bytes;
             }
             instances[i] = instance;
             validInstances = std::max(validInstances, i + 1);

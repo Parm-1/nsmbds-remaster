@@ -2253,7 +2253,12 @@ static void pixels() {
     flat.turn = {2896, 2896};
     for (int i = 0; i < 8; ++i) {
         flat.scaleY = i % 2 ? 1.f : -1.f;
+        auto bytes = gpu.terrainStats().actorUploadBytes;
         gpu.submitTerrain({}, true, std::span(&flat, 1));
+        if (i >= 3) {
+            // A different scale only touches the scale and depth block.
+            CHECK(gpu.terrainStats().actorUploadBytes - bytes == 12);
+        }
         CHECK((rgb(512 * 29 + 48) == 0xffffffu) == bool(i % 2));
         CHECK((rgb(512 * 29 + 15) == 0xffffffu) != bool(i % 2));
     }
@@ -2299,7 +2304,12 @@ static void pixels() {
     g3::Actor shared[] = {{0, 3, {0, 0, 1, 0.5f}}};
     for (unsigned i = 0; i < 12; ++i) {
         shared[0].pose = i & 1;
+        auto bytes = gpu.terrainStats().actorUploadBytes;
         gpu.submitTerrain({}, true, shared);
+        if (i >= 3) {
+            // Same local indices and instance, different base vertex.
+            CHECK(gpu.terrainStats().actorUploadBytes - bytes == 4);
+        }
         CHECK(rgb(0) == (i & 1 ? 0x224466u : 0x123456u));
     }
     shared[0].pose = 2;
