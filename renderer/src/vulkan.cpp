@@ -283,7 +283,9 @@ struct ActorClear {
         }
         bool compact = region.right - region.left <= 64;
         auto extra = [&](int delta) {
-            if (delta <= 0) {
+            // A jump beyond a whole 16x16 cell often means a new
+            // actor joined the bounds. Do not extrapolate that edge.
+            if (delta <= 0 || delta > 16) {
                 return delta == 0 && scale < 4 ? 2 : 0;
             }
             return compact ? std::min(delta * step(), 32) : step();
@@ -325,8 +327,23 @@ struct TerrainCommands {
     std::array<unsigned, 8> recent{0, 1, 2, 3, 4, 5, 6, 7};
     unsigned used = 0;
 
+    // A submission without an actor draw has no render area or scissors.
+    // Only the dispatch and its pipeline can vary. Keep these recordings
+    // out of the area search and allocate each one on first use.
+    std::array<vk::UniqueCommandBuffer, 5> dispatches;
+    unsigned validDispatches = 0;
+
     void invalidate() {
         used = 0;
+        validDispatches = 0;
+    }
+
+    static vk::CommandBuffer acquire(vk::UniqueCommandBuffer &buffer, vk::Device device, vk::CommandPool pool) {
+        if (!buffer) {
+            auto buffers = device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1});
+            buffer = std::move(buffers.front());
+        }
+        return *buffer;
     }
 
     // Called after both slot fences retire. A miss records into an unused
@@ -334,6 +351,16 @@ struct TerrainCommands {
     template <class T>
     bool select(vk::Device device, vk::CommandPool pool, Key key, std::span<const T> actors, const ActorClear &clear,
                 vk::Rect2D &area, vk::CommandBuffer &cmd) {
+        if (!key.draws && !key.capture) {
+            // Zero skips shading. Otherwise distinguish scenery from
+            // composition with retained actors, with or without a wipe.
+            unsigned index = key.shade ? 1u + unsigned(key.keep) + 2u * key.wipe : 0u;
+            cmd = acquire(dispatches[index], device, pool);
+            unsigned bit = 1u << index;
+            bool hit = (validDispatches & bit) != 0;
+            validDispatches |= bit;
+            return hit;
+        }
         // Prefer a tighter fit once a match consumes over half the budget.
         unsigned limit = clear.limit;
         unsigned i = used;
@@ -365,10 +392,6 @@ struct TerrainCommands {
         recent[0] = index;
         auto &entry = entries[index];
         if (!hit) {
-            if (!entry.cmd) {
-                auto buffers = device.allocateCommandBuffersUnique({pool, vk::CommandBufferLevel::ePrimary, 1});
-                entry.cmd = std::move(buffers.front());
-            }
             entry.key = key;
             entry.area = clear.fresh();
             entry.clips.clear();
@@ -380,7 +403,7 @@ struct TerrainCommands {
             }
         }
         area = entry.area;
-        cmd = *entry.cmd;
+        cmd = acquire(entry.cmd, device, pool);
         return hit;
     }
 };
@@ -1697,7 +1720,10 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 slot.counted = true;
                 ++stats.countedActorPasses;
             }
-            TerrainCommands::Key key{draws, slot.keepActors, shading, wiping, capture, clipped, slot.partial, blend};
+            // A layered window uses the scenery pipeline even when
+            // there are actors. The window pass composes them separately.
+            TerrainCommands::Key key{
+                draws, slot.keepActors && !layered, shading, wiping, capture, clipped, slot.partial, blend};
             auto select = [&](auto batch) {
                 return slot.commands.select(*device, *pool, key, batch, clear, area, slot.cmd);
             };

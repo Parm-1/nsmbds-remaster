@@ -476,7 +476,58 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         CHECK(small.reusedCommands == wide.reusedCommands + unsigned(rows));
         CHECK(small.actorPixels - wide.actorPixels <= (32 * 16 + 8192) * 4);
     }
-    if (rows) {
+    if (!rows) {
+        // With no actor pass, the retained actor image must still be
+        // composed. Only the wipe variant hides this triangle. Capture
+        // the result without shading any more tiles.
+        auto retained = std::span(draws).first(2);
+        auto round = [&](bool wipe) {
+            g3::Camera view{};
+            if (wipe) {
+                view.setWipe(false, 24);
+            }
+            for (int i = 0; i < 3; ++i) {
+                gpu.submitTerrain(view, false, retained, g3::TerrainDamage::full());
+            }
+            auto before = gpu.terrainStats();
+            gpu.submitTerrain(view, true, retained, g3::TerrainDamage{});
+            CHECK(rgb(32) == (wipe ? 0u : 0xff0000u));
+            CHECK(gpu.terrainStats().terrainGroups == before.terrainGroups);
+        };
+        round(true);
+        round(false);
+        auto warmed = gpu.terrainStats();
+        round(true);
+        round(false);
+        CHECK(gpu.terrainStats().actorPasses == warmed.actorPasses);
+        CHECK(gpu.terrainStats().reusedCommands >= warmed.reusedCommands + 6);
+        // A mesh replacement invalidates even a retained dispatch.
+        gpu.loadActors(vertices, indices);
+        gpu.submitTerrain({}, false, retained);
+        auto fresh = gpu.terrainStats();
+        round(false);
+        CHECK(gpu.terrainStats().reusedCommands == fresh.reusedCommands);
+
+        // A discontinuous jump along both axes should not reserve
+        // extra space. A one-cell movement still predicts the next step.
+        gpu.loadActors(vertices, indices);
+        auto moved = actor;
+        auto jump = [&](float x, float y) {
+            moved.anchor = {x, y, 1, .5f};
+            gpu.submitTerrain({}, true, std::span(&moved, 1), g3::TerrainDamage{});
+        };
+        jump(32, 32);
+        auto start = gpu.terrainStats();
+        jump(160, 96);
+        auto jumped = gpu.terrainStats();
+        CHECK(rgb(160, 96) && !rgb(32));
+        CHECK(jumped.actorPixels - start.actorPixels == 16 * 16);
+        jump(176, 96);
+        CHECK(rgb(176, 96) && !rgb(160, 96));
+        // The right edge gains 32 native pixels. The two stationary
+        // edges round out to two tile rows at this alignment.
+        CHECK(gpu.terrainStats().actorPixels - jumped.actorPixels == 40 * 16 * 4);
+    } else {
         // Opposite corners need just two tiles on a shared row with split spans.
         draws[0].anchor = {0, 0, 1, .5f};
         for (int y : {186, 0, 186, 0}) {
@@ -1829,11 +1880,21 @@ static void pixels() {
             move(16 + 48 * (i % 4), i % 8 < 4 ? 56 : 168);
         }
     };
+    auto scenery = [&] {
+        // Exercise the non-capture path used during ordinary gameplay.
+        for (int i = 0; i < 3; ++i) {
+            gpu.submitTerrain({}, false, {}, g3::TerrainDamage::full());
+        }
+    };
     cycle();
+    scenery();
     auto warm = gpu.terrainStats();
     cycle();
+    // The scenery dispatch must survive all eight areas in each slot
+    // without evicting an actor recording or taking its place in the LRU.
+    scenery();
     auto hot = gpu.terrainStats();
-    CHECK(hot.reusedCommands - warm.reusedCommands == 24);
+    CHECK(hot.reusedCommands - warm.reusedCommands == 24 + 3);
     CHECK(hot.actorPasses - warm.actorPasses == 24);
     // A ninth area replaces each slot's oldest recording. Revisiting
     // those three areas must record fresh commands for the right slot.

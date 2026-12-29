@@ -1975,7 +1975,11 @@ In both automatic and instanced modes, the player checks for `VK_KHR_draw_indire
 
 The renderer chooses the largest supported batch limit among 4, 8 and 16 draws at every internal resolution. A group can grow or shrink within the limit without a new recording. Each draw can cover multiple instances. Custom scissors, larger groups and devices without the required features use fixed draw counts.
 
-Each of the three frame slots allocates up to eight reusable primary command buffers on demand. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. A miss uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
+#### Reuse scene commands across changes in actor visibility
+
+Each of the three frame slots keeps up to eight recordings for actor draws and captures. After the slot fences signal, the host checks recent recordings for the same actor and terrain passes, transition state and capture mode. The draw limit or fixed count and the scissors must also match. Only draws with custom scissors need a saved list of rectangles. A miss uses a free entry or replaces the least recently used one. Transfers, atlas rebuilds, initial image transitions and direct indexed draws use a separate one-time command buffer. Rebinding the output or replacing the actor mesh invalidates the affected recordings.
+
+A frame without an actor draw or capture can use a direct lookup. Each slot allocates up to five additional command buffers on demand. One skips shading altogether. The others handle ordinary or transitioning scenery, either by itself or combined with the previous actor image. At higher window scales the window pass overlays the actors, so both cases share the scenery recording. These commands have no scissors or actor render area. They leave the eight recently used recordings in place. Rebinding the output or replacing the meshes invalidates both sets.
 
 With `--actor-clears bounds`, automatic and instanced modes round the visible bounds outward to whole 8×8 native tiles. The render area must cover this rectangle. The host limits extra clearing on both new and cached recordings using the table below. Multiply the pixel budget by the square of the internal scale to get the allowance in the actor image. This policy leaves the actor resolution, sample positions and camera unchanged.
 
@@ -1985,11 +1989,19 @@ With `--actor-clears bounds`, automatic and instanced modes round the visible bo
 | 2× and 3× | 8,192 | 16 | 2 |
 | 4× and higher | 4,096 | 8 | 0 |
 
-The first match within half the budget wins. For a larger match the search continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An expanding edge gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. Receding edges get no padding. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+The first match within half the budget wins. For a larger match the search continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer adds no padding on that edge or on a receding edge. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
 
 Commands that run only once skip the motion estimate. Submissions for transfers, atlas updates, initial layout transitions or direct draws clear just the current tile bounds. For example, an initial 6×6 triangle inside one tile clears 16×16 pixels at 2× scale.
 
-Across 65,497 updates of `fence-run` at 1× on llvmpipe, this reduced the total actor clear area by 999,552 pixels, from 1,400,158,336 to 1,399,158,784 (0.07%). The number of actor passes stayed at 55,645. These numbers describe render areas. The cost of clearing them depends on the GPU.
+On Linux x86-64 with Mesa llvmpipe, the default `bounds` path submitted all 65,497 updates of `fence-run` at 1×. The table counts CPU command recordings and actor render areas. Actual clear cost depends on the GPU.
+
+| Build | Fresh scene recordings | Actor clear area in pixels | Actor passes |
+|---|---:|---:|---:|
+| [Before one-time clear trimming](https://github.com/Parm-1/nsmbds-remaster/commit/89b477395526ba8cde930d3ad66ef80c8291f7c4) | 6,329 | 1,400,158,336 | 55,645 |
+| [One-time clear trimming](https://github.com/Parm-1/nsmbds-remaster/commit/29210b1135a32bb842b68a3a2c2e00a5d14a6475) | 6,329 | 1,399,158,784 | 55,645 |
+| Separate dispatch recordings and limit motion prediction | 5,888 | 1,395,863,680 | 55,645 |
+
+The last change saved 441 recordings (7.0%) and cleared 3,295,104 fewer actor pixels (0.24%). The final RGB capture and gameplay state matched. All three builds used 18,753,292 terrain workgroups.
 
 The following checks compare automatic bounds at every update with fixed draws, a full terrain redraw and independent actor images. The first covers the World 3 tower opening at 4×. The second follows all 65,497 inputs from World 1-1 at 1×. Both compare all four output channels.
 
