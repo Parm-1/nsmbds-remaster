@@ -316,7 +316,7 @@ On room entry the CPU packs occupancy and opaque fill for each 16 × 16 panel in
 
 The tracker shares a horizontal scroll offset with the [terrain shader](../shaders/terrain.comp) when it can prove that the same offset applies to all eight lines of a tile row. The GPU can then index the background atlas without reading scroll rates or repeating fixed-point products for each visible pixel. The first line precedes the first horizontal blank. It can share the offset for lines 1–7 when both phases land on the same whole pixel. Otherwise the shader computes each line separately.
 
-When the incremental renderer refreshes the whole screen, the tracker can fill all 24 offsets at once for a layer with a single static scroll rate. A vertical camera step can leave one layer on the same map lines. The tracker keeps that layer’s offsets if its horizontal position also stays fixed. For a layer that changes lines, it clears the old offsets before checking the new rate boundaries. When building the map masks at room load, it checks a pair of uniform tile rows once for all 64 columns, including the seam between the last and first rows.
+When the incremental renderer refreshes the whole screen, the tracker can fill all 24 offsets at once for a layer with a single static scroll rate. A vertical camera step can leave one layer on the same map lines. The tracker keeps that layer’s offsets if its horizontal position also stays fixed. When a new scroll rate enters the view, the tracker clears any offsets that no longer apply. At room load, the tracker checks a pair of uniform tile rows once for all 64 columns, including the seam between the last and first rows.
 
 Before the [actor coverage change](#actor-tile-coverage), both builds in the scroll comparison dispatched 6,469,335 terrain tiles on the 21,149-tick headless `castle` replay at 1×. Each tile can use a shared offset independently for the distant and near layers.
 
@@ -347,9 +347,20 @@ The tracker projects a whole band of equal scroll rates at once. For a single ra
 
 The tracker discards distant changes only when every near character touched by an 8 × 8 output tile is opaque in the new view. It then adds the near layer’s own changes, including any newly exposed pixels. Equal scanline rates share one projection even across the 512-line map seam. Screen lines zero and one share a rate entry but sample different ticks. The first tile row can use the shortcut when those ticks select the same wrapped column and all seven rate entries agree. Rows crossing a rate change retain their distant updates.
 
-On a horizontal camera step, each layer can have its own fixed rate across the whole screen. When both do, [the tracker](pan_damage.hpp) keeps the map rows from the previous view and computes each horizontal offset once. The new near offset serves both the visibility test and the near layer’s redraw. A half-speed near layer can stay on the same texel for a tick and still hide a change behind it. A vertical move or a split scroll rate uses the band checks above.
+On a horizontal camera step, each layer can have its own fixed rate across the whole screen. When both do, [the tracker](pan_damage.hpp) keeps the map rows from the previous view and computes each horizontal offset once. The new near offset serves both the visibility test and the near layer’s redraw. A half-speed near layer can stay on the same texel for a tick and still hide a change behind it.
 
 On the 61,998-update `coast-run` replay, 24,977 of 36,078 eligible camera steps used this path. Compared with [b487e6d](https://github.com/Parm-1/nsmbds-remaster/commit/b487e6dcc385c2d8d22c1341b173c034dffa4b77), x86-64 Callgrind counted 29,647,752 instructions in `PanDamage::trim` including its callees, down from 31,361,721. Simulation and scene preparation together fell from 247,536,124 to 245,822,155 instructions. These counts exclude Vulkan execution. The per-frame tile masks and scroll offsets matched in both near-mask modes.
+
+During a climb or diagonal jump, the tracker checks whether each layer still has a single static rate across all 192 lines. If both do, it updates the map origins and keeps the horizontal offsets that still apply. The near layer can reuse its transparency mask while each tile samples the same set of characters. For example, moving from map line 505 to 511 still covers the same two character rows. At line 512 the map wraps and the tracker recomputes the mask. A split rate sends the tracker back to the band checks. The [portable tests](core_tests.cpp) cover a split on the last visible line, wraparound in both directions and a ten-pixel background step.
+
+On the 67,137-update `loft-run` replay, x86-64 Callgrind measured these instruction counts against [b513c79](https://github.com/Parm-1/nsmbds-remaster/commit/b513c793a5e18e7ee8bdfac520110826c48be8f5). The full CPU column includes simulation, actor preparation and redraw decisions. Both columns exclude Vulkan submission and execution.
+
+| Near-layer mask | `PanDamage::trim` including callees | Full CPU replay |
+| --- | ---: | ---: |
+| On | 31,286,057 → 30,545,866 (−2.37%) | 259,414,930 → 258,674,739 (−0.29%) |
+| Off | 29,208,213 → 28,789,006 (−1.44%) | 256,968,556 → 256,549,349 (−0.16%) |
+
+The per-update redraw decisions, terrain masks, foreground masks and scroll projections matched the previous build byte for byte in each mode. These counts measure CPU work. Frame time and power draw need separate hardware measurements.
 
 If only the distant layer scrolls while the camera rests, the tracker caches a 96-byte visibility mask until the next camera move or full refresh. Complete cover lets it skip the distant projection on the CPU. Partial cover limits Vulkan work to exposed tiles plus independent updates from actors, counters, animations and cell edits. If both layers move, the tracker checks the new cover each tick.
 
