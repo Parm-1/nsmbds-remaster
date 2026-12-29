@@ -105,6 +105,8 @@ constexpr Route routes[] = {
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
+    {"foyer", Controls::foyer, Controls::foyerTicks, "3-7"},
+    {"foyer-run", Controls::foyerRun, Controls::foyerRunTicks, "1-1", 19},
     {"coast", Controls::coast, Controls::coastTicks, "3-1"},
     {"coast-run", Controls::coastRun, Controls::coastRunTicks, "1-1", 15},
     {"tomb", Controls::tomb, Controls::tombTicks, "2-9"},
@@ -167,7 +169,7 @@ struct Options {
                         "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
-                        "lagoon or lagoon-run");
+                        "lagoon, lagoon-run, foyer or foyer-run");
                 }
             } else if (key == "--print-inputs") {
                 printInputs = true;
@@ -323,7 +325,7 @@ struct Options {
                        "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
-                       "run]"
+                       "run|foyer|foyer-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "
@@ -439,7 +441,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 18);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 19);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

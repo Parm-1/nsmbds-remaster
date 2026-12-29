@@ -43,6 +43,8 @@ for name in ('fence', 'dodge', 'doorway', 'loft', 'tower3'):
 for name in ('reef', 'coral', 'surge', 'lagoon'):
     ROUTES[name + '-run'] = (skyway_sections + ('tower3', name), skyway_checkpoints + ('tower3-run', name + '-run'),
                             '--benchmark-' + name)
+lagoon_sections, lagoon_checkpoints, _ = ROUTES['lagoon-run']
+ROUTES['foyer-run'] = (lagoon_sections + ('foyer',), lagoon_checkpoints + ('foyer-run',), '--benchmark-foyer')
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),
                           '--benchmark-treetops')
 

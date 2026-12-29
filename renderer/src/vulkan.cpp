@@ -1573,17 +1573,23 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     } else if (!prefix) {
         return false;
     }
-    // A pan can change the tile list while leaving whole projection
-    // tables intact. Compare each table with this slot's last dispatch,
-    // including on full grids. A skipped dispatch writes none of them.
+    // A pan often changes only the floor or the ceiling. Compare each
+    // half of the two 24-row visibility masks separately. Offsets and
+    // origins still fit in a single block. Keep the comparison on the
+    // CPU, never reading back the mapped upload buffer.
     auto update = [&](unsigned offset, auto &saved, const auto &next) {
-        if (slot.projectionValid && saved == next) {
-            stats.reusedProjectionBytes += sizeof(next);
-            return;
+        constexpr size_t bytes = sizeof(next) == sizeof(TerrainScroll::emptyNear) ? sizeof(next) / 2 : sizeof(next);
+        auto old = std::as_writable_bytes(std::span(&saved, 1));
+        auto src = std::as_bytes(std::span(&next, 1));
+        for (size_t i = 0; i < sizeof(next); i += bytes) {
+            if (slot.projectionValid && std::memcmp(old.data() + i, src.data() + i, bytes) == 0) {
+                stats.reusedProjectionBytes += bytes;
+                continue;
+            }
+            std::memcpy(slot.upload.mapped + vramSize + offset + i, src.data() + i, bytes);
+            std::memcpy(old.data() + i, src.data() + i, bytes);
+            stats.terrainProjectionBytes += bytes;
         }
-        std::memcpy(slot.upload.mapped + vramSize + offset, &next, sizeof(next));
-        saved = next;
-        stats.terrainProjectionBytes += sizeof(next);
     };
     update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
     for (unsigned i = 0; i < scroll.rows.size(); ++i) {

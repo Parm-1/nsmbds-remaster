@@ -373,7 +373,7 @@ struct Controls {
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
-               tick == skywayRunTicks || tick == tower3RunTicks;
+               tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1235,6 +1235,21 @@ struct Controls {
     static Controls lagoonRun(unsigned tick) {
         return tick < tower3RunTicks ? tower3Run(tick) : lagoon(tick - tower3RunTicks);
     }
+    // World 3 Ghost House. Take the lower passage, press the timed
+    // switch, reverse and land on the ledge below the stairs.
+    static constexpr unsigned foyerTicks = 408, foyerRunTicks = lagoonRunTicks + foyerTicks;
+    static Controls foyer(unsigned tick) {
+        if (tick < 240) {
+            return {tick < 200 ? 1 : -1, true, tick >= 184 && tick < 214};
+        }
+        if (tick < 256 || tick >= foyerTicks) {
+            return {};
+        }
+        return {tick < 343 ? -1 : 1, true, tick >= 348 && tick < 378};
+    }
+    static Controls foyerRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : foyer(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1931,7 +1946,7 @@ class Stage {
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
             desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower, holdSlide,
-            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight;
+            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop;
     } roomRules{};
     bool enterPassage(Controls);
     bool advanceEncounter(Controls);

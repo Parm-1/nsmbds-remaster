@@ -56,6 +56,9 @@ struct Course {
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
+    bool ghostHouse() const {
+        return address.world == 3 && address.course == 7 && address.area == 1 && viewId == 0;
+    }
     bool reefCourse() const {
         return address.world == 3 && address.course == 3;
     }
@@ -86,14 +89,15 @@ struct Course {
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
                wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || beachCourse() ||
-               treetopsCourse() || netTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               treetopsCourse() || ghostHouse() || netTower() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || beachCourse() || treetopsCourse() || netTower();
+               mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || netTower();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;

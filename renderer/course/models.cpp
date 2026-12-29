@@ -1117,6 +1117,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             shootingPlants |= !room->shootingPoses.empty();
             if (!room->dunes.empty()) {
                 dunes |= 1u << room->batteryHall();
+            }
+            if (!room->sandSwitches.empty()) {
                 sandRoom = room.get();
             }
             if (room->redSwitch) {
@@ -1776,7 +1778,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     bool hasWater = std::ranges::any_of(surfaces, [](auto pool) { return pool; });
-    if (chute || dunes || groundPlants || hasWater || waterSwitch) {
+    if (chute || dunes || groundPlants || hasWater || waterSwitch || sandRoom) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);

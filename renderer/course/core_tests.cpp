@@ -5699,6 +5699,41 @@ struct CurrentSamples {
 };
 
 // Follow the switch detour to the ceiling pipe and clear 3-3 on the beach.
+// One route returns to the landing under the staircase. The alternate
+// stays on the cap through two launches. Both use the same live handoff.
+static void foyerSwitch(Stage &s, Models &models, const Resources &gpu, bool wait) {
+    CHECK(s.room().ghostHouse() && !s.canAdvance() && !s.atCheckpoint() && !s.transfers);
+    CHECK(s.room().cameraFence && s.room().cameraFence->x == 688 && s.room().cameraFence->y == 1088);
+    CHECK(s.sandButtons.size() == 2 && s.dunes.empty() && s.room().sandSwitches.front().event == 2);
+    CHECK(s.completedStars == 16 && !s.starCoinMask && s.coins == 9 && s.extraLives == 4);
+    unsigned length = wait ? 1430 : Controls::foyerTicks;
+    auto deaths = s.deaths;
+    std::uint32_t motion = 2166136261u, scroll = motion;
+    for (unsigned t = 0; t < length; ++t) {
+        s.step(wait && t >= 240 ? Controls{} : Controls::foyer(t));
+        auto view = s.camera();
+        motion = reefHash(towerSample(motion, s), s.ticks);
+        scroll = reefHash(reefHash(scroll, view.x), view.y);
+        CHECK(!s.dying() && s.deaths == deaths && s.ticks == t && !s.cleared());
+        auto button = s.sandButtons.front();
+        CHECK(!s.sandButtons.back().contacts && !s.sandButtons.back().remaining);
+        // Contact starts on the tall cap. Two contacts retract it and
+        // the fifth update starts the event. A rider can trigger it again.
+        unsigned press = t >= 1349 ? 1383 : t >= 771 ? 805 : 227;
+        CHECK(button.contacts == (t < press ? 0u : std::min(5u, t - press + 1)));
+        CHECK(button.remaining == (t < press + 4 ? 0u : press + 544 - t));
+        if (t == 771 || t == 1349) {
+            CHECK(!s.player.grounded && s.player.vy == -6 * Body::unit && s.player.y == 1213 * Body::unit);
+        }
+        for (auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(motion == (wait ? 0x6ee3f608u : 0xf50b7b9du));
+    CHECK(scroll == (wait ? 0xe87a2ce1u : 0x5f81820fu));
+}
+
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -5738,7 +5773,13 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     CHECK(run.ticks == 4299 && !run.remainingFixed() && run.completedStars == 15);
     CHECK(run.goal.timeBonus == 20700 && run.goal.points == 200 && !run.goal.oneUp);
     std::cout << "lagoon_run_frames=" << Controls::lagoonRunTicks << " coins=" << run.coins << '\n';
-    return run.room().address;
+    auto exit = run.room().address;
+    CHECK(Controls::startsNextCourse(Controls::lagoonRunTicks) && run.advance());
+    Stage wait = run;
+    foyerSwitch(run, models, gpu, false);
+    foyerSwitch(wait, models, gpu, true);
+    std::cout << "foyer_run_frames=" << Controls::foyerRunTicks << " coins=" << run.coins << '\n';
+    return exit;
 }
 
 // Continue from the clear without disturbing the alternate Tower inputs.
@@ -6319,7 +6360,7 @@ static std::array<Address, 2> skywayClear(Stage &s, Models &models, const Resour
 
 static std::array<Address, 5> lagoonRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 18);
+    level.preloadNext(cart, 19);
     struct SandResources final : Resources {
         std::array<g3::Word, 3> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
@@ -7316,10 +7357,11 @@ constexpr unsigned boundaries[]{0,
                                 Controls::coastRunTicks,
                                 Controls::skywayRunTicks,
                                 Controls::tower3RunTicks,
-                                Controls::reefRunTicks};
+                                Controls::lagoonRunTicks,
+                                Controls::foyerRunTicks};
 constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
                                       "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
-                                      "mummy", "coast", "skyway", "tower3", "reef"};
+                                      "mummy", "coast", "skyway", "tower3", "lagoon", "foyer"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -7340,12 +7382,12 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr unsigned towerSections = std::size(sections) - 1;
-constexpr CpuRoute lagoonReplay{"lagoon-run", std::size(sections), Controls::lagoonRun, Controls::lagoonRunTicks,
-                                "lagoon"};
-constexpr CpuRoute surgeReplay{"surge-run", std::size(sections), Controls::surgeRun, Controls::surgeRunTicks, "surge"};
-constexpr CpuRoute coralReplay{"coral-run", std::size(sections), Controls::coralRun, Controls::coralRunTicks, "coral"};
-constexpr CpuRoute reefReplay{"reef-run", std::size(sections), Controls::reefRun};
+constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute foyerReplay{"foyer-run", std::size(sections), Controls::foyerRun};
+constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
+constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
+constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
+constexpr CpuRoute reefReplay{"reef-run", reefSections, Controls::reefRun, Controls::reefRunTicks, "reef"};
 constexpr CpuRoute fenceReplay{"fence-run", towerSections, Controls::fenceRun, Controls::fenceRunTicks, "fence"};
 constexpr CpuRoute tower3Replay{"tower3-run", towerSections, Controls::tower3Run};
 constexpr CpuRoute loftReplay{"loft-run", towerSections, Controls::loftRun, Controls::loftRunTicks, "loft"};
@@ -7441,7 +7483,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "lagoon-run") {
+    if (route.name == "foyer-run") {
+        CHECK(skipped == (prepare ? 6371u : 0u));
+        CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
+        CHECK(stage.player.x == 1691600 && stage.player.y == 1216 * Body::unit && stage.ticks == 407);
+        CHECK(stage.coins == 9 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
+        CHECK(stage.sandButtons.front().remaining == 364);
+    } else if (route.name == "lagoon-run") {
         CHECK(skipped == (prepare ? 6361u : 0u));
         CHECK(stage.cleared() && stage.room().reefCourse() && stage.atCheckpoint() && stage.transfers == 2);
         CHECK(stage.coins == 9 && stage.completedStars == 15 && stage.extraLives == 4 && stage.starCoinMask == 1);
@@ -7728,9 +7776,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
                      option == "--benchmark-doorway" || option == "--benchmark-loft" ||
                      option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
-                     option == "--benchmark-surge" || option == "--benchmark-lagoon";
+                     option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-lagoon"     ? lagoonReplay
+        CpuRoute route = option == "--benchmark-foyer"      ? foyerReplay
+                         : option == "--benchmark-lagoon"   ? lagoonReplay
                          : option == "--benchmark-surge"    ? surgeReplay
                          : option == "--benchmark-coral"    ? coralReplay
                          : option == "--benchmark-reef"     ? reefReplay
@@ -7763,7 +7812,7 @@ int main(int argc, char **argv) {
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
-                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon] ROM]\n";
+                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer] ROM]\n";
         return 2;
     }
     pacing();

@@ -571,7 +571,9 @@ void Stage::place(const Course::Entrance *entry) {
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
     roomRules.skyActors = course->cloudZone || !plants.empty();
-    roomRules.sewerActors = roomRules.sewer || course->waterSwitch || !dunes.empty() || !groundPlants.empty();
+    roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
+    roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
+    roomRules.sewerActors = roomRules.sewer || course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.mechanisms = course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
@@ -616,7 +618,7 @@ void Stage::place(const Course::Entrance *entry) {
             batteries[i].timer = 48;
         }
     }
-    if (course->wheelRoom()) {
+    if (course->wheelRoom() || course->ghostHouse()) {
         cameraY = at.y - 128;
         for (auto &w : wheels) {
             w.active = w.hub.x <= cameraX + 448 && w.hub.y >= cameraY - 192;
@@ -947,14 +949,30 @@ void Stage::advanceSand(const Body &before) {
     std::bitset<256> events;
     for (size_t i = 0; i < sandButtons.size(); ++i) {
         auto &state = sandButtons[i];
-        auto at = course->sandSwitches[i];
-        if (state.remaining) {
-            if (!--state.remaining) {
-                state.contacts = 0;
-            }
+        const auto &at = course->sandSwitches[i];
+        int x = at.x * unit;
+        // Dormant switches have no timer or pending event. Reject the
+        // whole swept interval before testing the cap and both sides.
+        if (!state.contacts && (std::max(before.x, p.x) < x - 8 * unit || std::min(before.x, p.x) > x + 24 * unit)) {
+            continue;
         }
         if (at.hidden && !state.revealed) {
             continue;
+        }
+        bool overlap = p.x >= x - 4 * unit && p.x < x + 21 * unit;
+        if (state.remaining && !--state.remaining) {
+            state.contacts = 0;
+            // The returning cap launches a rider from its lowered height.
+            // Motion starts next update, after gravity has been applied.
+            if (!at.inverted && !at.hidden && !at.retracts && overlap && before.grounded &&
+                before.y == (at.y + 13) * unit && p.vy >= 0) {
+                p.y = before.y;
+                p.vy = -6 * unit;
+                p.grounded = false;
+                groundTimer = 0;
+                startFall = false;
+                continue;
+            }
         }
         bool pressed = state.contacts >= 2;
         if (pressed && state.contacts < 5 && ++state.contacts == 5) {
@@ -969,9 +987,17 @@ void Stage::advanceSand(const Body &before) {
             continue;
         }
         int top = (at.y + (!at.hidden && !at.inverted) + (pressed ? 12 : 0)) * unit;
-        int x = at.x * unit;
-        bool overlap = p.x >= x - 4 * unit && p.x < x + 21 * unit;
+        // A vertical landing on the returning switch stays in the
+        // fall handler as the cap drops. Keep accumulated gravity when
+        // the ground contact timer expires.
+        if (pressed && overlap && startFall && !p.vx && !at.inverted && !at.retracts && !at.hidden && p.y < top &&
+            p.y >= top - 12 * unit) {
+            startFall = false;
+        }
         if (!at.inverted && overlap && p.vy >= 0 && before.y < top + 4 * unit && p.y >= top) {
+            if (pressed && !before.grounded && p.vx && !at.hidden && !at.retracts) {
+                facing = p.vx > 0 ? 1 : -1;
+            }
             p.y = top;
             p.vy = 2 * unit;
             p.grounded = true;
@@ -4296,8 +4322,7 @@ void Stage::followHall(int x, int oldX, int vx) {
         left += (progress * ramp.offset * unit) / ramp.width;
     }
     int right = course->left + course->width;
-    if (course->wheelRoom() && course->cameraFence && cameraX + 256 <= course->cameraFence->x &&
-        cameraY + 192 > course->cameraFence->y) {
+    if (roomRules.rightStop && cameraX + 256 <= course->cameraFence->x && cameraY + 192 > course->cameraFence->y) {
         right = course->cameraFence->x;
     }
     int minimum = course->left;
@@ -6680,7 +6705,7 @@ void Stage::step(Controls input) {
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
     }
-    if (!dunes.empty()) {
+    if (roomRules.timedTerrain) {
         advanceSand(before);
     }
     // The entry probe runs after motion. The plunge brake is already

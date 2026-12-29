@@ -469,7 +469,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
-        if (c.wheelRoom() && word(entry, 0) == 0x114 && !word(entry, 6)) {
+        if ((c.wheelRoom() || c.ghostHouse()) && word(entry, 0) == 0x114 && !word(entry, 6) && !(dword(entry, 8) & 1)) {
             // Right-hand camera stop, extending up from the lower shaft.
             c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
         }
@@ -669,14 +669,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
             require(c.scrollPath.size() >= 2, "Missing scrolling camera path");
         }
-        if (c.duneCourse() || c.batteryHall()) {
+        if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
             if (kind == 0x8d && settings == (c.batteryHall() ? 0x11000000u : 0x10000000u) && event && event < 256) {
                 c.dunes.push_back({x, y, event});
             } else if (kind == 0x6b && event && event < 256 &&
                        ((settings & ~1u) == 0x100 || (c.batteryHall() && settings == 0x100000))) {
                 c.sandSwitches.push_back({{x, y, event}, bool(settings & 1), false, settings == 0x100000});
-            } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
+            } else if (kind == 0x123 && !c.ghostHouse() && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
         }
@@ -982,7 +982,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        !c.ropes.empty()) {
+        c.ghostHouse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1225,6 +1225,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().reefCourse()) {
+            following = std::make_unique<Level>(cart, Address{3, 7, 1});
         } else if (start().netTower()) {
             following = std::make_unique<Level>(cart, Address{3, 3, 1});
         } else if (start().treetopsCourse()) {
