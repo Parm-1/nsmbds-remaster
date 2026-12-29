@@ -1985,7 +1985,18 @@ With `--actor-clears bounds`, automatic and instanced modes round the visible bo
 | 2× and 3× | 8,192 | 16 | 2 |
 | 4× and higher | 4,096 | 8 | 0 |
 
-The first match within half the budget wins. For a larger match the search continues for a tighter fit. Only a miss requires a motion estimate. An expanding edge gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. Receding edges get no padding. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+The first match within half the budget wins. For a larger match the search continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An expanding edge gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. Receding edges get no padding. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+
+Commands that run only once skip the motion estimate. Submissions for transfers, atlas updates, initial layout transitions or direct draws clear just the current tile bounds. For example, an initial 6×6 triangle inside one tile clears 16×16 pixels at 2× scale.
+
+Across 65,497 updates of `fence-run` at 1× on llvmpipe, this reduced the total actor clear area by 999,552 pixels, from 1,400,158,336 to 1,399,158,784 (0.07%). The number of actor passes stayed at 55,645. These numbers describe render areas. The cost of clearing them depends on the GPU.
+
+The following checks compare automatic bounds at every update with fixed draws, a full terrain redraw and independent actor images. The first covers the World 3 tower opening at 4×. The second follows all 65,497 inputs from World 1-1 at 1×. Both compare all four output channels.
+
+```sh
+build/linux/course/g3_course_tests --verify-bounds "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-bounds-run "$rom" --scale 1
+```
 
 The `fixed` comparison mode retains the previous alignment of 32, 16 and eight native pixels at the respective scales. Its cached area may cost up to 50% more than a new recording. All modes clear every tile the compositor can sample.
 

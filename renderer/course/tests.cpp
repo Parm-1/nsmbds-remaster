@@ -351,6 +351,11 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     for (int i = 0; i < 3; ++i) {
         int x = 32 + 32 * i;
         draw(x, false, false);
+        if (!i && clears == g3::ActorClears::Bounds) {
+            // This one-shot upload includes the initial terrain and
+            // palette. The triangle occupies just one tile at 2x.
+            CHECK(gpu.terrainStats().actorPixels == 16 * 16);
+        }
         draw(x, false, true);
         draw(x, true, true);
         CHECK(rgb(x) == 0xff);
@@ -2378,8 +2383,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool retainedRects = mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
-    bool fenceRun = mode == "--verify-fence-run" || mode == "--verify-retained-rectangles-run";
-    bool fence = fenceRun || mode == "--verify-fence" || retainedRects;
+    bool bounds = mode == "--verify-bounds" || mode == "--verify-bounds-run";
+    bool fenceRun =
+        mode == "--verify-fence-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+    bool fence = fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
@@ -2421,9 +2428,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool walls = mode == "--verify-walls";
     bool isolated = (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
                     blocks || drift || iron || shore;
-    bool retained = treetops || mode == "--verify-retained" || stars || bridge || clear || desert || dunes || cloud ||
-                    cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun || blocks || blocksRun ||
-                    drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
+    bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
+                    dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
+                    blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
     bool castle = treetopsRun || mode == "--verify-retained" || mode == "--verify-castle" || clear || dunes ||
                   cloudRun || chuteRun || oasisRun || wheelsRun || blocksRun || driftRun || ironRun || shoreRun;
     bool sky = castle || mode == "--verify-sky";
@@ -2470,14 +2477,16 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     }
     Stage stage(level);
     auto *room = &stage.room();
-    g3::Vulkan sparse(
-        scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, g3::ColorBuffering::Shared,
-        swimHit || retainedRects ? g3::ActorBatching::Auto : g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
-        retainedRects ? g3::ActorClears::RetainedRectangles
-        : rectangles  ? g3::ActorClears::Rectangles
-        : retained    ? g3::ActorClears::Retained
-                      : g3::ActorClears::Spans,
-        g3::NearMask::On),
+    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                      g3::ColorBuffering::Shared,
+                      swimHit || retainedRects || bounds ? g3::ActorBatching::Auto : g3::ActorBatching::Instanced,
+                      g3::TerrainThreads::Paired,
+                      bounds          ? g3::ActorClears::Bounds
+                      : retainedRects ? g3::ActorClears::RetainedRectangles
+                      : rectangles    ? g3::ActorClears::Rectangles
+                      : retained      ? g3::ActorClears::Retained
+                                      : g3::ActorClears::Spans,
+                      g3::NearMask::On),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
              g3::NearMask::Off);
@@ -2639,7 +2648,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
         CHECK(!stats.clearSpansPerRow && stats.clearInstances >= stats.actorPasses);
         CHECK(stats.clearUploadBytes && stats.reusedClearLists);
     }
-    CHECK(stats.actorPasses && stats.rowClears == (retained && !retainedRects ? 0 : stats.actorPasses));
+    CHECK(stats.actorPasses && stats.rowClears == (bounds || (retained && !retainedRects) ? 0 : stats.actorPasses));
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(full.terrainStats().atlasGroups == full.terrainStats().atlasBuilds * 3584);
@@ -2913,8 +2922,9 @@ int main(int argc, char **argv) {
          mode == "--verify-skyway" || mode == "--verify-skyway-run" || mode == "--verify-swim-hit" ||
          mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
          mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
-         mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run" ||
-         mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
+         mode == "--verify-bounds" || mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
+         mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
+         mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -2935,7 +2945,7 @@ int main(int argc, char **argv) {
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
                                     "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
-                                    "swim-hit,chomp,"
+                                    "swim-hit,chomp,bounds,bounds-run,"
                                     "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
                                     "[--scale N]");
     }

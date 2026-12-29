@@ -1703,7 +1703,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             };
             reuse = instanced ? select(std::span<const ActorRun>(actorRuns)) : select(list);
         } else {
-            area = clear.fresh();
+            // A one-time recording cannot cover any later movement.
+            // Keep the fixed comparison mode's historical clear area.
+            area = batching == ActorBatching::Fixed ? clear.fresh() : clear.required;
         }
         if (!keep) {
             output.region = region;
