@@ -26,7 +26,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 **19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. The `lagoon-run` replay goes from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
 
-The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. It then enters the first side room, catches a Super Mushroom and comes back through the same door. Ghost encounters, the rest of the house and its exit are still in progress.
+The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall. Later rooms and the house exit are still in progress.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -162,7 +162,7 @@ The headless reference player boots once per run. Its timer excludes startup, ma
 
 The CPU advances fixed-point gameplay and prepares the visible scene. The renderer keeps character meshes and textures resident on the GPU. Vulkan shades changed 8 × 8 terrain tiles, draws animated characters and composites the view. At larger window sizes, the [window shaders](renderer/course/README.md#reduce-window-shading-during-camera-movement) can limit shading to changed regions.
 
-During [room changes](renderer/course/README.md#room-changes), Vulkan copies the changed part of each map row. On the `parlor` replay this cut measured VRAM uploads from 223,888 to 90,056 bytes. The CPU skips building actor lists while the door transition covers the entire screen.
+During [room changes](renderer/course/README.md#room-changes), the Vulkan backend skips unchanged graphics, palette, scroll and map data. Extending this optimization beyond the map cut post-warmup uploads on `parlor` from 90,056 to 36,920 bytes (59.0%) on Mesa llvmpipe. This measures transfer volume. Hardware timing and energy use remain unmeasured.
 
 The [Ghost House staircase](renderer/course/README.md#scattered-terrain-updates) changes 98 map cells at once. Vulkan keeps every image in the terrain atlas, uploads the changed map entries in small runs and redraws only the visible parts of the stairs.
 

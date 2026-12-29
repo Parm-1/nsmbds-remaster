@@ -369,7 +369,7 @@ Rebuild `g3_play` with the updated benchmark script. The previous approach resta
 
 #### World 3 Ghost House
 
-Use `stairs` for the timed switch, eight jumps, downhill slide and pit crossing. Use `stairs-run` to include the preceding 19 clears. Both stop at the first interior door. The [`parlor` replay](../course/README.md#world-3-ghost-house) continues through the door, picks up the Super Mushroom in the side room and returns to the lower hall. Use `parlor-run` for the linked route.
+Use `stairs` for the timed switch, eight jumps, downhill slide and pit crossing. Use `stairs-run` to include the preceding 19 clears. Both stop at the first interior door. The [`parlor` replay](../course/README.md#world-3-ghost-house) continues through the door, picks up the Super Mushroom in the side room and returns to the lower hall. Use `parlor-run` for the linked route. Both routes pass the hall Boos and hit the left block in the side room. The [right-block encounter](../course/README.md#boo-encounters) has separate simulation checks and falls outside these timing windows.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \

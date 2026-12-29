@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues over the timed staircase, through the first side room and back into the lower hall. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues past the Boos on the timed staircase, through the first side room and back into the lower hall. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1228,6 +1228,8 @@ The normal exit from World 3-3 leads to the Ghost House, course `3-7` in the car
 
 Stand in front of the door and press Up without holding Left or Right. In the side room, run left and jump under the question block. It swings outward and throws a Super Mushroom against the wall. Follow the mushroom up the slope to catch it, then press Up at the door to return to the hall. Run right to continue downstairs.
 
+To try a different encounter, hit the right question block. A Boo appears above it. Face the Boo to stop it, then turn away and watch it pause before it follows you. The `parlor` benchmark takes the left block. The core tests cover both choices.
+
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route parlor --frames 2080 --window-height 720 --scale 4
@@ -1266,22 +1268,30 @@ The [loader](course.cpp) reads the camera stop, both switch placements, the even
 
 The [core tests](core_tests.cpp) compare fixed-point movement, clock, inventory and camera hashes with an instrumented melonDS replay. They also check all four images, two alternate jump cadences, a restart with the switch active, a jump attempt during the forced slide and a 1,430-update sequence with two launches from the returning switch.
 
-The three side-room tests hold Right for 72, 73 and 74 updates after the block strike. The first misses the mushroom. The other two catch it on different updates and return as Super Mario. The tests check 6,228 player and camera samples in all, plus the mushroom’s position and velocity for 93 updates from launch through the chase.
+The three mushroom tests hold Right for 72, 73 and 74 updates after the block strike. The first misses the mushroom. The other two catch it on different updates and return as Super Mario. The tests check 6,228 player and camera samples in all, plus the mushroom’s position and velocity for 93 updates from launch through the chase.
 
 The benchmark stops at (1814, 1264). Hold Right to reach the second orange switch. Its raised side stops the player at x = 1816. Jump onto the cap to raise the stairs again. The core test continues for another 250 updates through this press and the run past the second door.
 
-**Current limit.** The right block’s Boo, other ghost encounters, the later rooms and the exit remain incomplete. The Ghost House contributes no verified clear. Pixel comparisons check incremental Vulkan rendering against a full native redraw. They do not establish visual parity with the DS.
+#### Boo encounters
+
+The [course loader](course.cpp) reads six ordinary Boo placements from the hall. The [native simulation](movement.cpp) follows the image variant of [BalloonTeresa](../../src/ov071/balloon_teresa.cpp). Each Boo has a target height, a 16-update pause and a turn animation. The vertical wave moves the sprite and its contact circle together. Re-entering the hall resets the order in which target heights are assigned.
+
+The [renderer](models.cpp) reads six images from your cartridge. Each 32×32 image fits inside a 24×21 rectangle after transparent borders are removed. The loader checks the discarded pixels and preserves each pivot. One 64×64 indexed texture holds all six images in 4 KiB. The seventh pose mirrors an existing image. Turning requires no texture upload.
+
+The [tests](core_tests.cpp) compare position, vertical velocity, bobbing, animation and timers against 1,542 active Boo samples on `parlor` and another 250 after the replay ends. Two right-block inputs check 78 samples through contact and 207 during an evasive jump.
+
+**Current limit.** The later rooms, other ghost variants and the house exit remain incomplete. The Ghost House contributes no verified clear. The pixel tests compare incremental Vulkan rendering with a full native redraw. DS visual parity remains unverified.
 
 #### Room changes
 
 The [loader](course.cpp) follows paired entrances by area and view. The [door action](movement.cpp) aligns the player with the opening and holds the course clock through the transfer. The return trip preserves inventory and brings the camera back without an initial look-ahead. While the iris is completely closed, [frame preparation](frame_changes.hpp) updates camera and terrain history with an empty actor list.
 
-The foreground map has 256 rows of 512 cells each. One 4 KiB page holds four rows. On a room change the [Vulkan uploader](../src/vulkan.cpp) compares each changed page with its CPU copy, skips identical rows and trims the rest to aligned 32-bit words. A second write to the same page before submission falls back to the enclosing range. The first load, full redraw reference and DS display path retain ordinary page copies.
+The [Vulkan uploader](../src/vulkan.cpp) compares each changed 4 KiB terrain page with its CPU copy in four 1 KiB rows. Each row spans 512 foreground cells or an equivalent range of graphics, palette, panel, flag or scroll data. The CPU skips identical rows, checks equal prefixes and suffixes in 64-byte blocks, then trims to aligned 32-bit words. Adjacent ranges share a Vulkan copy region. A second write to a pending page uses the enclosing range so the first change survives. The first load, full atlas reference and DS display path retain ordinary page copies.
 
-| Replay | Previous VRAM upload bytes | With row trimming | Reduction |
+| Replay | Map trimming only (bytes) | All terrain banks (bytes) | Reduction |
 | --- | ---: | ---: | ---: |
-| `parlor` | 223,888 | 90,056 | 59.8% |
-| `lagoon` | 327,724 | 271,628 | 17.1% |
+| `parlor` | 90,056 | 36,920 | 59.0% |
+| `lagoon` | 271,628 | 232,020 | 14.6% |
 | `stairs` | 2,696 | 2,696 | 0% |
 
 These are post-warmup `vram_upload_bytes` from Linux x86-64 with Mesa llvmpipe, using the same gameplay code with both uploaders. The `stairs` control stays in a single room. The counters measure copy volume. Hardware frame time and energy use need separate measurements.
