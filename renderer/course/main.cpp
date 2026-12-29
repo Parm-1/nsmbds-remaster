@@ -184,8 +184,11 @@ struct Options {
                     clears = g3::ActorClears::Rectangles;
                 } else if (mode == "retained") {
                     clears = g3::ActorClears::Retained;
+                } else if (mode == "retained-rectangles") {
+                    clears = g3::ActorClears::RetainedRectangles;
                 } else {
-                    throw std::invalid_argument("Expected --actor-clears bounds, rows, spans, rectangles or retained");
+                    throw std::invalid_argument(
+                        "Expected --actor-clears bounds, rows, spans, rectangles, retained or retained-rectangles");
                 }
             } else if (key == "--near-mask") {
                 std::string_view mode = value();
@@ -274,7 +277,7 @@ struct Options {
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
                        "[--actor-images 1|3]\n"
                        "          [--actor-batches auto|fixed|instanced] [--actor-clears "
-                       "bounds|rows|spans|rectangles|retained]\n"
+                       "bounds|rows|spans|rectangles|retained|retained-rectangles]\n"
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime]"
                        "\n          [--route "
                        "run|mushroom|idle|hill|damage|triple|pipe|finish|stars|relay|canopy|summit|tower|ascent|vault|"

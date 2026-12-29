@@ -647,10 +647,11 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
 }
 
-static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches) {
+static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBatching batches,
+                           g3::ActorClears clears = g3::ActorClears::Retained) {
     auto terrain = std::make_unique<g3::Terrain>();
     g3::Vulkan gpu(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color, batches,
-                   g3::TerrainThreads::Paired, g3::ActorClears::Retained);
+                   g3::TerrainThreads::Paired, clears);
     g3::Vulkan full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, color, batches);
     auto quad = [](float x, float y) { return g3::Vertex{{x, -y, 0, 1}, 0, 0, 0xff00cc77, 0, 0}; };
     g3::Vertex vertices[8] = {quad(0, 0), quad(8, 0), quad(0, 8), quad(8, 8)};
@@ -700,6 +701,12 @@ static void retainedPixels(unsigned scale, g3::ColorBuffering color, g3::ActorBa
     CHECK(end.actorInstances - base.actorInstances == 24);
     CHECK(full.terrainStats().actorInstances - reference.actorInstances == 24 * 17);
     CHECK(end.actorPixels - base.actorPixels == 24 * 64 * scale * scale);
+    if (clears == g3::ActorClears::RetainedRectangles) {
+        CHECK(end.rowClears - base.rowClears == 24 && end.clearInstances - base.clearInstances == 24);
+        // The moving tile changes every visit to a slot. Once the
+        // commands are warm its coordinates live only in the upload.
+        CHECK(end.reusedCommands - base.reusedCommands >= 21);
+    }
     CHECK(full.terrainStats().actorPixels - reference.actorPixels == 24 * 256 * 192 * scale * scale);
 
     // Start each edit with identical history across all three slots.
@@ -2336,8 +2343,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool fenceRun = mode == "--verify-fence-run";
-    bool fence = fenceRun || mode == "--verify-fence";
+    bool retainedRects = mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
+    bool fenceRun = mode == "--verify-fence-run" || mode == "--verify-retained-rectangles-run";
+    bool fence = fenceRun || mode == "--verify-fence" || retainedRects;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
@@ -2428,13 +2436,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     }
     Stage stage(level);
     auto *room = &stage.room();
-    g3::Vulkan sparse(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                      g3::ColorBuffering::Shared, swimHit ? g3::ActorBatching::Auto : g3::ActorBatching::Instanced,
-                      g3::TerrainThreads::Paired,
-                      rectangles ? g3::ActorClears::Rectangles
-                      : retained ? g3::ActorClears::Retained
-                                 : g3::ActorClears::Spans,
-                      g3::NearMask::On),
+    g3::Vulkan sparse(
+        scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto, g3::ColorBuffering::Shared,
+        swimHit || retainedRects ? g3::ActorBatching::Auto : g3::ActorBatching::Instanced, g3::TerrainThreads::Paired,
+        retainedRects ? g3::ActorClears::RetainedRectangles
+        : rectangles  ? g3::ActorClears::Rectangles
+        : retained    ? g3::ActorClears::Retained
+                      : g3::ActorClears::Spans,
+        g3::NearMask::On),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
              g3::NearMask::Off);
@@ -2592,11 +2601,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     auto groups = sparse.terrainStats().terrainGroups;
     auto stats = sparse.terrainStats();
     CHECK(stats.actorRetention == retained);
-    if (rectangles) {
+    if (rectangles || retainedRects) {
         CHECK(!stats.clearSpansPerRow && stats.clearInstances >= stats.actorPasses);
         CHECK(stats.clearUploadBytes && stats.reusedClearLists);
     }
-    CHECK(stats.actorPasses && stats.rowClears == (retained ? 0 : stats.actorPasses));
+    CHECK(stats.actorPasses && stats.rowClears == (retained && !retainedRects ? 0 : stats.actorPasses));
     CHECK(full.terrainStats().rowClears == 0);
     CHECK(full.terrainStats().terrainGroups == ticks * 768u);
     CHECK(full.terrainStats().atlasGroups == full.terrainStats().atlasBuilds * 3584);
@@ -2870,6 +2879,7 @@ int main(int argc, char **argv) {
          mode == "--verify-skyway" || mode == "--verify-skyway-run" || mode == "--verify-swim-hit" ||
          mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
          mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
+         mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run" ||
          mode == "--verify-rectangles-run" || mode == "--verify-castle-stars")) {
         unsigned scale = 1;
         if (argc == 5) {
@@ -2892,7 +2902,7 @@ int main(int argc, char **argv) {
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
                                     "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
                                     "swim-hit,chomp,"
-                                    "rectangles,rectangles-run} ROM "
+                                    "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
                                     "[--scale N]");
     }
     parser();
@@ -2911,6 +2921,9 @@ int main(int argc, char **argv) {
     retainedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Auto);
     retainedPixels(2, g3::ColorBuffering::Shared, g3::ActorBatching::Fixed);
     retainedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Instanced);
+    retainedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Auto, g3::ActorClears::RetainedRectangles);
+    retainedPixels(2, g3::ColorBuffering::Shared, g3::ActorBatching::Fixed, g3::ActorClears::RetainedRectangles);
+    retainedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Instanced, g3::ActorClears::RetainedRectangles);
     interleavedPixels(1, g3::ColorBuffering::Shared, g3::ActorBatching::Instanced);
     interleavedPixels(4, g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed);
     projectionPixels(1);

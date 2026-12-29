@@ -21,6 +21,7 @@ assert paired_times([1, 2], [1]) is None
 rects = dict(row_clears='3', clear_spans_per_row='0', clear_instances='8',
              clear_upload_bytes='52', reused_clear_lists='1')
 check_clear_draws(rects, 'rectangles', 12)
+check_clear_draws(rects, 'retained-rectangles', 12)
 for edit in [dict(clear_instances='13'), dict(clear_instances='2'), dict(clear_upload_bytes='39'),
              dict(clear_upload_bytes='64'), dict(clear_upload_bytes='51'), dict(reused_clear_lists='4'),
              dict(clear_spans_per_row='4'), dict(reused_clear_lists='0', clear_upload_bytes='72')]:
@@ -139,7 +140,7 @@ run = route('run')
 assert run == [2030 if i >= 35 and (i - 35) % 66 < 30 else 2031 for i in range(450)]
 for mode in ('fixed', 'auto'):
     assert route('run', '--actor-batches', mode) == run
-for mode in ('bounds', 'rows', 'spans', 'retained', 'rectangles'):
+for mode in ('bounds', 'rows', 'spans', 'retained', 'rectangles', 'retained-rectangles'):
     assert route('run', '--actor-clears', mode) == run
 result = subprocess.run([*player, '--print-inputs', '--route', 'run', '--actor-clears', 'unknown'],
                         capture_output=True, text=True)

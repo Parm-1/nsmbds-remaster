@@ -1672,7 +1672,7 @@ python3 renderer/course/benchmark.py --rom "$rom" --previous "$previous" --route
 
 ### Compare actor clears
 
-The standalone player supports five ways to initialize color and depth before drawing actors.
+The standalone player supports six ways to initialize color and depth before drawing actors.
 
 | `--actor-clears` | Vulkan work per actor pass |
 |---|---|
@@ -1681,6 +1681,7 @@ The standalone player supports five ways to initialize color and depth before dr
 | `rows` | Draw one strip per tile row between the first and last occupied tiles. |
 | `spans` | Split each 32-tile row into four groups of eight. Draw one strip per group between its first and last occupied tiles. |
 | [`rectangles`](#clear-only-occupied-actor-tiles) | Draw exact runs of occupied tiles and merge consecutive rows with identical coverage. |
+| [`retained-rectangles`](#retain-actors-and-clear-occupied-tiles) | Redraw intersecting actors and clear occupied tiles inside the update rectangle. |
 
 With `retained`, the renderer compares each actor image with its own previous draw list. This also works with three rotating images. It intersects the old and new damage with the tiles that can still be sampled. The compositor restores any vacated tiles from the scenery. If the remaining damage is empty, the renderer skips the actor pass entirely. Otherwise it clears a rectangle aligned to the 8×8 tile grid. It preserves color outside this rectangle and draws every intersecting mesh in the original order, with scissors limited to the rectangle. Depth stays transient. The command cache can only reuse a partial pass with exactly the same rectangle. A fresh or invalidated attachment always starts with an ordinary clear.
 
@@ -1746,7 +1747,7 @@ The main thread spent less CPU time in three of four pairs in each case. At 1×,
 
 The [portable code](../include/g3/actor_history.hpp) groups neighboring rows with identical masks and emits one rectangle for each contiguous run of set bits. Each 32-bit word holds the left, top, exclusive right and exclusive bottom tile coordinates in successive bytes, starting with the low byte. A checkerboard has the maximum 384 rectangles. A full screen needs one. The mask includes conservative bounds, so a covered tile can still contain transparent texels.
 
-The [Vulkan backend](../src/vulkan.cpp) reserves 1,552 extra bytes per upload slot only in this mode. The CPU writes a 16-byte indirect draw and four bytes per rectangle when that slot’s coverage changes. Vulkan reads the live count and uses the [vertex shader](../shaders/clear.vert) to place each quad. The clear writes transparent black and depth 1. A changed rectangle count can reuse an existing command buffer. A cached actor image skips the entire pass.
+The [Vulkan backend](../src/vulkan.cpp) reserves 1,552 extra bytes per upload slot for either rectangle mode. The CPU writes a 16-byte indirect draw and four bytes per rectangle when that slot’s coverage changes. Vulkan reads the live count and uses the [vertex shader](../shaders/clear.vert) to place each quad. The clear writes transparent black and depth 1. A changed rectangle count can reuse an existing command buffer. A cached actor image skips the entire pass.
 
 The World 3-1 opening produced the following counts on Linux x86-64 with Mesa llvmpipe. Each headless run used 600 updates, 433 actor passes and 4× actor scale. The counts exclude 32 warm-up frames.
 
@@ -1770,6 +1771,32 @@ python3 renderer/course/benchmark.py --rom "$rom" --route shore-run --scale 1 --
 ```
 
 The first verification compares the World 3-1 opening with a full redraw. The linked verification starts at World 1-1 and checks every pixel for 57,770 updates. Both use fixed actor draws and ordinary attachment clears for the reference.
+
+### Retain actors and clear occupied tiles
+
+Use `--actor-clears retained-rectangles` to preserve actors outside the changed region and clear only occupied tiles inside it. For example, when two actors move apart, a stationary actor between them can still intersect the repaint box. The renderer clears and redraws that actor in the original order. An empty tile in the gap costs no clear. The compositor keeps the full coverage mask, so it can still display actors outside the box.
+
+A partial Vulkan pass loads the previous color image. Depth stays transient. The clear draw reads the rectangle list from the current upload slot. A moving box can reuse an existing command buffer when all visible strips fit inside the box. A mesh that crosses an edge still needs a scissor there. Changes to those scissors can require new commands. For Metal, the equivalent partial pass needs a color load action of `load` and the same clipped draw order.
+
+This Linux x86-64 run used Mesa llvmpipe, automatic actor batching, one shared actor image and 1× internal scale. Each mode submitted all 65,497 updates of `fence-run` after warmup, dispatched 18,753,292 terrain groups and produced the same final RGB image and game state. Fresh recordings count scene command buffers. Actor draws exclude the clear draw.
+
+| Clear mode | Fresh recordings | Actor draws | Cleared actor pixels | Clear instances |
+|---|---:|---:|---:|---:|
+| `bounds` | 6,329 | 224,099 | 1,400,158,336 | 0 |
+| `retained` | 15,752 | 194,557 | 1,082,552,128 | 0 |
+| `rectangles` | 1,225 | 224,099 | 413,834,752 | 316,135 |
+| `retained-rectangles` | 5,579 | 194,557 | 324,902,464 | 266,748 |
+
+Compared with `bounds`, the combined mode reduced recordings by 11.9%, actor draws by 13.2% and cleared pixels by 76.8%. Plain `rectangles` required the fewest recordings. The combined mode issued one extra indirect clear draw per actor pass and loaded color on 15,888 partial passes. A tile-based GPU may have to read back color from memory. Measure frame time and energy on the target device before changing the default.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --actor-clears retained-rectangles --scale 4
+build/linux/course/g3_course_tests --verify-retained-rectangles "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-retained-rectangles-run "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route fence-run --scale 1 --compare-actor-clears bounds,retained-rectangles --runs 3
+```
+
+The two verification commands compare each frame with a full redraw. The first covers the first 600 updates of the World 3 tower. The second starts in World 1-1 and reaches the same point after 17 course clears. This checks the native renderer against the same game simulation. Cartridge behavior and hardware efficiency need separate tests.
 
 ### Compare actor image counts
 

@@ -233,10 +233,22 @@ struct ActorRepaint {
     std::vector<Actor> draws;
     unsigned culled = 0, retained = 0;
 
+    // A partial pass replays every actor touching the box, including
+    // unchanged ones between disjoint edits. Clear all their covered
+    // tiles inside it, even where the edits themselves left a gap.
+    TerrainDamage clearTiles(const TerrainDamage &covered) const {
+        TerrainDamage clear;
+        clear.add(box.left, box.top, box.right, box.bottom);
+        for (unsigned y = 0; y < clear.tiles.size(); ++y) {
+            clear.tiles[y] &= covered.tiles[y];
+        }
+        return clear;
+    }
+
     // Pass the complete new projection and damage relative to this
     // particular image. A full pass consumes the unfiltered input list.
     Mode select(const TerrainDamage &covered, const TerrainDamage &damage, Actor::Clip region,
-                std::span<const Actor> actors, const ActorCoverage::Projection &projected) {
+                std::span<const Actor> actors, const ActorCoverage::Projection &projected, bool indirectClear = false) {
         draws.clear();
         culled = retained = 0;
         // A vacated tile with no remaining actors is no longer sampled.
@@ -270,6 +282,14 @@ struct ActorRepaint {
                 ++retained;
             } else {
                 auto &c = draws.emplace_back(actors[i]).clip;
+                // An indirect clear uses a full-frame render area. Keep the
+                // original scissor when every visible strip fits. Otherwise
+                // constrain this draw so it cannot overwrite retained color.
+                if (indirectClear && std::ranges::all_of(pieces, [&](Actor::Clip piece) {
+                        return piece.left >= l && piece.top >= t && piece.right <= r && piece.bottom <= b;
+                    })) {
+                    continue;
+                }
                 c = {std::max(c.left, box.left), std::max(c.top, box.top), std::min(c.right, box.right),
                      std::min(c.bottom, box.bottom)};
             }

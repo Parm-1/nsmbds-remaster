@@ -867,25 +867,30 @@ void Vulkan::Impl::initPass(ActorClears clears) {
         Stage::eColorAttachmentOutput | Stage::eComputeShader | Stage::eFragmentShader | Stage::eTransfer,
         Stage::eColorAttachmentOutput, Access::eColorAttachmentWrite, Access::eColorAttachmentWrite);
     vk::SubpassDependency dependencies[] = {reuse, reuseColor};
-    stats.actorRetention = clears == ActorClears::Retained;
+    rectangles = clears == ActorClears::Rectangles || clears == ActorClears::RetainedRectangles;
+    stats.actorRetention = clears == ActorClears::Retained || clears == ActorClears::RetainedRectangles;
     if (stats.actorRetention) {
         dependencies[1].dstAccessMask |= Access::eColorAttachmentRead;
     }
     unsigned dependencyCount = sharedColor || stats.actorRetention ? 2u : 1u;
     vk::RenderPassCreateInfo info({}, attachments, subpass, {dependencyCount, dependencies});
     pass = device->createRenderPassUnique(info);
-    if (stats.actorRetention) {
-        // The previous pass finished in GENERAL. Preserve its contents
-        // outside renderArea. Depth is still transient and cleared inside.
-        attachments[0].initialLayout = Layout::eGeneral;
-        retainedPass = device->createRenderPassUnique(info);
-    } else if (clears != ActorClears::Bounds) {
-        rectangles = clears == ActorClears::Rectangles;
+    if (rectangles || clears == ActorClears::Rows || clears == ActorClears::Spans) {
         stats.clearSpansPerRow = rectangles ? 0 : clears == ActorClears::Spans ? 4 : 1;
         // Only the load operations differ, so the geometry pipelines and
         // framebuffers remain compatible with the ordinary DS pass.
         attachments[0].loadOp = attachments[1].loadOp = Load::eDontCare;
         rowPass = device->createRenderPassUnique(info);
+    }
+    if (stats.actorRetention) {
+        // A partial pass starts with the previous color in GENERAL.
+        // Attachment clears preserve color outside the render area. An
+        // indirect clear uses the whole viewport and must load color first.
+        attachments[0].initialLayout = Layout::eGeneral;
+        if (rectangles) {
+            attachments[0].loadOp = Load::eLoad;
+        }
+        retainedPass = device->createRenderPassUnique(info);
     }
 }
 
@@ -1622,13 +1627,14 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         static constexpr TerrainDamage unknown{};
         bool shading = prepareTiles(slot, layered ? sceneryDamage : windowDamage,
                                     (camera->options & 1u) ? unknown : pass->emptyForeground, pass->scroll);
-        if (slot.clear && !keep && !actors.empty()) {
-            // The list belongs to the upload slot, even on command cache
-            // hits. Share its tile count with the layered window pass.
-            auto bytes = slot.clear->update(slot.upload.mapped, view.coverage);
+        if (slot.clear && !slot.keepActors && !actors.empty()) {
+            // Only the clear draw sees the restricted mask. The window
+            // and the image history still need all the retained tiles.
+            auto bytes = slot.partial ? slot.clear->update(slot.upload.mapped, repaintActors.clearTiles(view.coverage))
+                                      : slot.clear->update(slot.upload.mapped, view.coverage);
             stats.clearUploadBytes += bytes;
             stats.reusedClearLists += bytes == 0;
-            output.tileCount = slot.clear->tiles;
+            output.tileCount = slot.partial ? 0 : slot.clear->tiles;
         } else if (!keep && !reuseMask) {
             output.tileCount = 0;
         }
@@ -1650,9 +1656,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // on this submission. Never put those commands in the cache.
         slot.counted = false;
         ActorClear clear = slot.keepActors ? ActorClear(vk::Rect2D{})
-                           : slot.partial  ? ActorClear(slot.area)
-                           : rowPass
-                               ? ActorClear(vk::Rect2D({}, extent))
+                           : rowPass       ? ActorClear(vk::Rect2D({}, extent))
+                           : slot.partial
+                               ? ActorClear(slot.area)
                                : ActorClear(region, last.output3D->region, scale, batching != ActorBatching::Fixed);
         unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
         if (!endPage && !atlasDamage.pending() && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
@@ -1932,7 +1938,7 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
         }
         if (retain) {
             diff.include(repaint.emplace(), saved, actors, next, view.coverage);
-            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, next);
+            auto mode = repaintActors.select(view.coverage, *repaint, region, actors, next, rectangles);
             stats.culledActors += repaintActors.culled;
             stats.retainedActors += repaintActors.retained;
             if (mode == ActorRepaint::Reuse) {
@@ -1942,8 +1948,10 @@ Actor::Clip Vulkan::Impl::prepareActors(Slot &slot, TerrainView &view, std::span
             } else if (mode == ActorRepaint::Partial) {
                 slot.partial = true;
                 ++stats.partialActorPasses;
-                scissor = repaintActors.box;
-                slot.area = renderArea(scissor, scale, 8);
+                if (!rectangles) {
+                    scissor = repaintActors.box;
+                    slot.area = renderArea(scissor, scale, 8);
+                }
                 actors = list = repaintActors.draws;
             }
         }

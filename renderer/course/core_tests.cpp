@@ -456,10 +456,17 @@ static void actorHistory() {
             CHECK(plan.retained + plan.draws.size() == base.size());
             CHECK(plan.box.left == int(first * 16 + 8) && plan.box.right == int(end * 16));
             CHECK(plan.box.top == 8 && plan.box.bottom == 16);
-            for (unsigned i = first; i < end; ++i) {
-                next[i].clip = plan.box;
-                CHECK(plan.draws[i - first] == next[i]);
+            g3::TerrainDamage covered, clear;
+            for (unsigned i = 0; i < next.size(); ++i) {
+                auto tile = 1u << (2 * i + ((mask >> i) & 1));
+                covered.tiles[1] |= tile;
+                if (i >= first && i < end) {
+                    clear.tiles[1] |= tile;
+                    next[i].clip = plan.box;
+                    CHECK(plan.draws[i - first] == next[i]);
+                }
             }
+            CHECK(plan.clearTiles(covered).tiles == clear.tiles);
         }
     }
 

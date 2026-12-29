@@ -29,7 +29,8 @@ enum class ActorBatching { Fixed, Auto, Instanced };
 // with one or four independent strips per tile row, respectively.
 // Retained preserves color outside a tile-aligned update rectangle.
 // Rectangles packs occupied runs across identical rows into an indirect draw.
-enum class ActorClears { Bounds, Rows, Spans, Retained, Rectangles };
+// RetainedRectangles draws just the occupied runs inside a partial repaint.
+enum class ActorClears { Bounds, Rows, Spans, Retained, Rectangles, RetainedRectangles };
 // Keep the 8x8 tile grid fixed. Paired lanes shade two pixels in one row.
 enum class TerrainThreads { Auto, Paired, Single };
 // Auto skips transparent near tiles on GPU devices. CPU drivers keep

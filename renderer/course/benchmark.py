@@ -46,8 +46,13 @@ def check_atlas(fields, compare, full):
         raise SystemExit('No atlas refresh after warmup. Try --route sky or --route mummy-run.')
 
 
+RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
+RETAINED_CLEARS = ('retained', 'retained-rectangles')
+CLEAR_MODES = ('bounds', 'rows', 'spans', 'retained', *RECTANGLE_CLEARS)
+
+
 def check_clear_draws(fields, actor_clears, tiles):
-    if 'clear_instances' in fields or actor_clears == 'rectangles':
+    if 'clear_instances' in fields or actor_clears in RECTANGLE_CLEARS:
         rows = int(fields.get('row_clears', 0))
         spans = int(fields.get('clear_spans_per_row', 0))
         instances = int(fields.get('clear_instances', -1))
@@ -114,7 +119,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     retention = fields.get('actor_retention', '0')
     if (retention not in ('0', '1') or retained < 0 or not 0 <= partial <= int(fields.get('actor_passes', 0))
             or (retention == '0' and (retained or partial))
-            or (actor_clears and (actor_clears == 'retained') != (retention == '1'))):
+            or (actor_clears and (actor_clears in RETAINED_CLEARS) != (retention == '1'))):
         raise SystemExit('Inconsistent actor retention counters')
     if 'actor_draws' in fields:
         draws = int(fields['actor_draws'])
@@ -155,8 +160,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         raise SystemExit('Player does not report row clears')
     # Older players only reported row_clears. That counter alone cannot
     # distinguish a split row from one full-width strip.
-    if actor_clears and ('clear_spans_per_row' in fields or actor_clears in ('spans', 'rectangles')):
-        expected = {'bounds': '0', 'retained': '0', 'rows': '1', 'spans': '4', 'rectangles': '0'}[actor_clears]
+    if actor_clears and ('clear_spans_per_row' in fields or actor_clears in ('spans', *RECTANGLE_CLEARS)):
+        expected = {'rows': '1', 'spans': '4'}.get(actor_clears, '0')
         if fields.get('clear_spans_per_row') != expected:
             raise SystemExit('Player did not use the requested actor clears')
     if 'actor_pixels' in fields and 'actor_passes' in fields:
@@ -165,7 +170,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if 'row_clears' in fields:
             rows = int(fields['row_clears'])
             if (not 0 <= rows <= passes or (actor_clears in ('bounds', 'retained') and rows)
-                    or (actor_clears in ('rows', 'spans', 'rectangles') and rows != passes)):
+                    or (actor_clears in ('rows', 'spans', *RECTANGLE_CLEARS) and rows != passes)):
                 raise SystemExit('Inconsistent actor row clear count')
         # Both the bounding box and the row spans contain whole, scaled 8x8 tiles.
         tile = (8 * scale) ** 2
@@ -520,7 +525,7 @@ def compare(args, route):
                     raise SystemExit('Terrain workloads differ between runs. Discarding timing.')
                 terrain_workload = workload
             if args.compare_actor_clears or args.compare_near_mask:
-                if 'retained' in targets:
+                if any(mode in targets for mode in RETAINED_CLEARS):
                     # The changed region controls which actors need drawing.
                     # Compare candidates and image updates before filtering.
                     workload = (int(fields['actor_passes']) + int(fields['actor_cache_hits']),
@@ -639,9 +644,12 @@ def main():
     comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
                             choices=('bounds,rows', 'bounds,spans', 'rows,spans', 'bounds,retained',
                                      'rows,retained', 'spans,retained', 'bounds,rectangles',
-                                     'rows,rectangles', 'spans,rectangles', 'retained,rectangles'),
+                                     'rows,rectangles', 'spans,rectangles', 'retained,rectangles',
+                                     'bounds,retained-rectangles', 'rows,retained-rectangles',
+                                     'spans,retained-rectangles', 'retained,retained-rectangles',
+                                     'rectangles,retained-rectangles'),
                             help='alternate two clear modes on the same replay (default bounds,rows)')
-    parser.add_argument('--actor-clears', choices=('bounds', 'rows', 'spans', 'retained', 'rectangles'),
+    parser.add_argument('--actor-clears', choices=CLEAR_MODES,
                         help='use the same actor clear mode in every run, including --previous')
     parser.add_argument('--terrain-threads', choices=('32', '64'),
                         help='use the same terrain workgroup size in every run, including --previous')

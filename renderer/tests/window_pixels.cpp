@@ -318,7 +318,7 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     show(4, 24, true);
     show(0, 24);
     auto stats = gpu.terrainStats();
-    CHECK(stats.overlayFrames == 6);
+    CHECK(stats.overlayFrames == 6 && stats.overlayTiles == 22);
     if (clears == g3::ActorClears::Rectangles) {
         // Two isolated corner tiles in every pass. The two actors in
         // row eight move apart, join, overlap, separate and reappear.
@@ -327,6 +327,12 @@ void checkActors(unsigned height, unsigned scale, g3::WindowTileMode mode,
     } else {
         CHECK(stats.actorPasses == 5 && stats.partialActorPasses == 4 && stats.retainedActors == 13);
         CHECK(stats.actorInstances == 10 && stats.reusedActors == 1);
+        if (clears == g3::ActorClears::RetainedRectangles) {
+            // Only nine tiles need clearing. All 22 must be available
+            // to the window, including the fully retained frame.
+            CHECK(stats.rowClears == 5 && stats.clearInstances == 8);
+            CHECK(stats.actorPixels == 9u * 64 * scale * scale);
+        }
     }
     // Move a translucent overlay from scenery onto a retained green
     // actor and back. Check both layer combinations at fractional zoom.
@@ -405,5 +411,6 @@ int main() {
     // The indirect clear list follows both direct overlay IDs and GPU
     // counters in the upload slot. Check it with fractional scaling.
     checkActors(1080, 3, g3::WindowTileMode::Split, g3::ActorClears::Rectangles);
+    checkActors(1080, 3, g3::WindowTileMode::Split, g3::ActorClears::RetainedRectangles);
     SDL_Quit();
 }
