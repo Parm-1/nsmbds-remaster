@@ -207,7 +207,7 @@ struct ActorRun {
 using TileList = TerrainDamage::BandIds;
 static_assert(sizeof(TileList) == 48 * 16); // std140 uvec4 tileIds[48]
 static_assert(sizeof(TerrainDamage::TileHeader) == 8);
-static_assert(TerrainDamage::rowOffset == 744 && TerrainDamage::rowOffset + 24 == sizeof(TileList));
+static_assert(TerrainDamage::runOffset == 576 && TerrainDamage::runOffset + TerrainDamage::maxRuns == sizeof(TileList));
 constexpr unsigned windowBytes = sizeof(TerrainView) + sizeof(WindowWork);
 static_assert(windowBytes == 320);
 // Tile dispatch metadata and two map origins share a uvec4.
@@ -1557,15 +1557,18 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
         // is active. Geometry resets both cached counts to zero.
         auto end = slot.tileCache.ends[0];
         std::span<std::byte, sizeof(TileList)> mapped(base + listOffset, sizeof(TileList));
-        auto list = damage.prepareUpload(ids, slot.tileCache, mapped.subspan<TerrainDamage::rowOffset>());
+        auto list = damage.prepareUpload(ids, slot.tileCache);
         auto header = slot.tileCache.header();
-        if ((!end.tiles && !end.rows) || previous != header) {
+        if ((!end.tiles && !end.runs) || previous != header) {
             std::memcpy(base + windowBytes, header.data(), sizeof(header));
             stats.terrainIdBytes += sizeof(header);
         }
         auto bytes = list.count - list.first;
         std::memcpy(mapped.data() + list.first, ids.data() + list.first, bytes);
-        stats.terrainIdBytes += bytes + (list.rowCount - list.firstRow);
+        auto runStart = TerrainDamage::runOffset + list.firstRun;
+        auto runs = list.runCount - list.firstRun;
+        std::memcpy(mapped.data() + runStart, ids.data() + runStart, runs);
+        stats.terrainIdBytes += bytes + runs;
         dispatch = vk::DispatchIndirectCommand{1, list.groups(), 1};
     } else if (!prefix) {
         return false;
@@ -1597,15 +1600,20 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     }
     slot.projectionValid = true;
     if (queries) {
-        for (unsigned y = 0; y < rows.size(); ++y) {
-            stats.emptyForegroundGroups += std::popcount(rows[y] & emptyForeground.tiles[y]);
-            if (stats.nearMask) {
-                stats.emptyNearGroups += std::popcount(rows[y] & scroll.emptyNear[y]);
-            }
-            for (unsigned i = 0; i < scroll.rows.size(); ++i) {
-                if (scroll.rows[i][y]) {
-                    stats.projectedGroups[i] += std::popcount(rows[y]);
+        stats.emptyForegroundGroups += damage.countInside(emptyForeground.tiles);
+        if (stats.nearMask) {
+            stats.emptyNearGroups += damage.countInside(scroll.emptyNear);
+        }
+        for (unsigned i = 0; i < scroll.rows.size(); ++i) {
+            // A uniform origin means every dispatched tile uses it.
+            if (slot.origins[i] & TerrainScroll::uniformOrigin) {
+                stats.projectedGroups[i] += dispatch.x * dispatch.y;
+            } else {
+                TerrainDamage projected;
+                for (unsigned y = 0; y < rows.size(); ++y) {
+                    projected.tiles[y] = scroll.rows[i][y] ? rows[y] : 0u;
                 }
+                stats.projectedGroups[i] += TerrainDamage::countTiles(projected.tiles);
             }
         }
     }
@@ -1766,9 +1774,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 swapchain->setOverlay(next, view.coverage, wiping, blend);
             }
             if (!output.tileCount) {
-                for (auto bits : view.coverage.tiles) {
-                    output.tileCount += std::popcount(bits);
-                }
+                output.tileCount = TerrainDamage::countTiles(view.coverage.tiles);
             }
             ++stats.overlayFrames;
             stats.overlayTiles += output.tileCount;

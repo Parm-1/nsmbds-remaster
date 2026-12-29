@@ -1779,6 +1779,12 @@ static void pixels() {
     t.palette[12288 + 2] = 31 << 5;
     t.palette[12288 + 3] = 31 << 10;
     t.layers[0].rows[0].velocity = 4096;
+    // A solid red screen in a distant part of the same test map.
+    std::fill_n(t.characters + 64 * 64, 64, 1);
+    std::fill_n(t.panels[4], 4, 64);
+    for (unsigned y = 64; y < 76; ++y) {
+        std::fill_n(t.cells[y] + 64, 16, 4);
+    }
     g3::Vulkan gpu(2);
     expectError<std::logic_error>([&] { gpu.submitTerrain({}); });
     gpu.loadTerrain(t);
@@ -1797,6 +1803,26 @@ static void pixels() {
     // Each slot initializes its own indirect command, even for identical grids.
     CHECK(gpu.terrainStats().terrainDispatches == 3);
     CHECK(gpu.terrainStats().terrainDispatchBytes == 3 * 12);
+    // Start with zero red, then change only the selected tiles. Check
+    // all bands, the last run, holes within runs and the ends of both
+    // lists. The 32-column full redraw uses no IDs.
+    for (auto bits : {0x77777777u, 0xfffffff7u, 0x0000000fu, 0x88f0ff07u, 0xf00f08f0u}) {
+        gpu.submitTerrain({256, 256}, true);
+        g3::TerrainDamage damage;
+        for (unsigned y = 0; y < damage.tiles.size(); ++y) {
+            damage.tiles[y] = std::rotl(bits, int(4 * y));
+        }
+        auto start = gpu.terrainStats().terrainGroups;
+        gpu.submitTerrain({1024, 1024}, true, {}, damage);
+        CHECK(gpu.terrainStats().terrainGroups - start == 24u * std::popcount(bits));
+        auto result = gpu.pixels();
+        for (unsigned y = 0; y < 384; ++y) {
+            for (unsigned x = 0; x < 512; ++x) {
+                bool selected = (damage.tiles[y / 16] >> (x / 16)) & 1u;
+                CHECK(unsigned(result[(512 * y + x) * 4]) == (selected ? 251u : 0u));
+            }
+        }
+    }
     // The same byte ID can refer to three different vertical positions.
     // Change the camera so the red pixel lands in the selected band.
     // On row zero, 512 lower tiles precede the single top tile.
@@ -1976,7 +2002,8 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
-    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 1 + sizeof(g3::TerrainDamage::TileHeader)));
+    // Four singles and eight aligned runs in the complete bottom row.
+    CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 8 + sizeof(g3::TerrainDamage::TileHeader)));
     // Geometry left the commands intact. Only the slot that drew the
     // full grid above must switch back to the list shape.
     CHECK(gpu.terrainStats().terrainDispatchBytes - dispatch.terrainDispatchBytes == 12);

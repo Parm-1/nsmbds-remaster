@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    #include <arm_neon.h>
+#endif
 
 namespace g3 {
 // Packed little-endian resident course, shared with terrain.comp. Each 16x16
@@ -64,42 +67,78 @@ struct TerrainDamage {
     std::array<std::uint32_t, 24> tiles{};
     using TileIds = std::array<std::uint16_t, 32 * 24>;
 
-    // Partial rows need at most 31 tile IDs each. Use the last 24
-    // bytes for the numbers of complete rows, one byte per row.
+    // Each aligned quartet is either one horizontal run or at most
+    // three single tiles. These two worst cases fit in the original
+    // 768 bytes, with no padding in the std140 tile buffer.
     using BandIds = std::array<std::uint8_t, 32 * 24>;
-    static constexpr unsigned rowOffset = 31 * 24;
+    static constexpr unsigned runOffset = 24 * 24;
+    static constexpr unsigned maxRuns = 8 * 24;
     using TileHeader = std::array<std::uint32_t, 2>;
 
     struct TileCache {
         struct End {
-            std::uint16_t tiles, rows;
+            std::uint16_t tiles, runs;
         };
         std::array<std::uint32_t, 24> masks{};
-        // ends[y] counts the IDs from row 23 through row y. The extra
-        // zero entry starts a rebuild when even the bottom row changed.
+        // Both sequences start at row 23. The zero entry at 24
+        // also handles a full rebuild after a geometry upload.
         std::array<End, 25> ends{};
 
-        // The first groups handle complete rows. Two exclusive ends
-        // recover the high bits of the remaining bottom-up tile IDs.
         TileHeader header() const {
-            return {32u * ends[0].rows, ends[16].tiles | (std::uint32_t(ends[8].tiles) << 16)};
+            return {4u * ends[0].runs, ends[16].tiles | (std::uint32_t(ends[8].tiles) << 16)};
         }
     };
     struct Upload {
-        unsigned first, count, firstRow, rowCount;
+        unsigned first, count, firstRun, runCount;
         unsigned groups() const {
-            return count + 32 * rowCount;
+            return count + 4 * runCount;
         }
     };
 
-    // Keep both resident prefixes up to the first changed row. Full
-    // row IDs go straight to their final offsets. Stage the partial
-    // tiles in scratch space because packRow uses overlapping stores.
-    // Neither path reads back from the mapped buffer.
-    Upload prepareUpload(BandIds &out, TileCache &slot, std::span<std::byte, 24> rowIds) const {
-        // Keep row and ID indices pointer-sized through the packing loop.
+    // Keep the resident prefixes and stage the rest in a single scratch
+    // buffer. Overlapping stores never touch the mapped device memory.
+    Upload prepareUpload(BandIds &out, TileCache &slot) const {
+        static constexpr auto table = [] {
+            struct Lookup {
+                std::uint64_t partial[4][256];
+                struct Row {
+                    std::uint64_t tile, run;
+                } rows[24];
+                std::uint64_t runs[256];
+                std::uint8_t sizes[256];
+            } t{};
+            for (unsigned y = 0; y < 24; ++y) {
+                // Singles use the row within an eight-row band. A run
+                // ID (y * 8 + x / 4) addresses the entire screen.
+                t.rows[y] = {(y & 7) * 0x2020202020202020ull, y * 0x0808080808080808ull};
+            }
+            for (unsigned mask = 0; mask < 256; ++mask) {
+                // A row contains at most eight runs.
+                for (auto m = mask; m; m &= m - 1) {
+                    t.runs[mask] |= std::uint64_t(std::countr_zero(m)) << (8 * t.sizes[mask]++);
+                }
+                for (unsigned x = 0; x < 4; ++x) {
+                    // Eight input bits yield at most six single tiles.
+                    // The spare bytes hold the run mask and tile count.
+                    unsigned singles = mask, runs = 0, count = 0;
+                    for (unsigned j : {0u, 4u}) {
+                        unsigned span = 15u << j;
+                        if ((mask & span) == span) {
+                            runs |= 1u << (2 * x + j / 4);
+                            singles &= ~span;
+                        }
+                    }
+                    std::uint64_t ids = 0;
+                    for (auto m = singles; m; m &= m - 1) {
+                        ids |= std::uint64_t(8 * x + std::countr_zero(m)) << (8 * count++);
+                    }
+                    t.partial[x][mask] = ids | (std::uint64_t(runs) << 48) | (std::uint64_t(count) << 56);
+                }
+            }
+            return t;
+        }();
+
         std::size_t rows = tiles.size();
-        // Skip four matching rows at a time, then locate the exact boundary.
         while (rows >= 4 && std::memcmp(tiles.data() + rows - 4, slot.masks.data() + rows - 4, 16) == 0) {
             rows -= 4;
         }
@@ -107,78 +146,90 @@ struct TerrainDamage {
             --rows;
         }
         auto first = slot.ends[rows];
-        std::size_t count = first.tiles, full = first.rows;
+        std::size_t count = first.tiles, runs = first.runs;
         while (rows) {
             --rows;
-            slot.masks[rows] = tiles[rows];
-            if (tiles[rows] == ~0u) {
-                rowIds[full++] = std::byte(rows);
-            } else {
-                count = packRow(out, count, rows);
+            auto bits = tiles[rows];
+            slot.masks[rows] = bits;
+            if (bits == ~0u) {
+                auto ids = table.runs[255] | table.rows[rows].run;
+                std::memcpy(out.data() + runOffset + runs, &ids, sizeof(ids));
+                runs += 8;
+            } else if (bits) {
+                auto base = table.rows[rows].tile;
+                std::uint64_t combined = 0;
+                for (unsigned x = 0; x < 4; ++x) {
+                    auto ids = table.partial[x][(bits >> (8 * x)) & 255u];
+                    auto tagged = ids | base;
+                    // The last store can extend two bytes into the run
+                    // area only if there are no previous runs. Every
+                    // earlier run frees three bytes in the single list.
+                    std::memcpy(out.data() + count, &tagged, sizeof(tagged));
+                    count += ids >> 56;
+                    combined |= ids;
+                }
+                auto mask = std::uint8_t(combined >> 48);
+                auto ids = table.runs[mask] | table.rows[rows].run;
+                std::memcpy(out.data() + runOffset + runs, &ids, sizeof(ids));
+                runs += table.sizes[mask];
             }
-            slot.ends[rows] = {std::uint16_t(count), std::uint16_t(full)};
+            slot.ends[rows] = {std::uint16_t(count), std::uint16_t(runs)};
         }
-        return {first.tiles, unsigned(count), first.rows, unsigned(full)};
+        return {first.tiles, unsigned(count), first.runs, unsigned(runs)};
     }
 
+    // Count a complete 96-byte LCD mask. No byte accumulator can
+    // exceed 24 * 8, even when every tile is set.
+    static unsigned countTiles(const std::array<std::uint32_t, 24> &mask) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        // Keep the six vectors on the SIMD side until the final sum.
+        auto total = vdupq_n_u8(0);
+        for (unsigned i = 0; i < mask.size(); i += 4) {
+            auto bytes = vreinterpretq_u8_u32(vld1q_u32(mask.data() + i));
+            total = vaddq_u8(total, vcntq_u8(bytes));
+        }
+        return vaddlvq_u8(total);
+#elif defined(__POPCNT__)
+        unsigned total = 0;
+        for (unsigned i = 0; i < mask.size(); i += 2) {
+            std::uint64_t pair;
+            std::memcpy(&pair, mask.data() + i, sizeof(pair));
+            total += std::popcount(pair);
+        }
+        return total;
+#else
+        // Count pairs, nibbles and bytes in parallel. This loop
+        // vectorizes on baseline x86-64 without a popcount helper.
+        std::uint32_t total = 0;
+        for (auto x : mask) {
+            x -= (x >> 1) & 0x55555555u;
+            x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+            total += (x + (x >> 4)) & 0x0f0f0f0fu;
+        }
+        auto halves = (total & 0x00ff00ffu) + ((total >> 8) & 0x00ff00ffu);
+        return (halves & 0xffffu) + (halves >> 16);
+#endif
+    }
+
+    unsigned countInside(const std::array<std::uint32_t, 24> &mask) const {
+        std::array<std::uint32_t, 24> active;
+        for (unsigned i = 0; i < tiles.size(); ++i) {
+            active[i] = tiles[i] & mask[i];
+        }
+        return countTiles(active);
+    }
+
+    // Uncompressed raster order for callers that need individual tile IDs.
     unsigned packTiles(TileIds &out) const {
-        std::size_t count = 0;
+        unsigned count = 0;
         for (unsigned y = 0; y < tiles.size(); ++y) {
-            count = packRow(out, count, y);
-        }
-        return unsigned(count);
-    }
-
-private:
-    // Bake the horizontal group into each byte-mask lookup. All four
-    // groups then need only the same row value to form their tile IDs.
-    template <class Id> std::size_t packRow(std::array<Id, 32 * 24> &out, std::size_t count, std::size_t y) const {
-        auto bits = tiles[y];
-        if (!bits) {
-            return count;
-        }
-
-        static constexpr auto table = [] {
-            struct Lookup {
-                std::array<Id, 8> offsets[4][256];
-                std::uint8_t counts[256];
-                std::uint64_t rows[24];
-            } t{};
-            for (unsigned i = 0; i < 24; ++i) {
-                t.rows[i] = std::uint64_t{0x2020202020202020} * (i & 7);
+            for (auto row = tiles[y]; row; row &= row - 1) {
+                out[count++] = std::uint16_t(32 * y + std::countr_zero(row));
             }
-            for (unsigned mask = 0; mask < 256; ++mask) {
-                for (auto bits = mask; bits; bits &= bits - 1) {
-                    for (unsigned group = 0; group < 4; ++group) {
-                        t.offsets[group][mask][t.counts[mask]] = group * 8 + std::countr_zero(bits);
-                    }
-                    ++t.counts[mask];
-                }
-            }
-            return t;
-        }();
-        auto row = table.rows[y];
-        for (unsigned x = 0; x < 32; x += 8) {
-            unsigned mask = (bits >> x) & 255;
-            // Even a final eight-byte store fits in the scratch array.
-            // Copy only the active bytes to the device.
-            auto ids = table.offsets[x >> 3][mask];
-            if constexpr (sizeof(Id) == 1) {
-                // Each band restarts the row index after eight rows.
-                auto packed = row | std::bit_cast<std::uint64_t>(ids);
-                std::memcpy(out.data() + count, &packed, sizeof(packed));
-            } else {
-                for (auto &id : ids) {
-                    id |= y * 32;
-                }
-                std::memcpy(out.data() + count, ids.data(), sizeof(ids));
-            }
-            count += table.counts[mask];
         }
         return count;
     }
 
-public:
     static TerrainDamage full() {
         TerrainDamage result;
         result.tiles.fill(~0u);

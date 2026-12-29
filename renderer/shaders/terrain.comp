@@ -57,7 +57,7 @@ layout(std140,binding=4) uniform Camera {
     uint frame, options;
     uvec4 rows[6];
     uvec4 windowWork[13]; // Dispatch header and 96 packed groups
-    uvec4 tileHeader; // Complete-row groups, packed band ends and two map origins
+    uvec4 tileHeader; // Four-tile run groups, packed band ends and two map origins
     uvec4 tileIds[48]; // Sixteen little-endian byte IDs per vector
     uvec4 emptyForeground[6]; // One bit per 8x8 tile in the current view
     uvec4 projectedX[6]; // 24 uint16 offsets per layer, distant first
@@ -307,12 +307,14 @@ uint tileByte(uint index) {
 }
 void main() {
     // A 32-column dispatch starts at the top left. A single column
-    // dispatches the complete rows first, then the individual tiles.
+    // dispatches the four-tile runs first, then the individual tiles.
     uvec2 tile=gl_WorkGroupID.xy;
     if (gl_NumWorkGroups.x==1u) {
         uint full=view.tileHeader.x;
         if (tile.y<full) {
-            tile=uvec2(tile.y&31u,tileByte(744u+(tile.y>>5)));
+            // One byte addresses four adjacent tiles within a row.
+            uint id=4u*tileByte(576u+(tile.y>>2))+(tile.y&3u);
+            tile=uvec2(id&31u,id>>5);
         } else {
             uint index=tile.y-full;
             uint id=tileByte(index);

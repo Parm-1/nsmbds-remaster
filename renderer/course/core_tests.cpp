@@ -177,6 +177,13 @@ static void packedTiles() {
             }
         }
         CHECK(count == size);
+        std::array<std::uint32_t, 24> stripes{};
+        unsigned selected = 0;
+        for (unsigned y = 0; y < stripes.size(); ++y) {
+            stripes[y] = std::rotl(0xd7724a03u, int(y));
+            selected += std::popcount(stripes[y] & damage.tiles[y]);
+        }
+        CHECK(damage.countInside(stripes) == selected);
     };
     check();
     damage.tiles[23] = 1u << 31;
@@ -196,24 +203,26 @@ static void packedTiles() {
     g3::TerrainDamage::TileCache byteCache;
     g3::TerrainDamage::BandIds packed, bytes{};
     auto upload = [&] {
-        constexpr auto tail = g3::TerrainDamage::rowOffset;
-        auto mapped = std::as_writable_bytes(std::span(bytes));
-        auto compact = damage.prepareUpload(packed, byteCache, mapped.subspan<tail>());
+        constexpr auto tail = g3::TerrainDamage::runOffset;
+        auto compact = damage.prepareUpload(packed, byteCache);
+        CHECK(compact.groups() == g3::TerrainDamage::countTiles(damage.tiles));
         CHECK(compact.groups() == damage.packTiles(ids));
-        CHECK(compact.first <= compact.count && compact.count <= g3::TerrainDamage::rowOffset);
-        CHECK(compact.firstRow <= compact.rowCount && compact.rowCount <= 24);
+        CHECK(compact.first <= compact.count && compact.count <= tail);
+        CHECK(compact.firstRun <= compact.runCount && compact.runCount <= 192);
         std::copy(packed.begin() + compact.first, packed.begin() + compact.count, bytes.begin() + compact.first);
+        std::copy(packed.begin() + tail + compact.firstRun, packed.begin() + tail + compact.runCount,
+                  bytes.begin() + tail + compact.firstRun);
         auto [full, ends] = byteCache.header();
         unsigned lower = ends & 65535u, middle = ends >> 16;
-        CHECK(full == compact.rowCount * 32);
-        CHECK(lower <= 248 && lower <= middle && middle <= 496 && middle <= compact.count);
+        CHECK(full == compact.runCount * 4);
+        CHECK(lower <= 192 && lower <= middle && middle <= 384 && middle <= compact.count);
         // Decode the GPU dispatch independently of CPU tile order.
         // Reconstructing the masks catches omissions and duplicates.
         g3::TerrainDamage decoded;
         for (unsigned group = 0; group < compact.groups(); ++group) {
             unsigned tile;
             if (group < full) {
-                tile = 32u * bytes[tail + group / 32] + group % 32;
+                tile = 4u * bytes[tail + group / 4] + group % 4;
             } else {
                 unsigned i = group - full;
                 unsigned band = unsigned(i < lower) + unsigned(i < middle);
@@ -225,7 +234,7 @@ static void packedTiles() {
             decoded.tiles[tile / 32] |= bit;
         }
         CHECK(decoded.tiles == damage.tiles);
-        return compact.first + 32 * compact.firstRow;
+        return compact.first + 4 * compact.firstRun;
     };
     damage = g3::TerrainDamage::full();
     CHECK(upload() == 0 && upload() == 768);
@@ -250,6 +259,18 @@ static void packedTiles() {
     upload();
     damage.tiles[8] ^= 0x01008000u;
     upload();
+    // Three singles in every quartet. The final scratch store may
+    // touch the unused beginning of the run area. Now add the first
+    // possible run at opposite ends of the resident prefix.
+    damage.tiles.fill(0x77777777u);
+    CHECK(upload() == 0);
+    CHECK(upload() == 576);
+    damage.tiles[0] |= 0x80000000u;
+    CHECK(upload() == 552);
+    damage.tiles[0] = 0x77777777u;
+    damage.tiles[23] |= 8;
+    CHECK(upload() == 0);
+    CHECK(upload() == 577);
     // Fill every partial row and exercise the last eight-byte store.
     // Then replace alternating rows, moving both retained prefixes.
     damage.tiles.fill(0x7fffffffu);
