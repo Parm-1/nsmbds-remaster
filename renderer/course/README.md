@@ -1689,23 +1689,40 @@ For the translated Metal kernels `g3_terrainShader`, `g3_actorTerrain`, `g3_wind
 
 ### Compare actor vertex layouts
 
-The [portable model loader](models.cpp) produces full-precision vertices. Many poses have different positions but share texture coordinates, texture parameters and the fourth position component used for animation. The [attribute table](../include/g3/actor_vertices.hpp) stores each distinct set of those four words once. The [Vulkan backend](../src/vulkan.cpp) builds the table at load time. Animation still changes only the instance data and selected pose.
+The [portable model loader](models.cpp) builds full-precision vertices once. Many poses have different positions but share texture coordinates, texture parameters and the fourth position component used for animation. The [Vulkan backend](../src/vulkan.cpp) packs these attributes when loading the actor bank. Animation changes the selected pose and instance data. All three layouts preserve the position bits, triangle order and local indices.
 
-| Route | Vertices | Shared records | Direct bytes | Shared bytes | Reduction |
+| `--actor-vertices` | Per vertex | Per distinct record | Contents |
+| --- | ---: | ---: | --- |
+| `direct` | 36 bytes | None | Original vertex with all attributes |
+| `shared` | 20 bytes | 16 bytes | XYZ, record index, palette mode and RGBA8. The table contains W, S, T and texture. |
+| `compact` | 16 bytes | 20 bytes | The table also holds the palette mode. The last vertex word carries tint and alpha or full RGBA8. |
+
+The [compact layout](../include/g3/actor_vertices.hpp) takes advantage of two properties of the native models. Most vertices have the same red, green and blue components. Saving one intensity byte and one alpha byte leaves two bytes for the record index. The colored water overlays have a Z coordinate of positive zero. Their index goes in the low half of the Z word. The upper half is tagged with `0xffff`, a pattern that no finite float can have. This leaves all four color bytes intact. The [vertex shader](../shaders/actor.vert) uses the GPU's normalized RGBA8 vertex input for both representations to preserve the original rounding before interpolation.
+
+The loader falls back to direct vertices if a table needs more than 65,536 records, palette mode exceeds 16 bits, or the table saves no space. Compact mode also falls back if a colored vertex has any Z bits set, including negative zero, or the input uses the reserved tag. The benchmark rejects a fallback when a specific layout is requested.
+
+These resident sizes include the attribute table and local indices. Each row measures the whole bank loaded for that route. The longer replay preloads the linked courses.
+
+| Route | Vertices | Direct bytes | Shared bytes | Compact bytes | Saved vs shared |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `finish` | 48,677 | 1,228 | 1,802,466 | 1,043,282 | 42.1% |
-| `dodge` | 76,852 | 1,365 | 2,818,290 | 1,610,498 | 42.9% |
-| `dodge-run` | 412,705 | 15,754 | 15,278,772 | 8,927,556 | 41.6% |
+| `finish` | 48,677 | 1,802,466 | 1,043,282 | 854,166 | 18.1% |
+| `loft` | 89,848 | 3,286,146 | 1,870,418 | 1,517,166 | 18.9% |
+| `drain` | 99,298 | 3,634,836 | 2,074,660 | 1,685,296 | 18.8% |
+| `coast` | 114,247 | 4,176,834 | 2,375,986 | 1,926,454 | 18.9% |
+| `hall` | 122,084 | 4,647,906 | 2,745,362 | 2,270,406 | 17.3% |
+| `loft-run` | 425,701 | 15,746,628 | 9,187,476 | 7,548,368 | 17.8% |
 
-Both columns include local indices. The shared size includes the table. Each vertex uses 20 bytes plus one 16-byte record per unique attribute set across the bank. The shader preserves float bits and uses the original normalized RGBA8 color fetch. This avoids a rounding difference observed when unpacking color in shader arithmetic.
+`auto` keeps shared storage on hardware GPUs and direct fetches on software Vulkan. The compact layout is opt-in. The smaller vertex stream trades off against a larger table record and a shader selection. Cache behavior, frame time and energy per frame need hardware measurements.
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --course 3-8 --actor-vertices shared
+build/linux/course/g3_course --rom "$rom" --play --course 3-8 --actor-vertices compact
 python3 renderer/course/benchmark.py --rom "$rom" --route dodge --scale 4 --compare-actor-vertices --runs 6
-build/linux/course/g3_course_tests --verify-dodge-run "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route loft --scale 4 --compare-actor-vertices compact --runs 6
+build/linux/course/g3_course_tests --verify-loft "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-loft-run "$rom" --scale 1 --compact
 ```
 
-`--actor-vertices auto` selects shared storage on hardware GPUs and direct fetches on software Vulkan. Use `direct` or `shared` to test either path. The player falls back to direct storage if the table needs more than 65,536 records, the palette mode needs more than 16 bits, or sharing saves no space. The paired benchmark rejects a fallback, a different draw workload, a changed final image or a different final state. The verification command compares all four channels on every update against a full redraw with direct vertices. The memory figures describe resident data. Timing and energy depend on vertex fetches, the extra table lookup and device caches.
+With no argument, `--compare-actor-vertices` alternates direct and shared layouts. Adding `compact` alternates shared and compact. Both comparisons require matching draw workloads, final images and game state. The verification commands compare all four channels on every update against a full redraw with direct vertices. Omit the trailing `--compact` to verify the original shared layout.
 
 ### Compare actor batching
 
@@ -1972,6 +1989,10 @@ For cross-screen pipes, the renderer reads the 16×32 transition texture from th
 
 [The model loader](models.cpp) decodes the selected MDL0, TEX0 and JNT0 resources from the local cartridge. It samples animation poses once at load time and uploads indexed meshes to device-local memory. Vertices with identical attributes share an index within each pose, preserving texture seams, color and triangle order. Poses with the same triangle order share their 16-bit index sequence. Each draw adds the pose's base vertex, so the combined mesh can exceed 65,535 vertices. Identical poses also share vertex data. Both direct and indirect Vulkan draws use these offsets. A pose ID selects precomputed bounds in constant time.
 
+When looking for matching poses, the loader groups candidates by index count. It still checks the exact count, triangle order and vertex data before sharing a whole pose. It also reuses a scratch array to map vertices to their final indices. The vertex, index and pose arrays matched byte for byte for World 1-1, World 3 Tower and the 18-course replay.
+
+For the 1,395 poses in `loft-run`, Callgrind counted 547.79 million instructions before these changes and 530.75 million after them with shared vertices (3.1% fewer). With compact vertices the count dropped from 563.60 million to 546.56 million (3.0% fewer). The Linux x86-64 release probe measured model construction, packing into a host buffer and destruction with courses already loaded. It excluded texture and palette transfers, Vulkan driver work and gameplay. These savings apply once when loading the models.
+
 During paced play, [FrameChanges](frame_changes.hpp) compares the visible actors before submitting work to Vulkan. When it needs a new list, it exchanges two vectors with the model builder. The renderer consumes a read-only view before the next update. A room change keeps the allocation and resets the camera, terrain masks and draw history. Callers that supply temporary lists still get a private snapshot. The [renderer’s per-image history](../include/g3/actor_history.hpp) tracks what actually reached each image separately.
 
 On the 61,998-update `coast-run` replay, exchanging buffers avoided 53,859 list copies (11,513,996 bytes on Linux x86-64). The comparison buffer grew from 1,040 to 8,788 bytes of peak reserved space and allocated once across all rooms. The [camera](../include/g3/terrain.hpp) also uses a 2,000-byte read-only table for the five coin and timer digits. The packed word still carries the same animation flags and switches to the transition phase during a wipe.
@@ -2110,6 +2131,8 @@ For the translated `g3_actorVertex` entry point, a Metal vertex descriptor can r
 | 7 | Rotation, rope bend or wave phases | Instance | 24 | `.short2` |
 
 For the shared layout, use `g3_sharedActorVertex` from the generated `sharedActorVertex.metal`. Bind the attribute table as a read-only array of `uint4` at vertex buffer 0, with the vertex and instance streams at separate buffer indices. Set the vertex stride to 20 bytes. Location 0 is `.uint4` at offset 0 and location 2 is `.uchar4Normalized` at offset 16. Omit locations 1 and 3. Keep instance attributes 4–7 unchanged. The fourth word of location 0 packs the palette mode in the upper half and the record index in the lower half. Each record holds the float bits of position W, S and T followed by the texture word.
+
+For the compact layout, use `g3_compactActorVertex` from `compactActorVertex.metal`. The vertex stride is 16 bytes. Location 0 is `.uint4` at offset 0 and location 2 is `.uchar4Normalized` at offset 12, so both read the last word. Keep the instance stream unchanged. At vertex buffer 0, each table record contains five scalar `uint` fields in order W, S, T, texture and palette mode. Preserve the 20-byte stride. A Metal `uint4` followed by a `uint` would add padding. The build validates SPIR-V and translates the shader to Metal. Device testing is still required.
 
 Bits 26–27 of attribute 6 select the interpretation of attribute 7. Zero keeps the ordinary rotation or platform transform. One supplies the horizontal and vertical rope bend in 1/128 pixels. Two supplies two signed phases with 65,536 units per revolution. For the wave mesh the low 16 bits of attribute 6 select the texture offset in eight-byte units. Other indexed materials use bits 0–25 for the palette offset.
 

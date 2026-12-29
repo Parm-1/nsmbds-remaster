@@ -146,7 +146,7 @@ The Vulkan backend tracks terrain projection tables separately for each frame in
 
 The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
-The [shared actor vertex layout](renderer/course/README.md#compare-actor-vertex-layouts) stores repeated texture coordinates and animation attributes once. On the 65,597-update replay, the resident mesh data drops from 15.28 MB to 8.93 MB with the same positions, colors and triangle indices. Compare both layouts with `--compare-actor-vertices` in the course benchmark.
+The [actor vertex layouts](renderer/course/README.md#compare-actor-vertex-layouts) share texture coordinates and animation attributes across poses. On the 67,137-update tower replay, the same 425,701 vertices and their indices occupy 15.75 MB in the direct layout, 9.19 MB in the shared layout and 7.55 MB with `--actor-vertices compact`. The compact option preserves the original coordinate bits and uses Vulkan’s normalized color conversion. These figures measure resident data. Hardware timing and energy use remain open questions.
 
 ### Portability and iPad Metal
 

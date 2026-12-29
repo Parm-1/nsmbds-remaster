@@ -373,6 +373,10 @@ struct Cache {
     std::vector<g3::Vertex> vertices;
     std::vector<g3::Index> indices;
     std::vector<g3::ActorPose> poses;
+    // Poses can only share a range when their index counts agree.
+    // Keep the original insertion order within each bucket. Counts
+    // are usually multiples of six, so use a prime number of buckets.
+    std::array<std::vector<unsigned>, 61> byCount;
 
     // At load time each pose appends local indices and its own vertices.
     // Fold identical topology onto an existing range. Only reuse the
@@ -381,7 +385,8 @@ struct Cache {
         a.count = unsigned(indices.size()) - a.first;
         auto local = std::span(indices).subspan(a.first);
         unsigned first = a.first;
-        for (unsigned i = 0; i < poses.size(); ++i) {
+        auto &candidates = byCount[a.count % byCount.size()];
+        for (unsigned i : candidates) {
             auto m = poses[i];
             if (m.count != a.count) {
                 continue;
@@ -409,6 +414,7 @@ struct Cache {
         }
         a.pose = unsigned(poses.size());
         poses.push_back({a.first, a.count, base});
+        candidates.push_back(a.pose);
         return a;
     }
 
@@ -873,13 +879,18 @@ struct Cache {
         // survive. Build the compact indices once, never during gameplay.
         static_assert(sizeof(g3::Vertex) == 9 * sizeof(Word));
         slots.assign(std::bit_ceil(2 * f.vertices.size()), 0);
-        remap.clear();
-        for (auto v : f.vertices) {
+        // Keep the scratch table sized for the largest pose seen.
+        // Every referenced entry is overwritten before reading it.
+        if (remap.size() < f.vertices.size()) {
+            remap.resize(f.vertices.size());
+        }
+        for (size_t i = 0; i < f.vertices.size(); ++i) {
+            auto v = f.vertices[i];
             for (unsigned j = 0; j < 3; ++j) {
                 v.position[j] *= scale;
             }
             if (fixedVertices) {
-                v.position[3] = remap.size() < fixedVertices ? 0.f : 1.f;
+                v.position[3] = i < fixedVertices ? 0.f : 1.f;
             }
             // Position selects a bucket. Compare the complete vertex
             // below, including the normal, texels and material at a seam.
@@ -898,12 +909,12 @@ struct Cache {
                 vertices.push_back(v);
                 slots[slot] = unsigned(vertices.size());
             }
-            remap.push_back(g3::Index(slots[slot] - 1 - base));
+            remap[i] = g3::Index(slots[slot] - 1 - base);
         }
         g3::Actor a{unsigned(indices.size()), unsigned(f.indices.size()), {}};
-        for (auto index : f.indices) {
-            indices.push_back(remap[index]);
-        }
+        indices.resize(indices.size() + f.indices.size());
+        std::transform(f.indices.begin(), f.indices.end(), indices.begin() + a.first,
+                       [&](auto index) { return remap[index]; });
         return finish(a, base);
     }
 };
