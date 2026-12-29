@@ -1144,6 +1144,24 @@ struct Controls {
     static Controls reefRun(unsigned tick) {
         return tick < tower3RunTicks ? tower3Run(tick) : reef(tick - tower3RunTicks);
     }
+    static constexpr unsigned coralTicks = 1760, coralRunTicks = tower3RunTicks + coralTicks;
+    static Controls coral(unsigned tick) {
+        if (tick < reefTicks) {
+            return reef(tick);
+        }
+        if (tick >= coralTicks) {
+            return {};
+        }
+        // Swim over the fish, coast into the shaft, then turn for
+        // the Star Coin in the alcove below the left wall.
+        if (tick < 1510) {
+            return {1, false, tick >= 613 && tick < 1340 && (tick - 613) % 30 < 18};
+        }
+        return {-1, false, (tick >= 1670 && tick < 1678) || (tick >= 1700 && tick < 1708)};
+    }
+    static Controls coralRun(unsigned tick) {
+        return tick < tower3RunTicks ? tower3Run(tick) : coral(tick - tower3RunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -1332,6 +1350,7 @@ struct WaterCurrent {
         std::uint8_t column, drift;
     };
     std::array<Bubble, 3> bubbles{};
+    bool ready = false;
     unsigned age = 0;
     void advance(CourseRandom &random);
     unsigned count() const {
@@ -1887,15 +1906,15 @@ class Stage {
     void setRedTiles(bool solid);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     size_t firstCurrent = 0, lastCurrent = 0;
-    void selectCurrents(int left);
-    void advanceCurrents(int left, const Body &before, int centre);
-    void spawnAngledCoins(int left);
-    void advanceAngledCoins(int left);
+    void selectCurrents(Course::ViewOrigin view);
+    void advanceCurrents(Course::ViewOrigin view, const Body &before, int centre);
+    void spawnAngledCoins(Course::ViewOrigin view);
+    void advanceAngledCoins(Course::ViewOrigin view);
     size_t firstKelp = 0, lastKelp = 0;
     void selectKelp(int left);
-    void spawnBloopers(int left);
+    void spawnBloopers(Course::ViewOrigin view);
     void moveBlooper(Blooper &b);
-    void advanceBloopers(int left);
+    void advanceBloopers(Course::ViewOrigin view);
     void spawnFish(int left);
     void advanceFish(int left, int top);
     void advanceChomp(int left);
@@ -2100,6 +2119,7 @@ public:
     }
     std::vector<MovingCoin> angledCoins;
     size_t nextAngledCoin = 0;
+    std::vector<size_t> pendingCoins, pendingBloopers;
     std::vector<Fish> fish;
     // Root positions never move. Only store the tick at which each
     // plant became active. The renderer can skip offscreen animations.

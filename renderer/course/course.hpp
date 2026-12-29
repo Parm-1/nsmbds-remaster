@@ -285,6 +285,7 @@ struct Course {
     struct FishSpawn {
         int x, y;
         bool large;
+        std::int16_t speed = 0x800;
     };
     struct AngledCoin {
         int x, y, speedX, speedY;
@@ -309,7 +310,11 @@ struct Course {
     size_t fishCapacity() const {
         return fish.size() + fishPerZone * fishZones.size();
     }
-    std::optional<Spawn> rightSign;
+    struct Sign {
+        int x, y;
+        bool small;
+    };
+    std::vector<Sign> rightSigns;
     struct PlantSpawn {
         int x, y;
         bool giant = false, shooting = false;

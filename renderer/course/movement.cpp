@@ -370,6 +370,12 @@ void Stage::place(const Course::Entrance *entry) {
     angledCoins.clear();
     angledCoins.reserve(course->movingCoinCapacity());
     nextAngledCoin = 0;
+    pendingCoins.clear();
+    pendingBloopers.clear();
+    if (course->height > 192) {
+        pendingCoins.reserve(course->angledCoins.size());
+        pendingBloopers.reserve(course->bloopers.size());
+    }
     fish.clear();
     nextFish = nextChomp = nextBlooper = 0;
     kelp.clear();
@@ -383,8 +389,10 @@ void Stage::place(const Course::Entrance *entry) {
     chomp = {};
     fish.reserve(course->fishCapacity());
     fishSchools.assign(course->fishZones.size(), {});
-    // Local stream at underwater room entry on the clean USA route.
-    underwaterRandom.state = 0xdec48d95;
+    // Local stream before the first moving coin is created in each
+    // underwater room on the clean USA route. Coin pulses, currents
+    // and every third Blooper ascent advance this same stream.
+    underwaterRandom.state = course->reefCourse() && course->underwater ? 0x1ce22c8c : 0xdec48d95;
     swoopers.clear();
     swoopers.reserve(course->swoopers.size());
     for (auto at : course->swoopers) {
@@ -715,16 +723,16 @@ void Stage::place(const Course::Entrance *entry) {
         int left = viewOrigin().x;
         firstCurrent = lastCurrent =
             std::ranges::lower_bound(course->currents, left - 64, {}, &Course::Current::x) - course->currents.begin();
-        selectCurrents(left);
+        selectCurrents(viewOrigin());
     }
     if (!course->angledCoins.empty()) {
-        spawnAngledCoins(viewOrigin().x);
+        spawnAngledCoins(viewOrigin());
     }
     if (!course->kelp.empty()) {
         selectKelp(viewOrigin().x);
     }
     if (!course->bloopers.empty()) {
-        spawnBloopers(viewOrigin().x);
+        spawnBloopers(viewOrigin());
     }
     if (roomRules.aquatic) {
         spawnFish(viewOrigin().x);
@@ -1724,14 +1732,17 @@ Body WaterCurrent::particle(unsigned index, unsigned ticks) const {
     return {x * unit + offset[0], y};
 }
 
-void Stage::selectCurrents(int left) {
+void Stage::selectCurrents(Course::ViewOrigin view) {
+    int left = view.x;
     // Enter with a 64-pixel margin and retire at 96. Keep the active
     // range contiguous when backtracking or emerging from a side room.
     while (firstCurrent && currents[firstCurrent - 1].origin.x >= left - 64) {
-        --firstCurrent;
+        auto &jet = currents[--firstCurrent];
+        jet.ready = jet.origin.y <= view.y + 320;
     }
     while (lastCurrent < currents.size() && currents[lastCurrent].origin.x <= left + 320) {
-        ++lastCurrent;
+        auto &jet = currents[lastCurrent++];
+        jet.ready = jet.origin.y <= view.y + 320;
     }
     while (firstCurrent < lastCurrent && currents[firstCurrent].origin.x < left - 96) {
         currents[firstCurrent++].age = 0;
@@ -1741,13 +1752,19 @@ void Stage::selectCurrents(int left) {
     }
 }
 
-void Stage::advanceCurrents(int left, const Body &before, int centre) {
+void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int centre) {
     auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
     }
     for (size_t i = firstCurrent; i < lastCurrent; ++i) {
         auto &jet = currents[i];
+        // A deep shaft can reveal a lower pipe after an adjacent
+        // higher one. Start its particle clock on the following update.
+        if (!jet.ready) {
+            jet.ready = jet.origin.y <= view.y + 320;
+            continue;
+        }
         jet.advance(underwaterRandom);
         auto [x, y, down] = jet.origin;
         // Contact is latched before movement. The impulse changes
@@ -1761,22 +1778,49 @@ void Stage::advanceCurrents(int left, const Body &before, int centre) {
         int push = gPushByDistance[std::min(distance, 7)];
         player.vy += down ? -push : push;
     }
-    selectCurrents(left);
+    selectCurrents(view);
 }
 
-void Stage::spawnAngledCoins(int left) {
-    const auto &records = course->angledCoins;
-    while (nextAngledCoin < records.size() && records[nextAngledCoin].x <= left + swimSpawnAhead) {
-        auto at = records[nextAngledCoin++];
-        if (at.x >= left - 56) {
-            int vx = at.x * unit > player.x ? -at.speedX : at.speedX;
-            bool horizontal = underwaterRandom.choose(2);
-            angledCoins.push_back({{at.x * unit, at.y * unit, vx, at.speedY}, 0, horizontal, at.trail});
+namespace {
+// Course records are sorted by X. Keep only the indices still below
+// the camera so a deep placement never delays the next shallow one.
+// Test the camera from before movement, just like horizontal activation.
+template <class T, class Spawn>
+void enterWaterView(const std::vector<T> &records, size_t &next, std::vector<size_t> &pending, Course::ViewOrigin view,
+                    int margin, int bottom, Spawn spawn) {
+    auto enter = [&](size_t index) {
+        const auto &at = records[index];
+        if (at.x < view.x - margin) {
+            return true;
         }
+        if (at.y > view.y + bottom || at.x > view.x + 256 + margin) {
+            return false;
+        }
+        spawn(at);
+        return true;
+    };
+    if (!pending.empty()) {
+        advanceAndErase(pending, enter);
+    }
+    while (next < records.size() && records[next].x <= view.x + 256 + margin) {
+        if (!enter(next)) {
+            pending.push_back(next);
+        }
+        ++next;
     }
 }
+} // namespace
 
-void Stage::advanceAngledCoins(int left) {
+void Stage::spawnAngledCoins(Course::ViewOrigin view) {
+    enterWaterView(course->angledCoins, nextAngledCoin, pendingCoins, view, 56, 240, [&](const auto &at) {
+        int vx = at.x * unit > player.x ? -at.speedX : at.speedX;
+        bool horizontal = underwaterRandom.choose(2);
+        angledCoins.push_back({{at.x * unit, at.y * unit, vx, at.speedY}, 0, horizontal, at.trail});
+    });
+}
+
+void Stage::advanceAngledCoins(Course::ViewOrigin view) {
+    int left = view.x;
     // The player tests the coin's previous bounds before its movement.
     // Use the same probes as coinContacts, translated into coin space
     // so fractional positions survive all the way to the contact test.
@@ -1828,7 +1872,7 @@ void Stage::advanceAngledCoins(int left) {
             angledCoins.push_back({{x, y, vx, age == 1 ? 784 : 0}, 0, horizontal});
         }
     }
-    spawnAngledCoins(left);
+    spawnAngledCoins(view);
 }
 
 namespace {
@@ -2080,14 +2124,9 @@ void Stage::selectKelp(int left) {
     }
 }
 
-void Stage::spawnBloopers(int left) {
-    const auto &records = course->bloopers;
-    while (nextBlooper < records.size() && records[nextBlooper].x <= left + 328) {
-        auto at = records[nextBlooper++];
-        if (at.x >= left - 72) {
-            bloopers.push_back({{at.x * unit, at.y * unit}});
-        }
-    }
+void Stage::spawnBloopers(Course::ViewOrigin view) {
+    enterWaterView(course->bloopers, nextBlooper, pendingBloopers, view, 72, 248,
+                   [&](const auto &at) { bloopers.push_back({{at.x * unit, at.y * unit}}); });
 }
 
 // ov025/gesso.cpp, AdvanceSink and AdvanceRise. Positive Y is down
@@ -2102,15 +2141,17 @@ void Stage::moveBlooper(Blooper &b) {
     p.vy += std::clamp(targetY - p.vy, -acceleration, acceleration);
     p.x += p.vx;
     p.y += p.vy;
-    bool landed = p.vy >= 0 && (flags(p.x, p.y + radius) & solid);
+    // AdvanceSink checks only the floor. AdvanceRise checks the
+    // underside instead, even during its initial downward drift.
+    bool landed = b.motion != Blooper::Rise && (flags(p.x, p.y + radius) & solid);
     if (landed) {
         p.y = ((p.y + radius) & -tileSize) - radius;
         if (!p.grounded && b.motion == Blooper::Sink) {
             b.motion = Blooper::Rest;
             b.halfFrame = 0;
         }
-    } else if (p.vy < 0 && (flags(p.x, p.y - radius) & solid)) {
-        p.y = ((p.y - radius) & -tileSize) + tileSize + radius;
+    } else if (b.motion == Blooper::Rise && (flags(p.x, p.y - radius + unit) & solid)) {
+        p.y = ((p.y - radius + unit) & -tileSize) + tileSize + radius - unit;
     }
     p.grounded = landed;
     if (p.vx) {
@@ -2145,7 +2186,7 @@ void Stage::moveBlooper(Blooper &b) {
             int distance = player.y - p.y;
             // GetSlotPlayerNodePosRaised adds eight pixels to the
             // head joint. AdvanceSink compares another 16 above it.
-            int head = form == Form::Small ? (swimming ? 8 * unit : 10 * unit + unit / 2) : 16 * unit;
+            int head = form == Form::Small ? (swimming ? 9 : 10) * unit + unit / 2 : 16 * unit;
             if (distance < head + 24 * unit || (!b.riseTimer && std::abs(distance) < 48 * unit)) {
                 bool left = player.x < p.x;
                 if (++b.rises == 3) {
@@ -2164,7 +2205,8 @@ void Stage::moveBlooper(Blooper &b) {
     }
 }
 
-void Stage::advanceBloopers(int left) {
+void Stage::advanceBloopers(Course::ViewOrigin view) {
+    int left = view.x;
     auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     if (swimming) {
         box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
@@ -2199,7 +2241,7 @@ void Stage::advanceBloopers(int left) {
         hitHazard();
         return false;
     });
-    spawnBloopers(left);
+    spawnBloopers(view);
 }
 
 void Stage::spawnFish(int left) {
@@ -2208,7 +2250,7 @@ void Stage::spawnFish(int left) {
         auto at = records[nextFish++];
         bool ahead = at.x * unit > player.x;
         if (at.x >= left - 56 && (ahead || !at.large)) {
-            fish.push_back({{at.x * unit, at.y * unit, ahead ? -0x800 : 0x800, 0}, 0, 0, at.large});
+            fish.push_back({{at.x * unit, at.y * unit, ahead ? -at.speed : at.speed, 0}, 0, 0, at.large});
         }
     }
 }
@@ -5228,10 +5270,17 @@ void Stage::updateStarCoins() {
             if (s.behind != net.behind) {
                 return false;
             }
+            // Both coin types have the same horizontal reach. Test
+            // that first, before selecting either vertical collider.
+            static_assert(gStarCoinRaisedColliderParams.x == gStarCoinColliderParams.x &&
+                          gStarCoinRaisedColliderParams.halfWidth == gStarCoinColliderParams.halfWidth);
+            int dx = player.x + body.x - (s.x * unit + gStarCoinColliderParams.x);
+            if (std::abs(dx) > gStarCoinColliderParams.halfWidth + body.halfWidth) {
+                return false;
+            }
             auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
-            int dx = player.x + body.x - (s.x * unit + box.x);
             int dy = player.y - body.y - (coin.y - box.y);
-            if (std::abs(dx) > box.halfWidth + body.halfWidth || std::abs(dy) > box.halfHeight + body.halfHeight) {
+            if (std::abs(dy) > box.halfHeight + body.halfHeight) {
                 return false;
             }
             starCoinMask |= gStarCoinBitByIndex[s.index];
@@ -5876,10 +5925,12 @@ void Stage::swim(Controls input, bool pressed) {
         p.vx -= std::clamp(p.vx - std::clamp(p.vx, -limit, limit), -0x800, 0x800);
     }
     const auto &a = gAccelerationTable;
+    // The DS compares sign bits. From zero, a leftward stroke
+    // spends one update braking before normal acceleration starts.
     int target = input.direction * limit;
-    int step = !target                                       ? a.mUnderSurfaceNoTargetAcceleration
-               : target * p.vx < 0 || std::abs(p.vx) > limit ? a.mUnderSurfaceBrakeAcceleration
-                                                             : a.mUnderSurfaceAcceleration;
+    int step = !target                                         ? a.mUnderSurfaceNoTargetAcceleration
+               : (target ^ p.vx) < 0 || std::abs(p.vx) > limit ? a.mUnderSurfaceBrakeAcceleration
+                                                               : a.mUnderSurfaceAcceleration;
     p.vx += std::clamp(target - p.vx, -step, step);
     if (standing) {
         enteringWater = false;
@@ -6732,11 +6783,12 @@ void Stage::step(Controls input) {
     int contactY = carried ? std::min(tileY, before.y) : p.y;
     if (roomRules.aquatic) {
         if (!currents.empty()) {
-            advanceCurrents(old.x, before, centre);
+            advanceCurrents(old, before, centre);
         }
-        if (!angledCoins.empty() || (nextAngledCoin < course->angledCoins.size() &&
-                                     course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
-            advanceAngledCoins(old.x);
+        if (!angledCoins.empty() || !pendingCoins.empty() ||
+            (nextAngledCoin < course->angledCoins.size() &&
+             course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
+            advanceAngledCoins(old);
         }
         if (!course->chomps.empty()) {
             advanceChomp(old.x);
@@ -6859,15 +6911,19 @@ void Stage::step(Controls input) {
         if (!course->kelp.empty()) {
             selectKelp(old.x);
         }
-        if (!course->bloopers.empty()) {
-            advanceBloopers(old.x);
+        if (!bloopers.empty() || !pendingBloopers.empty() ||
+            (nextBlooper < course->bloopers.size() && course->bloopers[nextBlooper].x <= old.x + 328)) {
+            advanceBloopers(old);
             if (deathTicks || transform) {
                 return;
             }
         }
-        advanceFish(old.x, old.y);
-        if (deathTicks || transform) {
-            return;
+        if (!fish.empty() || !fishSchools.empty() ||
+            (nextFish < course->fish.size() && course->fish[nextFish].x <= old.x + swimSpawnAhead)) {
+            advanceFish(old.x, old.y);
+            if (deathTicks || transform) {
+                return;
+            }
         }
     }
     if (!course->ironBalls.empty()) {

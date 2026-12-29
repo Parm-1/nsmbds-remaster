@@ -1122,7 +1122,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             if (room->redSwitch) {
                 redRoom = room.get();
             }
-            hasRightSign |= room->rightSign.has_value();
+            hasRightSign |= !room->rightSigns.empty();
             hasAngledCoins |= !room->angledCoins.empty();
             hasCurrents |= !room->currents.empty();
             hasChomp |= !room->chomps.empty();
@@ -1183,7 +1183,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                room->rightSign.has_value() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
+                room->rightSigns.size() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
                     room->kelp.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
                     room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
@@ -3457,8 +3457,15 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     for (auto &b : stage.shots) {
         sprite(shot[(stage.ticks / 2) % 4], b, b.vx < 0 ? -1 : 1, 0.2f);
     }
-    if (auto sign = stage.room().rightSign) {
-        add(rightSign, {sign->x * Body::unit, sign->y * Body::unit}, 1, 0.72f, 32);
+    for (const auto &sign : stage.room().rightSigns) {
+        int x = sign.x - int(view.x), y = sign.y - int(view.y);
+        int reach = sign.small ? 16 : 32;
+        if (x < -reach || x > 256 + reach || y < -16 || y > 192 + reach * 2) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(rightSign);
+        draw.scaleY = sign.small ? 0.5f : 1.f;
+        draw.anchor = {float(x), float(y), draw.scaleY, 0.72f};
     }
     if (stage.hasAquaticActors()) {
         for (const auto &jet : stage.activeCurrents()) {

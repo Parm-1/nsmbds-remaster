@@ -358,7 +358,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bloopers.clear();
     c.kelp.clear();
     c.bitePath.clear();
-    c.rightSign.reset();
+    c.rightSigns.clear();
     c.groundPlants.clear();
     c.plantHeads.clear();
     c.shootingPoses.clear();
@@ -520,8 +520,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             continue;
         }
         // Unscaled Yajirusi, pointing right without a pivot offset.
-        if (c.beachCourse() && kind == 0x5d && !word(entry, 6) && dword(entry, 8) == 1) {
-            c.rightSign = {x + 8, y + 16};
+        if (c.beachCourse() && kind == 0x5d && !word(entry, 6)) {
+            // Unrotated Yajirusi. The small sign shares the same base and model.
+            auto settings = dword(entry, 8);
+            if (settings == 1 || settings == 0x10001) {
+                c.rightSigns.push_back({x + 8, y + 16, settings == 0x10001});
+            }
         }
         if (c.coastCourse() && address.area == 2 && kind == 0x71 && !word(entry, 6) && !dword(entry, 8)) {
             c.chomps.push_back({x + 8, y + 16});
@@ -537,9 +541,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Ordinary Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
-        if (c.beachCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6) &&
-            !dword(entry, 8)) {
-            c.fish.push_back({x + 8, y + 16, kind == 0xcf});
+        if (c.beachCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if (!settings) {
+                c.fish.push_back({x + 8, y + 16, kind == 0xcf});
+            } else if (kind == 0x1f && settings == 0x1000) {
+                // Bob kind 1 selects the slower horizontal speed. The
+                // plain palette suppresses vertical motion without a trail.
+                c.fish.push_back({x + 8, y + 16, false, 0x400});
+            }
         }
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
             c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
@@ -881,9 +891,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The vertical water currents originate at the centre of a
         // two-tile rim. The downward emitter starts below the second tile.
-        if (c.beachCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !word(entry, 6) &&
-            !dword(entry, 8)) {
-            c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
+        if (c.beachCourse() && address.area == 2 && (kind == 0x30 || kind == 0x31) && !dword(entry, 8)) {
+            // CourseTableRecord::mCourseFlags enables the first group
+            // of pipe jets on entry to the reef. Later switches are separate.
+            unsigned event = word(entry, 6);
+            if (!event || (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
+                c.currents.push_back({x + 16, y + (kind == 0x31 ? 32 : 0), kind == 0x31});
+            }
         }
         // Coin::AdvanceAngledMoveWithTrail. The low nibble selects
         // individual coins (1) or a trail creator (2). Both creators
