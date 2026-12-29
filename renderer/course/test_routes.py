@@ -20,10 +20,15 @@ assert paired_times([1, 2], [1]) is None
 # A shared upload saves space and leaves the local index stream intact.
 direct = dict(actor_vertices='3', actor_table_bytes='0', actor_index_bytes='12', actor_mesh_bytes='120')
 shared = dict(direct, actor_table_bytes='16', actor_mesh_bytes='88')
+narrow = dict(direct, actor_table_bytes='20', actor_mesh_bytes='80')
+check_actor_mesh(narrow, 'compact')
 check_actor_mesh(direct, 'direct')
 check_actor_mesh(shared, 'shared')
 check_actor_mesh(direct, 'auto')
 for mesh, mode in (({}, 'auto'), (direct, 'shared'), (shared, 'direct'),
+                   (narrow, 'shared'), (shared, 'compact'), (direct, 'compact'),
+                   (dict(narrow, actor_table_bytes='16', actor_mesh_bytes='76'), 'compact'),
+                   (dict(narrow, actor_table_bytes='60', actor_mesh_bytes='120'), 'compact'),
                    (dict(shared, actor_mesh_bytes='120'), 'shared'),
                    (dict(shared, actor_table_bytes='17', actor_mesh_bytes='89'), 'shared'),
                    (dict(shared, actor_table_bytes='48', actor_mesh_bytes='120'), 'shared')):

@@ -35,6 +35,25 @@ static size_t verifyVertexTable(std::span<const g3::Vertex> vertices) {
     return table->attributes.size();
 }
 
+static size_t verifyCompactVertices(std::span<const g3::Vertex> vertices) {
+    auto table = g3::CompactActorVertexTable::pack(vertices);
+    CHECK(table && table->references.size() == vertices.size());
+    CHECK(table->sizeBytes() < vertices.size_bytes());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        auto p = table->point(i, vertices[i]);
+        // Decode independently in the same order as the vertex shader.
+        bool flat = (p[2] >> 16) == 0xffffu;
+        unsigned id = (flat ? p[2] : p[3]) & 0xffffu;
+        CHECK(id < table->attributes.size());
+        auto attr = table->attributes[id];
+        auto color = flat ? p[3] : (p[3] & 0xff000000u) | (((p[3] >> 16) & 255u) * 0x010101u);
+        std::array<g3::Word, 9> decoded{p[0],    p[1],  flat ? 0u : p[2], attr[0], attr[1],
+                                        attr[2], color, attr[3],          attr[4]};
+        CHECK((decoded == std::bit_cast<std::array<g3::Word, 9>>(vertices[i])));
+    }
+    return table->attributes.size();
+}
+
 static void actorVertexTable() {
     using Table = g3::ActorVertexTable;
     CHECK(!Table::pack({}));
@@ -49,8 +68,21 @@ static void actorVertexTable() {
     vertices[6].rgba = 0x80ff00aau;
     vertices[7].position = {-0.f, 5.f, -2.75f, 1.f / 7.f};
     CHECK(verifyVertexTable(vertices) == 6);
+    // Palette variants use distinct records. The colored flat point
+    // shares a record with opaque and translucent shades of gray.
+    vertices[7].rgba = 0x40bcbcbcu;
+    CHECK(verifyCompactVertices(vertices) == 7);
+    auto incompatible = vertices;
+    incompatible[6].position[2] = -0.f;
+    CHECK(!g3::CompactActorVertexTable::pack(incompatible));
+    incompatible[6].position[2] = 1.f;
+    CHECK(!g3::CompactActorVertexTable::pack(incompatible));
+    incompatible[6].position[2] = std::bit_cast<float>(0xffff0000u);
+    incompatible[6].rgba = 0xffffffffu;
+    CHECK(!g3::CompactActorVertexTable::pack(incompatible));
     vertices[5].paletteMode = 0x10000;
     CHECK(!Table::pack(vertices));
+    CHECK(!g3::CompactActorVertexTable::pack(vertices));
     // One isolated vertex cannot save space. A large repeated bank may use
     // the very last address, then needs the direct format on overflow.
     CHECK(!Table::pack(std::span(vertices).first(1)));
@@ -60,8 +92,10 @@ static void actorVertexTable() {
     }
     bank.push_back(bank.back());
     CHECK(verifyVertexTable(bank) == Table::capacity);
+    CHECK(verifyCompactVertices(bank) == Table::capacity);
     bank.back().t = 0.25f;
     CHECK(!Table::pack(bank));
+    CHECK(!g3::CompactActorVertexTable::pack(bank));
 }
 
 static void pacing() {
@@ -5632,6 +5666,7 @@ static std::array<Address, 3> skywayRun(const Cartridge &cart) {
                         std::span<const g3::ActorPose> poses) override {
             Resources::loadActors(vertices, indices, poses);
             verifyVertexTable(vertices);
+            verifyCompactVertices(vertices);
             // The continuous route loads both opacities at once. Verify
             // the two index ranges meet the shared strip without a gap.
             CHECK(tints[0] && tints[1] && tints[0] != tints[1]);

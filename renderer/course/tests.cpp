@@ -322,6 +322,37 @@ static void changes() {
     CHECK(stable.sceneryDamage().tiles[2] == 0x18 && stable.sceneryDamage().tiles[3] == 0x18);
 }
 
+static void compactActorPixels() {
+    g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::Shared, g3::ActorBatching::Auto, g3::TerrainThreads::Auto,
+                   g3::ActorClears::Bounds, g3::NearMask::Auto, g3::ActorVertices::Compact);
+    auto terrain = std::make_unique<g3::Terrain>();
+    gpu.loadTerrain(*terrain);
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffbdbdbd, 0, 0},
+                             {{8, 0, 0, 1}, 0, 0, 0xffbdbdbd, 0, 0},
+                             {{0, -8, 0, 1}, 0, 0, 0xffbdbdbd, 0, 0}};
+    g3::Index indices[] = {0, 1, 2};
+    g3::Actor actor{0, 3, {32, 32, 1, .5f}};
+    auto check = [&](unsigned color, float depth, bool packed) {
+        for (auto &v : vertices) {
+            v.rgba = color;
+            v.position[2] = depth;
+        }
+        gpu.loadActors(vertices, indices);
+        CHECK(gpu.terrainStats().actorTableBytes == (packed ? 20u : 0u));
+        CHECK(gpu.terrainStats().actorMeshBytes == (packed ? 3 * 16 + 20 : sizeof(vertices)) + sizeof(indices));
+        gpu.submitTerrain({}, true, std::span(&actor, 1), g3::TerrainDamage::full());
+        auto p = gpu.pixels().subspan(4 * (2 * 32 * 512 + 2 * 32), 3);
+        CHECK((unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16)) == (color & 0xffffffu));
+    };
+    // Switch pipelines twice. The old descriptor and cached commands
+    // must never outlive the mesh layout they were recorded against.
+    check(0xffbdbdbdu, -2.75f, true);
+    check(0xff674523u, 1.f, false);
+    check(0xff674523u, 0.f, true);
+    check(0xffeaeaeau, -0.f, true);
+}
+
 // The previous image can be sampled by a different slot, even before the
 // producer's fence signals. Exercise changes and cache hits without a drain.
 static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears = g3::ActorClears::Bounds) {
@@ -2521,7 +2552,7 @@ static void pipeRoute(const Cartridge &rom) {
 // Optional integration test with a cartridge. Validate every retained
 // pixel, including ticks skipped by the interactive path. Readbacks and
 // the second Vulkan device belong only to this test.
-static void verifyTiles(const char *path, std::string_view mode, unsigned scale) {
+static void verifyTiles(const char *path, std::string_view mode, unsigned scale, bool compact) {
     bool stars = mode == "--verify-castle-stars";
     bool desert = mode == "--verify-desert";
     bool dunes = mode == "--verify-dunes";
@@ -2636,7 +2667,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                       : rectangles    ? g3::ActorClears::Rectangles
                       : retained      ? g3::ActorClears::Retained
                                       : g3::ActorClears::Spans,
-                      g3::NearMask::On, g3::ActorVertices::Shared),
+                      g3::NearMask::On, compact ? g3::ActorVertices::Compact : g3::ActorVertices::Shared),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
              g3::NearMask::Off, g3::ActorVertices::Direct);
@@ -2650,6 +2681,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     CHECK(sharedMesh.actorIndexBytes == directMesh.actorIndexBytes &&
           sharedMesh.actorVertexCount == directMesh.actorVertexCount);
     CHECK(sharedMesh.actorMeshBytes < directMesh.actorMeshBytes);
+    CHECK(sharedMesh.actorMeshBytes == sharedMesh.actorTableBytes + sharedMesh.actorIndexBytes +
+                                           sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
     auto ticks = loft        ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
@@ -3076,6 +3109,10 @@ int main(int argc, char **argv) {
         verifyAtlas(argv[2]);
         return 0;
     }
+    bool compact = argc >= 4 && std::string_view(argv[argc - 1]) == "--compact";
+    if (compact) {
+        --argc;
+    }
     if ((argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--scale")) &&
         (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
          mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
@@ -3111,7 +3148,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        verifyTiles(argv[2], mode, scale);
+        verifyTiles(argv[2], mode, scale, compact);
         return 0;
     }
     if (argc > 2) {
@@ -3125,7 +3162,7 @@ int main(int argc, char **argv) {
                                     "dodge,dodge-run,doorway,doorway-run,loft,loft-run,"
                                     "swim-hit,chomp,bounds,bounds-run,"
                                     "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
-                                    "[--scale N]");
+                                    "[--scale N] [--compact]");
     }
     parser();
     movement();
@@ -3152,6 +3189,7 @@ int main(int argc, char **argv) {
     projectionPixels(4);
     coveredPixels(1);
     coveredPixels(4);
+    compactActorPixels();
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);
     sharedActorPixels(g3::ActorBatching::Instanced, g3::ActorClears::Rows);

@@ -113,11 +113,18 @@ def check_actor_mesh(fields, requested=None):
                                       ('actor_vertices', 'actor_table_bytes', 'actor_index_bytes', 'actor_mesh_bytes'))
     except (KeyError, ValueError):
         raise SystemExit('Missing actor mesh counters')
-    if (count <= 0 or indices <= 0 or indices % 2 or table % 16 or table < 0 or table > 65536 * 16
-            or table >= count * 16
-            or size != indices + table + count * (20 if table else 36)):
+    points = size - indices - table
+    if count <= 0 or indices <= 0 or indices % 2 or table < 0:
         raise SystemExit('Inconsistent actor mesh allocation')
-    if requested in ('shared', 'direct') and bool(table) != (requested == 'shared'):
+    if not table and points == count * 36:
+        layout = 'direct'
+    elif table and points == count * 20 and table % 16 == 0 and table // 16 <= min(65536, count - 1):
+        layout = 'shared'
+    elif table and points == count * 16 and table % 20 == 0 and table // 20 <= min(65536, count - 1):
+        layout = 'compact'
+    else:
+        raise SystemExit('Inconsistent actor mesh allocation')
+    if requested in ('shared', 'direct', 'compact') and requested != layout:
         raise SystemExit(f'Player did not use {requested} actor vertices. Discarding timing.')
 
 
@@ -544,7 +551,8 @@ def compare(args, route):
     elif args.compare_window_splits:
         targets = {'on': args.player.resolve(), 'split': args.player.resolve()}
     elif args.compare_actor_vertices:
-        targets = {'direct': args.player.resolve(), 'shared': args.player.resolve()}
+        layouts = ('shared', 'compact') if args.compare_actor_vertices == 'compact' else ('direct', 'shared')
+        targets = {layout: args.player.resolve() for layout in layouts}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_clears:
@@ -720,9 +728,9 @@ def main():
                             help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-instancing', action='store_true',
                             help='alternate automatic single-instance draws and grouped instances in the same build')
-    comparison.add_argument('--compare-actor-vertices', action='store_true',
-                            help='alternate direct and shared actor vertices with identical scene work')
-    parser.add_argument('--actor-vertices', choices=('auto', 'direct', 'shared'),
+    comparison.add_argument('--compare-actor-vertices', nargs='?', const='shared', choices=('shared', 'compact'),
+                            help='compare direct with shared vertices, or pass compact for shared vs compact')
+    parser.add_argument('--actor-vertices', choices=('auto', 'direct', 'shared', 'compact'),
                         help='choose the vertex layout for all runs')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')

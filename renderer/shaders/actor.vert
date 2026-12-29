@@ -1,7 +1,12 @@
 #version 450
 // Immutable, posed vertices in course pixel units. The host only supplies
 // the screen-space transform and palette for each visible object.
-#ifdef SHARED_ATTRIBUTES
+#ifdef COMPACT_ATTRIBUTES
+layout(location=0) in uvec4 point;
+// Scalar fields give a 20-byte std430 stride in both SPIR-V and Metal.
+struct Attribute { uint w, s, t, tex, mode; };
+layout(std430,binding=1) readonly buffer Attributes { Attribute values[]; };
+#elif defined(SHARED_ATTRIBUTES)
 layout(location=0) in uvec4 point;
 layout(std430,binding=1) readonly buffer Attributes { uvec4 values[]; };
 #else
@@ -18,7 +23,15 @@ layout(location=5) in float scaleY;
 layout(location=6) in uint appearance;
 layout(location=7) in ivec2 turn;
 void main() {
-#ifdef SHARED_ATTRIBUTES
+#ifdef COMPACT_ATTRIBUTES
+    // Location 2 reads the same last word as normalized RGBA8. Use
+    // the device's vertex conversion for both the tint and the alpha.
+    bool fullColor = (point.z >> 16) == 65535u;
+    Attribute record = values[(fullColor ? point.z : point.w) & 65535u];
+    vec4 position = uintBitsToFloat(uvec4(point.xy, fullColor ? 0u : point.z, record.w));
+    vec2 coord = uintBitsToFloat(uvec2(record.s, record.t));
+    uvec2 params = uvec2(record.tex, record.mode);
+#elif defined(SHARED_ATTRIBUTES)
     uvec4 record = values[point.w & 65535u];
     vec4 position = uintBitsToFloat(uvec4(point.xyz, record.x));
     vec2 coord = uintBitsToFloat(record.yz);
@@ -28,7 +41,11 @@ void main() {
     float horizontal = anchor.z;
     float vertical = scaleY;
     uv = coord;
+#ifdef COMPACT_ATTRIBUTES
+    color = fullColor ? rgba : rgba.bbba;
+#else
     color = rgba;
+#endif
     material = params;
     if ((appearance & 0x80000000u) != 0u) {
         vec2 cs = vec2(turn) / 4096.0;

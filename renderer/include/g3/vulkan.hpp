@@ -27,7 +27,7 @@ enum class ColorBuffering { PerSlot, Shared };
 enum class ActorBatching { Fixed, Auto, Instanced };
 // Shared uses a lossless attribute table if it fits and saves space.
 // Auto keeps direct vertex fetches on software Vulkan devices.
-enum class ActorVertices { Auto, Direct, Shared };
+enum class ActorVertices { Auto, Direct, Shared, Compact };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
 // Retained preserves color outside a tile-aligned update rectangle.

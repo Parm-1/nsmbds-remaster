@@ -21,6 +21,7 @@
 #include "actorTerrain.h"
 #include "actorVertex.h"
 #include "sharedActorVertex.h"
+#include "compactActorVertex.h"
 #include "clearVertex.h"
 #include "spanVertex.h"
 #include "rectVertex.h"
@@ -536,8 +537,9 @@ struct Vulkan::Impl {
     // slot remains available to the span clear and DS polygon shaders.
     vk::DeviceSize meshVertexOffset = 0, meshIndexOffset = 0;
     vk::DescriptorSet actorSet;
-    bool shareAttributes = false;
-    std::array<vk::UniquePipeline, 2> actorPipelines, blendedActorPipelines;
+    enum class Mesh { Direct, Shared, Compact };
+    Mesh requestedMesh = Mesh::Direct, activeMesh = Mesh::Direct;
+    std::array<vk::UniquePipeline, 3> actorPipelines, blendedActorPipelines;
     vk::UniquePipeline rowPipeline;
     ActorCoverage bounds;
     // Single-producer scratch. Recorded indirect draws read only slot data.
@@ -626,7 +628,7 @@ struct Vulkan::Impl {
                                     vk::MemoryPropertyFlags preferred = {});
     Buffer buffer(unsigned bytes, vk::BufferUsageFlags flags, bool mapped, bool unified = false);
     Target target(Format format, vk::ImageUsageFlags usage, vk::ImageAspectFlagBits aspect, vk::Extent2D size);
-    vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false, bool shared = false);
+    vk::Pipeline pipeline(const Batch &batch, bool packed, bool actor = false, Mesh mesh = Mesh::Direct);
     enum class Draw { Geometry, Actors, ClearRows };
     vk::UniquePipeline makePipeline(const Batch &b, const vk::PipelineShaderStageCreateInfo (&stages)[2],
                                     const vk::PipelineVertexInputStateCreateInfo &input, Draw draw);
@@ -999,16 +1001,21 @@ void Vulkan::Impl::initSlot(Slot &slot) {
     slot.fence = device->createFenceUnique({});
 }
 
-vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor, bool shared) {
-    auto &p = actor ? (b.blend ? blendedActorPipelines : actorPipelines)[shared]
+vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor, Mesh mesh) {
+    auto &p = actor ? (b.blend ? blendedActorPipelines : actorPipelines)[unsigned(mesh)]
                     : pipelines[pipelineKey(b) + (packed ? 32 * 9 : 0)];
     if (p) {
         return *p;
     }
     vk::UniqueShaderModule pose;
     if (actor) {
-        pose = shared ? device->createShaderModuleUnique({{}, sizeof(sharedActorVertex), sharedActorVertex})
-                      : device->createShaderModuleUnique({{}, sizeof(actorVertex), actorVertex});
+        if (mesh == Mesh::Compact) {
+            pose = device->createShaderModuleUnique({{}, sizeof(compactActorVertex), compactActorVertex});
+        } else if (mesh == Mesh::Shared) {
+            pose = device->createShaderModuleUnique({{}, sizeof(sharedActorVertex), sharedActorVertex});
+        } else {
+            pose = device->createShaderModuleUnique({{}, sizeof(actorVertex), actorVertex});
+        }
     }
     vk::PipelineShaderStageCreateInfo stages[] = {{{},
                                                    Shader::eVertex,
@@ -1035,12 +1042,13 @@ vk::Pipeline Vulkan::Impl::pipeline(const Batch &b, bool packed, bool actor, boo
                                                    {6, 1, Format::eR32Uint, offsetof(ActorInstance, paletteShift)},
                                                    {7, 1, Format::eR16G16Sint, offsetof(ActorInstance, turn)}};
     vk::PipelineVertexInputStateCreateInfo input;
-    if (shared) {
-        // Point and color occupy locations 0 and 2. The instance
-        // stream at locations 4..7 is identical for both layouts.
-        bindings[0].stride = sizeof(ActorVertexTable::Point);
+    if (mesh != Mesh::Direct) {
+        // Both table layouts fetch the last word as normalized color.
+        // In compact points it also supplies the grayscale record index.
+        bindings[0].stride =
+            mesh == Mesh::Compact ? sizeof(CompactActorVertexTable::Point) : sizeof(ActorVertexTable::Point);
         attrs[2] = vk::VertexInputAttributeDescription(0, 0, Format::eR32G32B32A32Uint, 0);
-        attrs[3] = vk::VertexInputAttributeDescription(2, 0, Format::eR8G8B8A8Unorm, 16);
+        attrs[3] = vk::VertexInputAttributeDescription(2, 0, Format::eR8G8B8A8Unorm, bindings[0].stride - 4);
         input = vk::PipelineVertexInputStateCreateInfo({}, 2, bindings, 6, attrs + 2);
     } else if (!packed) {
         input = vk::PipelineVertexInputStateCreateInfo({}, actor ? 2u : 1u, bindings, actor ? 8u : 4u, attrs);
@@ -1873,9 +1881,12 @@ Vulkan::Vulkan(unsigned scale, bool timestamps, Surface *window, DevicePreferenc
                ActorVertices vertices)
     : impl(
           std::make_unique<Impl>(scale, timestamps, window, preference, mode, color, batching, threads, clears, mask)) {
-    impl->shareAttributes =
-        vertices == ActorVertices::Shared ||
-        (vertices == ActorVertices::Auto && impl->properties.deviceType != vk::PhysicalDeviceType::eCpu);
+    if (vertices == ActorVertices::Compact) {
+        impl->requestedMesh = Impl::Mesh::Compact;
+    } else if (vertices == ActorVertices::Shared ||
+               (vertices == ActorVertices::Auto && impl->properties.deviceType != vk::PhysicalDeviceType::eCpu)) {
+        impl->requestedMesh = Impl::Mesh::Shared;
+    }
 }
 Vulkan::~Vulkan() = default;
 std::string_view Vulkan::deviceName() const {
@@ -1956,31 +1967,44 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     if (!v.normal.combined) {
         v.initCompositor(true, true);
     }
-    auto table = v.shareAttributes ? ActorVertexTable::pack(vertices) : std::nullopt;
-    if (table && !v.actorSet) {
+    std::optional<ActorVertexTable> table;
+    std::optional<CompactActorVertexTable> compact;
+    if (v.requestedMesh == Impl::Mesh::Compact) {
+        compact = CompactActorVertexTable::pack(vertices);
+    } else if (v.requestedMesh == Impl::Mesh::Shared) {
+        table = ActorVertexTable::pack(vertices);
+    }
+    auto mesh = table || compact ? v.requestedMesh : Impl::Mesh::Direct;
+    bool shared = mesh != Impl::Mesh::Direct;
+    if (shared && !v.actorSet) {
         v.actorSet = v.device->allocateDescriptorSets({*v.descriptorPool, *v.setLayout}).front();
     }
-    v.pipeline({0, 0, 0, 3, false, true, false}, false, true, table.has_value());
+    v.pipeline({0, 0, 0, 3, false, true, false}, false, true, mesh);
     if (v.rowPass && !v.rowPipeline) {
         v.initRowClear();
     }
     // Prefer a single coherent device-local allocation on shared-memory
     // hardware. The first queue submission makes the host writes visible.
-    const unsigned vertexOffset = table ? table->tableBytes() : 0;
-    const unsigned indexOffset = table ? table->sizeBytes() : vertices.size_bytes();
+    const unsigned vertexOffset = compact ? compact->tableBytes() : table ? table->tableBytes() : 0;
+    const unsigned indexOffset = compact ? compact->sizeBytes() : table ? table->sizeBytes() : vertices.size_bytes();
     const unsigned size = (indexOffset + indices.size_bytes() + 3) & ~3u;
     auto usage = Usage::eTransferDst | Usage::eVertexBuffer | Usage::eIndexBuffer;
-    if (table) {
+    if (shared) {
         usage |= Usage::eStorageBuffer;
     }
     auto meshes = v.buffer(size, usage, false, true);
     auto write = [&](std::byte *dst) {
-        if (table) {
-            std::memcpy(dst, table->attributes.data(), vertexOffset);
+        auto writeTable = [&](const auto &packed) {
+            std::memcpy(dst, packed.attributes.data(), vertexOffset);
             for (size_t i = 0; i < vertices.size(); ++i) {
-                auto p = table->point(i, vertices[i]);
-                std::memcpy(dst + vertexOffset + i * sizeof(p), p.data(), sizeof(p));
+                auto point = packed.point(i, vertices[i]);
+                std::memcpy(dst + vertexOffset + i * sizeof(point), point.data(), sizeof(point));
             }
+        };
+        if (compact) {
+            writeTable(*compact);
+        } else if (table) {
+            writeTable(*table);
         } else {
             std::memcpy(dst, vertices.data(), vertices.size_bytes());
         }
@@ -2003,7 +2027,7 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
         cmd->copyBuffer(*data.buffer, *meshes.buffer, vk::BufferCopy(0, 0, size));
         vk::MemoryBarrier visible(Access::eTransferWrite, Access::eVertexAttributeRead | Access::eIndexRead);
         vk::PipelineStageFlags stages = Stage::eVertexInput;
-        if (table) {
+        if (shared) {
             stages |= Stage::eVertexShader;
             visible.dstAccessMask |= Access::eShaderRead;
         }
@@ -2017,9 +2041,10 @@ void Vulkan::loadActors(std::span<const Vertex> vertices, std::span<const Index>
     }
     v.invalidateActors();
     std::swap(v.meshes, meshes);
+    v.activeMesh = mesh;
     v.meshVertexOffset = vertexOffset;
     v.meshIndexOffset = indexOffset;
-    if (table) {
+    if (shared) {
         vk::DescriptorBufferInfo textures(*v.vram.buffer, 0, vramSize);
         vk::DescriptorBufferInfo attributes(*v.meshes.buffer, 0, vertexOffset);
         constexpr auto ssbo = vk::DescriptorType::eStorageBuffer;
@@ -2167,7 +2192,7 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
     auto renderPass = slot.partial ? *retainedPass : rowPass ? *rowPass : *pass;
     cmd.beginRenderPass({renderPass, *slot.output3D->framebuffer, area, clear}, vk::SubpassContents::eInline);
     cmd.setViewport(0, vk::Viewport(0, 0, float(extent.width), float(extent.height), 0, 1));
-    bool shared = meshVertexOffset != 0;
+    bool shared = activeMesh != Mesh::Direct;
     if (!shared || stats.clearSpansPerRow == 4) {
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, slot.graphics, {});
     }
@@ -2191,8 +2216,8 @@ void Vulkan::Impl::drawActors(Slot &slot, std::span<const Actor> actors, vk::Rec
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *layout, 0, actorSet, {});
     }
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                     slot.blending ? pipeline({0, 0, 0, 3, true, true, false}, false, true, shared)
-                                   : *actorPipelines[shared]);
+                     slot.blending ? pipeline({0, 0, 0, 3, true, true, false}, false, true, activeMesh)
+                                   : *actorPipelines[unsigned(activeMesh)]);
     cmd.bindVertexBuffers(0, *meshes.buffer, meshVertexOffset);
     cmd.bindIndexBuffer(*meshes.buffer, meshIndexOffset, vk::IndexType::eUint16);
     auto offset = instanced ? instanceOffset : actorOffset + offsetof(ActorCommand, instance);
