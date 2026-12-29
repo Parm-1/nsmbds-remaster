@@ -325,7 +325,8 @@ static void changes() {
 // producer's fence signals. Exercise changes and cache hits without a drain.
 static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears = g3::ActorClears::Bounds) {
     g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
-                   g3::ColorBuffering::Shared, batching, g3::TerrainThreads::Auto, clears);
+                   g3::ColorBuffering::Shared, batching, g3::TerrainThreads::Auto, clears, g3::NearMask::Auto,
+                   g3::ActorVertices::Shared);
     auto terrain = std::make_unique<g3::Terrain>();
     gpu.loadTerrain(*terrain);
     g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 4u << 26, 0},
@@ -339,6 +340,8 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     gpu.writeTexture(0, std::as_bytes(std::span(&pixel, 1)));
     gpu.writePalette(0, std::as_bytes(std::span(palette)));
     gpu.loadActors(vertices, indices);
+    CHECK(gpu.terrainStats().actorTableBytes == 16 && gpu.terrainStats().actorVertexCount == 3);
+    CHECK(gpu.terrainStats().actorMeshBytes == 3 * 20 + 16 + sizeof(indices));
     auto draw = [&](int x, bool capture, bool full) {
         actor.anchor[0] = float(x);
         gpu.submitTerrain({}, capture, std::span(&actor, 1), full ? g3::TerrainDamage::full() : g3::TerrainDamage{});
@@ -668,6 +671,23 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     CHECK(rgb(32) == 0xff00 && rgb(72) == 0xff00 && rgb(96) == 0xff);
     gpu.writePalette(0, std::as_bytes(std::span(palette)));
 
+    // Replace the table with an incompressible bank while a draw is
+    // queued. Unique UVs and weights would save no space over direct
+    // fetches. The next quad below must switch back to shared attributes.
+    gpu.submitTerrain({}, false, std::span(draws).first(3), g3::TerrainDamage::full());
+    auto unique = std::to_array(vertices);
+    for (unsigned i = 0; i < unique.size(); ++i) {
+        unique[i].s = unique[i].position[3] = float(i);
+        unique[i].texture = 0;
+        unique[i].rgba = 0xffabcdef;
+    }
+    gpu.loadActors(unique, indices);
+    CHECK(gpu.terrainStats().actorTableBytes == 0);
+    CHECK(gpu.terrainStats().actorMeshBytes == sizeof(vertices) + sizeof(indices));
+    draw(32, true, true);
+    CHECK(rgb(32) == 0xabcdef);
+    draw(32, false, true);
+
     // Cross a tile boundary by one sample at 2x, then return to the
     // aligned tile. Check both entering and vacated pixels on every side.
     g3::Vertex quad[] = {vertices[0], vertices[0], vertices[0], vertices[0]};
@@ -675,6 +695,7 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     quad[2].position[1] = quad[3].position[1] = -8;
     g3::Index face[] = {0, 1, 2, 1, 2, 3};
     gpu.loadActors(quad, face);
+    CHECK(gpu.terrainStats().actorTableBytes == 16);
     gpu.submitTerrain({}, true);
     for (int offset : {0, 1, 0, -1, 0}) {
         float left = 8 + .5f * offset;
@@ -2563,15 +2584,20 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                       : rectangles    ? g3::ActorClears::Rectangles
                       : retained      ? g3::ActorClears::Retained
                                       : g3::ActorClears::Spans,
-                      g3::NearMask::On),
+                      g3::NearMask::On, g3::ActorVertices::Shared),
         full(scale, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
              g3::ColorBuffering::PerSlot, g3::ActorBatching::Fixed, g3::TerrainThreads::Single, g3::ActorClears::Bounds,
-             g3::NearMask::Off);
+             g3::NearMask::Off, g3::ActorVertices::Direct);
     CHECK(sparse.terrainStats().nearMask && !full.terrainStats().nearMask);
     CHECK(sparse.terrainStats().terrainThreads == 32 && full.terrainStats().terrainThreads == 64);
     CHECK(sparse.terrainStats().colorBytes && full.terrainStats().colorBytes == 3 * sparse.terrainStats().colorBytes);
     CHECK(full.terrainStats().actorBatchLimit == 0);
     Models models(cart, sparse, level), reference(cart, full, level);
+    auto sharedMesh = sparse.terrainStats(), directMesh = full.terrainStats();
+    CHECK(sharedMesh.actorTableBytes && !directMesh.actorTableBytes);
+    CHECK(sharedMesh.actorIndexBytes == directMesh.actorIndexBytes &&
+          sharedMesh.actorVertexCount == directMesh.actorVertexCount);
+    CHECK(sharedMesh.actorMeshBytes < directMesh.actorMeshBytes);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
     auto ticks = dodge       ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)

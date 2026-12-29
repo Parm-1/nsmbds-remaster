@@ -25,6 +25,9 @@ enum class ColorBuffering { PerSlot, Shared };
 // Auto culls clipped meshes and uses GPU draw counts where available.
 // Instanced additionally packs consecutive compatible draws together.
 enum class ActorBatching { Fixed, Auto, Instanced };
+// Shared uses a lossless attribute table if it fits and saves space.
+// Auto keeps direct vertex fetches on software Vulkan devices.
+enum class ActorVertices { Auto, Direct, Shared };
 // Bounds uses attachment clears. Rows and Spans use one instanced draw
 // with one or four independent strips per tile row, respectively.
 // Retained preserves color outside a tile-aligned update rectangle.
@@ -43,6 +46,9 @@ struct TerrainStats {
     unsigned terrainThreads = 0;
     bool nearMask = false;
     unsigned actorBatchLimit = 0;
+    // Resident actor bank, excluding allocation padding. A zero table
+    // size means the vertex stream uses the direct layout.
+    unsigned actorVertexCount = 0, actorTableBytes = 0, actorIndexBytes = 0, actorMeshBytes = 0;
     unsigned clearSpansPerRow = 0;
     bool actorRetention = false;
     // Visible actors left in the attachment, including passes skipped
@@ -106,7 +112,8 @@ public:
                     DevicePreference preference = DevicePreference::Performance,
                     WindowTileMode mode = WindowTileMode::Auto, ColorBuffering color = ColorBuffering::PerSlot,
                     ActorBatching batching = ActorBatching::Fixed, TerrainThreads threads = TerrainThreads::Auto,
-                    ActorClears clears = ActorClears::Bounds, NearMask mask = NearMask::Auto);
+                    ActorClears clears = ActorClears::Bounds, NearMask mask = NearMask::Auto,
+                    ActorVertices vertices = ActorVertices::Auto);
     ~Vulkan() override;
     std::string_view deviceName() const;
     void writeTexture(unsigned offset, std::span<const std::byte> bytes) override;

@@ -1427,6 +1427,10 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `actor_draws` | Indexed draw records prepared for those passes. Each record in a multi-draw call counts once. Single-instance draws can retain empty scissors, which the command recorder skips |
 | `actor_instances` | Mesh instances in those records. Subtract `actor_draws` to count draws saved by instancing |
 | `actor_history_writes` | Actor records copied to the CPU history for a color image. A resized list counts every new record. This excludes GPU uploads and projected rectangles |
+| `actor_vertices` | Vertex count across the loaded poses |
+| `actor_table_bytes` | Shared attributes in bytes. Zero selects direct vertex fetches |
+| `actor_index_bytes` | Bytes in the 16-bit local index stream |
+| `actor_mesh_bytes` | Total resident vertex, attribute and index data, excluding allocation padding |
 | `actor_upload_bytes` | Host bytes written to the mapped draw, instance and indirect count buffers. Excludes resident mesh data and camera uniforms |
 | `actor_projections` | Draws whose screen bounds were computed on a CPU pass, including draws that ended up offscreen |
 | `reused_actor_masks` | Frames where color changed and the host reused the image’s complete actor tile mask and projected rectangles. Excludes unchanged images |
@@ -1630,6 +1634,26 @@ The earlier comparison between 64 and 32 threads gave these medians across four 
 Pairing improved offscreen throughput in three of the four comparisons. Whole-process CPU time fell in both tests, while the main thread used more CPU time, particularly during presentation. Both window modes missed deadlines. Repeat on physical hardware before drawing conclusions about frame pacing or battery life.
 
 For the translated Metal kernels `g3_terrainShader`, `g3_actorTerrain`, `g3_windowTerrain` and `g3_windowActors`, set unsigned function constant 2 to the threadgroup width. Use 4 for paired pixels or 8 for single pixels and dispatch groups of that width by 8 by 1. The separate `g3_terrainAtlas` kernel always uses 8 × 8 × 1 threads.
+
+### Compare actor vertex layouts
+
+The [portable model loader](models.cpp) produces full-precision vertices. Many poses have different positions but share texture coordinates, texture parameters and the fourth position component used for animation. The [attribute table](../include/g3/actor_vertices.hpp) stores each distinct set of those four words once. The [Vulkan backend](../src/vulkan.cpp) builds the table at load time. Animation still changes only the instance data and selected pose.
+
+| Route | Vertices | Shared records | Direct bytes | Shared bytes | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `finish` | 48,677 | 1,228 | 1,802,466 | 1,043,282 | 42.1% |
+| `dodge` | 76,852 | 1,365 | 2,818,290 | 1,610,498 | 42.9% |
+| `dodge-run` | 412,705 | 15,754 | 15,278,772 | 8,927,556 | 41.6% |
+
+Both columns include local indices. The shared size includes the table. Each vertex uses 20 bytes plus one 16-byte record per unique attribute set across the bank. The shader preserves float bits and uses the original normalized RGBA8 color fetch. This avoids a rounding difference observed when unpacking color in shader arithmetic.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-8 --actor-vertices shared
+python3 renderer/course/benchmark.py --rom "$rom" --route dodge --scale 4 --compare-actor-vertices --runs 6
+build/linux/course/g3_course_tests --verify-dodge-run "$rom" --scale 1
+```
+
+`--actor-vertices auto` selects shared storage on hardware GPUs and direct fetches on software Vulkan. Use `direct` or `shared` to test either path. The player falls back to direct storage if the table needs more than 65,536 records, the palette mode needs more than 16 bits, or sharing saves no space. The paired benchmark rejects a fallback, a different draw workload, a changed final image or a different final state. The verification command compares all four channels on every update against a full redraw with direct vertices. The memory figures describe resident data. Timing and energy depend on vertex fetches, the extra table lookup and device caches.
 
 ### Compare actor batching
 
@@ -1991,6 +2015,8 @@ For the translated `g3_actorVertex` entry point, a Metal vertex descriptor can r
 | 5 | Vertical scale | Instance | 16 | `.float` |
 | 6 | Palette offset and animation flags | Instance | 20 | `.uint` |
 | 7 | Rotation, rope bend or wave phases | Instance | 24 | `.short2` |
+
+For the shared layout, use `g3_sharedActorVertex` from the generated `sharedActorVertex.metal`. Bind the attribute table as a read-only array of `uint4` at vertex buffer 0, with the vertex and instance streams at separate buffer indices. Set the vertex stride to 20 bytes. Location 0 is `.uint4` at offset 0 and location 2 is `.uchar4Normalized` at offset 16. Omit locations 1 and 3. Keep instance attributes 4–7 unchanged. The fourth word of location 0 packs the palette mode in the upper half and the record index in the lower half. Each record holds the float bits of position W, S and T followed by the texture word.
 
 Bits 26–27 of attribute 6 select the interpretation of attribute 7. Zero keeps the ordinary rotation or platform transform. One supplies the horizontal and vertical rope bend in 1/128 pixels. Two supplies two signed phases with 65,536 units per revolution. For the wave mesh the low 16 bits of attribute 6 select the texture offset in eight-byte units. Other indexed materials use bits 0–25 for the palette offset.
 

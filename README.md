@@ -140,6 +140,8 @@ The CPU advances fixed-point gameplay and prepares the visible scene. The render
 
 The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
+The [shared actor vertex layout](renderer/course/README.md#compare-actor-vertex-layouts) stores repeated texture coordinates and animation attributes once. On the 65,597-update replay, the resident mesh data drops from 15.28 MB to 8.93 MB with the same positions, colors and triangle indices. Compare both layouts with `--compare-actor-vertices` in the course benchmark.
+
 ### Portability and iPad Metal
 
 Linux Vulkan is the first target. The [portable core](renderer/course/README.md#portable-core) builds without Vulkan or SDL. The [iPad shader check](renderer/README.md#check-shader-portability-for-ipad) validates SPIR-V and translates shaders to Metal Shading Language. A native Metal backend, iPad app and on-device energy measurements remain future work.

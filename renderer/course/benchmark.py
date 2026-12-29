@@ -82,13 +82,30 @@ def check_submissions(fields, ticks, skip):
         raise SystemExit('Unexpected number of submitted frames')
 
 
+def check_actor_mesh(fields, requested=None):
+    """Check resident bank size separately from per-frame instance writes."""
+    try:
+        count, table, indices, size = (int(fields[k]) for k in
+                                      ('actor_vertices', 'actor_table_bytes', 'actor_index_bytes', 'actor_mesh_bytes'))
+    except (KeyError, ValueError):
+        raise SystemExit('Missing actor mesh counters')
+    if (count <= 0 or indices <= 0 or indices % 2 or table % 16 or table < 0 or table > 65536 * 16
+            or table >= count * 16
+            or size != indices + table + count * (20 if table else 36)):
+        raise SystemExit('Inconsistent actor mesh allocation')
+    if requested in ('shared', 'direct') and bool(table) != (requested == 'shared'):
+        raise SystemExit(f'Player did not use {requested} actor vertices. Discarding timing.')
+
+
 def measure(executable, args, route, full_redraw=False, window_tiles=None, actor_images=None, actor_batches=None,
-            terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False, skip=False):
+            actor_vertices=None, terrain_threads=None, actor_clears=None, near_mask=None, full_atlas=False, skip=False):
     scale = args.scale
     ticks = str(ROUTE_TICKS[route])
     options = ['--full-redraw'] if full_redraw else []
     if full_atlas:
         options.append('--full-atlas')
+    if actor_vertices:
+        options.extend(['--actor-vertices', actor_vertices])
     if actor_images:
         options.extend(['--actor-images', actor_images])
     if actor_batches:
@@ -127,6 +144,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     fields = dict(token.split('=', 1) for token in output.splitlines()[-1].split())
     if (args.window_height or args.fullscreen) and ' drawable=' not in info:
         raise SystemExit('Missing window dimensions')
+    if actor_vertices or 'actor_mesh_bytes' in fields:
+        check_actor_mesh(fields, actor_vertices)
     if skip or args.compare_submissions:
         check_submissions(fields, int(ticks), skip)
     retained = int(fields.get('retained_actors', 0))
@@ -500,6 +519,8 @@ def compare(args, route):
         targets = {'joined': args.player.resolve(), 'on': args.player.resolve()}
     elif args.compare_window_splits:
         targets = {'on': args.player.resolve(), 'split': args.player.resolve()}
+    elif args.compare_actor_vertices:
+        targets = {'direct': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_images:
         targets = {'per-slot': args.player.resolve(), 'shared': args.player.resolve()}
     elif args.compare_actor_clears:
@@ -520,15 +541,25 @@ def compare(args, route):
     color_size = None
     for run in range(args.runs):
         for name in (reversed(targets) if run % 2 else targets):
-            count = {'per-slot': '3', 'shared': '1'}.get(name)
+            count = {'per-slot': '3', 'shared': '1'}.get(name) if args.compare_actor_images else None
             tile_mode = name if args.compare_window_tiles or args.compare_window_runs or args.compare_window_splits else None
             result, fields = measure(targets[name], args, route, full_redraw=name == 'full',
                                      full_atlas=name == 'full-atlas', window_tiles=tile_mode, actor_images=count,
                                      actor_batches=name if compare_batches else None,
                                      terrain_threads={'single': '64', 'paired': '32'}.get(name, args.terrain_threads),
-                                     near_mask={'direct': 'off', 'masked': 'on'}.get(name, args.near_mask),
+                                     actor_vertices=name if args.compare_actor_vertices else args.actor_vertices,
+                                     near_mask=({'direct': 'off', 'masked': 'on'}[name]
+                                                if args.compare_near_mask else args.near_mask),
                                      actor_clears=name if args.compare_actor_clears else args.actor_clears,
                                      skip=args.skip_unchanged or name == 'changed')
+            if args.compare_actor_vertices:
+                workload = tuple(fields[k] for k in ('actor_vertices', 'actor_index_bytes', 'actor_pixels',
+                                                      'actor_draws', 'actor_instances', 'actor_passes',
+                                                      'actor_upload_bytes', 'terrain_groups', 'near_mask',
+                                                      'rendered_frames', 'recorded_commands'))
+                if actor_workload is not None and workload != actor_workload:
+                    raise SystemExit('Scene workloads differ between vertex layouts. Discarding timing.')
+                actor_workload = workload
             if args.compare_atlas:
                 workload = tuple(fields[k] for k in ('rendered_frames', 'terrain_groups', 'terrain_threads',
                                                      'terrain_id_bytes', 'actor_pixels', 'actor_draws', 'actor_instances'))
@@ -594,6 +625,7 @@ def compare(args, route):
                 'actor_cache_hits', 'actor_passes', 'actor_draws', 'actor_instances', 'culled_actors',
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
                 'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
+                'actor_vertices', 'actor_table_bytes', 'actor_index_bytes', 'actor_mesh_bytes',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
                 'clear_instances', 'clear_upload_bytes', 'clear_count_writes', 'reused_clear_lists',
                 'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
@@ -663,6 +695,10 @@ def main():
                             help='alternate fixed and automatic actor batching in the same build')
     comparison.add_argument('--compare-instancing', action='store_true',
                             help='alternate automatic single-instance draws and grouped instances in the same build')
+    comparison.add_argument('--compare-actor-vertices', action='store_true',
+                            help='alternate direct and shared actor vertices with identical scene work')
+    parser.add_argument('--actor-vertices', choices=('auto', 'direct', 'shared'),
+                        help='choose the vertex layout for all runs')
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
     comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
@@ -690,6 +726,8 @@ def main():
     parser.add_argument('--timestamps', action='store_true', help='report Vulkan work per simulation tick')
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
+    if args.compare_actor_vertices and args.actor_vertices:
+        parser.error('--actor-vertices cannot be combined with --compare-actor-vertices')
     if args.compare_actor_clears and args.actor_clears:
         parser.error('--actor-clears cannot be combined with --compare-actor-clears')
     if args.compare_terrain_threads and args.terrain_threads:

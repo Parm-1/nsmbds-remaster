@@ -1,6 +1,7 @@
 #include "test_scene.hpp"
 #include "frame_changes.hpp"
 #include "g3/actor_history.hpp"
+#include "g3/actor_vertices.hpp"
 #include "frame_clock.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -18,6 +19,50 @@
 #include <vector>
 
 using namespace native;
+
+static size_t verifyVertexTable(std::span<const g3::Vertex> vertices) {
+    auto table = g3::ActorVertexTable::pack(vertices);
+    CHECK(table && table->references.size() == vertices.size());
+    CHECK(table->sizeBytes() < vertices.size_bytes());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        auto p = table->point(i, vertices[i]);
+        unsigned id = p[3] & 0xffff;
+        CHECK(id < table->attributes.size());
+        auto attr = table->attributes[id];
+        std::array<g3::Word, 9> decoded{p[0], p[1], p[2], attr[0], attr[1], attr[2], p[4], attr[3], p[3] >> 16};
+        CHECK((decoded == std::bit_cast<std::array<g3::Word, 9>>(vertices[i])));
+    }
+    return table->attributes.size();
+}
+
+static void actorVertexTable() {
+    using Table = g3::ActorVertexTable;
+    CHECK(!Table::pack({}));
+    // Two different materials can share UVs. Signed zero, all color
+    // channels, fractional UVs and every material bit must survive.
+    std::array<g3::Vertex, 8> vertices{};
+    vertices[1].position[3] = -0.f;
+    vertices[2].s = -0.f;
+    vertices[3].t = 1.f / 3.f;
+    vertices[4].texture = ~0u;
+    vertices[5].paletteMode = 0xffff;
+    vertices[6].rgba = 0x80ff00aau;
+    vertices[7].position = {-0.f, 5.f, -2.75f, 1.f / 7.f};
+    CHECK(verifyVertexTable(vertices) == 6);
+    vertices[5].paletteMode = 0x10000;
+    CHECK(!Table::pack(vertices));
+    // One isolated vertex cannot save space. A large repeated bank may use
+    // the very last address, then needs the direct format on overflow.
+    CHECK(!Table::pack(std::span(vertices).first(1)));
+    std::vector<g3::Vertex> bank(Table::capacity);
+    for (unsigned i = 0; i < bank.size(); ++i) {
+        bank[i].s = float(i);
+    }
+    bank.push_back(bank.back());
+    CHECK(verifyVertexTable(bank) == Table::capacity);
+    bank.back().t = 0.25f;
+    CHECK(!Table::pack(bank));
+}
 
 static void pacing() {
     using Time = std::chrono::steady_clock::time_point;
@@ -5375,6 +5420,7 @@ static std::array<Address, 3> skywayRun(const Cartridge &cart) {
         void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
                         std::span<const g3::ActorPose> poses) override {
             Resources::loadActors(vertices, indices, poses);
+            verifyVertexTable(vertices);
             // The continuous route loads both opacities at once. Verify
             // the two index ranges meet the shared strip without a gap.
             CHECK(tints[0] && tints[1] && tints[0] != tints[1]);
@@ -6694,6 +6740,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     pacing();
+    actorVertexTable();
     packedTiles();
     atlasBatches();
     coverage();

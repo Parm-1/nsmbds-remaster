@@ -1,10 +1,15 @@
 #version 450
 // Immutable, posed vertices in course pixel units. The host only supplies
 // the screen-space transform and palette for each visible object.
+#ifdef SHARED_ATTRIBUTES
+layout(location=0) in uvec4 point;
+layout(std430,binding=1) readonly buffer Attributes { uvec4 values[]; };
+#else
 layout(location=0) in vec4 position;
 layout(location=1) in vec2 coord;
-layout(location=2) in vec4 rgba;
 layout(location=3) in uvec2 params;
+#endif
+layout(location=2) in vec4 rgba;
 layout(location=0) out vec2 uv;
 layout(location=1) out vec4 color;
 layout(location=2) flat out uvec2 material;
@@ -13,6 +18,12 @@ layout(location=5) in float scaleY;
 layout(location=6) in uint appearance;
 layout(location=7) in ivec2 turn;
 void main() {
+#ifdef SHARED_ATTRIBUTES
+    uvec4 record = values[point.w & 65535u];
+    vec4 position = uintBitsToFloat(uvec4(point.xyz, record.x));
+    vec2 coord = uintBitsToFloat(record.yz);
+    uvec2 params = uvec2(record.w, point.w >> 16);
+#endif
     vec3 local = position.xyz;
     float horizontal = anchor.z;
     float vertical = scaleY;

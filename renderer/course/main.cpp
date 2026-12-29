@@ -105,6 +105,7 @@ struct Options {
     g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
     g3::ColorBuffering color = g3::ColorBuffering::Shared;
     g3::ActorBatching batching = g3::ActorBatching::Auto;
+    g3::ActorVertices vertices = g3::ActorVertices::Auto;
     g3::ActorClears clears = g3::ActorClears::Bounds;
     g3::TerrainThreads threads = g3::TerrainThreads::Auto;
     g3::NearMask nearMask = g3::NearMask::Auto;
@@ -191,6 +192,17 @@ struct Options {
                 } else {
                     throw std::invalid_argument(
                         "Expected --actor-clears bounds, rows, spans, rectangles, retained or retained-rectangles");
+                }
+            } else if (key == "--actor-vertices") {
+                std::string_view mode = value();
+                if (mode == "auto") {
+                    vertices = g3::ActorVertices::Auto;
+                } else if (mode == "direct") {
+                    vertices = g3::ActorVertices::Direct;
+                } else if (mode == "shared") {
+                    vertices = g3::ActorVertices::Shared;
+                } else {
+                    throw std::invalid_argument("Expected --actor-vertices auto, direct or shared");
                 }
             } else if (key == "--near-mask") {
                 std::string_view mode = value();
@@ -280,6 +292,7 @@ struct Options {
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
                        "[--actor-images 1|3]\n"
+                       "          [--actor-vertices auto|direct|shared]\n"
                        "          [--actor-batches auto|fixed|instanced] [--actor-clears "
                        "bounds|rows|spans|rectangles|retained|retained-rectangles]\n"
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
@@ -422,7 +435,7 @@ int main(int argc, char **argv) try {
                                                  g3::Presenter::Vulkan);
     }
     g3::Vulkan renderer(opt.scale, opt.timestamps, window.get(), opt.gpu, opt.windowTiles, opt.color, opt.batching,
-                        opt.threads, opt.clears, opt.nearMask);
+                        opt.threads, opt.clears, opt.nearMask, opt.vertices);
     const bool nearMask = renderer.terrainStats().nearMask;
     std::optional<native::FrameChanges> changes(std::in_place, course->terrain, nearMask);
     renderer.loadTerrain(course->terrain, opt.atlas);
@@ -666,7 +679,9 @@ int main(int argc, char **argv) try {
                   << " actor_projections=" << stats.actorProjections - warmup.actorProjections
                   << " reused_actor_bounds=" << stats.reusedActorBounds - warmup.reusedActorBounds
                   << " culled_actors=" << stats.culledActors - warmup.culledActors
-                  << " actor_batch_limit=" << stats.actorBatchLimit
+                  << " actor_batch_limit=" << stats.actorBatchLimit << " actor_vertices=" << stats.actorVertexCount
+                  << " actor_table_bytes=" << stats.actorTableBytes << " actor_index_bytes=" << stats.actorIndexBytes
+                  << " actor_mesh_bytes=" << stats.actorMeshBytes
                   << " counted_actor_passes=" << stats.countedActorPasses - warmup.countedActorPasses
                   << " actor_pixels=" << stats.actorPixels - warmup.actorPixels << " color_bytes=" << stats.colorBytes
                   << " terrain_groups=" << stats.terrainGroups - warmup.terrainGroups

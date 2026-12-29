@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from benchmark import ROUTE_TICKS, check_atlas, check_clear_draws, check_submissions, paired_times
+from benchmark import ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_submissions, paired_times
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -15,6 +15,23 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# A shared upload saves space and leaves the local index stream intact.
+direct = dict(actor_vertices='3', actor_table_bytes='0', actor_index_bytes='12', actor_mesh_bytes='120')
+shared = dict(direct, actor_table_bytes='16', actor_mesh_bytes='88')
+check_actor_mesh(direct, 'direct')
+check_actor_mesh(shared, 'shared')
+check_actor_mesh(direct, 'auto')
+for mesh, mode in (({}, 'auto'), (direct, 'shared'), (shared, 'direct'),
+                   (dict(shared, actor_mesh_bytes='120'), 'shared'),
+                   (dict(shared, actor_table_bytes='17', actor_mesh_bytes='89'), 'shared'),
+                   (dict(shared, actor_table_bytes='48', actor_mesh_bytes='120'), 'shared')):
+    try:
+        check_actor_mesh(mesh, mode)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError((mesh, mode))
 
 # An entirely changing scene may need every frame even in skip mode.
 check_submissions(dict(skip_unchanged='1', rendered_frames='3'), 3, True)
