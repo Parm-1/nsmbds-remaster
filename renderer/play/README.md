@@ -378,16 +378,25 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route coral --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route coral-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route surge --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route surge-run --runs 2
 ```
 
-All four comparisons boot the DS program, clear World 3 Tower and enter the green pipe in World 3-3. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start at the beach. The direct benchmarks start at DS frame 94,606 from boot, counting from zero. Both time 268 beach and pipe updates, skip two repeated display frames and resume at frame 94,876. The longer replay retains every input in the shorter one.
+All six comparisons boot the DS program, clear World 3 Tower and enter the green pipe in World 3-3. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start at the beach. The direct benchmarks start at DS frame 94,606 from boot, counting from zero. Each times 268 beach and pipe updates, skips two repeated display frames and resumes at frame 94,876. Each longer swim retains the inputs of the previous one.
 
 | Endpoint | Native route from the beach | Updates after the pipe | Native route from World 1-1 | Total linked updates |
 | --- | --- | ---: | --- | ---: |
 | First sign | `reef` | 332 | `reef-run` | 69,454 |
 | First Star Coin and landing | `coral` | 1,492 | `coral-run` | 70,614 |
+| Checkpoint and upper currents | `surge` | 2,036 | `surge-run` | 71,158 |
 
 The linked replays use 24 timed intervals. Map travel after the boss falls outside these intervals.
+
+Both `surge` variants generate the same 96,912-frame DS recording from boot. The direct native run times 2,304 updates. The linked native run carries the earlier coins through the checkpoint and earns an extra life at the hundredth coin. Both end at (1712, 34) with 454 seconds left, the checkpoint active and the course unfinished. The native comparison checks all three conditions separately.
+
+On the tested USA route, all 2,304 player and camera samples matched an instrumented melonDS replay. The underwater comparison from update 600 also matched 1,610 fish and 721 Blooper samples within drawing range. These checks cover a single input history.
 
 The first sign leaves the native player with one coin from a direct start or 94 on the linked replay. The dive ends at (1224, 496) with four coins and one Star Coin from a direct start or 97 coins and 16 Star Coins on the linked replay. Both end in area 2 with zero deaths. The DS program runs both screens. The native player draws one 4:3 view with partial effects. Include those differences when reporting performance or energy measurements.
 
