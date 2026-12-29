@@ -150,6 +150,8 @@ The renderer also [reuses Vulkan dispatch dimensions](renderer/course/README.md#
 
 With [`--actor-clears retained-rectangles`](renderer/course/README.md#measuring-actor-clears-through-world-3-tower), two moving characters can leave a stationary character between them untouched. On the same replay, the updated mode submitted 26.1% fewer clear rectangles and 3,523 fewer actor draws than its previous implementation. The default remains `bounds` pending hardware timing and power measurements.
 
+At actor scales above 1×, Vulkan [packs the scenery snapshot](renderer/course/README.md#comparing-scenery-at-higher-actor-scales) used to skip unchanged window pixels. It needs **96 KiB per swapchain image**, down from 192 KiB. The displayed image stays at full precision. Four Linux replays from 720p to 4K halved the bytes read from these snapshots while shading the same number of window pixels.
+
 The [incremental rendering tests](renderer/course/README.md#verify-incremental-rendering) compare each frame against a full native redraw. The [fidelity notes](renderer/README.md#fidelity-boundaries) describe differences that can remain relative to the DS.
 
 The [actor vertex layouts](renderer/course/README.md#compare-actor-vertex-layouts) share texture coordinates and animation attributes across poses. On the 67,137-update `loft-run` replay, the same 425,701 vertices and their indices occupy 15.75 MB in the direct layout, 9.19 MB in the shared layout and 7.55 MB with `--actor-vertices compact`. The compact option preserves the original coordinate bits and uses Vulkan’s normalized color conversion. These figures measure resident data. Hardware timing and energy use remain open questions.

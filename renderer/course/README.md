@@ -432,7 +432,7 @@ A moving camera often leaves much of the sky or cave wall unchanged. At 1080p, t
 
 With `--window-tiles auto` (the default), the [presentation pass](../src/swapchain.hpp) uses this check for full and partial updates when the game view is at least 720 pixels high and each native tile has integer output dimensions. At 1280 × 720, the centered 960 × 720 view maps each tile to 30 × 30 pixels. The threshold applies to the actual 4:3 view, so a narrow window can still use rectangles. Use `--window-tiles on` to test tile comparison at smaller aligned sizes, or `--window-tiles off` for rectangles at any size. Fractional tile edges, captures and dual LCD presentation use the existing path. The aspect ratio and complete native view stay the same.
 
-Each swapchain image keeps its own [snapshot and draw lists](../src/window_history.hpp), 197 KiB per image by default. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Recreating the swapchain or switching from software output requires a new snapshot. The first comparison initializes all 96 groups of eight adjacent tiles.
+Each swapchain image keeps its own [snapshot and draw lists](../src/window_history.hpp). With the default lists, each entry takes 197 KiB at 1× actor scale and 101 KiB at higher scales, including alignment. The host accumulates a 96-byte mask of tiles that might have changed since that image last appeared. Recreating the swapchain or switching from software output requires a new snapshot. The first comparison initializes all 96 groups of eight adjacent tiles.
 
 On the tiled path, the CPU skips the search for two scissor rectangles. It submits the GPU work first. If the driver supports `VK_KHR_incremental_present`, the CPU then builds presentation hints from the accumulated mask. Consecutive rows with the same bits share a band. Each band covers the first run of tiles separately from any remaining runs, leaving the first gap untouched. This produces at most 48 disjoint rectangles on exact tile boundaries. Snapshot initialization and empty masks use the full 4:3 view. The hints add no draw calls or GPU readback.
 
@@ -450,7 +450,7 @@ In a 450-tick `run` replay at 1080p and 4× actor scale on Linux with Xvfb and l
 
 Every group of a full dispatch has a known index. Its mask comes from the shared row when the last header word is nonzero, or from the row array when it is zero. This avoids constructing and copying 96 indexed entries. The allocation stays at 208 bytes to preserve the camera layout. The largest sparse upload is 206 bytes. A single changed group still needs 18 bytes and launches 64 threads.
 
-Each group in the [compute shader](../shaders/changes.comp) preserves the overlay state of unchanged tiles. The shader compares all four channels of the selected background pixels, updates the snapshot and joins adjacent changed tiles into runs. It trims each run to the smallest rectangle containing its changes and packs its native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw.
+Each group in the [compute shader](../shaders/changes.comp) preserves the overlay state of unchanged tiles. The shader compares selected pixels against the snapshot, updates it and joins adjacent changed tiles into runs. It trims each run to the smallest rectangle containing its changes and packs its native pixel coordinates into one 32-bit word. The vertex shader maps both edges to window pixels using the same nearest-neighbor rounding as a full redraw.
 
 At higher actor scales a second indirect draw samples the detailed actors and the scenery visible through them. When every changed tile in an eight-tile group belongs to that draw, the [compute shader](../shaders/changes.comp) records the overlay mask and emits the actor runs immediately. The entire group skips both shared-memory barriers and the background reduction. This also works for translucent water because the overlay draw reads the current scenery. A new snapshot still initializes every pixel. When a tile becomes uncovered, the shader restores its entire background, even when the pixels match the old snapshot.
 
@@ -469,6 +469,35 @@ At 720p a single 8 × 8 tile covers 900 output pixels. If one tile changes near 
 The fourth 32-bit push constant in [the comparison shader](../shaders/changes.comp) carries the grouping rule. Both Vulkan and the translated Metal functions use `0` for joined runs, `1` for halves and `2` for exact edges. Only the exact rule permits a second rectangle in split mode.
 
 By default the two lists occupy 4.5 KiB per swapchain image. The background list can hold all 768 tiles separately. Each comparison group covers eight consecutive tiles and contributes at most four disjoint actor runs. The actor list still needs at most 384 entries.
+
+#### Comparing scenery at higher actor scales
+
+At 1× the LCD can contain blended actors. The shader keeps the full 256 × 192 RGBA8 snapshot for that path. At higher scales the renderer draws actors separately. The comparison then needs only the visible RGB of the native scenery. The [overlay shader](../shaders/present.frag) always reads HUD priority and fade opacity from the live LCD when it needs them.
+
+The [terrain shader](../shaders/terrain.comp) expands a five-bit channel `n` into `(n << 3) | (n >> 3)`. The comparison shader checks that the low bits match this expansion in **all three channels** before storing an RGB555 value. A fade or collision tint outside that set gets a marker that always requests a redraw, even against the same marker. This can redraw extra pixels during effects. The renderer samples the original full-precision image for every draw. The snapshot never supplies display colors.
+
+One shader invocation compares four pairs of vertically adjacent pixels. Each pair occupies a 32-bit word, with the earlier row in the low half. The two rows keep independent change bits. Adjacent lanes access consecutive words and no pair crosses an 8 × 8 tile boundary. This needs only 32-bit storage. For the translated Metal functions `g3_changes` and `g3_splitChanges`, match Vulkan's Boolean specialization constant 0. Set it to true for packed scenery with 24,576 words and false for a full composite with 49,152 words.
+
+These Linux x86-64 checks used Mesa llvmpipe, Xvfb, compact vertices, near masking and 4× actor scale. The [previous](https://github.com/Parm-1/nsmbds-remaster/commit/8af06051ccbf011fafded0efb66d3e34a837f30c) and [updated](https://github.com/Parm-1/nsmbds-remaster/commit/9d06c925b9d5ef9539640c33ab7468389c442cda) builds produced the same final images, player state, window groups, background pixel counts and overlay draws. Each row covers the start of the named route.
+
+| Route | Window height | Tile mode | Updates | Submitted frames | Snapshot bytes read |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `tower3` | 720p | `auto` | 450 | 414 | 22,941,568 |
+| `run` | 1080p | `auto` | 450 | 449 | 21,113,728 |
+| `coast` | 1080p | `split` | 600 | 490 | 15,833,856 |
+| `tower3` | 2160p | `auto` | 150 | 150 | 5,166,208 |
+
+The shader read 65,055,360 bytes from the snapshots. The same pixel comparisons at four bytes per pixel required 130,110,720 bytes. The calculation excludes texture samples, stores, draw lists and cache effects. A changed pixel can cause a write of both halves of its word. Use [hardware measurements](#check-power-use-on-hardware) for timing and energy.
+
+The CPU also packs the four entries of a complete row together inside a sparse dispatch. An isolated GCC 14 x86-64 Callgrind test replayed 2,319 window masks from the first 450 updates of `run`, `tower3`, `coast`, `drain`, `skyway` and `idle` at 720p. Preparing the lists and copying them into simulated upload slots took 1,154,660 instructions, down from 1,280,146 (9.8%). Both versions wrote 209,546 bytes. The active lists matched byte for byte on x86-64 and under ARM64 emulation.
+
+To reproduce the first row from the repository root, run the following with a local ROM.
+
+```sh
+build/linux/course/g3_course --play --rom "$rom" --route tower3 --frames 450 \
+  --window-height 720 --window-tiles auto --scale 4 --skip-unchanged \
+  --actor-vertices compact --near-mask on --timestamps
+```
 
 #### Joining actor overlays across comparison groups
 
@@ -529,7 +558,7 @@ These counts compare the first 450 ticks of each route against [66f6031](https:/
 
 #### Test split background rectangles
 
-With `--window-tiles split`, the [compute shader](../shaders/changes.comp) can draw two smaller rectangles for a single tile at 1080p and above. It collects changes in four quadrants during the same comparison. It tries a horizontal and a vertical cut through the middle of the tile and takes the cheaper cut when it saves at least 16 of the 64 native pixels. Adjacent rectangles can still join within each half. Both halves use the existing indirect draw. This mode reserves 1,536 background rectangles, increasing history storage to 200 KiB per swapchain image. The default and `on` modes keep the smaller allocation.
+With `--window-tiles split`, the [compute shader](../shaders/changes.comp) can draw two smaller rectangles for a single tile at 1080p and above. It collects changes in four quadrants during the same comparison. It tries a horizontal and a vertical cut through the middle of the tile and takes the cheaper cut when it saves at least 16 of the 64 native pixels. Adjacent rectangles can still join within each half. Both halves use the existing indirect draw. This mode reserves 1,536 background rectangles, increasing history storage to 200 KiB per swapchain image at 1× or 104 KiB at higher scales. The default and `on` modes keep the smaller allocation.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route run --scale 4 --window-height 1080 --compare-window-splits --runs 4 --timestamps
@@ -1546,6 +1575,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `window_groups` | Eight-tile workgroups dispatched for presentation, including 96 for each new snapshot. The number avoided is `96 × compared_windows − window_groups` |
 | `actor_only_groups` | With `--timestamps`, groups that emitted only actor runs and skipped both barriers. These groups are included in `window_groups` |
 | `window_work_bytes` | Bytes the CPU writes for comparison headers and group masks. Snapshot initialization and a slot that already holds the current list contribute zero. Excludes other camera data and driver traffic |
+| `window_snapshot_bytes` | Pixel storage per swapchain image. Zero before allocation, 196,608 at 1× and 98,304 at higher actor scales. Excludes draw lists and alignment |
+| `window_snapshot_read_bytes` | With `--timestamps`, logical bytes read from prior snapshots. A reset or an actor-covered tile needs no read |
 | `reused_window_plans` | Comparisons that reuse a previously packed list and any associated compositor hints. The GPU still checks the active groups |
 | `skipped_window_pixels` | With `--timestamps`, background pixels skipped by the tile comparison, including trimmed edges and regions covered by the detailed actor overlay |
 | `background_pixels` | With `--timestamps`, the benchmark subtracts `skipped_window_pixels` from `window_pixels`. Includes clears and excludes the separate actor draw |
@@ -1616,7 +1647,7 @@ To measure room changes, run the `sky` route with `--timestamps`. The player gro
 
 ### Measure the window pass
 
-With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands and the shaded background pixel count. The background statistics word packs the tile count into the low 16 bits and the split count into the high 16 bits. Its last word packs the actor tile count into the low 16 bits and the number of actor-only groups into the high 16 bits. One atomic addition per group with actors updates both counts. The frame limits of 768 tiles and 96 groups prevent overflow. The CPU reads it after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. A third timestamp after the batched window draw measures how long the graphics queue takes to finish that frame after the scene. This interval can include waits for the acquired image. Work that overlaps scene rendering contributes only once. The timestamps end before display scanout and exclude independent repaints. Headless runs retain their two scene timestamps.
+With `--timestamps`, each tiled window draw copies a [44-byte record](../src/window_history.hpp) to host-visible memory. The record contains both indirect draw commands and the shaded background pixel count. The background statistics word packs the tile count into the low 16 bits and the split count into the high 16 bits. The last word holds the actor tile count in bits 0–9, the number of tiles read from the snapshot in bits 10–19 and the number of actor-only groups in bits 20–31. One atomic addition per group updates all three counts. The frame limits of 768 tiles and 96 groups prevent overflow. The CPU reads the record after the existing presentation fence. Ordinary play skips this readback. Windowed CPU and wall times include presentation. A third timestamp after the batched window draw measures how long the graphics queue takes to finish that frame after the scene. This interval can include waits for the acquired image. Work that overlaps scene rendering contributes only once. The timestamps end before display scanout and exclude independent repaints. Headless runs retain their two scene timestamps.
 
 ### Check power use on hardware
 
