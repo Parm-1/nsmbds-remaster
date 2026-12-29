@@ -4,6 +4,7 @@
 #include "frame_clock.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
+#include "../src/atlas_damage.hpp"
 #include "../tests/check.hpp"
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -152,6 +154,15 @@ static void packedTiles() {
             upload();
         }
     }
+    // Distinct bytes catch a reversed group order even when the counts
+    // match. Exercise every row of each band and a retained prefix.
+    for (unsigned y = 0; y < 24; ++y) {
+        damage.tiles[y] = std::rotl(0xff008105u, y);
+    }
+    check();
+    upload();
+    damage.tiles[8] ^= 0x01008000u;
+    upload();
     // Exercise both zero and coincident boundaries and the maximum
     // exclusive ends of 256 and 512, even after an empty list.
     for (unsigned bands = 0; bands < 8; ++bands) {
@@ -163,6 +174,51 @@ static void packedTiles() {
     cache = {};
     byteCache = {};
     CHECK(upload() == 0);
+}
+
+static void atlasBatches() {
+    // One character supplies both maps and the panels. Activate every
+    // other map row and every other panel row (two group rows each).
+    auto old = std::make_unique<g3::Terrain>();
+    auto next = std::make_unique<g3::Terrain>();
+    next->characters[513 * 64] = 1;
+    for (unsigned row = 0; row < 64; row += 2) {
+        next->distant[row * 64] = 1;
+        next->near[row * 64] = 1;
+    }
+    for (unsigned row = 1; row < 48; row += 2) {
+        next->panels[row * 32][0] = 513;
+    }
+    g3::AtlasDamage damage;
+    auto check = [&](bool full, unsigned expected) {
+        std::array<bool, g3::AtlasDamage::height> seen{};
+        unsigned batches = 0;
+        damage.visit([&](const g3::AtlasDamage::Batch &batch, unsigned count) {
+            ++batches;
+            CHECK(count && count <= seen.size());
+            for (unsigned i = 0; i < count; ++i) {
+                unsigned run = 0;
+                for (auto end : batch.ends) {
+                    run += i >= end;
+                }
+                unsigned row = i + ((batch.skips >> (run * 8)) & 255);
+                CHECK(row < seen.size() && !seen[row]);
+                seen[row] = true;
+            }
+        });
+        CHECK(batches == expected);
+        for (unsigned i = 0; i < seen.size(); ++i) {
+            bool changed = i < 128 ? !(i & 1) : (i & 2);
+            CHECK(seen[i] == (full || (expected && changed)));
+        }
+    };
+    check(false, 0);
+    damage.include(reinterpret_cast<const std::byte *>(old.get()), *next);
+    check(false, 22);
+    damage.full();
+    check(true, 1);
+    damage.clear();
+    check(false, 0);
 }
 
 static void coverage() {
@@ -6487,6 +6543,7 @@ int main(int argc, char **argv) {
     }
     pacing();
     packedTiles();
+    atlasBatches();
     coverage();
     actorEdges();
     retainedProjections();

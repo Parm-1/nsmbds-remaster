@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -78,28 +79,30 @@ struct TerrainDamage {
             --rows;
         }
         unsigned first = rows == tiles.size() ? 0 : slot.ends[rows];
-        unsigned count = first;
+        // Keep the running index pointer-sized through the four table
+        // lookups per row. The list can never exceed 768 IDs.
+        std::size_t count = first;
         while (rows) {
             --rows;
             slot.masks[rows] = tiles[rows];
             count = packRow(out, count, rows);
-            slot.ends[rows] = count;
+            slot.ends[rows] = std::uint16_t(count);
         }
-        return {first, count};
+        return {first, unsigned(count)};
     }
 
     unsigned packTiles(TileIds &out) const {
-        unsigned count = 0;
+        std::size_t count = 0;
         for (unsigned y = 0; y < tiles.size(); ++y) {
             count = packRow(out, count, y);
         }
-        return count;
+        return unsigned(count);
     }
 
 private:
     // Bake the horizontal group into each byte-mask lookup. All four
     // groups then need only the same row value to form their tile IDs.
-    template <class Id> unsigned packRow(std::array<Id, 32 * 24> &out, unsigned count, unsigned y) const {
+    template <class Id> std::size_t packRow(std::array<Id, 32 * 24> &out, std::size_t count, unsigned y) const {
         auto bits = tiles[y];
         if (!bits) {
             return count;

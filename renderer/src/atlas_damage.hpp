@@ -104,24 +104,39 @@ public:
         }
     }
 
-    // Avoid an extra dispatch for small gaps. Never issue overlapping
-    // writes, even when adjacent bands span different layer types.
+    // Each dense dispatch covers up to four disjoint runs of dirty rows.
+    // The first three exclusive ends select one byte of skipped rows.
+    // Unused ends exceed every valid dispatch index, including a full build.
+    struct Batch {
+        std::array<std::uint32_t, 3> ends{height, height, height};
+        std::uint32_t skips = 0;
+    };
+    static_assert(height <= 256 && sizeof(Batch) == 16);
+
     template <class Emit> void visit(Emit emit) const {
-        // A gap of six group rows avoids at least 96 KiB of atlas writes.
-        constexpr unsigned gap = 6;
-        unsigned begin = first, end = first;
-        for (unsigned row = first; row < height; ++row) {
-            if (!rows[row]) {
-                continue;
+        unsigned row = first;
+        while (row < height) {
+            Batch batch;
+            unsigned count = 0;
+            for (unsigned run = 0; run < 4; ++run) {
+                // Row numbers are absolute in the atlas. Restart the local
+                // dispatch index at zero for every batch.
+                batch.skips |= (row - count) << (8 * run);
+                do {
+                    ++row;
+                    ++count;
+                } while (row < height && rows[row]);
+                while (row < height && !rows[row]) {
+                    ++row;
+                }
+                if (row == height) {
+                    break;
+                }
+                if (run < batch.ends.size()) {
+                    batch.ends[run] = count;
+                }
             }
-            if (row >= end + gap) {
-                emit(begin, end - begin);
-                begin = row;
-            }
-            end = row + 1;
-        }
-        if (end > begin) {
-            emit(begin, end - begin);
+            emit(batch, count);
         }
     }
 

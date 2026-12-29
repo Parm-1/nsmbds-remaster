@@ -1401,7 +1401,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `actor_clear_pct` | Average percentage of the scaled actor image cleared per actor pass. The benchmark omits this when there were no actor passes |
 | `color_bytes` | Vulkan memory allocated for all actor color images, including device alignment. Excludes depth, scenery and window images |
 | `atlas_builds` | Scene submissions that updated at least one atlas row after warmup |
-| `atlas_dispatches` | Compute dispatches for those updates. One dispatch covers one uninterrupted band |
+| `atlas_dispatches` | Compute dispatches for those updates. One dispatch covers up to four separate runs of changed rows |
 | `atlas_groups` | Atlas workgroups after warmup. Each uses 64 invocations to write 256 RGBA8 pixels, or 1 KiB |
 | `full_atlas` | 1 with `--full-atlas`, which refreshes all 3,584 groups whenever the room graphics change |
 | `terrain_groups` | Number of 8 × 8 terrain tiles shaded, excluding atlas creation. Divide by `768 × rendered_frames` for the fraction of full work |
@@ -1470,24 +1470,26 @@ These are logical bytes copied to mapped memory. Cache traffic, device time and 
 
 The first load expands all 1,536 foreground panels and both scrolling maps. Subsequent loads [track changes in the source graphics](../src/atlas_damage.hpp) before overwriting the CPU copy. A tile can depend on a different map entry, character or palette bank. The character ranges overlap, so a single byte can affect the foreground and both maps. Transparent backdrop tiles keep their previous transparent pixels. An animated foreground tile can contain a reference even when its source character is blank.
 
-The tracker keeps changes from every load until a camera submission consumes them. The GPU refreshes affected rows in bands eight pixels high, keeping nearby bands together across gaps shorter than six rows. This saves one dispatch at the cost of up to five extra rows. Larger gaps skip at least 96 KiB of writes. Ordinary frames only check whether work is pending. The CPU never reads the device atlas.
+The tracker accumulates changes across loads until a camera submission consumes them. Each affected row spans eight lines of the atlas. A [batch](../src/atlas_damage.hpp) joins up to four runs of changed rows in a single Vulkan dispatch. Each workgroup recovers its destination row from a 16-byte push constant. Unchanged rows between the runs receive no workgroups. A fifth run starts a new dispatch. Ordinary frames only check whether work is pending. The CPU never reads the device atlas.
 
 Use `--compare-atlas` to alternate full rebuilds and changed rows with one player. Choose a route that loads different graphics after warmup. Both modes skip identical graphics and cell-only edits. The benchmark checks the selected mode, dispatch bounds, terrain and actor work, final player state and offscreen pixels. To force the reference path in the player, pass `--full-atlas`. The separate `--full-redraw` option controls scenery rendering each tick.
 
 ```sh
 python3 renderer/course/benchmark.py --rom "$rom" --route sky --gpu low-power --scale 1 --compare-atlas --timestamps --runs 3
 build/linux/course/g3_course_tests --verify-atlas "$rom"
-build/linux/course/g3_course_tests --verify-mummy-run "$rom" --scale 1
+build/linux/course/g3_course_tests --verify-skyway-run "$rom" --scale 1
 ```
 
-The following checks include the first full build. The benchmark excludes warmup. The area test compares the spawn view, top left, center and bottom right of each area in cartridge order. It covers 704 terrain images. Gameplay coverage is tracked separately.
+These pixel checks include the first full build. The area test compares the spawn view, top left, center and bottom right of each area in cartridge order. The replay checks each gameplay update against a full native redraw.
 
 | Pixel comparison | Full atlas groups | Changed-row groups | Fewer groups |
 | --- | ---: | ---: | ---: |
-| 176 areas, four views each | 612,864 | 451,792 | 26.28% |
-| 15-course replay, 57,170 ticks | 107,520 | 77,136 | 28.26% |
+| 176 areas, 704 views | 612,864 | 440,864 | 28.06% |
+| 17-course replay, 64,897 updates | 121,856 | 85,728 | 29.65% |
 
-The replay avoided 1,944,576 compute invocations and 29.67 MiB of logical atlas writes. Both modes reserve the same 3.5 MiB atlas. The counters measure submitted work. Device timing, memory traffic and energy use also depend on hardware and the cost of extra dispatches.
+Compared with [the previous renderer](https://github.com/Parm-1/nsmbds-remaster/commit/d2aa787ad7c348629f32c809a7e1ccd347f29ebe), the 176-area check fell from 466 to 236 atlas dispatches. Skipping gaps removed 10,928 workgroups and 10.67 MiB of logical atlas writes. Both builds reserve the same 3.5 MiB atlas.
+
+The player benchmark excludes warmup. The 19,161-tick `sky` route performed nine atlas updates in 17 dispatches with 23,888 groups, down from 31 dispatches with 24,656 groups. With `--route skyway-run --scale 1 --near-mask on --terrain-threads 32`, 33 atlas updates took 50 dispatches and 82,144 groups, down from 110 dispatches and 84,112 groups. That avoided 125,952 shader invocations and 1,968 KiB of writes. Both runs sent 18,523,872 terrain workgroups for gameplay. These savings occur when rooms change. Hardware timing and energy use still need measurement.
 
 To measure room changes, run the `sky` route with `--timestamps`. The player groups the existing scene timestamps by whether each frame rebuilt the atlas. Both means exclude warmup, skipped ticks and the final window pass. They describe the work in two different sets of frames. Other scene costs can vary too, so subtracting the means cannot isolate shader time. Runs without rebuilds omit both fields. The benchmark checks that the weighted means reproduce the total scene time.
 
@@ -1832,11 +1834,17 @@ The generated animation test checks all 16 animated character IDs across 16 pale
 
 One invocation expands a 32-bit word holding four adjacent color indices. A horizontal flip swaps the two words of a tile row and reverses the four colors within each word. A zero word writes four transparent pixels without fetching the palette. A full update takes 229,376 invocations for 917,504 output pixels.
 
-For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × N groups of 8 × 8 threads per band. Set the 32-bit unsigned `AtlasBand.firstY` constant to eight times the starting group row. It is a push constant in Vulkan. The generated iOS kernel takes the constant in buffer 1, between the terrain in buffer 0 and the atlas in buffer 2. A full build uses zero and 224 rows. The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
+For Vulkan and the translated `g3_terrainAtlas` Metal kernel, dispatch 16 × N groups of 8 × 8 threads per batch. N is the number of changed rows in the batch. Pass `AtlasBatch.runs` as four unsigned 32-bit words. Vulkan uses the existing 16-byte push constant range. The generated Metal kernel takes the constant at buffer 1, between the terrain at buffer 0 and the atlas at buffer 2.
 
-The 19,161-tick headless `sky` replay updates the atlas nine times after warmup. With changed rows the GPU executes 24,656 groups in 31 dispatches. Full rebuilds use 32,256 groups in nine dispatches. These savings apply to loading and room changes.
+- Words 0–2 hold exclusive ends of the first three runs in dispatch rows. Unused boundaries are 224.
+- Word 3 packs four unsigned byte offsets, starting at the least significant byte. For each run, subtract its starting dispatch row from its first absolute atlas row. Restart the dispatch row at zero for the next batch.
+- For rows 2, 67, 222 and 223, use `{1, 2, 224, 0x00dc4202}` and N = 4. A full build uses `{224, 224, 224, 0}` and N = 224.
 
-The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. The two layers have independent offset tables, so updating one leaves the other resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
+The writer uses aligned four-pixel vectors and the gameplay shaders read individual pixels. The 1,536 panels start at byte zero. The two 512 × 512 maps begin at byte offsets 1,572,864 and 2,621,440. Make the writes visible before the first terrain draw.
+
+The CPU bakes each group’s horizontal tile offsets into the byte lookup table. The four groups in a row share the same vertical offset. The [tile packer](../include/g3/terrain.hpp) uses a pointer-sized index during packing and keeps the compact 16-bit row ends in each slot. In an x86-64 Callgrind test with GCC 14, replaying the 64,897 gameplay masks plus 33 warmup submissions took 47,516,046 instructions, down from 50,024,989. This measures list preparation and copies to a simulated upload buffer. Both versions wrote exactly 14,023,476 bytes of tile IDs and band boundaries.
+
+Each frame slot also keeps host copies of the foreground and near masks, map origins and per-row offsets. The two layers have independent offset tables, so updating one leaves the other resident. A geometry pass invalidates those copies because it shares the upload buffer. The renderer never reads back mapped GPU memory to make the comparison.
 
 The camera uniform for each frame slot uses 1,392 bytes. The first 112 bytes hold camera and actor coverage. Window dispatch and comparison groups take the next 208 bytes. The terrain list uses 16 bytes for its aligned header and up to 768 bytes for tile IDs. At offset 1,104, six vectors hold 24 unsigned 32-bit foreground masks in top-to-bottom order. Bit zero marks the leftmost tile. Set a bit only if every foreground sample in that tile is transparent and collision tint is off. Supply zeros when coverage is unknown.
 

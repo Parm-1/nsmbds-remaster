@@ -64,7 +64,7 @@ struct TerrainStats {
     std::uint64_t actorUploadBytes = 0;
     // Per-draw CPU work on actor image misses, including offscreen draws.
     std::uint64_t actorProjections = 0, reusedActorBounds = 0;
-    // One atlas update can dispatch several disjoint eight-pixel bands.
+    // An atlas dispatch can combine four disjoint runs of eight-pixel rows.
     std::uint64_t atlasBuilds = 0, atlasDispatches = 0, atlasGroups = 0;
     // Staged VRAM transfers and the same edits rounded out to whole pages.
     std::uint64_t vramUploadBytes = 0, vramPageBytes = 0;

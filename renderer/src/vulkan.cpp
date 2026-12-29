@@ -1223,11 +1223,11 @@ void Vulkan::Impl::buildAtlas(Slot &slot) {
     cmd.pipelineBarrier(Stage::eComputeShader, Stage::eComputeShader, {}, order, {}, {});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *atlasPipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *compositeLayout, 0, slot.composite, {});
-    // Disjoint bands share the same pair of barriers. Keep the offset
-    // local to this kernel so the following scene dispatch starts at zero.
-    atlasDamage.visit([&](unsigned first, unsigned count) {
-        std::uint32_t y = first * 8;
-        cmd.pushConstants(*compositeLayout, Shader::eCompute, 0, sizeof(y), &y);
+    // Batches write disjoint rows and share both barriers. Terrain and
+    // the dual-screen compositor use the same push constant range.
+    static_assert(sizeof(AtlasDamage::Batch) == sizeof(SpriteDamage));
+    atlasDamage.visit([&](const AtlasDamage::Batch &batch, unsigned count) {
+        cmd.pushConstants(*compositeLayout, Shader::eCompute, 0, sizeof(batch), &batch);
         cmd.dispatch(AtlasDamage::width, count, 1);
         stats.atlasGroups += AtlasDamage::width * count;
         ++stats.atlasDispatches;

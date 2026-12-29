@@ -1234,7 +1234,7 @@ static void atlasPixels(g3::TerrainThreads threads) {
 
 static void atlasUpdates() {
     // Character 513 is also backdrop character 1. A single byte edit
-    // must reach both maps and the last panel, in three disjoint bands.
+    // must reach both maps and the last panel, in one dispatch with three runs.
     auto terrain = std::make_unique<g3::Terrain>();
     auto &t = *terrain;
     t.cells[0][0] = 1535;
@@ -1261,7 +1261,7 @@ static void atlasUpdates() {
     check(224, 1);
     CHECK(rgb(8, 8) == 0 && rgb(16, 16) == 0 && rgb(24, 24) == 0);
     t.characters[513 * 64] = 1;
-    check(4, 3);
+    check(4, 1);
     CHECK(rgb(8, 8) == 251 && rgb(16, 16) == (251 << 8) && rgb(24, 24) == (251 << 16));
 
     // Accumulate a palette edit and a flipped map entry before submitting.
@@ -1269,7 +1269,7 @@ static void atlasUpdates() {
     gpu.loadTerrain(t);
     t.near[3 * 64 + 3] |= 1024;
     gpu.loadTerrain(t);
-    check(2, 2);
+    check(2, 1);
     CHECK(rgb(8, 8) == 251 && rgb(16, 16) == 251);
     CHECK(rgb(24, 24) == 0 && rgb(31, 24) == (251 << 16));
 
@@ -1294,6 +1294,16 @@ static void atlasUpdates() {
     check(224, 1, g3::AtlasUpdate::Full);
     CHECK(rgb(8, 8) == 251);
     check(0, 0, g3::AtlasUpdate::Full);
+
+    // Nine runs with different lengths. The second and third dispatches
+    // must restart their local row indices without filling any gaps.
+    for (unsigned row : {0u, 1u, 3u, 5u, 6u, 7u, 9u, 11u, 12u, 14u, 16u, 19u, 22u, 23u}) {
+        t.distant[row * 64 + 5] = 1;
+    }
+    check(14, 3);
+    for (unsigned row = 0; row < 24; ++row) {
+        CHECK(rgb(40, row * 8) == (t.distant[row * 64 + 5] ? 251u : 0u));
+    }
 }
 
 static void animatedPixels(g3::TerrainThreads threads) {
