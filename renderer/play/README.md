@@ -382,17 +382,26 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route surge --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route surge-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route lagoon --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route lagoon-run --runs 2
 ```
 
-All six comparisons boot the DS program, clear World 3 Tower and enter the green pipe in World 3-3. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start at the beach. The direct benchmarks start at DS frame 94,606 from boot, counting from zero. Each times 268 beach and pipe updates, skips two repeated display frames and resumes at frame 94,876. Each longer swim retains the inputs of the previous one.
+All eight comparisons boot the DS program, clear World 3 Tower and enter the green pipe in World 3-3. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start at the beach. The direct benchmarks start at DS frame 94,606 from boot, counting from zero. Each times 268 beach and pipe updates, skips two repeated display frames and resumes at frame 94,876. Each longer swim retains the inputs of the previous one.
 
 | Endpoint | Native route from the beach | Updates after the pipe | Native route from World 1-1 | Total linked updates |
 | --- | --- | ---: | --- | ---: |
 | First sign | `reef` | 332 | `reef-run` | 69,454 |
 | First Star Coin and landing | `coral` | 1,492 | `coral-run` | 70,614 |
 | Checkpoint and upper currents | `surge` | 2,036 | `surge-run` | 71,158 |
+| Return pipe and beach flag | `lagoon` | 4,499 | `lagoon-run` | 73,621 |
 
 The linked replays use 24 timed intervals. Map travel after the boss falls outside these intervals.
+
+The `lagoon` variants share a 99,375-frame DS input recording. The direct benchmark covers 4,767 gameplay updates, including the return pipe and time bonus. The exit pipe needs no additional timing gap. Both end at (760, 224) in area 1, view 1, with two pipe transfers, one Star Coin from this course, 200 flag points, a time bonus of 20,700 and zero deaths.
+
+On the tested USA replay, an instrumented melonDS run supplied 4,766 player samples. All matched the linked native route, including fixed-point position, velocity, form, coins, Star Coin count and timer. The DS unloads the player for one update at the return pipe. Camera origins matched on 4,583 of 4,767 updates. During the 184-update victory zoom, the port keeps the full 4:3 view. The comparison continued from checkpoints of the same boot and input history. These checks do not measure hardware performance or compare final DS pixels.
 
 Both `surge` variants generate the same 96,912-frame DS recording from boot. The direct native run times 2,304 updates. The linked native run carries the earlier coins through the checkpoint and earns an extra life at the hundredth coin. Both end at (1712, 34) with 454 seconds left, the checkpoint active and the course unfinished. The native comparison checks all three conditions separately.
 
