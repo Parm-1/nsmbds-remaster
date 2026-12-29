@@ -2807,6 +2807,59 @@ static void consecutivePans() {
     CHECK(changes.emptyForeground().tiles[0] == ~24u);
 }
 
+static void verticalPanCoverage() {
+    auto t = std::make_unique<g3::Terrain>();
+    // The foreground cell starts at y=512, exactly where the near map wraps.
+    t->characters[20 * 64] = 1;
+    t->panels[1][0] = 20;
+    t->cells[32][1] = 1;
+    t->characters[32768 + 64] = 1;
+    t->near[2] = 1;
+    auto &layer = t->layers[1];
+    layer.verticalRate = 4096;
+    for (auto &rate : layer.rows) {
+        rate.horizontalRate = 4096;
+    }
+    // Enter a different rate on the last scanline at y=513.
+    layer.rows[191].horizontalRate = 8192;
+    for (bool mask : {false, true}) {
+        FrameChanges changes(*t, mask);
+        changes.updateScene({0, 504}, {}, false);
+        auto pan = [&](unsigned x, unsigned y, unsigned upper, unsigned lower) {
+            g3::Camera view{x, y};
+            CHECK(changes.updateScene(view, {}, false));
+            const auto &scroll = changes.projection();
+            checkProjection(*t, scroll, view);
+            auto expected = g3::TerrainDamage::full();
+            expected.tiles[0] = ~upper;
+            expected.tiles[1] = ~lower;
+            CHECK(changes.emptyForeground().tiles == expected.tiles);
+            CHECK(scroll.emptyNear == (mask ? expected.tiles : g3::TerrainDamage{}.tiles));
+            CHECK(scroll.rows[1].front() == 1 + x && scroll.rows[1].back() == 1 + x);
+        };
+        pan(0, 505, 4, 4);
+        pan(0, 511, 4, 4);
+        pan(1, 512, 6, 0);
+        pan(2, 511, 6, 6);
+        pan(7, 505, 6, 6);
+        pan(8, 504, 0, 2);
+        pan(8, 512, 2, 0);
+        CHECK(changes.updateScene({8, 513}, {}, false));
+        checkProjection(*t, changes.projection(), {8, 513});
+        CHECK(!changes.projection().rows[1].back() && !changes.projection().emptyNear.back());
+    }
+
+    // Even a short camera step can move the projected layer by over
+    // eight texels. Keep the new origin but discard all previous pixels.
+    layer.verticalRate = 8192;
+    FrameChanges fast(*t);
+    fast.updateScene({8, 251}, {}, false);
+    CHECK(fast.updateScene({8, 256}, {}, false));
+    checkProjection(*t, fast.projection(), {8, 256});
+    CHECK(fast.projection().mapOrigin(1) == (g3::TerrainScroll::uniformOrigin | 8u));
+    CHECK(fast.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
+}
+
 static void uniformPanOcclusion() {
     auto t = std::make_unique<g3::Terrain>();
     // Every horizontal step changes the striped distant map. The only
@@ -6976,6 +7029,7 @@ int main(int argc, char **argv) {
     nearCoverage();
     repeatedBackgroundRows();
     consecutivePans();
+    verticalPanCoverage();
     uniformPanOcclusion();
     hiddenPanOffsets();
     nearFootprints();

@@ -253,9 +253,9 @@ class PanDamage {
         return (layer.offset + (delta >> 12)) & 511u;
     }
 
-    // Two unaligned positions in one 8-pixel column cover the same
+    // Two unaligned positions in one 8-pixel span cover the same
     // pair of characters. At an aligned edge only one contributes.
-    static bool sameColumns(unsigned a, unsigned b) {
+    static bool sameCharacters(unsigned a, unsigned b) {
         return (a ^ b) < 8 && (a & 7) && (b & 7);
     }
 
@@ -312,10 +312,14 @@ class PanDamage {
         auto &rows = scroll.rows[layer];
         std::fill(rows.begin() + first, rows.begin() + end, std::uint16_t(x + 1));
         if (layer == 1 && maskNear && !reuseNear) {
-            Coverage clear(blank, x, scroll.top[1]);
-            for (unsigned r = first; r < end; ++r) {
-                scroll.emptyNear[r] = clear(r);
-            }
+            projectBlank(scroll, x, first, end);
+        }
+    }
+
+    void projectBlank(g3::TerrainScroll &scroll, unsigned x, unsigned first, unsigned end) const {
+        Coverage clear(blank, x, scroll.top[1]);
+        for (unsigned r = first; r < end; ++r) {
+            scroll.emptyNear[r] = clear(r);
         }
     }
 
@@ -351,13 +355,23 @@ class PanDamage {
         return mark<stationary>(y, end, damage, [&](unsigned r) { return first(r) | last(r); });
     }
 
-    // A subpixel step may leave all samples unchanged. When the
+    static void markVertical(const Map &m, g3::TerrainDamage &damage, unsigned x, unsigned upper, unsigned dy,
+                             unsigned y, unsigned end) {
+        Sample down(m.down, x, upper, (upper & 7) + dy > 8);
+        mark<false>(y, end, damage, [&](unsigned r) {
+            auto bits = down(r);
+            return (x & 7) ? bits | (bits >> 1) : bits;
+        });
+    }
+
+    // Keep the horizontal path free of map-line checks. When the
     // texel changes but the same characters cover each tile, publish
     // the new offset and retain the near-layer transparency mask.
-    unsigned panUniform(unsigned i, unsigned x, g3::TerrainDamage &damage, g3::TerrainScroll &scroll,
+    template <bool vertical>
+    unsigned panUniform(unsigned i, unsigned x, unsigned top, g3::TerrainDamage &damage, g3::TerrainScroll &scroll,
                         bool maskDistant = false) const {
         const auto &layer = terrain.layers[i];
-        unsigned top = scroll.top[i];
+        unsigned prior = vertical ? scroll.top[i] : top;
         unsigned left = scroll.rows[i][0] - 1;
         unsigned next = (((x - layer.left) * layer.rows[top].horizontalRate) >> 12) & 511u;
         // Even a subpixel near step can hide changes on the distant
@@ -368,10 +382,24 @@ class PanDamage {
                 damage.tiles[r] &= ~solid(r);
             }
         }
-        if (left == next) {
-            return 0;
+        if (prior != top) {
+            // Check Y at the old X before checking X at the new Y.
+            unsigned upper = prior, dy = distance(upper, top);
+            if (dy > 8) {
+                damage = g3::TerrainDamage::full();
+            } else {
+                markVertical(maps[i], damage, left, upper, dy, 0, 192);
+            }
+            scroll.top[i] = top;
         }
-        publish(scroll, i, next, 0, 24, sameColumns(left, next));
+        bool sameRows = prior == top || sameCharacters(prior, top);
+        if (left == next) {
+            if (i == 1 && maskNear && !sameRows) {
+                projectBlank(scroll, next, 0, 24);
+            }
+            return prior == top ? 0 : 192;
+        }
+        publish(scroll, i, next, 0, 24, sameCharacters(left, next) && sameRows);
         unsigned dx = distance(left, next);
         if (dx > 8) {
             damage = g3::TerrainDamage::full();
@@ -444,11 +472,7 @@ class PanDamage {
             }
             if constexpr (vertical) {
                 bottom = end;
-                Sample down(m.down, old, upper, (upper & 7) + dy > 8);
-                mark<false>(y, end, damage, [&](unsigned r) {
-                    auto bits = down(r);
-                    return (old & 7) ? bits | (bits >> 1) : bits;
-                });
+                markVertical(m, damage, old, upper, dy, y, end);
             }
             if (dx) {
                 auto changed = horizontal<stationary>(m, damage, top, left, dx, y, end);
@@ -601,12 +625,23 @@ class PanDamage {
 
     void panBands(g3::Camera before, g3::Camera after, unsigned dx, unsigned dy, g3::TerrainDamage &changed,
                   g3::TerrainScroll &scroll) {
+        // Recheck both bands after a vertical step. A rate change can
+        // enter at either end of the display, including across the seam.
+        if (uniformLayers == 3) {
+            auto distant = firstLine(terrain.layers[0], after.y);
+            auto near = firstLine(terrain.layers[1], after.y);
+            if (uniformBand(0, distant) && uniformBand(1, near)) {
+                auto touched = panUniform<true>(0, after.x, distant, changed, scroll);
+                panUniform<true>(1, after.x, near, changed, scroll, touched && hasOpaque);
+                return;
+            }
+        }
         for (unsigned i = 0; i < 2; ++i) {
             const auto &layer = terrain.layers[i];
             unsigned line = firstLine(layer, after.y);
             unsigned touched;
             if (!dy && (uniformLayers & (1u << i))) {
-                touched = panUniform(i, after.x, changed, scroll);
+                touched = panUniform<false>(i, after.x, line, changed, scroll);
             } else if (dy && firstLine(layer, before.y) != line) {
                 uniformLayers &= ~(1u << i);
                 touched = project<false, true>(i, line, before, after, changed, scroll);
@@ -763,8 +798,8 @@ public:
         if (!dy && uniformLayers == 3) {
             // Both layers still cover the LCD with one static rate each.
             // Use their published map lines and project each X only once.
-            auto distant = panUniform(0, after.x, changed, scroll);
-            panUniform(1, after.x, changed, scroll, distant && hasOpaque);
+            auto distant = panUniform<false>(0, after.x, scroll.top[0], changed, scroll);
+            panUniform<false>(1, after.x, scroll.top[1], changed, scroll, distant && hasOpaque);
         } else {
             panBands(before, after, dx, dy, changed, scroll);
         }
@@ -790,7 +825,10 @@ public:
             }
             haveForeground = true;
         }
-        if (!dy && sameColumns(x0, x1)) {
+        // A one-axis pan inside the same character span preserves the
+        // foreground footprint, including vertically stacked characters.
+        bool reuse = !dy ? sameCharacters(x0, x1) : !dx && sameCharacters(y0, y1);
+        if (reuse) {
             for (unsigned i = 0; i < 24; ++i) {
                 damage.tiles[i] = changed.tiles[i] | ~empty.tiles[i];
             }
