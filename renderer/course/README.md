@@ -1266,6 +1266,29 @@ build/linux/course/g3_course --rom "$rom" --play --route reef-run --frames 69454
 build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
 ```
 
+#### Preparing actor meshes once per model
+
+A running character changes pose every few frames, but the mesh usually keeps the same triangles. The [native loader](models.cpp) now reads each eligible shape's DS display list once. [Geometry::IndexedShape](../src/geometry.cpp) stores the local vertices, joint references and triangle indices. For each pose the loader calculates one clip matrix per used joint and applies the current lighting and material. The cache lives only while the model loads. Vulkan continues to draw from the same resident buffers.
+
+A shape number belongs to a specific mesh. The two player sizes and the two iron balls can share textures while using different meshes. Within a shape, [vertex sharing](../include/g3/vertex_table.hpp) requires identical position, normal, texture coordinates and joint. The loader still checks the final projected vertices before upload. Environment mapping, inherited attributes and unsupported matrix changes use the original command decoder. The bellows and springboard also keep their original vertex order because it determines which parts move.
+
+On Linux x86-64 with GCC 14.2 at `-O3`, Callgrind counted instructions from the start of model preparation to the actor upload callback. The baseline was [`9dd1775`](https://github.com/Parm-1/nsmbds-remaster/commit/9dd1775e0194b4743cb9450e5267adf335ae81f8). Both builds used the same cartridge and level data. Texture and palette writes went to a test receiver without a GPU.
+
+| Start | Vertices | Indices | Poses | CPU instructions before | After | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| World 3-3 alone | 96,052 | 28,383 | 418 | 125,561,543 | 46,808,875 | 62.7% |
+| `reef-run` with 19 courses resident | 431,403 | 211,374 | 1,459 | 502,475,293 | 178,783,873 | 64.4% |
+
+The texture and palette writes, vertices, indices and pose tables matched byte for byte for a direct World 3-3 start and each route length from one through 19 courses. The [geometry tests](../tests/geometry.cpp) also compare indexed triangles, material changes and the state inherited by the next shape against the original decoder.
+
+Measure this part of loading on your CPU from the repository root with your own USA cartridge dump.
+
+```sh
+build/linux/course/g3_course_core_tests --benchmark-models "$rom"
+```
+
+The command prepares each level once, warms up once and reports the median process CPU time of nine model builds in milliseconds. It stops the timer when the backend receives the actor tables. Cartridge loading, room preparation, GPU transfers and gameplay are outside the timed interval. These results describe one-time loading work. Frame rate and power draw need separate measurements on the target device.
+
 #### Sharing animation poses during loading
 
 The [model loader](models.cpp) reads the sampling intervals for the translation, rotation and scale channels when it builds the first pose. In the current stepped decoder, every interval is a power of two. Frames within the shortest interval therefore share one pose if the shapes and materials stay fixed. Bloopers, kelp, Cheep Cheeps, Cheep Chomp and net-climbing Koopas use this path. Vulkan receives the same mesh tables and per-frame pose selections.
