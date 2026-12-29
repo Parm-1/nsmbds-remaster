@@ -5175,6 +5175,21 @@ static void fenceClimb(Stage s, Models &models, const Resources &gpu) {
     }
     CHECK(hit == 0x0f60b452u && straight.deaths == deaths + 1 && !straight.net.active);
 
+    for (unsigned t = Controls::fenceTicks; t < Controls::dodgeTicks; ++t) {
+        s.step(Controls::dodge(t));
+        CHECK(s.ticks == t && !s.dying() && !s.cleared());
+        hash = towerSample(hash, s);
+        samplePatrols(t);
+        for (const auto &draw : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x7b0bc3d5u && patrolHash == 0x8637224cu);
+    CHECK(s.player.x == 1382 * Body::unit + Body::unit / 2 && s.player.y == 2088 * Body::unit);
+    CHECK(s.net.active && s.net.behind && !s.net.turning && s.deaths == deaths && s.seconds() == 485);
+    std::cout << "dodge_run_frames=" << Controls::dodgeRunTicks << " coins=" << s.coins << '\n';
+
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
         s.restart();
@@ -6349,7 +6364,7 @@ struct CpuRoute {
     std::string_view name;
     unsigned count;
     Controls (*input)(unsigned);
-    // Castle workloads share a prefix but finish at different points.
+    // Several routes share a prefix but finish at different points.
     unsigned finish = 0;
     std::string_view lastSection{};
     unsigned end(unsigned part) const {
@@ -6363,6 +6378,7 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr CpuRoute fenceReplay{"fence-run", std::size(sections), Controls::fenceRun};
+constexpr CpuRoute dodgeReplay{"dodge-run", std::size(sections), Controls::dodgeRun, Controls::dodgeRunTicks, "dodge"};
 constexpr CpuRoute skywayReplay{"skyway-run", std::size(sections) - 1, Controls::skywayRun};
 constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections) - 1, Controls::treetopsRun,
                                   Controls::treetopsRunTicks, "treetops"};
@@ -6409,13 +6425,15 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "fence-run") {
+    if (route.name == "fence-run" || route.name == "dodge-run") {
+        bool dodge = route.name == "dodge-run";
         CHECK(skipped == (prepare ? 5507u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
-        CHECK(stage.ticks + 1 == Controls::fenceTicks && stage.coins == 93 && !stage.stomps &&
-              stage.completedStars == 15);
+        CHECK(stage.ticks + 1 == (dodge ? Controls::dodgeTicks : Controls::fenceTicks));
+        CHECK(stage.coins == 93 && !stage.stomps && stage.completedStars == 15 && stage.extraLives == 3);
         CHECK(stage.net.active && stage.net.flipped && stage.net.behind && !stage.net.turning);
-        CHECK(stage.player.x == 1360 * Body::unit && stage.player.y == 2248 * Body::unit);
+        int x = dodge ? 1382 * Body::unit + Body::unit / 2 : 1360 * Body::unit;
+        CHECK(stage.player.x == x && stage.player.y == (dodge ? 2088 : 2248) * Body::unit);
     } else if (route.name == "skyway-run") {
         CHECK(skipped == (prepare ? 5471u : 0u));
         CHECK(!stage.deaths);
@@ -6645,9 +6663,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
                      option == "--benchmark-coast" || option == "--benchmark-treetops" ||
-                     option == "--benchmark-skyway" || option == "--benchmark-fence";
+                     option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-fence"      ? fenceReplay
+        CpuRoute route = option == "--benchmark-dodge"      ? dodgeReplay
+                         : option == "--benchmark-fence"    ? fenceReplay
                          : option == "--benchmark-skyway"   ? skywayReplay
                          : option == "--benchmark-treetops" ? treetopsReplay
                          : option == "--benchmark-coast"    ? coastReplay
@@ -6671,7 +6690,7 @@ int main(int argc, char **argv) {
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
-                     "benchmark-fence] ROM]\n";
+                     "benchmark-fence|--benchmark-dodge] ROM]\n";
         return 2;
     }
     pacing();

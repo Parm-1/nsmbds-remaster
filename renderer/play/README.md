@@ -374,9 +374,15 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route fence --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route fence-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route dodge --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route dodge-run --runs 2
 ```
 
-The [native tower opening](../course/README.md#world-3-tower-climbing-nets) ends after the player turns the first wide panel and climbs behind the sparks. The DS reference plays through World 3-2 and spends 1,000 frames on the transition to the tower. The first tower input is at frame 89,021 from boot, counting from zero. `fence` times the final 600 updates. `fence-run` times 65,497 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,920 transition frames and four repeated display frames.
+The [native tower opening](../course/README.md#world-3-tower-climbing-nets) includes the first wide panel, the sparks and the net-climbing Koopas. The DS reference plays through World 3-2 and spends 1,000 frames on the transition to the tower. The first tower input is at frame 89,021 from boot, counting from zero. `fence` times the final 600 updates. `fence-run` times 65,497 updates across 21 gameplay intervals, excluding 4,200 startup frames, 19,920 transition frames and four repeated display frames.
+
+Choose `dodge` to include the jump past the red climber. It times 700 updates starting at the same frame. The linked `dodge-run` measures 65,597 updates across the same 21 intervals. Both replay 89,721 DS frames from a fresh save. The native tests also check the alternate jump that hits the climber.
 
 Compare performance within these limits. The reference runs the DS software renderer and both screens. The native player draws one Vulkan view and implements part of the tower. The two cameras differ during the pipe launch.
 

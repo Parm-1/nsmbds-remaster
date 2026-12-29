@@ -46,7 +46,9 @@ class CourseBenchmark(unittest.TestCase):
             'coast': 4828,
             'coast-run': 61998,
             'fence': 600,
+            'dodge': 700,
             'fence-run': 65497,
+            'dodge-run': 65597,
             'skyway': 2899,
             'skyway-run': 64897,
             'treetops': 740,
@@ -100,7 +102,9 @@ class CourseBenchmark(unittest.TestCase):
             'coast': (0, 0, 0, 0),
             'coast-run': (0, 14, 3, 0),
             'fence': (487, 0, 0, 0),
+            'dodge': (485, 0, 0, 0),
             'fence-run': (487, 15, 3, 0),
+            'dodge-run': (485, 15, 3, 0),
             'skyway': (0, 1, 0, 0),
             'skyway-run': (0, 15, 3, 0),
             'treetops': (384, 0, 0, 0),
@@ -136,7 +140,7 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(72079, ticks)]
         elif route in ('shore', 'shoal', 'jets', 'coast'):
             segments = [(79296, ticks)]
-        elif route == 'fence':
+        elif route in ('fence', 'dodge'):
             segments = [(89021, ticks)]
         elif route in ('treetops', 'skyway'):
             segments = [(85122, ticks)]
@@ -160,7 +164,7 @@ class CourseBenchmark(unittest.TestCase):
             prefix = [(4200, 3116), (8306, 2956), (12251, 2373), (15657, 6072), (23255, 2036),
                       (26397, 2608), (30229, 4223), (36111, 2357), (39348, 1896), (42142, 5305),
                       (48354, 3382), (52682, 4575), (58754, 2247), (62140, 8756), (72079, 5268), (79296, 4828), (85122, 2899),
-                      (89021, 600)]
+                      (89021, 700)]
             remaining = ticks
             segments = []
             for start, count in prefix:
@@ -170,7 +174,7 @@ class CourseBenchmark(unittest.TestCase):
                 if not remaining:
                     break
             self.assertEqual(remaining, 0)
-        if route in ('treetops-run', 'skyway-run', 'fence-run'):
+        if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run'):
             segments[14:16] = [(72079, 3493), (75573, 1775), (79296, 219), (79517, 3928), (83446, 681)]
         if route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run'):
             segments[-2:-1] = [(72079, 3493), (75573, 1775)]
@@ -231,7 +235,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -275,7 +279,9 @@ class CourseBenchmark(unittest.TestCase):
                         'castle-clear': ('1288,464', 57, 'small', 2, 2, 0, 22350),
                         'desert': ('1016,496', 24, 'small', 0, 1, 1, 13100),
                         'fence': ('1360,2248', 0, 'small', 0, 0, 0, 0),
+                        'dodge': ('1382,2088', 0, 'small', 0, 0, 0, 0),
                         'fence-run': ('1360,2248', 93, 'small', 0, 0, 0, 0),
+                        'dodge-run': ('1382,2088', 93, 'small', 0, 0, 0, 0),
                         'skyway': ('5320,480', 11, 'small', 2, 2, 0, 17250),
                         'skyway-run': ('5320,480', 93, 'small', 2, 2, 0, 17250),
                         'treetops': ('1892,480', 3, 'small', 1, 0, 0, 0),
@@ -329,14 +335,14 @@ class CourseBenchmark(unittest.TestCase):
                     if fault == 'goal':
                         bonus = 0
                     one_up = int(route in ('finish', 'stars') or fault == 'one_up')
-                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run')) != (fault == 'checkpoint')
+                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
                     exits = 3 if route.startswith('drain') else sewer
                     view = 2 if route.startswith('drift') else 1 if route.startswith(('drain', 'blocks', 'coast')) else sewer
-                    end = ('final_course=3-8 final_area=1 goal_points=0' if route.startswith('fence') else
+                    end = ('final_course=3-8 final_area=1 goal_points=0' if route.startswith(('fence', 'dodge')) else
                            'final_course=3-2 final_area=1 goal_points=800' if route.startswith('skyway') else
                            'final_course=3-2 final_area=1 goal_points=0' if route.startswith('treetops') else
                            'final_course=3-1 final_area=1 goal_points=400' if route.startswith('coast') else
@@ -551,6 +557,20 @@ class CourseBenchmark(unittest.TestCase):
         for fault in ('doors', 'checkpoint', 'state', 'view', 'one_up'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'treetops')
+
+    def test_dodge_handoff(self):
+        self.compare(route='dodge')
+        self.compare(route='dodge-run')
+        full = [4095 - i % 4096 for i in range(65597)]
+        with patch.object(benchmark, 'course_inputs', side_effect=[full[-700:], full, full]):
+            movie = benchmark.course_movie('course', 'dodge')
+            self.assertEqual(movie, benchmark.course_movie('course', 'dodge-run'))
+        self.assertEqual(len(movie), 85521)
+        self.assertEqual(movie[84821:], full[-700:])
+        self.assertEqual(list(benchmark.gameplay_segments('dodge')), [(89021, 700)])
+        segments = list(benchmark.gameplay_segments('dodge-run'))
+        self.assertEqual(segments, list(benchmark.gameplay_segments('fence-run'))[:-1] + [(89021, 700)])
+        self.assertEqual([k for start, n in segments for k in movie[start-4200:start-4200+n]], full)
 
     def test_fence_handoff(self):
         self.compare(route='fence')

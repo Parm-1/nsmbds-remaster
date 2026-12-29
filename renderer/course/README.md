@@ -1166,28 +1166,36 @@ The [change tracker](frame_changes.hpp) reads the iris texture in eight-line ban
 
 ### World 3 Tower climbing nets
 
-Press Enter after clearing World 3-2 or load course slot `3-8` directly. Jump onto the centre pipe and hold Down to launch. Hold Up on the way down to grab a net. Jump between the first three nets. When the player is fully inside the wide panel, press Run to turn it and keep holding Up and Run to climb the other side.
+Press Enter after clearing World 3-2 or load course slot `3-8` directly. Jump onto the centre pipe and hold Down to launch. Hold Up on the way down to grab a net. Jump between the first three nets. When the player is fully inside the wide panel, press Run to turn it and keep holding Up and Run to climb the other side. Jump straight up, then steer right while holding Up to grab the net above the red Koopa.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-8
 build/linux/course/g3_course --rom "$rom" --play --route fence --frames 600 --headless
 build/linux/course/g3_course --rom "$rom" --play --route fence-run --frames 65497 --headless
 build/linux/course/g3_course_core_tests --benchmark-fence "$rom"
+build/linux/course/g3_course_core_tests --benchmark-dodge "$rom"
 build/linux/course/g3_course_tests --verify-fence "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-dodge "$rom" --scale 4
+build/linux/course/g3_course_tests --verify-dodge-run "$rom" --scale 1
+python3 renderer/course/benchmark.py --rom "$rom" --route dodge --scale 1 --compare-submissions --runs 3
 ```
 
 | Route | Starts in | Updates | Coins | Star Coins | Extra lives |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `fence` | 3-8 | 600 | 0 | 0 | 0 |
 | `fence-run` | 1-1 | 65,497 | 93 | 15 | 3 |
+| `dodge` | 3-8 | 700 | 0 | 0 | 0 |
+| `dodge-run` | 1-1 | 65,597 | 93 | 15 | 3 |
 
-Both routes stop at (1360, 2248) with 487 seconds left. This is a partial course. The [cartridge comparison](../play/README.md#world-3-tower-climbing-nets) checks the opening through the first turn. The [simulation tests](core_tests.cpp) hash the player position, velocity, form, coins, Star Coin count and timer on every update. They also cover climbing into a wall, reattaching after a jump into a ceiling and touching a spark on the near side.
+Use `--benchmark-dodge` to measure CPU time per update for simulation alone and for simulation plus scene preparation. The `dodge` row isolates the final 700 updates. The total includes all 65,597 updates and excludes Vulkan submission and presentation.
+
+The fence routes stop at (1360, 2248) with 487 seconds left. The dodge routes add 100 updates and reach (1382.5, 2088) with 485 seconds left. Neither reaches the checkpoint. The [cartridge comparison](../play/README.md#world-3-tower-climbing-nets) covers the panel turn and the jump past the red Koopa. The [simulation tests](core_tests.cpp) hash the player position, velocity, form, coins, Star Coin count and timer on every update. They also cover climbing into a wall, reattaching after a jump into a ceiling and touching a spark on the near side.
 
 [Course loading](course.cpp) finds the two panel pivots and attaches sparks whose collision boxes fit inside a panel. The [C++ simulation](movement.cpp) uses the cartridge's contact probes and fixed-point projection during the 64-step turn. [Vulkan](../shaders/actor.vert) projects a six-vertex strip on the GPU. The strip stays resident and a stationary panel needs only a horizontal scale of +1 or −1. The [redraw bounds](../include/g3/actors.hpp) include the magnified near edge.
 
 Only the centre pipe launches the player. The side pipes have solid rims. The launch camera keeps the native viewport while the DS zooms out. The winged block, upper rooms and boss still need work. The standalone player renders the gameplay screen in full at 4:3.
 
-Seven horizontal climbing Koopas patrol the fixed nets in the entrance room. The loader finds the ends of each net once. The CPU tracks position, facing, depth and animation phase. Contact switches sides as a turn begins, while the drawn shell crosses the net halfway through. The Vulkan renderer shares one 25-pose walk cycle and one 4-bit texture across both colours, selecting the palette and turn per instance. The replay checks movement on both sides of the panel and a lethal collision. Vertical patrols and other ways of attacking the climbers still need separate checks.
+Seven horizontal climbing Koopas patrol the fixed nets in the entrance room. The loader finds the ends of each net once. The CPU tracks position, facing, depth and animation phase. Contact switches sides as a turn begins, while the drawn shell crosses the net halfway through. The Vulkan renderer shares one 25-pose walk cycle and one 4-bit texture across both colours, selecting the palette and turn per instance. The tests compare 441 visible enemy samples from a USA cartridge replay, including position, facing, angle, depth and animation phase. A separate jump straight up checks the first lethal contact. Vertical patrols and other ways of attacking the climbers still need separate checks.
 
 ### World 3-2 rocking mushrooms
 

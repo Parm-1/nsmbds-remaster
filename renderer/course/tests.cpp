@@ -2460,9 +2460,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool retainedRects = mode == "--verify-retained-rectangles" || mode == "--verify-retained-rectangles-run";
     bool bounds = mode == "--verify-bounds" || mode == "--verify-bounds-run";
-    bool fenceRun =
-        mode == "--verify-fence-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
-    bool fence = fenceRun || mode == "--verify-fence" || retainedRects || bounds;
+    bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
+    bool fenceRun = mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
+                    mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+    bool fence = dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
     bool treetops = fence || skyway || treetopsRun || mode == "--verify-treetops";
@@ -2573,7 +2574,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     Models models(cart, sparse, level), reference(cart, full, level);
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = fence       ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
+    auto ticks = dodge       ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
+                 : fence     ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
                  : skyway    ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
                  : treetops  ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
                  : coast     ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
@@ -2624,7 +2626,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = fence       ? (fenceRun ? Controls::fenceRun : Controls::fence)
+    auto controls = dodge       ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
+                    : fence     ? (fenceRun ? Controls::fenceRun : Controls::fence)
                     : skyway    ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
                     : treetops  ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
                     : coast     ? (shoreRun ? Controls::coastRun : Controls::coast)
@@ -2736,8 +2739,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale)
     if (fence) {
         CHECK(stage.room().netTower() && !stage.atCheckpoint() && !stage.cleared() && !stage.dying());
         CHECK(stage.net.active && stage.net.behind && stage.net.flipped && !stage.net.turning);
-        CHECK(stage.player.x == 1360 * Body::unit && stage.player.y == 2248 * Body::unit);
-        CHECK(stage.ticks + 1 == Controls::fenceTicks && !stage.stomps && !stage.starCoinMask);
+        int x = dodge ? 1382 * Body::unit + Body::unit / 2 : 1360 * Body::unit;
+        CHECK(stage.player.x == x && stage.player.y == (dodge ? 2088 : 2248) * Body::unit);
+        CHECK(stage.ticks + 1 == (dodge ? Controls::dodgeTicks : Controls::fenceTicks));
+        CHECK(!stage.stomps && !stage.starCoinMask && stage.seconds() == (dodge ? 485u : 487u));
         CHECK(stage.coins == (fenceRun ? 93u : 0u) && stage.extraLives == (fenceRun ? 3u : 0u));
         CHECK(stage.completedStars == (fenceRun ? 15u : 0u));
     } else if (skyway) {
@@ -2994,11 +2999,12 @@ int main(int argc, char **argv) {
          mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
-         mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-treetops-run" ||
-         mode == "--verify-skyway" || mode == "--verify-skyway-run" || mode == "--verify-swim-hit" ||
-         mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
-         mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
-         mode == "--verify-bounds" || mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
+         mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-dodge" ||
+         mode == "--verify-dodge-run" || mode == "--verify-treetops-run" || mode == "--verify-skyway" ||
+         mode == "--verify-skyway-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
+         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
+         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-bounds" ||
+         mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
          mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
          mode == "--verify-castle-stars")) {
         unsigned scale = 1;
@@ -3021,6 +3027,7 @@ int main(int argc, char **argv) {
                                     "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
                                     "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
                                     "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
+                                    "dodge,dodge-run,"
                                     "swim-hit,chomp,bounds,bounds-run,"
                                     "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
                                     "[--scale N]");

@@ -37,8 +37,9 @@ for name in ('shore', 'shoal', 'jets', 'coast'):
 ROUTES['skyway-run'] = (sections + ('coast', 'skyway'), checkpoints + ('coast-run', 'skyway-run'),
                        '--benchmark-skyway')
 skyway_sections, skyway_checkpoints, _ = ROUTES['skyway-run']
-ROUTES['fence-run'] = (skyway_sections + ('fence',), skyway_checkpoints + ('fence-run',),
-                       '--benchmark-fence')
+for name in ('fence', 'dodge'):
+    ROUTES[name + '-run'] = (skyway_sections + (name,), skyway_checkpoints + (name + '-run',),
+                            '--benchmark-' + name)
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),
                           '--benchmark-treetops')
 

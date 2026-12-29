@@ -999,6 +999,19 @@ struct Controls {
     static Controls fenceRun(unsigned tick) {
         return tick < skywayRunTicks ? skywayRun(tick) : fence(tick - skywayRunTicks);
     }
+    // Leap behind the net, steer past the red climber and grab the
+    // mesh above it. Continuing straight up makes contact instead.
+    static constexpr unsigned dodgeTicks = 700, dodgeRunTicks = skywayRunTicks + dodgeTicks;
+    static Controls dodge(unsigned tick) {
+        if (tick < fenceTicks) {
+            return fence(tick);
+        }
+        tick -= fenceTicks;
+        return {int(tick >= 28 && tick < 46), true, tick < 28, -1};
+    }
+    static Controls dodgeRun(unsigned tick) {
+        return tick < skywayRunTicks ? skywayRun(tick) : dodge(tick - skywayRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
