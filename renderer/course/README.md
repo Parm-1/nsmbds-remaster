@@ -1922,6 +1922,49 @@ The [portable coverage code](../include/g3/actors.hpp) projects each visible mes
 
 The CPU clips each edge to the scissor, then rounds the lower coordinates down and the upper coordinates up. Subtracting the screen width or height before truncating an upper coordinate gives the outward rounding on the negative side of zero. Even at the renderer’s 16× limit, the nearest sample center is 1/32 of a native pixel from an integer boundary. The mask stays at 96 bytes for all scales. The Vulkan compositor, the optional row clears and the high-resolution window overlay all use it.
 
+#### Rotating and deforming actors
+
+A wheel changes orientation every tick. Rotating its bounding square can mark empty corners for redraw. The [CPU projection](../include/g3/actors.hpp) now records the maximum distance along the two axes and along the diagonals. This forms an octagon around compact, centered meshes. A single rectangle encloses the rotated octagon. Long platforms still use strips, except at quarter turns when their edges line up with the screen.
+
+For a mesh turning in depth, the loader records the ranges of `x + z` and `x - z`. Projection uses the appropriate diagonal for the part shared by the two rotation coefficients. Only the remainder needs the original axis bounds. For moving dunes and springs, signed vertex weights limit the vertical displacement in each direction. The [vertex shader](../shaders/actor.vert) and the resident mesh buffers are unchanged.
+
+The loader tracks the consecutive indices it has already visited. It remembers one extra vertex because a strip can introduce vertex 3 before vertex 2. Larger gaps leave the intervening indices unmarked. Each pose takes 32 additional bytes of CPU memory on Linux x86-64, or 46,688 bytes across the 1,459 poses in `reef-run`.
+
+#### Actor coverage measurements
+
+The comparison used [`fdd1133`](https://github.com/Parm-1/nsmbds-remaster/commit/fdd1133a06d5ab18e323ce61a376f9a0ee180dbc) as the baseline. Both Linux players ran all 69,454 updates with the same USA cartridge, compact actor vertices, near masking and unchanged-frame skipping. They rendered 63,266 frames and reached the first swim in World 3-3 with 94 coins, 15 Star Coins and zero deaths.
+
+| Work over the 1× replay | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Occupied 8 × 8 actor tiles | 7,164,595 | 6,781,632 | 5.35% |
+| Terrain workgroups | 19,576,703 | 19,349,990 | 1.16% |
+| Actor attachment clear pixels | 1,494,731,776 | 1,478,821,504 | 1.06% |
+| Actor draws | 236,922 | 236,436 | 0.21% |
+| Terrain tile list bytes | 11,380,220 | 11,238,876 | 1.24% |
+
+The occupancy count comes from replaying the recorded actor lists and counts a tile once per rendered frame, even if several actors overlap. Some angles added 4,168 tiles across the replay, while others removed 387,131. A changed background or a departing actor can still require a tile even when the current actor misses it. The command cache reused 57,121 recordings, down from 57,134.
+
+The effect varies by course. On the direct `wheels` route at 4×, terrain workgroups fell from 1,457,244 to 1,328,662 (8.82%) and actor clear pixels fell from 1,322,813,440 to 1,217,752,064 (7.94%) over 4,575 updates. The `iron` route at 4× saw a smaller change in terrain workgroups (0.64%) and a similar reduction in actor clear pixels (7.46%).
+
+In separate 1280 × 720 and 3840 × 2160 windows, the first 480 updates of `wheels` sent 154,875 candidate tiles to the actor overlay, down from 213,560 (27.48%) at each size. The window pass dispatched 40,083 workgroups instead of 42,428 (5.53% fewer). The GPU can reject unchanged tiles before drawing. With `--timestamps` at 720p, `drawn_overlay_tiles` fell from 213,480 to 154,662 and the number of overlay quads fell from 14,532 to 12,620.
+
+In a separate Linux x86-64 Callgrind run with GCC 14.2 at `-O3`, replaying the actor lists through projection, history updates and damage tracking took 97,169,796 instructions, down 5.16% from 102,454,121. Building the coverage table once took 39,872,780 instructions, down 3.70% from 41,402,947. These counts exclude gameplay simulation and the Vulkan driver. Replaying the same lists on x86-64 and on ARM64 under QEMU gave identical tile masks, damage masks and render regions.
+
+The [portable tests](core_tests.cpp) cover signed rotations, mirroring, scissor edges, vertex order and moving weights. An independent check used the previous projection code for the full redraw and the new code for the incremental pass. The RGBA output matched throughout `reef-run` at 1× and on the direct `wheels` and `iron` routes at 4×. The 4× checks also enabled Vulkan synchronization validation. These are workload and image checks on Mesa software Vulkan. Frame time and energy use still need measurements on a physical GPU.
+
+To compare builds from the repository root, set `previous` to the earlier player and `rom` to your USA cartridge dump. The standard tests compare incremental rendering with a full redraw within the current build. Run the window command with both players at each height.
+
+```sh
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$previous" \
+  --rom "$rom" --route reef-run --scale 1 --actor-vertices compact --near-mask on --skip-unchanged --runs 3
+build/linux/course/g3_course_tests --verify-wheels "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-iron "$rom" --scale 4 --compact
+build/linux/course/g3_course --play --rom "$rom" --route wheels --frames 480 --scale 4 \
+  --window-height 2160 --window-tiles on --skip-unchanged --near-mask on --actor-vertices compact --timestamps
+```
+
+#### Earlier castle replay
+
 Over all 21,149 ticks of `castle`, the two coverage functions processed the same 86,331 actor entries. Counting each covered tile once per tick, the new bounds marked 2,279,918 tiles compared with 2,602,220 previously. Terrain dispatches fell by 130,850 groups (2.0%). Moving scenery already required many of those tiles. In a separate window check at 4×, the overlay drew 10,974 tiles compared with 11,871 across four 42-frame samples at 720p, 1080p, 1440p and 2160p. Each output matched the centered full redraw.
 
 The previous build also supplied an independent reference for the new bounds. All 21,149 RGBA frame digests matched the previous full redraw at both 1× and 4×. The 1× test used rectangular clears and the 4× test used GPU row clears. Both used an incremental terrain pass.

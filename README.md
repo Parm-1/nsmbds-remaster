@@ -150,6 +150,8 @@ The CPU advances fixed-point gameplay and prepares the visible scene. The render
 
 During loading, the native port [decodes actor meshes once per model](renderer/course/README.md#preparing-actor-meshes-once-per-model) and reuses their triangles across animation poses. Preparing models for the 19-course route used **64.4% fewer CPU instructions** on Linux x86-64. The data sent to Vulkan matched byte for byte.
 
+The port [tracks the space occupied by moving actors](renderer/course/README.md#actor-coverage-measurements) so Vulkan can skip empty tiles. Tighter bounds for rotating wheels, enemies and moving dunes reduced occupied actor tiles by 5.35% and terrain workgroups by 1.16% on the 19-course replay.
+
 When the camera pans sideways, the native port can reuse pixels on opaque platforms with repeating horizontal bands. Over [69,454 gameplay updates](renderer/course/README.md#terrain-work-during-horizontal-camera-movement), Vulkan dispatched 43,752 fewer terrain workgroups (0.22%). The smaller redraw regions increased tile list and header traffic by 0.32%.
 
 The Vulkan backend tracks terrain projection tables separately for each frame in flight. Unchanged tables skip a host write. When a redraw mixes complete rows with individual tiles, the CPU sends one byte per complete row and the shader derives its 32 columns. In [five Linux replays](renderer/course/README.md#measuring-tile-list-traffic), this reduced terrain list uploads by 32.8% while shading the same 5.34 million tiles.
