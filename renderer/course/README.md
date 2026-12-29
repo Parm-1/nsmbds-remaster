@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-1-beach-and-underwater-opening) clears 16 of 86 main-world course slots, seven in World 1, eight in World 2 and one in World 3. The other 70 slots have no verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-1-beach-and-underwater-opening) clears 16 of 86 main-world course slots, seven in World 1, eight in World 2 and one in World 3. The [World 3-2 replay](#world-3-2-rocking-mushrooms) reaches the checkpoint. It is one of 70 slots without a verified clear. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1155,6 +1155,35 @@ The linked replay matches the clean USA reference for player position, velocity,
 #### Door transition cost
 
 The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
+
+### World 3-2 rocking mushrooms
+
+Press Enter after the World 3-1 beach clear or start World 3-2 directly. Hold Run across the first three mushrooms. Bounce off the Goomba on the second one and use a short hop under the row of bricks before the high ledge. The replay ends on the ground just past the checkpoint.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-2
+build/linux/course/g3_course --rom "$rom" --play --route treetops --frames 740 --headless
+build/linux/course/g3_course --rom "$rom" --play --route treetops-run --frames 62738 --headless
+build/linux/course/g3_course_core_tests --benchmark-treetops "$rom"
+build/linux/course/g3_course_tests --verify-treetops "$rom" --scale 4
+```
+
+| Route | Starting course | Updates | Coins | Star Coins | Extra lives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `treetops` | 3-2 | 740 | 3 | 0 | 0 |
+| `treetops-run` | 1-1 | 62,738 | 85 | 14 | 3 |
+
+Both runs end at (1892, 480) with one stomp, 384 seconds remaining and no deaths. Only the linked run carries the earlier courses' counters. The [melonDS comparison](../play/README.md#world-3-2-rocking-mushrooms) uses the same buttons and excludes map travel. The CPU benchmark reports separate sections for the beach clear and the mushroom crossing.
+
+The [course loader](course.cpp) keeps the seven mushrooms in the main view and leaves out the thirteen in other views. The [simulation](movement.cpp) uses fixed-point contact distances along a crown or lip. Once a rider has stepped, rotation and height changes carry it to the corresponding point on the new surface. A red Koopa keeps moving on a wide mushroom beyond the camera edge so it can return. The opening music cues pause Koopas and launch grounded Goombas. Audio playback and later phrases are unfinished.
+
+The runtime caches the first camera column where another Goomba or Koopa can appear. The two lists have different activation margins. Walkers behind an entrance still use player position, and the vertical slide uses the camera row. A reversal in the dunes invalidates the cached column.
+
+On the previous 61,998-update `coast-run` route, a Linux x86-64 Callgrind replay counted 246,554,725 instructions for simulation and scene preparation, down from 248,285,956 at [336c4f2](https://github.com/Parm-1/nsmbds-remaster/commit/336c4f2). The test recorded the same player, camera, actor and redraw data in both background masking modes. The 0.70% reduction applies to this CPU workload. It excludes the graphics driver and GPU.
+
+The CPU tests check the player and camera traces, the Goomba stomp, the checkpoint and a second input sequence that waits for both Koopa turns. The Vulkan test compares every pixel with a full native redraw. At 1× and 4× actor scale it used 261,370 terrain workgroups over 740 updates, compared with 568,320 for the full redraw. That comparison measures submitted work. It does not establish cartridge pixel accuracy, hardware speed or power usage.
+
+**Coverage ends at the checkpoint.** A rising player can still collide differently with the next falling Goomba. Later platforms, the bonus route and exits need more work.
 
 ### World 3-1 beach and underwater opening
 

@@ -372,7 +372,7 @@ struct Controls {
         return tick == starTicks || tick == relayTicks || tick == summitTicks || tick == duelTicks ||
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
-               tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks;
+               tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -951,6 +951,21 @@ struct Controls {
     static Controls coastRun(unsigned tick) {
         return tick < mummyRunTicks ? mummyRun(tick) : coast(tick - mummyRunTicks);
     }
+    // World 3-2. The first frame accepts input before the timer starts.
+    // Bounce from a jumping Goomba, hop under the bricks and reach the flag.
+    static constexpr unsigned treetopsTicks = 740, treetopsRunTicks = coastRunTicks + treetopsTicks;
+    static Controls treetops(unsigned tick) {
+        if (!tick) {
+            return {};
+        }
+        auto jump = [tick](unsigned start) { return tick - start < 40; };
+        return {1, true,
+                jump(35) || jump(121) || jump(199) || jump(298) || jump(351) || jump(445) ||
+                    (tick >= 520 && tick < 524) || jump(551) || jump(675)};
+    }
+    static Controls treetopsRun(unsigned tick) {
+        return tick < coastRunTicks ? coastRun(tick) : treetops(tick - coastRunTicks);
+    }
     // Hit a submerged brick, then keep swimming until Cheep Chomp
     // catches the player. Inputs during the grab should have no effect.
     static constexpr unsigned chompTicks = 3501;
@@ -1338,6 +1353,9 @@ struct DryBones {
 struct RockingMushroom {
     explicit RockingMushroom(Course::Mushroom spawn);
     int x, base, height, halfWidth; // fixed12
+    // Walkers step on the old surface after the player has moved it.
+    int previousHeight = 0;
+    std::int16_t previousAngle = 0;
     int spawnY;
     unsigned width, texture;
     std::array<std::int16_t, 2> turn{4096, 0};
@@ -1377,6 +1395,8 @@ struct Koopa {
     Phase phase = Phase::Walk;
     unsigned age = 0, grace = 0;
     std::int16_t flightStep = 0;
+    std::int16_t capAngle = 0;
+    std::uint8_t dance = 0;
     bool afterPlayer = false;
     bool winged() const {
         return phase == Phase::Hop || phase == Phase::Reverse || phase == Phase::Vertical;
@@ -1560,7 +1580,7 @@ class Stage {
     bool wasGrounded = false;
     struct {
         bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
-            desert, encounter, passages;
+            desert, encounter, passages, treetops;
     } roomRules{};
     bool enterPassage(Controls);
     bool advanceEncounter(Controls);
@@ -1670,7 +1690,9 @@ class Stage {
         unsigned ready;
     };
     std::vector<Outline> outlines;
-    size_t firstWalker = 0, next = 0, nextKoopa = 0;
+    size_t firstWalker = 0, next = 0;
+    std::uint32_t nextKoopa = 0;
+    int nextActorX = 0;
     bool held = false, startFall = false;
     int landing = -1;
     bool runHeld = false, jumping = false;
@@ -1714,7 +1736,9 @@ class Stage {
     enum class Probes { Player, BothFeet, CenterFoot };
     template <Probes kind> bool move(Body &b);
     void replace(int x, int y, std::uint16_t tile);
-    void spawn();
+    void spawn(Course::ViewOrigin);
+    bool treetopsBeat() const;
+    bool walkOnMushroom(Body &, std::int16_t &);
 
 public:
     Body player;
@@ -1736,6 +1760,7 @@ public:
         Walker(Body b) : Body(b) {}
         Walker(int x, int y, int vx = 0) : Body{x, y, vx} {}
         unsigned origin = 0;
+        std::int16_t capAngle = 0;
         bool winged = false;
         std::uint8_t turn = 0, facingFrames = 0, hops = 0, wait = 0, animation = 0;
     };

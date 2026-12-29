@@ -26,6 +26,8 @@ Both options share the goal of keeping every part of the original image visible 
 
 **16 of 86 main-world course slots have a verified clear.** The [continuous native replay](renderer/course/README.md#world-3-1-beach-and-underwater-opening) clears seven courses in World 1, eight in World 2 and World 3-1. It reaches the flag on the beach after 61,998 gameplay updates with 82 coins, 14 Star Coins and three extra lives.
 
+[World 3-2](renderer/course/README.md#world-3-2-rocking-mushrooms) is playable through the checkpoint. The new route continues over rocking mushrooms and bounces off a jumping Goomba. It reaches the checkpoint after 62,738 updates with 85 coins and no deaths. The rest of this course is still in development.
+
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
 The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
@@ -66,10 +68,10 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-1
 
 Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
-To play World 3-1 in a 1080p window, run
+To play the World 3-2 opening in a 1080p window, run
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --course 3-1 --window-height 1080 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --course 3-2 --window-height 1080 --scale 4
 ```
 
 The window fits the entire 4:3 image at 720p, 1080p, 1440p or 2160p (4K). Black bars preserve the aspect ratio. The `--scale` option controls internal character resolution independently of the window size. The terrain retains its original 256 × 192 pixel grid.
@@ -119,6 +121,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`jets-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 pipe currents | 60,170 |
 | [`coast`](renderer/play/README.md#world-3-1-beach-and-underwater-opening) | World 3-1 from the beach to the flagpole | 4,828 |
 | [`coast-run`](renderer/course/README.md#world-3-1-beach-and-underwater-opening) | World 1-1 through the World 3-1 flagpole | 61,998 |
+| [`treetops`](renderer/play/README.md#world-3-2-rocking-mushrooms) | World 3-2 entrance to checkpoint | 740 |
+| [`treetops-run`](renderer/course/README.md#world-3-2-rocking-mushrooms) | World 1-1 through the World 3-2 checkpoint | 62,738 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames in the castle and beach pipe. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 

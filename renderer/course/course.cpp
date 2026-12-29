@@ -808,7 +808,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Kind 0xa2 maps to RockingMushroom. The spawn offset is
         // (16,12) and the walkable edge is twelve pixels above it.
-        if (word(entry, 0) == 0xa2) {
+        // The treetops and its bonus rooms share a course file. Keep
+        // only this view's platforms in the simulation and pose list.
+        if (word(entry, 0) == 0xa2 && (!c.treetopsCourse() || (x + 16 >= c.left && x + 16 < c.left + c.width &&
+                                                               y >= c.top && y < c.top + c.height))) {
             c.mushrooms.push_back({x + 16, y, dword(entry, 8)});
         }
         // Both use the top surface as their origin in course space.
@@ -1094,6 +1097,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().coastCourse()) {
+            following = std::make_unique<Level>(cart, Address{3, 2, 1});
         } else if (start().ironHall()) {
             following = std::make_unique<Level>(cart, Address{3, 1, 1});
         } else if (start().skyLiftCourse()) {

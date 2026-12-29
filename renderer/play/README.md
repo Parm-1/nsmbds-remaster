@@ -367,6 +367,21 @@ The [linked route](../course/README.md#world-2-castle-boss-and-key) measures 57,
 
 Rebuild `g3_play` with the updated benchmark script. The previous approach restarted the DS for each of the 16 intervals and emulated 664,648 frames per repetition. Both methods exclude the same frames from the timing results. Paced windows retain separate seeks so the display clock starts fresh for each interval.
 
+#### World 3-2 rocking mushrooms
+
+Use the [native course player](../course/README.md#world-3-2-rocking-mushrooms) for either the 740-update crossing or the full 62,738-update sequence from World 1-1.
+
+```sh
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route treetops --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route treetops-run --runs 2
+```
+
+The fresh-save replay clears World 3-1, walks right and enters World 3-2. The first entrance update is DS frame 85,122, counting from zero. The timer starts one update later. Both routes end at the checkpoint on frame 85,861. The isolated native run starts with empty counters and collects three coins. The linked run carries 82 coins from the beach and finishes with 85.
+
+The linked comparison times 20 gameplay intervals. It excludes 4,200 startup frames, 18,920 world-map and entry frames, and four repeated display frames. For `treetops` only the last interval contributes to the timing. The reference still has to play through the earlier courses to reach it.
+
 #### World 3-1 beach and underwater opening
 
 ```sh

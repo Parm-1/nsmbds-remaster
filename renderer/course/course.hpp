@@ -50,6 +50,9 @@ struct Course {
     bool mummyRoom() const {
         return address.world == 2 && address.course == 9 && address.area == 3;
     }
+    bool treetopsCourse() const {
+        return address.world == 3 && address.course == 2;
+    }
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
@@ -68,14 +71,14 @@ struct Course {
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
                wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || coastCourse() ||
-               (sewerCourse() && address.area == 1 && goal);
+               treetopsCourse() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || coastCourse();
+               mummyRoom() || coastCourse() || treetopsCourse();
     }
     bool slideChute = false;
     struct SideExit {

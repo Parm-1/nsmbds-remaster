@@ -612,6 +612,46 @@ static void pulleys() {
     CHECK(lift.fall == 0x200);
 }
 
+static void walkerActivation() {
+    auto room = std::make_unique<Course>();
+    room->width = 1024;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->walkers = {{320, 64}, {327, 64}};
+    room->koopas = {{328, 64, true}};
+    Stage s(*room);
+    CHECK(s.enemies.empty() && s.koopas.empty());
+    // The two lists have different activation margins. Check each
+    // boundary and the preceding column, including the first at x=0.
+    for (unsigned x = 0; x <= 9; ++x) {
+        s.player.x = (112 + x) * Body::unit;
+        s.step({});
+        CHECK(s.camera().x == x);
+        CHECK(s.enemies.size() == unsigned(x >= 1) + unsigned(x >= 8));
+        CHECK(s.koopas.size() == unsigned(x >= 4));
+    }
+    s.restart();
+    CHECK(s.enemies.empty() && s.koopas.empty());
+    s.player.x = 120 * Body::unit;
+    s.step({});
+    CHECK(s.enemies.size() == 2 && s.koopas.size() == 1);
+
+    // An entrance can start to the right of a pending actor. Reversing
+    // to the 208-pixel boundary must still activate it from behind.
+    room->spawnX = 440;
+    room->walkers = {{220, 64}};
+    room->koopas.clear();
+    Stage back(*room);
+    CHECK(back.enemies.empty());
+    back.player.x = 429 * Body::unit;
+    back.step({});
+    CHECK(back.enemies.empty());
+    back.player.x = 428 * Body::unit;
+    back.step({});
+    CHECK(back.enemies.size() == 1);
+}
+
 static void underwaterContacts() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -4900,9 +4940,70 @@ static void shoreOpening(Stage &s, Models &models, const Resources &gpu) {
     std::cout << "coast_run_frames=" << Controls::coastRunTicks << " coins=" << s.coins << '\n';
 }
 
+static void treetopsOpening(Stage &s, Models &models, const Resources &gpu) {
+    CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
+    CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
+    CHECK(s.mushrooms.size() == 7 && s.pulleys.size() == 6 && s.coins == 82);
+    CHECK(!s.atCheckpoint() && s.extraLives == 3 && s.completedStars == 14);
+    // The cartridge's entrance frame precedes the first timer decrement.
+    std::uint32_t hash = 2166136261u, scroll = hash;
+    for (unsigned t = 0; t < Controls::treetopsTicks; ++t) {
+        s.step(Controls::treetops(t));
+        CHECK(s.ticks == t && !s.dying() && !s.cleared());
+        CHECK(s.atCheckpoint() == (t >= 738));
+        hash = towerSample(hash, s);
+        auto view = s.camera();
+        scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+        if (t == 96) {
+            CHECK(s.koopas.size() == 1);
+            auto &k = s.koopas.front().body;
+            CHECK(k.grounded && k.x == 1589062 && k.y == 1663063 && k.vx == -2048);
+        }
+        if (t == 341) {
+            // Same cue, different reactions on the second mushroom.
+            CHECK(!s.koopas.empty() && s.enemies.size() == 1);
+            auto &k = s.koopas.back().body;
+            auto &e = s.enemies.front();
+            CHECK(k.x == 2863786 && k.y == 1810229 && !k.vx);
+            CHECK(e.x == 3431037 && e.y == 1761045 && e.vy == -8192);
+        }
+        if (t == 351) {
+            CHECK(s.stomps == 1 && s.player.vy == -16128);
+        }
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x69fbe96eu && scroll == 0xfd349ab5u);
+    CHECK(s.player.x == 7750009 && s.player.y == 1966080 && s.player.grounded);
+    CHECK(s.coins == 85 && s.stomps == 1 && s.seconds() == 384 && !s.canAdvance());
+    CHECK(s.completedStars == 14 && s.extraLives == 3 && !s.starCoinMask);
+
+    // Stop on the grass before the second crossing. The red Koopa
+    // reverses on both lips, including one outside the current view.
+    s.restart();
+    for (unsigned t = 0; t <= 1336; ++t) {
+        s.step(t <= 242 ? Controls::treetops(t) : Controls{});
+        if (t == 567 || t == 1081 || t == 1336) {
+            CHECK(!s.koopas.empty());
+            auto &b = s.koopas.back().body;
+            if (t == 567) {
+                CHECK(b.x == 2532851 && b.y == 1677212 && !b.vx && b.vy == 768);
+            } else if (t == 1081) {
+                CHECK(b.x == 3552365 && b.y == 1795250 && b.vx == 2048);
+            } else {
+                CHECK(b.x == 3298398 && b.y == 1692508 && b.vx == -2048);
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.player.x == 2329551 && s.player.y == 1638400 && !s.atCheckpoint());
+}
+
 static std::array<Address, 2> coastRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 15);
+    level.preloadNext(cart, 16);
     struct SandResources final : Resources {
         std::array<g3::Word, 2> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
@@ -5219,8 +5320,10 @@ static std::array<Address, 2> coastRun(const Cartridge &cart) {
         s.dirty.clear();
     }
     shoreOpening(s, models, gpu);
+    auto coastExit = s.room().address;
+    treetopsOpening(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return {exitAddress, s.room().address};
+    return {exitAddress, coastExit};
 }
 
 // Keep the denominator independent of the preload chain. A readable
@@ -5891,9 +5994,10 @@ constexpr unsigned boundaries[]{0,
                                 Controls::blocksRunTicks,
                                 Controls::driftRunTicks,
                                 Controls::mummyRunTicks,
-                                Controls::shoreRunTicks};
-constexpr std::string_view sections[]{"1-1", "1-2", "1-3", "tower",  "1-4",    "1-5",   "castle", "2-1",
-                                      "2-2", "2-3", "2-4", "wheels", "blocks", "drift", "mummy",  "shore"};
+                                Controls::coastRunTicks,
+                                Controls::treetopsRunTicks};
+constexpr std::string_view sections[]{"1-1", "1-2", "1-3",    "tower",  "1-4",   "1-5",   "castle", "2-1",     "2-2",
+                                      "2-3", "2-4", "wheels", "blocks", "drift", "mummy", "coast",  "treetops"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -5914,10 +6018,11 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr CpuRoute coastReplay{"coast-run", std::size(sections), Controls::coastRun, Controls::coastRunTicks, "coast"};
-constexpr CpuRoute jetsReplay{"jets-run", std::size(sections), Controls::jetsRun, Controls::jetsRunTicks, "jets"};
-constexpr CpuRoute shoalReplay{"shoal-run", std::size(sections), Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
-constexpr CpuRoute shoreReplay{"shore-run", std::size(sections), Controls::shoreRun};
+constexpr CpuRoute treetopsReplay{"treetops-run", std::size(sections), Controls::treetopsRun};
+constexpr CpuRoute coastReplay{"coast-run", 16, Controls::coastRun};
+constexpr CpuRoute jetsReplay{"jets-run", 16, Controls::jetsRun, Controls::jetsRunTicks, "jets"};
+constexpr CpuRoute shoalReplay{"shoal-run", 16, Controls::shoalRun, Controls::shoalRunTicks, "shoal"};
+constexpr CpuRoute shoreReplay{"shore-run", 16, Controls::shoreRun, Controls::shoreRunTicks, "shore"};
 constexpr CpuRoute mummyReplay{"mummy-run", 15, Controls::mummyRun};
 constexpr CpuRoute tombReplay{"tomb-run", 15, Controls::tombRun, Controls::tombRunTicks, "tomb"};
 constexpr CpuRoute barrageReplay{"barrage-run", 15, Controls::barrageRun, Controls::barrageRunTicks, "barrage"};
@@ -5957,7 +6062,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "coast-run") {
+    if (route.name == "treetops-run") {
+        CHECK(skipped == (prepare ? 5396u : 0u));
+        CHECK(!stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
+        CHECK(stage.ticks == 739 && stage.coins == 85 && stage.stomps == 1 && stage.completedStars == 14);
+        CHECK(stage.player.x == 7750009 && stage.player.y == 1966080);
+    } else if (route.name == "coast-run") {
         CHECK(skipped == (prepare ? 5396u : 0u));
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.ticks == 4351 && stage.transfers == 2);
         CHECK(stage.player.x == 1998848 && stage.player.y == 917504 && stage.completedStars == 14 &&
@@ -6173,9 +6283,10 @@ int main(int argc, char **argv) {
                      option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
                      option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
                      option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
-                     option == "--benchmark-coast";
+                     option == "--benchmark-coast" || option == "--benchmark-treetops";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-coast"     ? coastReplay
+        CpuRoute route = option == "--benchmark-treetops"  ? treetopsReplay
+                         : option == "--benchmark-coast"   ? coastReplay
                          : option == "--benchmark-jets"    ? jetsReplay
                          : option == "--benchmark-shoal"   ? shoalReplay
                          : option == "--benchmark-shore"   ? shoreReplay
@@ -6195,7 +6306,7 @@ int main(int argc, char **argv) {
         std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal|--benchmark-jets|--benchmark-coast] ROM]\n";
+                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops] ROM]\n";
         return 2;
     }
     pacing();
@@ -6213,6 +6324,7 @@ int main(int argc, char **argv) {
     desertContacts();
     blockContacts();
     cloudContacts();
+    walkerActivation();
     underwaterContacts();
     underwaterUpdates();
     movingCoinTrails();
@@ -6298,5 +6410,7 @@ int main(int argc, char **argv) {
         cpuSample<true>(cart, jetsReplay);
         cpuSample<false>(cart, coastReplay);
         cpuSample<true>(cart, coastReplay);
+        cpuSample<false>(cart, treetopsReplay);
+        cpuSample<true>(cart, treetopsReplay);
     }
 }
