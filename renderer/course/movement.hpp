@@ -1335,7 +1335,7 @@ struct Body {
 };
 
 enum class Form { Small, Super, Fire };
-enum class Reward { None, Mushroom, Flower, Star, Life, Coin };
+enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo };
 
 // A_jiku rotates about one pivot. The four platform centres are
 // quarter turns of a single radius vector, all in fixed12 pixels.
@@ -1524,6 +1524,19 @@ struct CheepChomp {
     void patrol(unsigned ticks);
     void chase(const Body &player, bool lockAim);
     void turn();
+};
+
+struct Boo {
+    Body body;
+    int bob = 0;
+    std::int8_t facing = 1, targetOffset = 0;
+    std::uint8_t phase = 0, stop = 0, turn = 0, frame = 0, pose = 0;
+    enum State : std::uint8_t { Dormant, Emerging, Active, Defeated } state = Dormant;
+    bool rotating = false;
+    void advance(const Body &player, int direction, int center);
+    int drawY() const {
+        return body.y - bob;
+    }
 };
 
 // A solitary Gesso has no followers. Its head is the only collider
@@ -2066,6 +2079,9 @@ class Stage {
     void selectKelp(int left);
     void spawnBloopers(Course::ViewOrigin view);
     void moveBlooper(Blooper &b);
+    void wakeBoo(Boo &boo, int x, int y);
+    void spawnBoos(Course::ViewOrigin view);
+    void advanceBoos(Course::ViewOrigin view, bool contact);
     void advanceBloopers(Course::ViewOrigin view);
     void spawnFish(int left);
     void advanceFish(int left, int top);
@@ -2289,6 +2305,8 @@ public:
     auto activeKelp() const {
         return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
     }
+    std::vector<Boo> boos;
+    std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;
     size_t firstBlooper = 0;
     CheepChomp chomp;

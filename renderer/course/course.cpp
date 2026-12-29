@@ -416,6 +416,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.fishZones.clear();
     c.chomps.clear();
     c.bloopers.clear();
+    c.boos.clear();
     c.kelp.clear();
     c.bitePath.clear();
     c.rightSigns.clear();
@@ -594,6 +595,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // ObjWakame uses an anchor four pixels below the tile.
         if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
+        }
+        // Image-based BalloonTeresa. The large model and scripted
+        // variants have separate movement, collision and resource rules.
+        if ((c.ghostHouse() || c.ghostSideRoom()) && kind == 0x26 && !word(entry, 6) && !dword(entry, 8)) {
+            c.boos.push_back({x + 8, y + 16});
         }
         // Single, initially visible Gesso. Flag-triggered groups and
         // the two segmented variants use different creation rules.

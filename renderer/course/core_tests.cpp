@@ -1093,6 +1093,47 @@ static void underwaterUpdates() {
     CHECK(s.underwaterRandom.state == random.state);
 }
 
+static void booEncounters() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 64;
+    room->spawnY = 96;
+    room->boos = {{128, 96}, {448, 96}};
+    Stage s(*room);
+    CHECK(s.boos.size() == 2 && s.boos.front().state == Boo::Active && s.boos.back().state == Boo::Dormant);
+    auto b = s.boos.front();
+    Body player{64 * u, 96 * u};
+    for (int i = 0; i < 16; ++i) {
+        b.advance(player, 1, 8 * u);
+    }
+    CHECK(b.pose == 3 && b.stop == 16 && b.drawY() == 93 * u);
+    for (int i = 1; i < 16; ++i) {
+        b.advance(player, -1, 8 * u);
+        CHECK(!b.body.vx && b.pose == 3);
+    }
+    for (int i = 1; i <= 82; ++i) {
+        b.advance(player, -1, 8 * u);
+        CHECK(b.body.vx == -0x20 * (i == 82 ? 80 : i) && !b.body.vy);
+    }
+    b.advance(player, 1, 8 * u);
+    CHECK(!b.body.vx && b.stop == 16);
+
+    // The circular contact includes the bob. An invincible hit removes
+    // the placement until a restart, including on a stationary camera.
+    s.boos.front().body = s.player;
+    s.star = 10;
+    s.step({});
+    s.step({});
+    CHECK(s.boos.front().state == Boo::Defeated && !s.dying());
+    s.restart();
+    CHECK(s.boos.front().state == Boo::Active && s.boos.front().targetOffset == 0);
+    s.boos.front().body = s.player;
+    s.step({});
+    CHECK(s.dying());
+}
+
 static void reefActors() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -5828,6 +5869,56 @@ static void climbStairs(Stage &s, Models &models, const Resources &gpu, bool jum
     CHECK(s.coins == (jumpDuringSlide ? 17u : 19u) && s.completedStars == 16 && !s.starCoinMask);
 }
 
+// Sample each active image actor in placement order, including the
+// door freeze. Reference values come from the USA cartridge in melonDS.
+struct BooSamples {
+    std::uint32_t hash = 2166136261u;
+    unsigned count = 0;
+    void record(const Stage &s, unsigned tick) {
+        for (const auto &b : s.boos) {
+            if (b.state == Boo::Active) {
+                ++count;
+                hash = reefHash(hash, tick);
+                for (int v :
+                     {b.body.x, b.body.y, b.body.vy, b.bob, int(b.phase), int(b.pose), int(b.stop), int(b.turn)}) {
+                    hash = reefHash(hash, v);
+                }
+            }
+        }
+    }
+};
+
+// Run right in the side room. The second block releases a Boo.
+// Turn before jumping to draw it away, or jump toward it for a hit.
+static void ghostBlock(Stage &s, Models &models, const Resources &gpu) {
+    for (bool hit : {false, true}) {
+        s.restart();
+        BooSamples samples;
+        for (unsigned t = 0; t < (hit ? 1521u : 1650u); ++t) {
+            auto input = Controls::parlor(t);
+            if (t >= 1061 && t < 1420) {
+                input = t < 1394 ? Controls{1, true} : Controls{};
+            } else if (t >= 1445) {
+                bool left = t >= 1508 && t < 1524;
+                input = {-int(left), false, hit ? left : t >= 1524 && t < 1550};
+            }
+            s.step(input);
+            if (t >= 1347) {
+                CHECK(s.room().ghostSideRoom());
+                samples.record(s, t);
+                CHECK(s.boos.size() == (t >= 1443 ? 1u : 0u));
+                CHECK(s.dying() == (hit && t == 1520));
+                for (auto &draw : models.draw(s, s.camera())) {
+                    CHECK(gpu.coverage.valid(draw));
+                }
+            }
+            s.dirty.clear();
+        }
+        CHECK(samples.count == (hit ? 78u : 207u));
+        CHECK(samples.hash == (hit ? 0xb9634768u : 0xc8bc1d16u));
+    }
+}
+
 // Same hall, three run holds. A one-tick change decides whether
 // the player catches the mushroom before turning back to the door.
 static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
@@ -5843,6 +5934,7 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
     for (auto v : visits) {
         s.restart();
         s.dirty.clear();
+        BooSamples ghosts;
         std::uint32_t motion = 2166136261u, scroll = motion, mushroom = motion;
         for (unsigned i = 0; i < v.length; ++i) {
             auto input = Controls::parlor(i);
@@ -5870,6 +5962,9 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
                     mushroom = reefHash(mushroom, component);
                 }
             }
+            if (v.hold == 74) {
+                ghosts.record(s, i);
+            }
             if (i >= Controls::stairsTicks) {
                 for (auto &draw : models.draw(s, view)) {
                     CHECK(gpu.coverage.valid(draw));
@@ -5878,17 +5973,22 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
             s.dirty.clear();
         }
         CHECK(motion == v.motion && scroll == v.scroll && mushroom == 0xe05c4305u);
+        if (v.hold == 74) {
+            CHECK(ghosts.count == 1542 && ghosts.hash == 0xdf464f01u);
+        }
         CHECK(s.form == (v.hold == 72 ? Form::Small : Form::Super));
         CHECK(s.coins == 19 && s.completedStars == 16 && s.extraLives == 4 && !s.starCoinMask);
     }
     // Continue from the benchmark endpoint. The second raised switch
     // blocks a grounded run, then activates on landing from above.
     std::uint32_t cap = 2166136261u;
+    BooSamples returning;
     for (unsigned i = Controls::parlorTicks; i < 2330; ++i) {
         bool jump = i >= 2086 && i < 2095;
         bool right = i < 2095 || i >= 2245;
         s.step({int(right), right, jump});
         auto view = s.camera();
+        returning.record(s, i);
         cap = reefHash(reefHash(reefHash(towerSample(cap, s), s.ticks), view.x), view.y);
         if (i < 2086) {
             CHECK(s.player.x == 1816 * Body::unit && !s.player.vx && s.player.grounded);
@@ -5899,6 +5999,7 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
         s.dirty.clear();
     }
     CHECK(cap == 0x26cdb042u && s.sandButtons.back().remaining == 332);
+    CHECK(returning.count == 250 && returning.hash == 0x4e069d64u);
 }
 
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
@@ -5951,6 +6052,8 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     climbStairs(run, models, gpu, true);
     climbStairs(run, models, gpu, false);
     std::cout << "stairs_run_frames=" << Controls::stairsRunTicks << " coins=" << run.coins << '\n';
+    CHECK(run.room().boos.size() == 6);
+    ghostBlock(run, models, gpu);
     visitParlor(run, models, gpu);
     std::cout << "parlor_run_frames=" << Controls::parlorRunTicks << " doors=" << run.doors << " coins=" << run.coins
               << '\n';
@@ -8033,6 +8136,7 @@ int main(int argc, char **argv) {
     walkerActivation();
     underwaterContacts();
     underwaterUpdates();
+    booEncounters();
     reefActors();
     deepWaterSpawns();
     movingCoinTrails();

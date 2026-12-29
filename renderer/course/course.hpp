@@ -311,7 +311,7 @@ struct Course {
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     std::vector<Spawn> chomps;
-    std::vector<Spawn> bloopers, kelp;
+    std::vector<Spawn> bloopers, kelp, boos;
     // Local mouth translation at each half frame of the bite clip.
     std::vector<std::array<int, 3>> bitePath;
     static constexpr unsigned fishPerZone = 2;

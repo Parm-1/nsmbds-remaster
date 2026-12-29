@@ -536,19 +536,24 @@ struct Cache {
 
     g3::Actor quad(Word texture, unsigned palette, unsigned rows = 16, int left = -8, bool flip = false,
                    int bottom = 0) {
+        float width = float(8u << ((texture >> 20) & 7));
+        float height = float(8u << ((texture >> 23) & 7)) - bottom;
+        return spriteRect(texture, palette, width, rows, left, height, flip, 0, 0);
+    }
+
+    g3::Actor spriteRect(Word texture, unsigned palette, float width, float rows, float left, float top, bool flip,
+                         float x, float y) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
             indices.push_back(vertices.size() - base + offset);
         }
-        float width = float(8u << ((texture >> 20) & 7));
-        float height = float(8u << ((texture >> 23) & 7)) - bottom;
         // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
         auto material = 0x8000u | (paletteBase / 16 + palette * 64);
-        for (float v : {0.f, float(rows)}) {
+        for (float v : {0.f, rows}) {
             for (float u : {0.f, width}) {
                 vertices.push_back(
-                    {{u + left, height - v, 0, 1}, flip ? width - u : u, v, 0xffffffffu, texture, material});
+                    {{u + left, top - v, 0, 1}, x + (flip ? width - u : u), y + v, 0xffffffffu, texture, material});
             }
         }
         return finish(a, base);
@@ -1096,7 +1101,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
-    bool hasBloopers = false, hasKelp = false;
+    bool hasBloopers = false, hasKelp = false, hasBoos = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -1130,6 +1135,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasCurrents |= !room->currents.empty();
             hasChomp |= !room->chomps.empty();
             hasBloopers |= !room->bloopers.empty();
+            hasBoos |= !room->boos.empty() || room->ghostSideRoom();
             hasKelp |= !room->kelp.empty();
             fishPresent[0] |= !room->fishZones.empty();
             for (auto at : room->fish) {
@@ -1188,13 +1194,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             capacity = std::max(
                 capacity,
                 room->rightSigns.size() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
-                    room->kelp.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
-                    room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
-                    room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
-                    3 * room->pendulum.has_value() + room->ironBalls.size() + 5 * room->wheels.size() +
-                    room->jumpBoard.has_value() + room->squares.size() + room->netKoopas.size() +
-                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
+                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
+                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
+                    (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->ironBalls.size() +
+                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
+                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
+                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
                     room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
@@ -2317,6 +2323,34 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         model.shape(p, 0, 0, 0);
         starCoin = cache.append(p, 1.f);
     }
+    if (hasBoos) {
+        // OBJ table 22 shares six 32x32 images and mirrors a seventh
+        // pose. Pack the opaque bounds into one 64x64 page between
+        // the net climber and the waves. Preserve the original pivot.
+        constexpr unsigned base = WaveTexture::base - 4096;
+        constexpr Word texture = (base / 8) | (3u << 20) | (3u << 23) | (4u << 26) | (1u << 29);
+        std::array<std::uint8_t, 64 * 64> pixels{};
+        auto images = unpack(cart.file(0x6ba));
+        for (unsigned i = 0; i < boo.size(); ++i) {
+            auto tiles = Resource{images}.range(i * 1024, 1024);
+            unsigned col = (i % 2) * 32, row = (i / 2) * 21;
+            for (unsigned y = 0; y < 32; ++y) {
+                for (unsigned x = 0; x < 32; ++x) {
+                    unsigned tile = y / 8 * 4 + x / 8;
+                    auto index = tiles[tile * 64 + y % 8 * 8 + x % 8];
+                    if (!index) {
+                        continue;
+                    }
+                    if (x < 4 || x >= 28 || y < 6 || y >= 27) {
+                        throw std::runtime_error("Boo image exceeds sprite bounds");
+                    }
+                    pixels[(row + y - 6) * 64 + col + x - 4] = index;
+                }
+            }
+            boo[i] = cache.spriteRect(texture, 3, 24, 21, -12, 10, i != 5, col, row);
+        }
+        gpu.writeTexture(base, std::as_bytes(std::span(pixels)));
+    }
     // Tables 7, 5 and 1 of file_table_slot_oam_entries.cpp.
     auto contents = unpack(cart.file(0x6a3)), blocks = unpack(cart.file(0x68b)), fire = unpack(cart.file(0x6a2));
     Word cap = cache.sprite(gpu, contents, 0, 16, 16, true);
@@ -3241,6 +3275,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
+    for (const auto &ghost : stage.boos) {
+        if (ghost.state != Boo::Active) {
+            continue;
+        }
+        int x = ghost.body.column() - int(view.x), y = (ghost.drawY() >> 12) - int(view.y);
+        if (x <= -12 || x >= 268 || y <= -11 || y >= 202) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(boo[ghost.pose == 6 ? 4 : ghost.pose]);
+        int sign = ghost.pose < 4 ? ghost.facing : ghost.pose == 6 ? -1 : 1;
+        draw.anchor = {float(x), float(y), float(sign), 0.65f};
+        draw.paletteShift += shift;
+    }
     // Placed coins share the ordinary tile animation and atlas.
     // Put the near row in front of the mesh and the far row behind it.
     for (auto at : stage.room().placedCoins) {

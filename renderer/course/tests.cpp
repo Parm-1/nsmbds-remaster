@@ -2326,11 +2326,34 @@ static void pixels() {
     expectError<std::logic_error>([&] { gpu.pixels(); });
     // Reload while uncaptured camera work is queued. The palette and
     // animation map change, while the resident mesh buffer stays valid.
+    auto reload = gpu.terrainStats();
     t.palette[8192 + 1] = 31 << 5;
     gpu.loadTerrain(t);
     gpu.submitTerrain({16, 16}, true, draws);
     CHECK(rgb(0) == (251 << 8) && rgb(30) == 0xff00);
+    CHECK(gpu.terrainStats().vramUploadBytes - reload.vramUploadBytes == 4);
+    // Change opposite ends of a graphics page and a scroll word
+    // behind the map, alongside a visible palette replacement.
+    reload = gpu.terrainStats();
     t.palette[8192 + 1] = 31;
+    t.characters[0] = t.characters[g3::tilePageSize - 1] = 1;
+    t.layers[1].rows[511].velocity = 1;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 251);
+    CHECK(gpu.terrainStats().vramUploadBytes - reload.vramUploadBytes == 4 * 4);
+    CHECK(gpu.terrainStats().vramPageBytes - reload.vramPageBytes == 3 * g3::tilePageSize);
+    // Two loads before submission must retain the first change
+    // when the second touches another row on the same page.
+    t.characters[0] = 0;
+    t.characters[64 + 63] = 0;
+    gpu.loadTerrain(t);
+    t.characters[g3::tilePageSize - 1] = 0;
+    t.layers[1].rows[511].velocity = 0;
+    gpu.loadTerrain(t);
+    gpu.submitTerrain({16, 16}, true);
+    CHECK(rgb(0) == 0);
+    t.characters[64 + 63] = 1;
 
     auto display = std::make_unique<g3::Display>();
     // Rotate every slot between dual LCD storage and the smaller

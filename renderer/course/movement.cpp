@@ -388,6 +388,11 @@ void Stage::place(const Course::Entrance *entry) {
         kelp.push_back({at});
     }
     firstKelp = lastKelp = 0;
+    nextBooTarget = 0;
+    boos.assign(course->boos.size(), {});
+    if (course->ghostSideRoom()) {
+        boos.reserve(boos.size() + 1);
+    }
     bloopers.clear();
     bloopers.reserve(course->bloopers.size());
     chomp = {};
@@ -744,6 +749,9 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (!course->kelp.empty()) {
         selectKelp(viewOrigin().x);
+    }
+    if (!boos.empty()) {
+        spawnBoos(viewOrigin());
     }
     if (!course->bloopers.empty()) {
         spawnBloopers(viewOrigin());
@@ -1461,6 +1469,9 @@ void Stage::advanceDoor() {
             player.vy = player.grounded && !crest ? 2 * unit : 0;
             doorStartup = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
+            if (!boos.empty()) {
+                advanceBoos(viewOrigin(), false);
+            }
             if (door.paired && roomRules.nets) {
                 advanceNetKoopas(viewOrigin(), false);
             }
@@ -2301,6 +2312,115 @@ void Stage::selectKelp(int left) {
     while (lastKelp > firstKelp && kelp[lastKelp - 1].at.x > left + 384) {
         --lastKelp;
     }
+}
+
+// ov071/balloon_teresa.cpp, image variant. The vertical wave moves
+// both the OBJ and its collider, independently of the pursuit target.
+void Boo::advance(const Body &player, int direction, int center) {
+    phase = (phase + 1) & 63;
+    bob = 3 * turnAt(phase << 10)[1];
+    if (turn) {
+        --turn;
+    }
+    if (stop) {
+        --stop;
+    }
+    int dx = (player.x - body.x) >> 12;
+    // The nearest-player query truncates each coordinate before
+    // subtracting. The one-pixel stop band uses the full difference.
+    int nearest = player.column() < body.column() ? -1 : 1;
+    int toward = dx < 0 ? -1 : 1;
+    if (!dx || nearest != direction) {
+        body.vx = body.vy = 0;
+        stop = 16;
+        pose = 3;
+        return;
+    }
+    if (stop) {
+        return;
+    }
+    if (facing != toward && !rotating) {
+        rotating = true;
+        turn = 16;
+        frame = 0;
+    }
+    if (rotating) {
+        if (!turn) {
+            // The turn sequence advances before selecting an image.
+            if (++frame == 6) {
+                facing = -facing;
+                rotating = false;
+                frame = pose = 0;
+            } else {
+                pose = 5 + facing * (int(frame / 2) - 1);
+            }
+        }
+        return;
+    }
+    // Horizontal acceleration is inclusive at the cap. Vertical
+    // pursuit stops in a four-pixel band around the selected height.
+    int speed = toward * body.vx;
+    body.vx = toward * (speed <= 0xa00 ? speed + 0x20 : 0xa00);
+    int dy = (body.y - player.y + center + (targetOffset - 8) * unit) >> 12;
+    body.vy = std::abs(dy) < 4 ? 0 : std::clamp(body.vy + (dy < 0 ? 0x20 : -0x20), -0xa00, 0xa00);
+    body.x += body.vx;
+    body.y += body.vy;
+    constexpr std::uint8_t flight[]{0, 1, 2, 1};
+    frame = (frame + 1) & 31;
+    pose = flight[frame >> 3];
+}
+
+void Stage::wakeBoo(Boo &boo, int x, int y) {
+    constexpr std::int8_t offsets[]{0, 8, 16, -8, 12, -16, 8, -4};
+    boo = {};
+    boo.state = Boo::Active;
+    boo.body = {x, y};
+    boo.facing = player.column() < boo.body.column() ? -1 : 1;
+    boo.targetOffset = offsets[nextBooTarget];
+    nextBooTarget = (nextBooTarget + 1) & 7;
+}
+
+void Stage::spawnBoos(Course::ViewOrigin view) {
+    for (size_t i = 0; i < course->boos.size(); ++i) {
+        auto at = course->boos[i];
+        auto &boo = boos[i];
+        if (boo.state == Boo::Dormant && at.x > view.x - 56 && at.x <= view.x + 312 && at.y > view.y - 32 &&
+            at.y <= view.y + 248) {
+            wakeBoo(boo, at.x * unit, at.y * unit);
+        }
+    }
+}
+
+void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    int radius = 9 * unit + (box.halfWidth + box.halfHeight) / 2;
+    for (auto &boo : boos) {
+        if (boo.state == Boo::Emerging) {
+            // A block creates its actor after the last movement pass.
+            boo.state = Boo::Active;
+            continue;
+        }
+        if (boo.state != Boo::Active) {
+            continue;
+        }
+        boo.advance(player, facing, (form == Form::Small ? 8 : 16) * unit);
+        int x = boo.body.x - view.x * unit, y = boo.body.y - view.y * unit;
+        if (x < -88 * unit || x > 344 * unit || y < -264 * unit || y > 456 * unit) {
+            boo.state = Boo::Dormant;
+            continue;
+        }
+        int dx = player.x - boo.body.x, dy = player.y - box.y - boo.drawY();
+        if (!contact || std::abs(dx) > radius || std::abs(dy) > radius ||
+            std::int64_t(dx) * dx + std::int64_t(dy) * dy > std::int64_t(radius) * radius) {
+            continue;
+        }
+        if (star) {
+            boo.state = Boo::Defeated;
+        } else {
+            hitHazard();
+        }
+    }
+    spawnBoos(view);
 }
 
 void Stage::spawnBloopers(Course::ViewOrigin view) {
@@ -5022,6 +5142,12 @@ void Stage::strike(int x, int y, unsigned info) {
             reward = Reward::None;
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
+        case CONTENT_TRIPLE_EMITTERS_WITH_SOUND:
+            if (!course->ghostSideRoom()) {
+                return;
+            }
+            reward = Reward::Boo;
+            break;
         case CONTENT_MUSHROOM:
             reward = form == Form::Small ? Reward::Mushroom : Reward::Flower;
             break;
@@ -5473,7 +5599,7 @@ void Stage::updateRewards() {
         return true;
     });
     advanceAndErase(bumps, [&](Bump &bump) {
-        if (bump.entering && !bump.orbit) {
+        if (bump.entering && !bump.orbit && bump.reward != Reward::Boo) {
             bump.entering = false;
             return false;
         }
@@ -5501,7 +5627,10 @@ void Stage::updateRewards() {
             return false;
         }
         replace(b.x, bump.homeY - tileSize, bump.result);
-        if (bump.reward != Reward::None && bump.reward != Reward::Coin) {
+        if (bump.reward == Reward::Boo) {
+            wakeBoo(boos.emplace_back(), b.x, bump.homeY - 24 * unit);
+            boos.back().state = Boo::Emerging;
+        } else if (bump.reward != Reward::None && bump.reward != Reward::Coin) {
             items.push_back({{b.x, bump.homeY}, bump.reward, tileSize});
         }
         return true;
@@ -6497,6 +6626,9 @@ void Stage::step(Controls input) {
         enterPassage(input)) {
         // On the large door's entry tick the player is already safe,
         // but the ball still completes its last step before the freeze.
+        if (!boos.empty()) {
+            advanceBoos(viewOrigin(), false);
+        }
         if (roomRules.nets && door.entering) {
             advanceNetKoopas(viewOrigin(), false);
         } else if (door.drop) {
@@ -7237,6 +7369,12 @@ void Stage::step(Controls input) {
     }
     if (!batteries.empty()) {
         advanceBatteries(old.x, diving);
+        if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (!boos.empty()) {
+        advanceBoos(old, true);
         if (deathTicks || transform) {
             return;
         }
