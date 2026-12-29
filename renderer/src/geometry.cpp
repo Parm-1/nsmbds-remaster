@@ -1,9 +1,11 @@
 #include "g3/geometry.hpp"
+#include "g3/vertex_table.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace g3 {
 namespace {
@@ -14,7 +16,14 @@ constexpr Matrix identity{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1
 Vec transform(const Vec &v, const Matrix &m) {
     Vec out;
     for (unsigned i = 0; i < 4; ++i) {
+#ifdef FP_FAST_FMAF
+        // Match the FIFO's multiply-add order even when the compiler
+        // vectorizes the four clip components differently across callers.
+        float xy = std::fma(v[0], m[0][i], v[1] * m[1][i]);
+        out[i] = std::fma(v[3], m[3][i], std::fma(v[2], m[2][i], xy));
+#else
         out[i] = v[0] * m[0][i] + v[1] * m[1][i] + v[2] * m[2][i] + v[3] * m[3][i];
+#endif
     }
     return out;
 }
@@ -25,6 +34,14 @@ Matrix multiply(const Matrix &a, const Matrix &b) {
 
 float fixed(Word w) {
     return std::bit_cast<std::int32_t>(w) / 4096.f;
+}
+void scaleRows(Matrix &target, const Word *factors) {
+    for (unsigned i = 0; i < 3; ++i) {
+        float scale = fixed(factors[i]);
+        for (float &component : target[i]) {
+            component *= scale;
+        }
+    }
 }
 int sign10(Word w) {
     return int((w & 1023) ^ 512) - 512;
@@ -170,7 +187,7 @@ void Geometry::write(Word address, Word value) {
     }
 }
 
-void Geometry::fifo(std::span<const Word> words) {
+template <class Issue> bool Geometry::packets(std::span<const Word> words, Issue issue) {
     // Process complete packets directly, falling back to the incremental port
     // decoder only for a parameter list split across two DMA transfers.
     while (!words.empty()) {
@@ -204,10 +221,20 @@ void Geometry::fifo(std::span<const Word> words) {
             } else if (count) {
                 std::copy_n(words.data(), count, args.data());
             }
-            execute(op);
+            if (!issue(op)) {
+                return false;
+            }
             words = words.subspan(count);
         }
     }
+    return true;
+}
+
+void Geometry::fifo(std::span<const Word> words) {
+    packets(words, [&](unsigned op) {
+        execute(op);
+        return true;
+    });
 }
 
 void Geometry::feed(Word value) {
@@ -278,12 +305,7 @@ void Geometry::matrix(unsigned op) {
         return;
     }
     if (op == 0x1b) {
-        for (unsigned i = 0; i < 3; ++i) {
-            float scale = fixed(args[i]);
-            for (float &component : target[i]) {
-                component *= scale;
-            }
-        }
+        scaleRows(target, args.data());
         return;
     }
     if (op == 0x1c) {
@@ -314,6 +336,19 @@ void Geometry::updateLighting() {
                    diffuse[0] == diffuse[2] && ambient[0] == ambient[1] && ambient[0] == ambient[2];
 }
 
+static float lightDot(const Vec &n, const Vec &l) {
+    return n[0] * l[0] + n[1] * l[1] + n[2] * l[2];
+}
+
+static Word channel(float v) {
+    return Word(std::min(1.f, v) * 255 + .5f);
+}
+
+Word Geometry::neutralColor(const Vec &n) const {
+    float brightness = ambient[0] + diffuse[0] * std::max(0.f, -lightDot(n, lights[0]));
+    return channel(brightness) * 0x010101u;
+}
+
 void Geometry::normal(Word w) {
     Vec n = vector10(w, 1.f / 512);
     if (output == Output::ModelNormals) {
@@ -326,11 +361,8 @@ void Geometry::normal(Word w) {
         t = baseT + uv[1] / 16;
     }
     n = transform(n, model.direction);
-    auto lightDot = [&](const Vec &l) { return n[0] * l[0] + n[1] * l[1] + n[2] * l[2]; };
-    auto channel = [](float v) { return Word(std::min(1.f, v) * 255 + .5f); };
     if (neutralLight && (activeAttr & 15) == 1) {
-        float brightness = ambient[0] + diffuse[0] * std::max(0.f, -lightDot(lights[0]));
-        color = channel(brightness) * 0x010101u;
+        color = neutralColor(n);
         return;
     }
     // Decode material channels once per register write. Visit active
@@ -338,7 +370,7 @@ void Geometry::normal(Word w) {
     Vec result = emission;
     for (Word mask = activeAttr & 15; mask; mask &= mask - 1) {
         unsigned i = std::countr_zero(mask);
-        float dot = lightDot(lights[i]);
+        float dot = lightDot(n, lights[i]);
         float strength = std::max(0.f, -dot);
         float shine = 0;
         if (specularEmission & 0x7fff) {
@@ -554,6 +586,173 @@ void Geometry::emit() {
             }
             break;
     }
+}
+
+namespace {
+// The caller may already have restored and scaled the initial joint.
+constexpr unsigned incomingSlot = 32;
+constexpr std::array<Word, 3> unitScale{4096, 4096, 4096};
+} // namespace
+
+Geometry::IndexedShape::IndexedShape(std::vector<Word> words) : words(std::move(words)) {
+    if (!compile()) {
+        corners.clear();
+        joints.clear();
+    }
+}
+
+bool Geometry::IndexedShape::compile() {
+    // Decode on scratch state. Accept only self-contained lit meshes. Leave
+    // inherited attributes, matrix writes and other state changes to fifo().
+    Geometry g;
+    std::vector<Corner> raw;
+    unsigned slot = incomingSlot;
+    auto scale = unitScale;
+    std::array<int, incomingSlot + 1> used;
+    used.fill(-1);
+    Vec normal{};
+    bool scaled = false, haveNormal = false, haveUV = false, havePoint = false, atVertex = false;
+    bool complete = g.packets(words, [&](unsigned op) {
+        if (!op) {
+            return true;
+        }
+        if (op == 0x41) {
+            if (!g.drawing) {
+                return false;
+            }
+            g.execute(op);
+            return atVertex;
+        }
+        atVertex = false;
+        switch (op) {
+            case 0x40:
+                if (g.drawing) {
+                    return false;
+                }
+                g.execute(op);
+                return true;
+            case 0x14:
+                slot = g.args[0] & 31;
+                scale = unitScale;
+                scaled = haveNormal = false;
+                return true;
+            case 0x1b:
+                if (slot == incomingSlot || scaled) {
+                    return false;
+                }
+                std::copy_n(g.args.begin(), 3, scale.begin());
+                scaled = true;
+                return true;
+            case 0x21:
+                normal = vector10(g.args[0], 1.f / 512);
+                haveNormal = true;
+                return g.drawing;
+            case 0x22:
+                g.execute(op);
+                haveUV = true;
+                return true;
+            case 0x23:
+            case 0x24:
+                havePoint = true;
+                [[fallthrough]];
+            case 0x25:
+            case 0x26:
+            case 0x27:
+            case 0x28:
+                if (!g.drawing || !havePoint || !haveNormal || !haveUV || raw.size() == maxVertices) {
+                    return false;
+                }
+                if (used[slot] < 0) {
+                    used[slot] = int(joints.size());
+                    joints.push_back({slot, scale});
+                } else if (joints[used[slot]].scale != scale) {
+                    return false;
+                }
+                // Reuse the FIFO coordinate decoder and strip winding.
+                g.execute(op);
+                raw.push_back({g.point, normal, g.s, g.t, unsigned(used[slot])});
+                atVertex = true;
+                return true;
+            default:
+                return false;
+        }
+    });
+    if (!complete || g.needed || g.drawing || !atVertex) {
+        return false;
+    }
+    // Different joints can coincide in one pose and diverge in the next.
+    // Merge only when every local attribute, including the joint, agrees.
+    static_assert(sizeof(Corner) == 11 * sizeof(Word));
+    VertexTable table;
+    table.reset(raw.size());
+    std::vector<Index> remap;
+    remap.reserve(raw.size());
+    for (const auto &v : raw) {
+        remap.push_back(table.insert(corners, 0, v));
+    }
+    last = remap.back();
+    indices.reserve(g.indices.size());
+    for (auto index : g.indices) {
+        indices.push_back(remap[index]);
+    }
+    return true;
+}
+
+void Geometry::IndexedShape::draw(Geometry &g) const {
+    if (corners.empty() || g.output != Output::Projected || g.mode != 2 || g.drawing || g.sealed || g.needed ||
+        g.texture >> 30 || !g.neutralLight || (g.attr & 15) != 1 || !(g.attr & 0xc0) || !(g.attr & 0x1f0000) ||
+        corners.size() > maxVertices - g.vertices.size()) {
+        g.fifo(words);
+        return;
+    }
+
+    // A joint may be restored hundreds of times within one mesh. Compute its
+    // clip matrix just once per pose. Scaling never changes the direction.
+    struct Prepared {
+        Matrix clip;
+        const Matrix *direction;
+    };
+    std::array<Prepared, incomingSlot + 1> prepared;
+    for (unsigned i = 0; i < joints.size(); ++i) {
+        const auto &joint = joints[i];
+        const auto &source = joint.slot == incomingSlot ? g.model : g.stack[joint.slot];
+        auto position = source.position;
+        if (joint.scale != unitScale) {
+            scaleRows(position, joint.scale.data());
+        }
+        prepared[i] = {multiply(position, g.projection), &source.direction};
+    }
+
+    g.begin(0);
+    const Word alpha = expand(g.activeAttr >> 16) << 24;
+    const Word paletteMode = g.palette | ((g.activeAttr & 0x30) << 12);
+    const unsigned base = g.vertices.size();
+    for (const auto &c : corners) {
+        const auto &joint = prepared[c.joint];
+        Word color = g.neutralColor(transform(c.normal, *joint.direction));
+        g.vertices.push_back({transform(c.position, joint.clip), c.s, c.t, color | alpha, g.texture, paletteMode});
+    }
+    auto start = g.indices.size();
+    g.indices.resize(start + indices.size());
+    std::transform(indices.begin(), indices.end(), g.indices.begin() + start,
+                   [base](Index i) { return Index(base + i); });
+    g.batches.back().count += indices.size();
+
+    // A subsequent display list may inherit the final vertex registers.
+    const auto &end = corners[last];
+    const auto &joint = joints[end.joint];
+    if (joint.slot != incomingSlot) {
+        g.model = g.stack[joint.slot];
+        if (joint.scale != unitScale) {
+            scaleRows(g.model.position, joint.scale.data());
+        }
+        g.dirty = true;
+    }
+    g.point = end.position;
+    g.baseS = g.s = end.s;
+    g.baseT = g.t = end.t;
+    g.color = g.vertices[base + last].rgba & 0xffffff;
+    g.drawing = false;
 }
 
 } // namespace g3

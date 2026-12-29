@@ -42,6 +42,31 @@ public:
     // Rigid environment-mapped models keep local-space normals for the
     // vertex shader in (s, t, position.w). Other paths keep projected UVs.
     enum class Output { Projected, ModelNormals };
+    // Share identical local vertices and topology of an actor mesh across
+    // poses. The pose still supplies the current joints, light and material.
+    class IndexedShape {
+    public:
+        explicit IndexedShape(std::vector<Word> words);
+        void draw(Geometry &pose) const;
+
+    private:
+        struct Corner {
+            Vec position, normal;
+            float s, t;
+            unsigned joint;
+        };
+        struct Joint {
+            unsigned slot;
+            std::array<Word, 3> scale;
+        };
+        bool compile();
+        Index last = 0;
+        std::vector<Word> words;
+        std::vector<Corner> corners;
+        std::vector<Joint> joints;
+        std::vector<Index> indices;
+    };
+
     explicit Geometry(Output output = Output::Projected);
     // Write a DS MMIO address (including the FIFO ports), or stream packed FIFO words.
     void write(Word address, Word value);
@@ -58,10 +83,12 @@ public:
     void nextFrame();
 
 private:
+    template <class Issue> bool packets(std::span<const Word> words, Issue issue);
     void feed(Word value);
     void execute(unsigned op);
     void matrix(unsigned op);
     void updateLighting();
+    Word neutralColor(const Vec &normal) const;
     void normal(Word value);
     void emit();
     void begin(unsigned type);

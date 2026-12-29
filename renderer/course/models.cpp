@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "g3/vertex_table.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "main/file_ids.h"
@@ -368,14 +369,23 @@ struct TextureBank {
 };
 
 struct Model {
-    Resource mdl;
+    const Resource mdl;
     TextureBank textures;
-    Model(g3::ActorUpload &gpu, Bytes bytes, unsigned index, unsigned textureOffset, unsigned paletteOffset)
-        : mdl(Resource{bytes}.at(Resource{bytes}.word(16)).item(index)),
-          textures(gpu, Resource{bytes}.at(Resource{bytes}.word(20)), textureOffset, paletteOffset) {}
+    std::vector<std::optional<g3::Geometry::IndexedShape>> shapes;
 
-    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000,
-               unsigned paletteIndex = ~0u) const {
+    static TextureBank upload(g3::ActorUpload &gpu, Bytes bytes, unsigned textureOffset, unsigned paletteOffset) {
+        Resource data{bytes};
+        return TextureBank(gpu, data.at(data.word(20)), textureOffset, paletteOffset);
+    }
+
+    Model(Bytes bytes, unsigned index, TextureBank bank)
+        : mdl(Resource{bytes}.at(Resource{bytes}.word(16)).item(index)), textures(bank),
+          shapes(mdl.at(mdl.word(12)).range(1, 1)[0]) {}
+
+    Model(g3::ActorUpload &gpu, Bytes bytes, unsigned index, unsigned textureOffset, unsigned paletteOffset)
+        : Model(bytes, index, upload(gpu, bytes, textureOffset, paletteOffset)) {}
+
+    void bind(Pose &p, unsigned joint, unsigned texture, Word wrap, unsigned paletteIndex = ~0u) const {
         p.send(0x14, joint);
         for (int i = 0; i < 3; i++) {
             p.send(0x1b, mdl.word(28));
@@ -383,11 +393,26 @@ struct Model {
         auto m = textures.material(texture, wrap, paletteIndex);
         p.send(0x2a, m.texture);
         p.send(0x2b, m.palette);
+    }
+
+    std::vector<Word> commands(unsigned shape) const {
         auto mesh = mdl.at(mdl.word(12)).item(shape, 0);
-        auto commands = mesh.range(mesh.word(8), mesh.word(12));
-        std::vector<Word> words(commands.size() / 4);
-        std::memcpy(words.data(), commands.data(), words.size() * 4);
-        p.geometry.fifo(words);
+        auto bytes = mesh.range(mesh.word(8), mesh.word(12));
+        std::vector<Word> words(bytes.size() / sizeof(Word));
+        if (!words.empty()) {
+            std::memcpy(words.data(), bytes.data(), words.size() * sizeof(Word));
+        }
+        return words;
+    }
+
+    void shape(Pose &p, unsigned joint, unsigned shape, unsigned texture, Word wrap = 0x30000,
+               unsigned paletteIndex = ~0u) {
+        bind(p, joint, texture, wrap, paletteIndex);
+        auto &entry = shapes.at(shape);
+        if (!entry) {
+            entry.emplace(commands(shape));
+        }
+        entry->draw(p.geometry);
     }
 };
 
@@ -440,7 +465,7 @@ struct Cache {
         return a;
     }
 
-    std::vector<unsigned> slots;
+    g3::VertexTable table;
     std::vector<g3::Index> remap;
     static constexpr unsigned flagBase = 0x1e000;
 
@@ -921,7 +946,7 @@ struct Cache {
         // attributes within this pose so UV, lighting and material splits
         // survive. Build the compact indices once, never during gameplay.
         static_assert(sizeof(g3::Vertex) == 9 * sizeof(Word));
-        slots.assign(std::bit_ceil(2 * f.vertices.size()), 0);
+        table.reset(f.vertices.size());
         // Keep the scratch table sized for the largest pose seen.
         // Every referenced entry is overwritten before reading it.
         if (remap.size() < f.vertices.size()) {
@@ -935,24 +960,7 @@ struct Cache {
             if (fixedVertices) {
                 v.position[3] = i < fixedVertices ? 0.f : 1.f;
             }
-            // Position selects a bucket. Compare the complete vertex
-            // below, including the normal, texels and material at a seam.
-            Word hash = std::bit_cast<Word>(v.position[0]) * 0x9e3779b1u ^
-                        std::bit_cast<Word>(v.position[1]) * 0x85ebca77u ^
-                        std::bit_cast<Word>(v.position[2]) * 0xc2b2ae3du;
-            size_t mask = slots.size() - 1;
-            size_t slot = (hash ^ (hash >> 16)) & mask;
-            while (slots[slot] && std::memcmp(&v, &vertices[slots[slot] - 1], sizeof(v))) {
-                slot = (slot + 1) & mask;
-            }
-            if (!slots[slot]) {
-                if (vertices.size() - base == g3::Geometry::maxVertices) {
-                    throw std::length_error("Actor pose cache full");
-                }
-                vertices.push_back(v);
-                slots[slot] = unsigned(vertices.size());
-            }
-            remap[i] = g3::Index(slots[slot] - 1 - base);
+            remap[i] = table.insert(vertices, base, v);
         }
         g3::Actor a{unsigned(indices.size()), unsigned(f.indices.size()), {}};
         indices.resize(indices.size() + f.indices.size());
@@ -1199,14 +1207,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     auto motion = unpack(cart.file(FILE_PLAYER_PL_LZ_BIN));
     auto running = unpack(cart.file(FILE_PLAYER_PL_MARIO_LZ_BIN));
     auto finishing = unpack(cart.file(FILE_PLAYER_PLNOVS_LZ_BIN));
-    Model body(gpu, bodyData, 1, 0, 0), head(gpu, headData, 1, 0x8000, 0x2000);
+    auto bodyBank = Model::upload(gpu, bodyData, 0, 0);
+    auto headBank = Model::upload(gpu, headData, 0x8000, 0x2000);
     Model enemy(gpu, cart.file(FILE_ENEMY_KURIBO_NSBMD), 0, 0x10000, 0x4000);
     Cache cache;
     // The two models share their TEX0 banks. Only the larger body
     // uses joint 8 as the initial matrix for its display list.
     auto poses = [&](Character &character, bool big) {
-        body.mdl = Resource{bodyData}.at(Resource{bodyData}.word(16)).item(!big);
-        head.mdl = Resource{headData}.at(Resource{headData}.word(16)).item(!big);
+        Model body(bodyData, !big, bodyBank), head(headData, !big, headBank);
         auto player = [&](Bytes data, unsigned clip, unsigned tick, Pose::View view = Pose::View::Player) {
             Pose p(view);
             constexpr unsigned parent[] = {0, 0, 1, 2, 3, 1, 5, 6, 1, 8, 9, 10, 8, 12, 13, 8};
@@ -1495,7 +1503,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (int joint = 0; joint < 5; ++joint) {
             p.send(0x13, joint);
         }
-        bellows.shape(p, 0, 0, 0, 0xf0000);
+        // The joint weights below depend on the original vertex order.
+        bellows.bind(p, 0, 0, 0xf0000);
+        p.geometry.fifo(bellows.commands(0));
         auto mesh = p.geometry.frame();
         if (mesh.vertices.size() != 32) {
             throw std::runtime_error("Unexpected bellows joint layout");
@@ -2104,7 +2114,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Model boardModel(gpu, data, 0, 0x5f200, 0x160e0);
         Pose pose(Pose::View::Front);
         pose.send(0x13, 0);
-        boardModel.shape(pose, 0, 0, 0, 0xf0000);
+        // The joint weights below depend on the original vertex order.
+        boardModel.bind(pose, 0, 0, 0xf0000);
+        pose.geometry.fifo(boardModel.commands(0));
         auto mesh = pose.geometry.frame();
         if (mesh.vertices.size() != 30) {
             throw std::runtime_error("Unexpected JumpStep joint layout");
@@ -2137,7 +2149,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (unsigned height = 0; height < battery->idle.size(); ++height) {
             Pose mount(Pose::View::Front);
             mount.send(0x13, 0);
-            auto place = [&](const Model &part, int y) {
+            auto place = [&](Model &part, int y) {
                 mount.send(0x14, 0);
                 for (int component : {0, y * Body::unit, 0}) {
                     mount.send(0x1c, component);
@@ -2174,12 +2186,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         // The two models have identical TEX0 blocks on the USA cartridge.
         // Use one resident texture, selector and palette bank. The spikes
         // and core have different geometry and UV rules on each mesh.
-        Model ball(gpu, cart.file(FILE_ENEMY_IRON_BALL_NSBMD), 0, 0x12800, 0x16400);
+        auto bank = Model::upload(gpu, cart.file(FILE_ENEMY_IRON_BALL_NSBMD), 0x12800, 0x16400);
         for (unsigned large = 0; large < ironBalls.size(); ++large) {
-            if (large) {
-                Resource data{cart.file(FILE_ENEMY_BIG_IRON_BALL_NSBMD)};
-                ball.mdl = data.at(data.word(16)).item(0);
-            }
+            Model ball(cart.file(large ? FILE_ENEMY_BIG_IRON_BALL_NSBMD : FILE_ENEMY_IRON_BALL_NSBMD), 0, bank);
             Pose pose(Pose::View::Front);
             pose.send(0x13, 0);
             ball.shape(pose, 0, 0, 1, 0xf0000);

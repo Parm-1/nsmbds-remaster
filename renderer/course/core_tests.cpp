@@ -7053,6 +7053,49 @@ constexpr CpuRoute tombReplay{"tomb-run", 15, Controls::tombRun, Controls::tombR
 constexpr CpuRoute barrageReplay{"barrage-run", 15, Controls::barrageRun, Controls::barrageRunTicks, "barrage"};
 constexpr CpuRoute ironReplay{"iron-run", 15, Controls::ironRun, Controls::ironRunTicks, "iron"};
 
+// Time portable work up to the point where a backend receives its actor
+// tables. Exclude cartridge and level loading, driver work and teardown.
+static void benchmarkModels(const Cartridge &cart) {
+    struct Sink final : g3::ActorUpload {
+        std::clock_t finish = 0;
+        std::array<size_t, 3> counts{};
+        void writeTexture(unsigned, std::span<const std::byte>) override {}
+        void writePalette(unsigned, std::span<const std::byte>) override {}
+        void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
+                        std::span<const g3::ActorPose> poses) override {
+            finish = std::clock();
+            counts = {vertices.size(), indices.size(), poses.size()};
+        }
+    };
+    auto measure = [&](std::string_view name, Address first, unsigned count) {
+        Level level(cart, first);
+        if (count > 1) {
+            level.preloadNext(cart, count - 1);
+        }
+        std::array<double, 9> samples;
+        std::array<size_t, 3> expected{};
+        for (unsigned i = 0; i <= samples.size(); ++i) {
+            Sink sink;
+            auto start = std::clock();
+            Models models(cart, sink, level);
+            CHECK(start != std::clock_t(-1) && sink.finish >= start && sink.finish != std::clock_t(-1));
+            if (!i) {
+                CHECK(sink.counts[0] && sink.counts[1] && sink.counts[2]);
+                expected = sink.counts;
+            } else {
+                CHECK(sink.counts == expected);
+                samples[i - 1] = 1000.0 * (sink.finish - start) / CLOCKS_PER_SEC;
+            }
+        }
+        std::ranges::sort(samples);
+        std::cout << "models=" << name << " courses=" << count << " vertices=" << expected[0]
+                  << " indices=" << expected[1] << " poses=" << expected[2] << " samples=" << samples.size()
+                  << " median_cpu_ms=" << samples[samples.size() / 2] << '\n';
+    };
+    measure("reef", {3, 3, 1}, 1);
+    measure(reefReplay.name, {1, 1, 1}, reefReplay.count);
+}
+
 template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRoute route) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, route.count - 1);
@@ -7343,6 +7386,10 @@ int main(int argc, char **argv) {
         courseCoverage(Cartridge(argv[2]));
         return 0;
     }
+    if (argc == 3 && option == "--benchmark-models") {
+        benchmarkModels(Cartridge(argv[2]));
+        return 0;
+    }
     if (argc == 2 && option == "--benchmark-history") {
         benchmarkHistory();
         return 0;
@@ -7380,8 +7427,8 @@ int main(int argc, char **argv) {
         benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
-    if (argc > 2 || benchmark || option == "--coverage") {
-        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-history | "
+    if (argc > 2 || benchmark || option == "--coverage" || option == "--benchmark-models") {
+        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-models ROM | --benchmark-history | "
                      "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
                      "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"

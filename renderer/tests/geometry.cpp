@@ -4,6 +4,112 @@
 #include "check.hpp"
 
 #include <algorithm>
+#include <cstring>
+
+// Indexed meshes may have fewer vertices. Compare exactly what each
+// triangle consumes, including winding and material changes at seams.
+static void sameMesh(const g3::Geometry &a, const g3::Geometry &b) {
+    auto x = a.frame(), y = b.frame();
+    CHECK(x.indices.size() == y.indices.size());
+    CHECK(x.batches.size() == y.batches.size());
+    for (unsigned i = 0; i < x.batches.size(); ++i) {
+        auto p = x.batches[i], q = y.batches[i];
+        CHECK(p.first == q.first && p.count == q.count && p.viewport == q.viewport && p.faces == q.faces);
+        CHECK(p.blend == q.blend && p.writeDepth == q.writeDepth && p.equalDepth == q.equalDepth &&
+              p.format == q.format);
+    }
+    for (unsigned i = 0; i < x.indices.size(); ++i) {
+        CHECK(x.indices[i] < x.vertices.size() && y.indices[i] < y.vertices.size());
+        CHECK(!std::memcmp(&x.vertices[x.indices[i]], &y.vertices[y.indices[i]], sizeof(g3::Vertex)));
+    }
+    CHECK(a.modelMatrix() == b.modelMatrix() && a.directionMatrix() == b.directionMatrix());
+}
+
+static void indexedShapes() {
+    using g3::Geometry;
+    using g3::Word;
+    constexpr Word front = 511u << 20, back = 512u << 20;
+    // Two strips, each closing on its first vertex. The second uses a
+    // restored joint, a nonuniform scale and both UV and normal seams.
+    constexpr Word xy = 4353 | (8493u << 16);
+    const std::vector<Word> list{
+        0x23222140, 2,  front,      0,    xy,   0,    0x28272625, 4096u << 16, 4096u << 16, 0,          1,  0x4123,
+        xy,         0,  0x21401b14, 31,   8192, 4096, 2048,       3,           front,       0x24222424, 64, 64u << 10,
+        0x00100010, 64, 0x24222421, back, 64,   0,    64,         0x412421,    front,       64};
+    const Geometry::IndexedShape shape(list);
+    Geometry g, ref;
+    auto send = [&](Word op, Word w) {
+        g.write(0x04000400 + op * 4, w);
+        ref.write(0x04000400 + op * 4, w);
+    };
+    send(0x32, back);
+    send(0x33, 0x7fff);
+    send(0x30, 0x5ef75ad6);
+    send(0x29, 0x1f00c1);
+    for (unsigned pose : {0u, 1u}) {
+        send(0x15, 0);
+        if (pose) {
+            for (int x : {0, 0, 4096, 0, 4096, 0, -4096, 0, 0}) {
+                send(0x1a, x);
+            }
+            send(0x29, 0x0f48e1);
+        }
+        send(0x13, 31);
+        send(0x15, 0);
+        // For the first point, fusing the X product instead of the Y
+        // product changes the depth by one float step on ARM64.
+        for (int x : {4096, 0, 2357, 0, 4096, 3213, 0, 0, 4096}) {
+            send(0x1a, x);
+        }
+        send(0x2a, (3u << 26) | pose);
+        send(0x2b, 33 + pose);
+        auto before = g.frame().vertices.size();
+        shape.draw(g);
+        ref.fifo(list);
+        CHECK(g.frame().vertices.size() == before + 10);
+        sameMesh(g, ref);
+
+        // Inherit the final colour, texels, position and scaled joint. The
+        // last input corner refers back to the first vertex in the strip.
+        send(0x40, 0);
+        send(0x28, 1);
+        send(0x25, 4096);
+        send(0x26, 8192);
+        send(0x41, 0);
+        sameMesh(g, ref);
+    }
+
+    // Other UV modes and lighting must still execute the original list.
+    for (Word mode : {1u, 2u, 3u, 0u}) {
+        send(0x2a, mode << 30);
+        if (!mode) {
+            send(0x33, 31);
+        }
+        auto before = g.frame().vertices.size();
+        shape.draw(g);
+        ref.fifo(list);
+        CHECK(g.frame().vertices.size() == before + 12);
+        sameMesh(g, ref);
+    }
+    send(0x33, 0x7fff);
+    // Lists which inherit vertex state, change a joint scale or have
+    // trailing register writes must not apply a partial compilation.
+    const std::vector<Word> inherited{0x28252540, 0, 0, 4096, 1, 0x41};
+    auto rescaled = list;
+    rescaled.insert(rescaled.end(), {0x214014, 31, 0, front, 0x41242424, 64, 0, 1});
+    auto trailing = list;
+    trailing.insert(trailing.end(), {0x22, 0x10001});
+    for (const auto *words : std::array<const std::vector<Word> *, 3>{&inherited, &rescaled, &trailing}) {
+        auto before = g.frame().vertices.size(), full = ref.frame().vertices.size();
+        Geometry::IndexedShape(*words).draw(g);
+        ref.fifo(*words);
+        CHECK(g.frame().vertices.size() - before == ref.frame().vertices.size() - full);
+        sameMesh(g, ref);
+    }
+    g.fifo(inherited);
+    ref.fifo(inherited);
+    sameMesh(g, ref);
+}
 
 static void neutralLighting() {
     // Enabling an extra black light keeps the reference on the multi-light
@@ -94,6 +200,7 @@ static void lighting() {
 
 int main() {
     lighting();
+    indexedShapes();
     neutralLighting();
     g3::Geometry g;
     expectError<std::logic_error>([] { reg_G3_COLOR = 0; });
