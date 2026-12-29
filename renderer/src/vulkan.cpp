@@ -404,19 +404,31 @@ struct ClearUpload {
 
     explicit ClearUpload(unsigned at) : offset(at) {}
 
-    unsigned update(std::byte *mapped, const TerrainDamage &coverage) {
+    void initialize(std::byte *mapped) const {
+        // The list always starts with a four-vertex strip. Only the
+        // instance count can change after this slot is allocated.
+        vk::DrawIndirectCommand draw(4, 0, 0, 0);
+        std::memcpy(mapped + offset, &draw, sizeof(draw));
+    }
+
+    void update(std::byte *mapped, const TerrainDamage &coverage, TerrainStats &stats) {
         if (count && last.tiles == coverage.tiles) {
-            return 0;
+            ++stats.reusedClearLists;
+            return;
         }
         ActorClearRects rects(coverage);
-        count = rects.count;
+        using Draw = vk::DrawIndirectCommand;
+        if (count != rects.count) {
+            count = rects.count;
+            std::memcpy(mapped + offset + offsetof(Draw, instanceCount), &count, sizeof(count));
+            ++stats.clearCountWrites;
+            stats.clearUploadBytes += sizeof(count);
+        }
         tiles = rects.tiles;
         last = coverage;
-        vk::DrawIndirectCommand draw(4, count, 0, 0);
-        unsigned bytes = count * sizeof(uint32_t);
-        std::memcpy(mapped + offset, &draw, sizeof(draw));
-        std::memcpy(mapped + offset + sizeof(draw), rects.bounds.data(), bytes);
-        return sizeof(draw) + bytes;
+        unsigned boundsBytes = count * sizeof(uint32_t);
+        std::memcpy(mapped + offset + sizeof(Draw), rects.bounds.data(), boundsBytes);
+        stats.clearUploadBytes += boundsBytes;
     }
 };
 
@@ -920,6 +932,9 @@ void Vulkan::Impl::initSlot(Slot &slot) {
                              Usage::eVertexBuffer | Usage::eIndexBuffer | Usage::eTransferSrc | Usage::eStorageBuffer |
                              Usage::eUniformBuffer | Usage::eIndirectBuffer,
                          true);
+    if (slot.clear) {
+        slot.clear->initialize(slot.upload.mapped);
+    }
     slot.graphics = device->allocateDescriptorSets({*descriptorPool, *setLayout}).front();
     vk::DescriptorBufferInfo textures(*vram.buffer, 0, vramSize);
     // The native clear vertex shader reads the TerrainView prefix here.
@@ -1630,11 +1645,13 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         if (slot.clear && !slot.keepActors && !actors.empty()) {
             // Only the clear draw sees the restricted mask. The window
             // and the image history still need all the retained tiles.
-            auto bytes = slot.partial ? slot.clear->update(slot.upload.mapped, repaintActors.clearTiles(view.coverage))
-                                      : slot.clear->update(slot.upload.mapped, view.coverage);
-            stats.clearUploadBytes += bytes;
-            stats.reusedClearLists += bytes == 0;
-            output.tileCount = slot.partial ? 0 : slot.clear->tiles;
+            if (slot.partial) {
+                slot.clear->update(slot.upload.mapped, repaintActors.clearTiles(view.coverage), stats);
+                output.tileCount = 0;
+            } else {
+                slot.clear->update(slot.upload.mapped, view.coverage, stats);
+                output.tileCount = slot.clear->tiles;
+            }
         } else if (!keep && !reuseMask) {
             output.tileCount = 0;
         }

@@ -21,7 +21,18 @@ assert paired_times([1, 2], [1]) is None
 rects = dict(row_clears='3', clear_spans_per_row='0', clear_instances='8',
              clear_upload_bytes='52', reused_clear_lists='1')
 check_clear_draws(rects, 'rectangles', 12)
-check_clear_draws(rects, 'retained-rectangles', 12)
+# Two changed lists, only one of which needs a new indirect count.
+compact = dict(rects, clear_count_writes='1', clear_upload_bytes='24')
+check_clear_draws(compact, 'retained-rectangles', 12)
+check_clear_draws(dict(compact, clear_count_writes='0', clear_upload_bytes='20'), 'rectangles', 12)
+for edit in [dict(clear_count_writes='-1'), dict(clear_count_writes='3'), dict(clear_upload_bytes='8'),
+             dict(clear_upload_bytes='36'), dict(clear_upload_bytes='23')]:
+    try:
+        check_clear_draws(dict(compact, **edit), 'retained-rectangles', 12)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(edit)
 for edit in [dict(clear_instances='13'), dict(clear_instances='2'), dict(clear_upload_bytes='39'),
              dict(clear_upload_bytes='64'), dict(clear_upload_bytes='51'), dict(reused_clear_lists='4'),
              dict(clear_spans_per_row='4'), dict(reused_clear_lists='0', clear_upload_bytes='72')]:

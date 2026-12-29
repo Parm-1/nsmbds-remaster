@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare native course runs on the same Vulkan device."""
 import argparse
+from itertools import combinations
 import math
 from pathlib import Path
 import statistics
@@ -32,6 +33,11 @@ ROUTE_TICKS = {
 STARTS = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8'}
 
 
+RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
+RETAINED_CLEARS = ('retained', 'retained-rectangles')
+CLEAR_MODES = ('bounds', 'rows', 'spans', 'retained', *RECTANGLE_CLEARS)
+
+
 def check_atlas(fields, compare, full):
     if not compare and not any(k in fields for k in ('atlas_dispatches', 'atlas_groups', 'full_atlas')):
         return  # Earlier players report only the number of builds.
@@ -46,11 +52,6 @@ def check_atlas(fields, compare, full):
         raise SystemExit('No atlas refresh after warmup. Try --route sky or --route mummy-run.')
 
 
-RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
-RETAINED_CLEARS = ('retained', 'retained-rectangles')
-CLEAR_MODES = ('bounds', 'rows', 'spans', 'retained', *RECTANGLE_CLEARS)
-
-
 def check_clear_draws(fields, actor_clears, tiles):
     if 'clear_instances' in fields or actor_clears in RECTANGLE_CLEARS:
         rows = int(fields.get('row_clears', 0))
@@ -58,16 +59,18 @@ def check_clear_draws(fields, actor_clears, tiles):
         instances = int(fields.get('clear_instances', -1))
         reused = int(fields.get('reused_clear_lists', -1))
         uploaded = int(fields.get('clear_upload_bytes', -1))
+        counts = int(fields.get('clear_count_writes', 0))
         if rows and not spans:
-            # Each fresh list stores a draw and one word per rectangle.
-            # Both fresh and reused lists contain 1..384 rectangles.
+            # Each changed list stores one word per rectangle. Older
+            # players rewrote the entire indirect draw with every list.
             fresh = rows - reused
-            written = (uploaded - 16 * fresh) // 4
-            if (not 0 <= reused <= rows or instances > tiles or uploaded % 4
+            header = 4 * counts if 'clear_count_writes' in fields else 16 * fresh
+            written = (uploaded - header) // 4
+            if (not 0 <= counts <= fresh or not 0 <= reused <= rows or instances > tiles or uploaded % 4
                     or not fresh <= written <= 384 * fresh
                     or not reused <= instances - written <= 384 * reused):
                 raise SystemExit('Inconsistent actor clear rectangle list')
-        elif instances != rows * spans * 24 or uploaded or reused:
+        elif instances != rows * spans * 24 or uploaded or reused or counts:
             raise SystemExit('Inconsistent fixed actor clear count')
 
 
@@ -573,7 +576,7 @@ def compare(args, route):
                 'retained_actors', 'partial_actor_passes', 'actor_upload_bytes', 'actor_history_writes',
                 'actor_projections', 'reused_actor_bounds', 'reused_actor_masks',
                 'counted_actor_passes', 'actor_batch_limit', 'actor_pixels', 'row_clears',
-                'clear_instances', 'clear_upload_bytes', 'reused_clear_lists',
+                'clear_instances', 'clear_upload_bytes', 'clear_count_writes', 'reused_clear_lists',
                 'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
                 'terrain_groups', 'terrain_threads', 'terrain_invocations', 'vram_upload_bytes', 'vram_page_bytes',
                 'terrain_id_bytes', 'projection_bytes', 'reused_projection_bytes',
@@ -642,12 +645,7 @@ def main():
     comparison.add_argument('--compare-actor-images', action='store_true',
                             help='alternate three independent actor images and one shared image')
     comparison.add_argument('--compare-actor-clears', nargs='?', const='bounds,rows',
-                            choices=('bounds,rows', 'bounds,spans', 'rows,spans', 'bounds,retained',
-                                     'rows,retained', 'spans,retained', 'bounds,rectangles',
-                                     'rows,rectangles', 'spans,rectangles', 'retained,rectangles',
-                                     'bounds,retained-rectangles', 'rows,retained-rectangles',
-                                     'spans,retained-rectangles', 'retained,retained-rectangles',
-                                     'rectangles,retained-rectangles'),
+                            choices=[','.join(pair) for pair in combinations(CLEAR_MODES, 2)],
                             help='alternate two clear modes on the same replay (default bounds,rows)')
     parser.add_argument('--actor-clears', choices=CLEAR_MODES,
                         help='use the same actor clear mode in every run, including --previous')

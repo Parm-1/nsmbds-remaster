@@ -649,6 +649,7 @@ int main(int argc, char **argv) try {
                   << " row_clears=" << stats.rowClears - warmup.rowClears
                   << " clear_spans_per_row=" << stats.clearSpansPerRow
                   << " clear_instances=" << stats.clearInstances - warmup.clearInstances
+                  << " clear_count_writes=" << stats.clearCountWrites - warmup.clearCountWrites
                   << " clear_upload_bytes=" << stats.clearUploadBytes - warmup.clearUploadBytes
                   << " reused_clear_lists=" << stats.reusedClearLists - warmup.reusedClearLists
                   << " actor_draws=" << stats.actorDraws - warmup.actorDraws

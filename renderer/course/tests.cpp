@@ -498,8 +498,23 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
                 auto after = gpu.terrainStats();
                 CHECK(after.actorPixels - before.actorPixels == 2 * 16 * 16);
                 CHECK(after.clearInstances - before.clearInstances == 2);
-                CHECK(after.clearUploadBytes - before.clearUploadBytes == (i < 3 ? 24u : 0u));
+                // Each slot already holds two rectangles. Change the
+                // bounds once without rewriting the indirect draw.
+                CHECK(after.clearCountWrites == before.clearCountWrites);
+                CHECK(after.clearUploadBytes - before.clearUploadBytes == (i < 3 ? 8u : 0u));
                 CHECK(after.reusedClearLists - before.reusedClearLists == unsigned(i >= 3));
+            }
+            // Adjacent tiles merge into a single strip. Update the count
+            // and one packed rectangle in each slot, then split them.
+            for (int i = 0; i < 6; ++i) {
+                auto before = gpu.terrainStats();
+                unsigned x = i < 3 ? 8 : 48;
+                draws[1].anchor = {float(x + (i % 3)), 0, 1, .5f};
+                gpu.submitTerrain({}, true, std::span(draws).first(2), g3::TerrainDamage::full());
+                CHECK(rgb(0, 0) == 0xff0000 && rgb(x + (i % 3), 0) == 0xff0000);
+                auto after = gpu.terrainStats();
+                CHECK(after.clearCountWrites == before.clearCountWrites + 1);
+                CHECK(after.clearUploadBytes - before.clearUploadBytes == (i < 3 ? 8u : 12u));
             }
         }
         draws[0].anchor = {32, 32, 1, .5f};

@@ -1747,7 +1747,7 @@ The main thread spent less CPU time in three of four pairs in each case. At 1×,
 
 The [portable code](../include/g3/actor_history.hpp) groups neighboring rows with identical masks and emits one rectangle for each contiguous run of set bits. Each 32-bit word holds the left, top, exclusive right and exclusive bottom tile coordinates in successive bytes, starting with the low byte. A checkerboard has the maximum 384 rectangles. A full screen needs one. The mask includes conservative bounds, so a covered tile can still contain transparent texels.
 
-The [Vulkan backend](../src/vulkan.cpp) reserves 1,552 extra bytes per upload slot for either rectangle mode. The CPU writes a 16-byte indirect draw and four bytes per rectangle when that slot’s coverage changes. Vulkan reads the live count and uses the [vertex shader](../shaders/clear.vert) to place each quad. The clear writes transparent black and depth 1. A changed rectangle count can reuse an existing command buffer. A cached actor image skips the entire pass.
+The [Vulkan backend](../src/vulkan.cpp) reserves 1,552 extra bytes per upload slot for either rectangle mode. The CPU initializes the 16-byte indirect draw once per slot. When the clear list changes it writes four bytes per rectangle and updates the four-byte instance count only if the length changes. A slot with identical coverage needs no list upload. The player reports the number of count updates as `clear_count_writes` and includes those bytes in `clear_upload_bytes`. Both counters exclude initialization and warmup. Vulkan reads the live count and uses the [vertex shader](../shaders/clear.vert) to place each quad. The clear writes transparent black and depth 1. A changed rectangle count can reuse an existing command buffer. A cached actor image skips the entire pass.
 
 The World 3-1 opening produced the following counts on Linux x86-64 with Mesa llvmpipe. Each headless run used 600 updates, 433 actor passes and 4× actor scale. The counts exclude 32 warm-up frames.
 
@@ -1758,7 +1758,7 @@ The World 3-1 opening produced the following counts on Linux x86-64 with Mesa ll
 | `spans` | 63,995,904 | 41,568 | 34 |
 | `rectangles` | 63,758,336 | 1,906 | 34 |
 
-Compared with `bounds`, the rectangle path cleared 68.1% fewer pixels. Compared with `spans`, it issued 95.4% fewer clear instances. It uploaded 12,212 extra bytes and reused 81 rectangle lists. On the 57,770-update `shore-run` at 1×, switching from `spans` to `rectangles` cut clear instances from 4,662,336 to 260,820. The two modes recorded 1,404 scene commands each. Cleared pixels fell from 374,840,256 to 370,523,520. The CPU wrote 1,588,544 extra bytes across 48,566 actor passes and reused 7,245 lists.
+Compared with `bounds`, the rectangle path cleared 68.1% fewer pixels. Compared with `spans`, it issued 95.4% fewer clear instances. The [original upload path](https://github.com/Parm-1/nsmbds-remaster/commit/9575a641aad62512652b0e694af66abf7180e372) rewrote all four draw fields. It uploaded 12,212 extra bytes and reused 81 rectangle lists. On the 57,770-update `shore-run` at 1×, switching from `spans` to `rectangles` cut clear instances from 4,662,336 to 260,820. The two modes recorded 1,404 scene commands each. Cleared pixels fell from 374,840,256 to 370,523,520. The CPU wrote 1,588,544 extra bytes across 48,566 actor passes and reused 7,245 lists.
 
 These counts measure work submitted. In one paired run on a shared llvmpipe host, the new path used 0.1% more process CPU time and took 15.2% longer per update. Other checks ran concurrently. Hardware attachment clears, tile memory, extra uploads and the indirect draw can change the timing and power tradeoff. The default remains `bounds`.
 
@@ -1795,6 +1795,8 @@ build/linux/course/g3_course_tests --verify-retained-rectangles "$rom" --scale 4
 build/linux/course/g3_course_tests --verify-retained-rectangles-run "$rom" --scale 1
 python3 renderer/course/benchmark.py --rom "$rom" --route fence-run --scale 1 --compare-actor-clears bounds,retained-rectangles --runs 3
 ```
+
+On `fence-run` the combined mode reused 6,910 lists and changed 48,421. Only 21,576 changes needed a new instance count. Updating that word separately reduced the CPU writes for clears from 1,787,280 to 1,098,848 bytes (38.5%). This measures bytes written into mapped memory. Actual bus traffic depends on the hardware.
 
 The two verification commands compare each frame with a full redraw. The first covers the first 600 updates of the World 3 tower. The second starts in World 1-1 and reaches the same point after 17 course clears. This checks the native renderer against the same game simulation. Cartridge behavior and hardware efficiency need separate tests.
 

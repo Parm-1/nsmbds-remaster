@@ -55,7 +55,7 @@ struct TerrainStats {
     // Cleared scaled pixels, including replayed commands. Cached poses
     // issue no clear. Clear draws are separate from geometry draws.
     std::uint64_t actorPasses = 0, actorPixels = 0, rowClears = 0;
-    std::uint64_t clearInstances = 0, clearUploadBytes = 0, reusedClearLists = 0;
+    std::uint64_t clearInstances = 0, clearUploadBytes = 0, clearCountWrites = 0, reusedClearLists = 0;
     std::uint64_t actorDraws = 0, actorInstances = 0, culledActors = 0;
     // Actor records copied into the CPU history of the target image.
     std::uint64_t actorHistoryWrites = 0;
