@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 18 of 86 main-world course slots, seven in World 1, eight in World 2 and three in World 3. The last clear is World 3 Tower. The next 600 updates cover the entrance to World 3-3. The other 68 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 18 of 86 main-world course slots, seven in World 1, eight in World 2 and three in World 3. The last clear is World 3 Tower. The next 1,760 updates reach the first Star Coin in World 3-3. The other 68 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1224,7 +1224,7 @@ The [change tracker](frame_changes.hpp) reads the iris texture in eight-line ban
 
 ### World 3-3 underwater entrance
 
-Start at the beach with `--play --course 3-3`. Jump across the pool, stand on the green pipe and hold Down. Tap Jump underwater to steer beneath the first Blooper. The `reef` route ends just past the first sign. Use `reef-run` to start in World 1-1 and carry the counters through the tower into this room.
+Start at the beach with `--play --course 3-3`. Jump across the pool, stand on the green pipe and hold Down. Tap Jump to swim beneath the first Blooper. The `reef` replay stops at the first sign. The `coral` replay follows the same opening inputs, swims above the Cheep Cheeps and dives into the shaft. Turn left as you sink and swim back under the wall for the first Star Coin. Each `-run` variant starts in World 1-1 and carries your counters through the tower.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 3-3 --window-height 720 --scale 4
@@ -1233,16 +1233,29 @@ build/linux/course/g3_course --rom "$rom" --play --route reef-run --headless --f
 build/linux/course/g3_course_core_tests --benchmark-reef "$rom"
 build/linux/course/g3_course_tests --verify-reef "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
+build/linux/course/g3_course --rom "$rom" --play --route coral --headless --frames 1760 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --route coral-run --headless --frames 70614 --skip-unchanged
+build/linux/course/g3_course_core_tests --benchmark-coral "$rom"
+build/linux/course/g3_course_tests --verify-coral "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-coral-run "$rom" --scale 1 --compact
 ```
 
 | Route | Gameplay updates | Coins | Star Coins | Extra lives | Deaths |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `reef` | 600 | 1 | 0 | 0 | 0 |
 | `reef-run` | 69,454 | 94 | 15 | 3 | 0 |
+| `coral` | 1,760 | 4 | 1 | 0 | 0 |
+| `coral-run` | 70,614 | 97 | 16 | 3 | 0 |
 
-Both replays finish in area 2 near (298, 170). The [native tests](core_tests.cpp) check the simultaneous player and camera transfer at update 268 and the coin at 479, counting from zero. They compare player state and camera position across all 600 updates with [the melonDS reference](../play/README.md#world-3-3-underwater-entrance). A separate check covers the first Blooper's movement and animation over 227 updates. Staying near the floor changes the direction of its second ascent and leads to two different pickups.
+The two `reef` replays finish in area 2 near (298, 170). The [native tests](core_tests.cpp) check the simultaneous player and camera transfer at update 268 and the coin at 479, counting from zero. They compare player state and camera position across all 600 updates with [the melonDS reference](../play/README.md#world-3-3-underwater-entrance). A separate check covers the first Blooper's movement and animation over 227 updates. Staying near the floor changes the direction of its second ascent and leads to two different pickups.
 
-The [simulation](movement.cpp) implements the sink, rise and rest states of [solitary Bloopers](../../src/ov025/gesso.cpp). It estimates the player's head height from the body and swimming state so collision updates can run without drawing a frame. [Kelp](../../src/ov025/obj_wakame.cpp) keeps an activation time while the camera is nearby. The renderer selects a pose only for visible plants. The later rooms, groups of Bloopers, underwater lighting and some particles still need work. The Vulkan checks compare incremental rendering to a full native redraw. They cannot establish visual parity with the DS.
+The longer swim ends at (1224, 496) in the same room with 466 seconds on the clock. Counting from zero, the player collects the Star Coin at update 1,700. The tests check the next 1,160 updates after the first sign against the same reference. They cover fixed-point player movement, coin counts, the course clock, the camera and the actors inside the draw bounds. The actor checks include 1,610 fish samples and 444 Blooper samples.
+
+The [simulation](movement.cpp) reads both speeds of ordinary [Cheep Cheeps](../../src/ov025/pukupuku.cpp). [Water currents](../../src/ov087/water_current.cpp) use the initial course flags. The previous camera position determines when a jet starts emitting bubbles and when drifting coins and [solitary Bloopers](../../src/ov025/gesso.cpp) enter the room. A lower placement can wait while a shallow one further right activates. The player can reverse direction from a stop, including the first braking step when turning left. The Star Coin collision test checks the common horizontal reach before selecting the vertical bounds of a raised or regular coin.
+
+Both fish speeds use the same resident Vulkan animation poses. Both sizes of right-facing signs use one mesh. [Kelp](../../src/ov025/obj_wakame.cpp) keeps an activation time while the camera is nearby. The renderer selects a pose only for visible plants. The Vulkan tests compare incremental rendering with a full native redraw. They do not establish visual parity with the DS.
+
+The simulation estimates the player's head position for Blooper targeting and initializes the random sequence from a clean run. Different input histories may diverge. Later switches, groups of Bloopers, underwater lighting, some particles and the rest of the course still need work.
 
 #### Terrain work during horizontal camera movement
 

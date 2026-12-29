@@ -374,11 +374,22 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route reef --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route reef-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route coral --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route coral-run --runs 2
 ```
 
-Both comparisons boot the DS program, clear World 3 Tower, travel to World 3-3 and enter the green pipe. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start directly at the beach. Use `reef` to time the 600 updates beginning at frame 94,606 from boot, counting from zero. The timer includes 268 beach and pipe updates, skips two repeated display frames and resumes at frame 94,876 for the remaining 332 updates. Use `reef-run` to include all 69,454 gameplay updates from World 1-1 across 24 timed intervals. Map travel after the boss falls outside both timing windows.
+All four comparisons boot the DS program, clear World 3 Tower and enter the green pipe in World 3-3. The [native runtime](../course/README.md#world-3-3-underwater-entrance) can start at the beach. The direct benchmarks start at DS frame 94,606 from boot, counting from zero. Both time 268 beach and pipe updates, skip two repeated display frames and resume at frame 94,876. The longer replay retains every input in the shorter one.
 
-The player swims beneath the first Blooper and collects a coin. The native counter ends at one for the direct start and 94 for the linked replay. Both reach area 2 with no deaths. This segment tests the opening of World 3-3. The original runs both DS screens, while the native player draws one 4:3 view with partial effects.
+| Endpoint | Native route from the beach | Updates after the pipe | Native route from World 1-1 | Total linked updates |
+| --- | --- | ---: | --- | ---: |
+| First sign | `reef` | 332 | `reef-run` | 69,454 |
+| First Star Coin and landing | `coral` | 1,492 | `coral-run` | 70,614 |
+
+The linked replays use 24 timed intervals. Map travel after the boss falls outside these intervals.
+
+The first sign leaves the native player with one coin from a direct start or 94 on the linked replay. The dive ends at (1224, 496) with four coins and one Star Coin from a direct start or 97 coins and 16 Star Coins on the linked replay. Both end in area 2 with zero deaths. The DS program runs both screens. The native player draws one 4:3 view with partial effects. Include those differences when reporting performance or energy measurements.
 
 #### World 3 Tower climbing nets
 
