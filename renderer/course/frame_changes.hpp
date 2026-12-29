@@ -5,13 +5,13 @@
 #include "models.hpp"
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <optional>
 
 namespace native {
 // The layer tables stay immutable while this view is active. Track the
 // scenery separately so Vulkan can restore the previous actor tiles.
 class FrameChanges {
-    const g3::Terrain &terrain;
     PanDamage pan;
     g3::TerrainScroll scroll;
     std::vector<g3::Actor> lastActors;
@@ -60,7 +60,7 @@ class FrameChanges {
             for (int y = 0; y < 128; ++y) {
                 auto &b = irisBands[y / 8];
                 for (int x = 0; x < 128; ++x) {
-                    unsigned alpha = terrain.iris[y][x];
+                    unsigned alpha = pan.source().iris[y][x];
                     if (alpha) {
                         b.first = std::min(b.first, x);
                         b.end = std::max(b.end, x + 1);
@@ -80,8 +80,8 @@ class FrameChanges {
         for (unsigned row = 0; row < damage.tiles.size(); ++row) {
             // Preserve existing animation and parallax damage, including
             // through the clear center. Actor damage is added by Vulkan.
-            damage.tiles[row] |= (a.visible.tiles[row] | b.visible.tiles[row]) &
-                                 (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
+            damage.tiles[row] |=
+                (a.visible.tiles[row] | b.visible.tiles[row]) & (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
         }
     }
     // Both rows of the 16-pixel HUD use the same tile columns.
@@ -135,7 +135,7 @@ class FrameChanges {
             coin = block = question = {};
             for (int y = -int(next.y & 15); y < 192; y += 16) {
                 for (int x = -int(next.x & 15); x < 256; x += 16) {
-                    auto id = terrain.cells[((next.y + y) >> 4) & 255][((next.x + x) >> 4) & 511];
+                    auto id = pan.source().cells[((next.y + y) >> 4) & 255][((next.x + x) >> 4) & 511];
                     unsigned mask = animations[std::min<unsigned>(id, animations.size() - 1)];
                     for (unsigned i = 0; mask; ++i, mask >>= 2) {
                         unsigned kind = mask & 3;
@@ -169,8 +169,7 @@ class FrameChanges {
         return bottom;
     }
 
-public:
-    explicit FrameChanges(const g3::Terrain &t, bool nearMask = true) : terrain(t), pan(t, nearMask) {
+    void classifyAnimations(const g3::Terrain &t) {
         // Each panel selects four 8x8 characters. Classify their
         // animation once per room, using the same pairs as terrain.comp.
         static constexpr auto kind = [] {
@@ -181,13 +180,29 @@ public:
             return k;
         }();
         for (unsigned id = 0; id < animations.size(); ++id) {
+            // Character zero is static in all four quadrants.
+            std::uint64_t panel;
+            std::memcpy(&panel, t.panels[id], sizeof(panel));
+            if (!panel) {
+                animations[id] = 0;
+                continue;
+            }
             unsigned mask = 0;
             for (unsigned i = 0; i < 4; ++i) {
                 mask |= kind[(t.panels[id][i] & 1023) >> 1] << (i * 2);
             }
             animations[id] = std::uint8_t(mask);
         }
-        pan.prepare(animations);
+    }
+
+    void load(const g3::Terrain &t, bool nearMask) {
+        const bool samePanels = pan.samePanels(t);
+        if (!samePanels) {
+            classifyAnimations(t);
+        }
+        pan.prepare(t, nearMask, animations, samePanels);
+        digits = {};
+        hudColumns = 0;
         // Read the same layout as counterPixel in terrain.comp. A
         // digit can straddle tile boundaries or be absent altogether.
         for (unsigned x = 0; x < std::size(t.counters.columns); ++x) {
@@ -201,6 +216,11 @@ public:
                 }
             }
         }
+    }
+
+public:
+    explicit FrameChanges(const g3::Terrain &t, bool nearMask = true) {
+        load(t, nearMask);
     }
     unsigned changedRows() const {
         return rows;
@@ -224,16 +244,21 @@ public:
         return scroll;
     }
 
-    // Rebuild room-specific masks and history. Carry only the storage,
-    // so the first frame is always redrawn even if the poses are equal.
+    // Linked rooms stay resident. Only their cell maps change during
+    // play. Keep classifications of identical resources, never the last
+    // view or draw list. The first frame must redraw even on a cache hit.
     static void enter(std::optional<FrameChanges> &slot, const g3::Terrain &terrain, bool nearMask = true) {
-        std::vector<g3::Actor> scratch;
-        if (slot) {
-            scratch.swap(slot->lastActors);
-            scratch.clear();
+        if (!slot) {
+            slot.emplace(terrain, nearMask);
+            return;
         }
-        slot.emplace(terrain, nearMask);
-        scratch.swap(slot->lastActors);
+        slot->lastActors.clear();
+        slot->valid = slot->haveAnimation = slot->haveIris = false;
+        slot->irisBands = {};
+        slot->rows = slot->scenery = 192;
+        slot->damage = slot->empty = {};
+        slot->scroll = {};
+        slot->load(terrain, nearMask);
     }
 
     struct Frame {

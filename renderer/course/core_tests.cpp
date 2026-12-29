@@ -2430,6 +2430,131 @@ static void opaquePan() {
     CHECK(changes.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
 }
 
+static void horizontalForeground() {
+    auto t = std::make_unique<g3::Terrain>();
+    // Each row repeats across two different characters. The two
+    // halves of the panel deliberately use different colours.
+    for (unsigned id : {40, 41, 42, 43, 44, 14}) {
+        for (unsigned y = 0; y < 8; ++y) {
+            std::fill_n(t->characters + id * 64 + y * 8, 8, 1 + y + (id == 42 || id == 43 ? 32 : 0));
+        }
+    }
+    t->characters[44 * 64 + 63] = 0;
+    for (unsigned id = 1; id <= 8; ++id) {
+        auto &p = t->panels[id];
+        p[0] = 0x2028;
+        p[1] = 0x2429; // X flip
+        p[2] = 0x282a;
+        p[3] = 0x2c2b; // Both flipped vertically
+    }
+    t->panels[2][1] = 0x3029; // Palette mismatch
+    t->panels[3][1] = 0x2829; // Y flip mismatch
+    t->panels[4][1] = 0x202c; // One transparent pixel
+    t->panels[5][1] = 0x200e; // A future animation
+    t->panels[6][1] = 0x202a; // Different scanlines
+    t->panels[7][0] = 0x2828;
+    t->panels[7][1] = 0x2829; // Matching halves but reversed against the neighbour
+    t->panels[8][0] = t->panels[8][1] = 45;
+    std::fill_n(t->characters + 45 * 64, 64, 7);
+    for (auto &row : t->cells) {
+        std::fill_n(row, 512, 1);
+    }
+    FrameChanges changes(*t);
+    auto none = g3::TerrainDamage{}.tiles;
+    for (unsigned offset = 0; offset < 8; ++offset) {
+        g3::Camera a{8184 + offset, 4088 + offset};
+        changes.updateScene(a, {}, false);
+        for (unsigned dx = 1; dx <= 8; ++dx) {
+            auto b = a;
+            b.x += dx;
+            for (auto view : {b, a}) {
+                changes.updateScene(view, {}, false);
+                CHECK(changes.sceneryDamage().tiles == none && changes.emptyForeground().tiles == none);
+            }
+        }
+    }
+    changes.updateScene({8192, 4096}, {}, false);
+    CHECK(changes.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
+    changes.updateScene({8192, 4097}, {}, false);
+    CHECK(changes.sceneryDamage().tiles == g3::TerrainDamage::full().tiles);
+    // Cross the map seam in both directions. The first and last
+    // columns of the span cross different character boundaries.
+    for (unsigned id = 2; id <= 8; ++id) {
+        t->cells[0][0] = id;
+        changes.updateScene({8185, 4089}, {}, true);
+        changes.updateScene({8193, 4089}, {}, false);
+        const auto &rows = changes.sceneryDamage().tiles;
+        CHECK((rows[0] & 5) == 5 && (rows[1] & 5) == 5 && rows[2] == 0);
+        t->cells[0][0] = 1;
+        changes.updateScene({8185, 4089}, {}, true);
+        CHECK(changes.sceneryDamage().tiles == none);
+    }
+}
+
+static void roomClassifications() {
+    auto a = std::make_unique<g3::Terrain>();
+    auto b = std::make_unique<g3::Terrain>();
+    for (auto &layer : a->layers) {
+        layer.verticalRate = 4096;
+        for (auto &row : layer.rows) {
+            row.horizontalRate = 4096;
+        }
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+        a->characters[40 * 64 + i] = 3;
+        a->characters[32768 + 64 + i] = 1 + (i & 1);
+    }
+    std::fill_n(a->panels[1], 4, 40);
+    a->cells[0][0] = 1;
+    a->near[1] = 1;
+    std::fill_n(a->distant, 4096, 1);
+    a->counters.columns[0] = 0x8000;
+    std::optional<FrameChanges> active;
+    // Compare a warm tracker against a fresh one after each resource
+    // change. The former room stays resident while entering the next.
+    auto visit = [&](const g3::Terrain &room, bool nearMask = true) {
+        FrameChanges::enter(active, room, nearMask);
+        FrameChanges fresh(room, nearMask);
+        CHECK(active->changedRows() == 192 && active->sceneryRows() == 192);
+        for (auto view : {g3::Camera{0, 0, 0}, g3::Camera{2, 0, 1}, g3::Camera{3, 2, 2}, g3::Camera{3, 2, 3, 2},
+                          g3::Camera{9, 2, 4}}) {
+            if (view.frame == 3) {
+                view.setCounters(1, 400);
+            }
+            CHECK(active->updateScene(view, {}, false) == fresh.updateScene(view, {}, false));
+            CHECK(active->sceneryDamage().tiles == fresh.sceneryDamage().tiles);
+            CHECK(active->emptyForeground().tiles == fresh.emptyForeground().tiles);
+            const auto &p = active->projection(), &q = fresh.projection();
+            CHECK(p.rows == q.rows && p.top == q.top && p.emptyNear == q.emptyNear);
+        }
+    };
+    visit(*a);
+    *b = *a;
+    b->cells[0][0] = 0;
+    b->cells[1][1] = 1;
+    b->layers[1].offset = 3;
+    b->counters.columns[0] = 0;
+    visit(*b);
+    visit(*a, false);
+    visit(*b, true);
+    auto compare = [&](auto edit) {
+        visit(*a);
+        *b = *a;
+        edit(*b);
+        visit(*b);
+    };
+    compare([](auto &t) { t.panels[1][0] = 14; });
+    compare([](auto &t) { t.characters[40 * 64 + 63] = 0; });
+    compare([](auto &t) { t.characters[32768 + 64 + 1] = 0; });
+    compare([](auto &t) { t.layers[1].rows[12].velocity = 4096; });
+    compare([](auto &t) { t.near[1] = 0; });
+    compare([](auto &t) { t.distant[2] = 0; });
+    // A caller can repopulate the same room object in place.
+    *b = *a;
+    b->panels[1][0] = 0;
+    visit(*b);
+}
+
 static void cameraSteps() {
     auto map = std::make_unique<g3::Terrain>();
     auto &t = *map;
@@ -7316,6 +7441,8 @@ int main(int argc, char **argv) {
     cameraSteps();
     zeroCharacterPan();
     opaquePan();
+    horizontalForeground();
+    roomClassifications();
     hiddenBackground();
     parallaxSteps();
     verticalParallax();

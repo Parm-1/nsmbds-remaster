@@ -10,12 +10,12 @@
 namespace native {
 using PanelMasks = std::array<std::uint8_t, std::extent_v<decltype(g3::Terrain::panels)>>;
 
-// Reuse a tile during a pan if it stays under a uniform opaque fill,
-// or its foreground stays blank and its background samples match.
+// Reuse a tile when its visible layers sample the same colours.
+// A fully opaque foreground can hide changes to both backgrounds.
 class PanDamage {
-    const g3::Terrain &terrain;
+    const g3::Terrain *terrain = nullptr;
     bool enabled = false;
-    bool maskNear;
+    bool maskNear = false;
     bool hasOpaque = false;
     enum class Cover : std::uint8_t { Unknown, Partial, Complete };
     Cover cover = Cover::Unknown;
@@ -68,8 +68,9 @@ class PanDamage {
     // cell supplies four independent bits, one per 8x8 character.
     // The low two bits of each byte are a pair of characters. Pack
     // four cells together to get one byte each of upper and lower
-    // occupancy followed by upper and lower opaque fill.
-    std::array<std::uint32_t, std::extent_v<decltype(terrain.panels)>> ink;
+    // occupancy, two for the common solid colour and two for strips
+    // that repeat across a row but may vary between scanlines.
+    std::array<std::uint64_t, std::extent_v<decltype(g3::Terrain::panels)>> ink;
     unsigned cached = ~0u;
     bool hasFill = false;
     bool haveForeground = false;
@@ -79,10 +80,12 @@ class PanDamage {
     using Window = std::array<std::uint64_t, 34>;
     Footprints<Window, false> occupancy;
     Footprints<Window, true> fillTiles;
+    Window stripEdges, stripPair;
+    bool hasStrips = false;
 
     bool transparent(unsigned address) const {
         static constexpr std::uint8_t clear[64]{};
-        return std::memcmp(terrain.characters + address, clear, sizeof(clear)) == 0;
+        return std::memcmp(terrain->characters + address, clear, sizeof(clear)) == 0;
     }
 
     // A horizontal sample can begin at any of eight offsets in the
@@ -230,7 +233,7 @@ class PanDamage {
         // Join matching rates across the map seam. The scanlines on
         // either side can form one complete tile row, even on a layer
         // with a different rate elsewhere.
-        const auto &rates = terrain.layers[layerIndex].rows;
+        const auto &rates = terrain->layers[layerIndex].rows;
         auto same = [&](unsigned a, unsigned b) {
             return rates[a].horizontalRate == rates[b].horizontalRate && rates[a].velocity == rates[b].velocity;
         };
@@ -301,7 +304,7 @@ class PanDamage {
     // Line zero precedes the first horizontal-blank update. Entries
     // 0 through 190 supply the other 191 lines of the LCD.
     bool uniformBand(unsigned i, unsigned top) const {
-        return maps[i].run[top] >= 191 && !terrain.layers[i].rows[top].velocity;
+        return maps[i].run[top] >= 191 && !terrain->layers[i].rows[top].velocity;
     }
 
     void publish(g3::TerrainScroll &scroll, unsigned layer, unsigned x, unsigned first, unsigned end,
@@ -370,7 +373,7 @@ class PanDamage {
     template <bool vertical>
     unsigned panUniform(unsigned i, unsigned x, unsigned top, g3::TerrainDamage &damage, g3::TerrainScroll &scroll,
                         bool maskDistant = false) const {
-        const auto &layer = terrain.layers[i];
+        const auto &layer = terrain->layers[i];
         unsigned prior = vertical ? scroll.top[i] : top;
         unsigned left = scroll.rows[i][0] - 1;
         unsigned next = (((x - layer.left) * layer.rows[top].horizontalRate) >> 12) & 511u;
@@ -416,7 +419,7 @@ class PanDamage {
     template <bool stationary, bool vertical>
     unsigned project(unsigned i, unsigned top, g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
                      g3::TerrainScroll &scroll) const {
-        const auto &layer = terrain.layers[i];
+        const auto &layer = terrain->layers[i];
         const auto &m = maps[i];
         scroll.top[i] = top;
         unsigned line = top, prior = vertical ? firstLine(layer, before.y) : top;
@@ -504,7 +507,7 @@ class PanDamage {
     // Before adding near-layer changes, drop distant tiles hidden in
     // the new view. If their cover changed, the near pass restores them.
     void hideDistant(g3::Camera view, g3::TerrainDamage &damage, unsigned limit) const {
-        const auto &layer = terrain.layers[1];
+        const auto &layer = terrain->layers[1];
         unsigned top = firstLine(layer, view.y);
         for (unsigned r = 0; r < limit;) {
             // LCD lines 0 and 1 both use the first rate entry. The
@@ -532,19 +535,40 @@ class PanDamage {
         }
     }
 
+    // One nonzero palette index must span each scanline. Different
+    // scanlines can have different colours on a horizontal pan.
+    static bool opaqueStrip(const std::uint8_t *p) {
+        for (unsigned y = 0; y < 8; ++y, p += 8) {
+            std::uint64_t row;
+            std::memcpy(&row, p, sizeof(row));
+            if (!*p || row != *p * std::uint64_t{0x0101010101010101ull}) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void prepareInk(const PanelMasks &animations) {
         constexpr unsigned quadrant[] = {1, 2, 256, 512};
-        std::array<bool, 1024> visible;
+        std::array<bool, 1024> visible, striped{};
         std::array<std::uint8_t, 1024> flat{};
         for (unsigned id = 0; id < visible.size(); ++id) {
-            auto p = terrain.characters + id * 64;
+            auto p = terrain->characters + id * 64;
             visible[id] = !transparent(id * 64);
             if (*p && !std::memcmp(p, p + 1, 63)) {
                 flat[id] = *p;
+            } else if (*p) {
+                striped[id] = opaqueStrip(p);
             }
         }
-        // Track just one colour. Count references in the panel table
-        // once, without walking the much larger mutable level map.
+        // Track one solid colour and one repeating strip per panel
+        // half. Count references without walking the mutable cell map.
+        // Candidate bits occupy unused positions until the second pass.
+        constexpr unsigned stripBit = 4, solidBit = 16;
+        struct Strip {
+            std::array<std::uint16_t, 1024> counts{};
+            unsigned character = 0, tile = ~0u;
+        } strip[2];
         std::array<std::uint16_t, 4096> count{};
         unsigned common = 0;
         auto entry = [&](unsigned tile) { return ((tile >> 12) << 8) | flat[tile & 1023]; };
@@ -552,20 +576,21 @@ class PanDamage {
             // Many unused panels contain four references to character
             // zero. That character can have ink in a custom tileset.
             std::uint64_t packed;
-            std::memcpy(&packed, terrain.panels[id], sizeof(packed));
+            std::memcpy(&packed, terrain->panels[id], sizeof(packed));
             if (!packed && !visible[0] && !animations[id]) {
                 ink[id] = 0;
                 continue;
             }
             unsigned mask = 0;
             for (unsigned i = 0; i < 4; ++i) {
-                unsigned tile = terrain.panels[id][i];
+                unsigned tile = terrain->panels[id][i];
                 if ((animations[id] >> (2 * i)) & 3) {
                     // Even a blank animation frame can acquire ink.
                     mask |= quadrant[i];
                 } else if (visible[tile & 1023]) {
                     mask |= quadrant[i];
                     if (flat[tile & 1023]) {
+                        mask |= solidBit;
                         auto colour = entry(tile);
                         ++count[colour];
                         if (count[colour] > count[common]) {
@@ -574,15 +599,49 @@ class PanDamage {
                     }
                 }
             }
-            ink[id] = mask;
-        }
-        if (common) {
-            for (unsigned id = 0; id < ink.size(); ++id) {
-                if (!ink[id]) {
+            // Both characters must have the same row colours. X flips
+            // disappear on a constant row. Keep the palette and Y flip.
+            for (unsigned r = 0; r < 2; ++r) {
+                unsigned a = terrain->panels[id][2 * r], b = terrain->panels[id][2 * r + 1];
+                unsigned index = a & 1023;
+                if (!striped[index] || ((a ^ b) & 0xf800) || ((animations[id] >> (4 * r)) & 15) ||
+                    std::memcmp(terrain->characters + index * 64, terrain->characters + (b & 1023) * 64, 64)) {
                     continue;
                 }
+                auto &s = strip[r];
+                auto n = ++s.counts[index];
+                if (n > s.counts[s.character]) {
+                    s.character = index;
+                }
+                mask |= stripBit << r;
+            }
+            ink[id] = mask;
+        }
+        for (unsigned id = 0; id < ink.size(); ++id) {
+            constexpr unsigned candidates = solidBit | stripBit | (stripBit << 1);
+            auto flags = ink[id] & candidates;
+            if (!flags) {
+                continue;
+            }
+            ink[id] &= ~std::uint64_t{candidates};
+            for (unsigned r = 0; r < 2; ++r) {
+                // Count character references together, then keep the
+                // first palette and Y orientation of the chosen one.
+                auto &s = strip[r];
+                unsigned tile = terrain->panels[id][2 * r] & ~1024u;
+                if (!(flags & (stripBit << r)) || (tile & 1023) != s.character) {
+                    continue;
+                }
+                if (s.tile == ~0u) {
+                    s.tile = tile;
+                }
+                if (tile == s.tile) {
+                    ink[id] |= std::uint64_t{3} << (32 + 8 * r);
+                }
+            }
+            if (flags & solidBit) {
                 for (unsigned i = 0; i < 4; ++i) {
-                    if (!((animations[id] >> (2 * i)) & 3) && entry(terrain.panels[id][i]) == common) {
+                    if (!((animations[id] >> (2 * i)) & 3) && entry(terrain->panels[id][i]) == common) {
                         ink[id] |= quadrant[i] << 16;
                     }
                 }
@@ -592,9 +651,11 @@ class PanDamage {
 
     void fill(unsigned column, unsigned row) {
         hasFill = false;
+        hasStrips = false;
         for (unsigned y = 0; y < 17; ++y) {
-            const auto &cells = terrain.cells[(row + y) & 255];
+            const auto &cells = terrain->cells[(row + y) & 255];
             std::uint64_t upper = 0, lower = 0, topFill = 0, bottomFill = 0;
+            std::uint64_t topStrip = 0, bottomStrip = 0;
             // The cache starts on an eight-cell boundary, so a group
             // of four cannot straddle the right edge of the cell map.
             for (unsigned x = 0; x < 32; x += 4) {
@@ -604,22 +665,38 @@ class PanDamage {
                 if (four) {
                     // Match the shader's clamp for malformed panel IDs.
                     auto panel = [&](unsigned i) { return ink[std::min<unsigned>(p[i], ink.size() - 1)]; };
-                    unsigned block = panel(0) | (panel(1) << 2) | (panel(2) << 4) | (panel(3) << 6);
+                    auto block = panel(0) | (panel(1) << 2) | (panel(2) << 4) | (panel(3) << 6);
                     upper |= std::uint64_t(std::uint8_t(block)) << (2 * x);
                     lower |= std::uint64_t(std::uint8_t(block >> 8)) << (2 * x);
                     topFill |= std::uint64_t(std::uint8_t(block >> 16)) << (2 * x);
-                    bottomFill |= std::uint64_t(block >> 24) << (2 * x);
+                    bottomFill |= std::uint64_t(std::uint8_t(block >> 24)) << (2 * x);
+                    topStrip |= std::uint64_t(std::uint8_t(block >> 32)) << (2 * x);
+                    bottomStrip |= (block >> 40) << (2 * x);
                 }
             }
             occupancy.single[2 * y] = upper;
             occupancy.single[2 * y + 1] = lower;
             fillTiles.single[2 * y] = topFill;
             fillTiles.single[2 * y + 1] = bottomFill;
+            stripEdges[2 * y] = topStrip;
+            stripEdges[2 * y + 1] = bottomStrip;
+            hasStrips |= (topStrip | bottomStrip) != 0;
             hasFill |= (topFill | bottomFill) != 0;
         }
         occupancy.prepare();
         if (hasFill) {
             fillTiles.prepare();
+        }
+        if (hasStrips) {
+            // A bit joins two adjacent characters with identical rows.
+            // Test each type separately so a solid-to-strip seam is dirty.
+            for (unsigned i = 0; i < stripEdges.size(); ++i) {
+                auto &rowBits = stripEdges[i];
+                rowBits = (rowBits & (rowBits >> 1)) | (hasFill ? fillTiles.across[i] : 0);
+            }
+            for (unsigned i = 0; i + 1 < stripEdges.size(); ++i) {
+                stripPair[i] = stripEdges[i] & stripEdges[i + 1];
+            }
         }
     }
 
@@ -628,8 +705,8 @@ class PanDamage {
         // Recheck both bands after a vertical step. A rate change can
         // enter at either end of the display, including across the seam.
         if (uniformLayers == 3) {
-            auto distant = firstLine(terrain.layers[0], after.y);
-            auto near = firstLine(terrain.layers[1], after.y);
+            auto distant = firstLine(terrain->layers[0], after.y);
+            auto near = firstLine(terrain->layers[1], after.y);
             if (uniformBand(0, distant) && uniformBand(1, near)) {
                 auto touched = panUniform<true>(0, after.x, distant, changed, scroll);
                 panUniform<true>(1, after.x, near, changed, scroll, touched && hasOpaque);
@@ -637,7 +714,7 @@ class PanDamage {
             }
         }
         for (unsigned i = 0; i < 2; ++i) {
-            const auto &layer = terrain.layers[i];
+            const auto &layer = terrain->layers[i];
             unsigned line = firstLine(layer, after.y);
             unsigned touched;
             if (!dy && (uniformLayers & (1u << i))) {
@@ -661,20 +738,56 @@ class PanDamage {
         }
     }
 
-public:
-    PanDamage(const g3::Terrain &t, bool nearMask) : terrain(t), maskNear(nearMask) {}
+    // Only the row rates affect the cached run lengths. Each view
+    // still projects its own camera and layer origins. A changed map
+    // or character can also change which background tiles are opaque.
+    bool sameBackground(const g3::Terrain &next, bool nearMask) const {
+        if ((!enabled && !scrolling) || terrain == &next || (nearMask && !maskNear)) {
+            return false;
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto &rows = next.layers[i].rows;
+            if (std::memcmp(terrain->layers[i].rows, rows, sizeof(rows))) {
+                return false;
+            }
+        }
+        return !std::memcmp(terrain->distant, next.distant, sizeof(next.distant)) &&
+               !std::memcmp(terrain->near, next.near, sizeof(next.near)) &&
+               !std::memcmp(terrain->characters + 32768, next.characters + 32768, 1024 * 64);
+    }
 
-    void prepare(const PanelMasks &animations) {
+public:
+    const g3::Terrain &source() const {
+        return *terrain;
+    }
+
+    // Do a fresh classification on explicit re-entry to the same
+    // object, which can have been repopulated in place.
+    bool samePanels(const g3::Terrain &next) const {
+        return terrain && terrain != &next && !std::memcmp(terrain->panels, next.panels, sizeof(next.panels));
+    }
+    void prepare(const g3::Terrain &next, bool nearMask, const PanelMasks &animations, bool panelsMatch) {
+        bool reuseBackground = sameBackground(next, nearMask);
+        bool reuseInk = enabled && panelsMatch && !std::memcmp(terrain->characters, next.characters, 1024 * 64);
+        terrain = &next;
+        maskNear = nearMask;
+        invalidate();
         // Foreground transparency is only required when the camera moves.
         enabled = !animations[0] &&
-                  std::ranges::all_of(terrain.panels[0], [&](auto tile) { return transparent((tile & 1023) * 64); });
+                  std::ranges::all_of(terrain->panels[0], [&](auto tile) { return transparent((tile & 1023) * 64); });
         scrolling = 0;
         for (unsigned i = 0; i < 2; ++i) {
-            if (std::ranges::any_of(terrain.layers[i].rows, [](auto rate) { return rate.velocity != 0; })) {
+            if (std::ranges::any_of(terrain->layers[i].rows, [](auto rate) { return rate.velocity != 0; })) {
                 scrolling |= 1u << i;
             }
         }
         if (!enabled && !scrolling) {
+            return;
+        }
+        if (enabled && !reuseInk) {
+            prepareInk(animations);
+        }
+        if (reuseBackground) {
             return;
         }
         // Both maps share the same character data. Classify a character
@@ -684,7 +797,7 @@ public:
         auto profile = [&](unsigned entry) -> const TileProfile & {
             unsigned id = entry & 1023;
             if (!known[id]) {
-                const auto *p = terrain.characters + 32768 + 64 * id;
+                const auto *p = terrain->characters + 32768 + 64 * id;
                 // A blank character is uniform along both axes.
                 if (!*p && transparent(32768 + 64 * id)) {
                     entries[id] = {{0, 0}, {8, 8}, true, false, true};
@@ -695,11 +808,8 @@ public:
             }
             return entries[id];
         };
-        if (enabled) {
-            prepareInk(animations);
-        }
-        build<0>(terrain.distant, profile);
-        build<1>(terrain.near, profile);
+        build<0>(terrain->distant, profile);
+        build<1>(terrain->near, profile);
         hasOpaque = std::any_of(opaque.single.begin(), opaque.single.begin() + 64, [](auto row) { return row != 0; });
         if (hasOpaque) {
             opaque.prepare();
@@ -720,7 +830,7 @@ public:
             return;
         }
         for (unsigned i = 0; i < 2; ++i) {
-            const auto &layer = terrain.layers[i];
+            const auto &layer = terrain->layers[i];
             unsigned top = firstLine(layer, view.y);
             if (uniformBand(i, top)) {
                 unsigned dx = (view.x - layer.left) * layer.rows[top].horizontalRate;
@@ -731,8 +841,7 @@ public:
         }
     }
 
-    unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
-                        g3::TerrainScroll &scroll) {
+    unsigned scrollRows(g3::Camera before, g3::Camera after, g3::TerrainDamage &damage, g3::TerrainScroll &scroll) {
         if (before.frame == after.frame || !scrolling) {
             return 0;
         }
@@ -753,7 +862,7 @@ public:
             if (cover == Cover::Complete) {
                 return 0;
             }
-            unsigned top = firstLine(terrain.layers[0], after.y);
+            unsigned top = firstLine(terrain->layers[0], after.y);
             bottom = project<true, false>(0, top, before, after, damage, scroll);
             if (bottom && hasOpaque) {
                 unsigned limit = (bottom + 7) / 8;
@@ -772,7 +881,7 @@ public:
         }
         if (scrolling & 2) {
             // Moving near scenery can reveal an unchanged distant tile.
-            unsigned top = firstLine(terrain.layers[1], after.y);
+            unsigned top = firstLine(terrain->layers[1], after.y);
             bottom = std::max(bottom, project<true, false>(1, top, before, after, damage, scroll));
         }
         return bottom;
@@ -840,7 +949,15 @@ public:
                 empty.tiles[i] = ~now;
             }
         }
-        if (hasFill) {
+        if (!dy && dx && hasStrips) {
+            // An eight-pixel tile moving 1..8 pixels crosses one or
+            // two character seams. Test both, including in reverse.
+            auto seams = ((y0 & 7) ? stripPair : stripEdges).data() + y0 / 8;
+            unsigned first = (left - originX) / 8, last = (left - originX + dx - 1) / 8;
+            for (unsigned i = 0; i < 24; ++i) {
+                damage.tiles[i] &= ~std::uint32_t((seams[i] >> first) & (seams[i] >> last));
+            }
+        } else if (hasFill) {
             auto prior = fillTiles.rows(x0, y0);
             auto current = fillTiles.rows(x1, y1);
             for (unsigned i = 0; i < 24; ++i) {
