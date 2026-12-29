@@ -412,6 +412,69 @@ static void actorEdges() {
     check({255, 191, 256, 192}, 23, 24, 1u << 31);
 }
 
+static void movingActorBounds() {
+    // A diamond reaches its extreme X or Y at a tip. At 45 degrees
+    // the old rectangular projection also included the empty corners.
+    using g3::Actor;
+    using g3::ActorCoverage;
+    using g3::Index;
+    using g3::TerrainDamage;
+    using g3::Vertex;
+    const Vertex wheel[] = {{{-32, 0, 0}}, {{0, 32, 0}}, {{32, 0, 0}}, {{0, -32, 0}}};
+    const Vertex spinner[] = {{{-32, -4, 0}}, {{0, 4, 32}}, {{32, 4, 0}}, {{0, -4, -32}}};
+    const Index quad[] = {0, 1, 3, 1, 2, 3};
+    ActorCoverage xy(wheel, quad, {}), xz(spinner, quad, {});
+    auto check = [](const ActorCoverage &mesh, const Actor &a, Actor::Clip expected) {
+        TerrainDamage actual, wanted;
+        ActorCoverage::Projection projection;
+        auto box = mesh.project(
+            actual.tiles, {&a, 1}, [](const Actor &, bool) {}, [](unsigned) { return ActorCoverage::Cached{}; },
+            &projection);
+        CHECK(box == expected);
+        wanted.add(expected.left, expected.top, expected.right, expected.bottom);
+        CHECK(actual.tiles == wanted.tiles);
+        CHECK(projection.ends.size() == 1 && projection[0].size() == 1 && projection[0][0] == expected);
+    };
+    Actor draw{0, 6, {128, 96, 1, .5f}};
+    for (int c : {-4096, -2896, -1567, 0, 1567, 2896, 4096}) {
+        for (int s : {-4096, -2896, -1567, 0, 1567, 2896, 4096}) {
+            if (!c && !s) {
+                continue;
+            }
+            draw.turn = {std::int16_t(c), std::int16_t(s)};
+            int radius = (std::max(std::abs(c), std::abs(s)) + 127) / 128;
+            auto l = std::int16_t(128 - radius), r = std::int16_t(128 + radius);
+            auto t = std::int16_t(96 - radius), b = std::int16_t(96 + radius);
+            draw.rotateZ = true;
+            check(xy, draw, {l, t, r, b});
+            draw.rotateZ = false;
+            check(xz, draw, {l, 92, r, 100});
+        }
+    }
+
+    // X+Z and X-Z give different limits. A negative cosine exchanges
+    // the two endpoints. Mirror the result and clip the right side.
+    const Vertex slope[] = {{{-16, -8, 0}}, {{0, 8, 16}}, {{8, 8, 0}}, {{0, -8, -8}}};
+    ActorCoverage skew(slope, quad, {});
+    draw.turn = {-2896, 2896};
+    check(skew, draw, {122, 88, 140, 104});
+    draw.anchor[2] = -1;
+    draw.clip.right = 132;
+    check(skew, draw, {116, 88, 132, 104});
+
+    // Only the negative weights move. The unreferenced vertex between
+    // the strip endpoints must never expand the bounds.
+    const Vertex dune[] = {{{-8, 0, 0, 0}}, {{8, 0, 0, -1}}, {{0, 4000, 0, 32}}, {{-8, -16, 0, 0}}, {{8, -16, 0, -1}}};
+    const Index sparse[] = {0, 1, 4, 0, 4, 3};
+    ActorCoverage sand(dune, sparse, {});
+    draw = {0, 6, {128, 96, 1, .5f}};
+    draw.spring = true;
+    draw.scaleY = 16;
+    check(sand, draw, {120, 96, 136, 128});
+    draw.scaleY = -16;
+    check(sand, draw, {120, 80, 136, 112});
+}
+
 static void retainedProjections() {
     g3::Vertex mesh[] = {{{-80, -12}}, {{80, -12}}, {{-80, 12}}, {{80, 12}}};
     g3::Index indices[] = {0, 1, 2, 1, 2, 3};
@@ -7442,6 +7505,7 @@ int main(int argc, char **argv) {
     atlasBatches();
     coverage();
     actorEdges();
+    movingActorBounds();
     retainedProjections();
     clearRectangles();
     overlayRuns();

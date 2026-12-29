@@ -81,8 +81,25 @@ class ActorCoverage {
         float left = std::numeric_limits<float>::max(), top = left;
         float right = -left, bottom = right;
         float depth = 0;
+        // For compact wheels and rolling actors, also bound |x| + |y|.
+        // An axis of zero selects the ordinary strip projection.
+        float axis = 0, diagonal = 0;
+        float lowWeight = 0, highWeight = 0;
+        struct Range {
+            float lo = std::numeric_limits<float>::max(), hi = -lo;
+            void include(float x) {
+                lo = std::min(lo, x);
+                hi = std::max(hi, x);
+            }
+        };
+        Range diagonalZ[2]; // x + z and x - z before turning about Y
         void include(const Vec &v) {
             float x = v[0], y = v[1];
+            diagonal = std::max(diagonal, std::abs(x) + std::abs(y));
+            lowWeight = std::min(lowWeight, v[3]);
+            highWeight = std::max(highWeight, v[3]);
+            diagonalZ[0].include(x + v[2]);
+            diagonalZ[1].include(x - v[2]);
             depth = std::max(depth, std::abs(v[2]));
             left = std::min(left, x);
             right = std::max(right, x);
@@ -120,11 +137,30 @@ public:
             }
             auto local = vertices.subspan(m.baseVertex);
             Bounds box;
+            // Skip indices already included in the contiguous prefix.
+            // A quad strip can introduce vertex 3 before vertex 2. Remember
+            // that one extra vertex. Larger gaps simply revisit the index.
+            unsigned prefix = 0, ahead = 0;
             for (auto i : indices.subspan(m.first, m.count)) {
+                if (i < prefix) {
+                    continue;
+                }
                 if (i >= local.size()) {
                     throw std::invalid_argument("invalid actor index");
                 }
+                if (i == prefix) {
+                    prefix = std::max(ahead, prefix + 1);
+                } else if (i == prefix + 1) {
+                    ahead = i + 1;
+                }
                 box.include(local[i].position);
+            }
+            // Choose a single octagon only for nearly centered, round
+            // meshes. Long platforms still benefit from separate strips.
+            auto radius = std::max({-box.left, box.right, -box.top, box.bottom});
+            auto least = std::min({-box.left, box.right, -box.top, box.bottom});
+            if (least >= radius * 0.95f && box.diagonal < radius * 1.5f) {
+                box.axis = radius;
             }
             poses.push_back({m, box});
         }
@@ -210,20 +246,20 @@ public:
     // The new image always receives its complete coverage, even when
     // the compositor will only need the edited part of the list.
     template <class Visit, class Reuse>
-    Actor::Clip project(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors, Visit visit,
-                        Reuse reuse, Projection *result) const {
+    Actor::Clip project(std::span<std::uint32_t, 24> rows, std::span<const Actor> actors, Visit visit, Reuse reuse,
+                        Projection *result) const {
         if (result) {
             result->reset(actors.size());
         }
-        int left = 256, top = 192, right = 0, bottom = 0;
+        unsigned left = 256, top = 192, right = 0, bottom = 0;
         bool visible;
-        auto mark = [&](int l, int t, int r, int b) {
+        auto mark = [&](unsigned l, unsigned t, unsigned r, unsigned b) {
             if (result) {
                 result->pieces.push_back({std::int16_t(l), std::int16_t(t), std::int16_t(r), std::int16_t(b)});
             }
             visible = true;
             std::uint32_t bits = (~0u << (l / 8)) & (~0u >> ((256 - r) / 8));
-            for (int row = t / 8; row <= (b - 1) / 8; ++row) {
+            for (unsigned row = t / 8; row <= (b - 1) / 8; ++row) {
                 rows[row] |= bits;
             }
             left = std::min(l, left);
@@ -248,14 +284,18 @@ public:
             // at 16x, its nearest sample center is 1/32 native pixel away.
             // Truncate relative to opposite edges of the 256x192 screen
             // to round down on the left/top and up on the right/bottom.
-            auto edge = [](float v, int lo, int hi, int origin) {
-                return origin + int(std::clamp(v, float(lo), float(hi)) - float(origin));
-            };
             auto c = a.clip;
-            int l = edge(std::min(x0, x1), c.left, c.right, 0);
-            int r = edge(std::max(x0, x1), c.left, c.right, 256);
-            int t = edge(std::min(y0, y1), c.top, c.bottom, 0);
-            int b = edge(std::max(y0, y1), c.top, c.bottom, 192);
+            // Intersect in floating point before rounding. Once the
+            // intervals overlap, both ends lie inside the scissor.
+            float xMin = std::max(std::min(x0, x1), float(c.left));
+            float xMax = std::min(std::max(x0, x1), float(c.right));
+            float yMin = std::max(std::min(y0, y1), float(c.top));
+            float yMax = std::min(std::max(y0, y1), float(c.bottom));
+            if (xMin > xMax || yMin > yMax) {
+                return;
+            }
+            int l = int(xMin), r = 256 + int(xMax - 256);
+            int t = int(yMin), b = 192 + int(yMax - 192);
             if (l >= r || t >= b) {
                 return;
             }
@@ -310,6 +350,22 @@ public:
                     finish(a);
                     continue;
                 }
+                if (!a.curved && (s == 0 || c == 0)) {
+                    // A quarter turn leaves the edges axis-aligned.
+                    cover(a, c * x0 - s * box.top, c * x1 - s * box.bottom, s * x0 + c * box.top,
+                          s * x1 + c * box.bottom);
+                    finish(a);
+                    continue;
+                }
+                if (!a.curved && box.axis > 0) {
+                    // The larger coefficient can use the full axis.
+                    // The other gets only what remains of |x| + |y|.
+                    float major = std::max(std::abs(c), std::abs(s)), minor = std::min(std::abs(c), std::abs(s));
+                    float r = major * box.axis + minor * (box.diagonal - box.axis);
+                    cover(a, -r, r, -r, r);
+                    finish(a);
+                    continue;
+                }
                 float pivot = a.curved ? a.scaleY * .5f : 0;
                 float y = (box.top + box.bottom) * .5f + pivot;
                 float dy = (box.bottom - box.top) * .5f;
@@ -344,16 +400,23 @@ public:
                 continue;
             }
             if (a.turn[0] || a.turn[1]) {
-                // Project both X endpoints and include the full Z extent.
-                float c = a.turn[0] / 4096.f;
-                float extent = std::abs(a.turn[1] / 4096.f) * box.depth;
-                x0 = std::min(box.left * c, box.right * c) - extent;
-                x1 = std::max(box.left * c, box.right * c) + extent;
+                // Project the common part of |c| and |s| along the
+                // matching diagonal, then bound only the residual axis.
+                // This avoids assuming the nose and flank coincide.
+                float c = a.turn[0] / 4096.f, s = a.turn[1] / 4096.f;
+                const auto &diag = box.diagonalZ[(a.turn[0] < 0) != (a.turn[1] < 0)];
+                float ax = std::abs(c), az = std::abs(s);
+                float common = std::min(ax, az);
+                float tail = (az - common) * box.depth;
+                float l = common * diag.lo + (ax - common) * box.left - tail;
+                float r = common * diag.hi + (ax - common) * box.right + tail;
+                x0 = c < 0 ? -r : l;
+                x1 = c < 0 ? -l : r;
                 if (a.yaw && a.curved) {
                     // The near edge can grow as the far edge shrinks.
                     // Bound both at the nearest depth, including the
                     // two centre vertices. Use the same scale as Vulkan.
-                    float factor = 256.f / (256.f - 96.f * std::abs(a.turn[1] / 4096.f));
+                    float factor = 256.f / (256.f - 96.f * az);
                     cover(a, x0 * factor, x1 * factor, box.top * factor, box.bottom * factor);
                     finish(a);
                     continue;
@@ -361,9 +424,13 @@ public:
             }
             if (a.swapAxes) {
                 cover(a, box.top, box.bottom, x0, x1);
+            } else if (a.spring) {
+                // actor.vert adds weight * scaleY before projection.
+                // Dunes can move in one direction only.
+                auto low = box.lowWeight * a.scaleY, high = box.highWeight * a.scaleY;
+                cover(a, x0, x1, box.top + std::min(low, high), box.bottom + std::max(low, high));
             } else {
-                float bend = a.spring ? std::abs(a.scaleY) : 0.f;
-                cover(a, x0, x1, box.top - bend, box.bottom + bend);
+                cover(a, x0, x1, box.top, box.bottom);
             }
             finish(a);
         }
