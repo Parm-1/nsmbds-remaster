@@ -552,6 +552,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();
+    c.tiltPlatform.reset();
     c.bridge.reset();
     auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
         auto zones = block(8);
@@ -674,7 +675,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.starCoins.clear();
     c.placedCoins.clear();
     c.cameraFence.reset();
-    c.leftFence.reset();
+    c.leftStops.clear();
     c.water.reset();
     c.underwater = false;
     c.waterSwitch.reset();
@@ -691,7 +692,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
         } else if (c.ghostHouse() && word(entry, 0) == 0x114 && !word(entry, 6) && dword(entry, 8) == 0x101) {
             // The upper landing has a left stop, ending at this marker.
-            c.leftFence = {x - 1, y};
+            c.leftStops.push_back({x - 1, c.top, y});
         }
         // Sliding walls often start outside the room and enter it later.
         if (word(entry, 0) == 0x12a && !word(entry, 6)) {
@@ -745,6 +746,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if ((!waterLine && x < c.left - (channel ? 32 : 0)) || y < c.top - margin ||
             x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height) {
             continue;
+        }
+        if (c.spikeTower() && kind == 0x114 && !word(entry, 6) && (dword(entry, 8) & ~0xff0u) == 1) {
+            // ScrollEdgeMarker limits the left edge only across its own rows.
+            c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
         }
         if (c.winterHouse() && kind == 0x12c && !word(entry, 6)) {
             // Kind 300 has zero placement offsets. SavageLift applies
@@ -866,14 +871,22 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.whompPatrol = Course::Spawn{x + 8, y + 16};
             }
         }
-        // gKindIndexRows maps these two vertical placements to the
-        // full-count ITestKui variants. Both use synchronized group 0.
-        if (c.skewerHall() && (kind == 0x130 || kind == 0x133)) {
+        // gKindIndexRows maps the compact and full-count variants to the
+        // same four directions. Compact records reuse the high delay nibble.
+        bool compact = kind >= 0x104 && kind <= 0x107;
+        if ((c.skewerHall() && (kind == 0x130 || kind == 0x133)) ||
+            (c.spikeTower() && (compact || kind == 0x134 || kind == 0x135))) {
             auto param = dword(entry, 8);
-            require(!word(entry, 6) && !(param & 0xf7000000), "Unsupported skewer group");
-            bool up = kind == 0x133;
-            c.skewers.push_back(
-                {x + 32, y + (up ? 0 : 16), (param >> 12) & 4095, param & 4095, up, bool(param & 0x8000000)});
+            constexpr unsigned lengths[]{16, 7, 14, 10};
+            unsigned length = compact ? (param >> 20) & 15 : 0;
+            require(!word(entry, 6) && !(param & 0xe7000000) && length < std::size(lengths),
+                    "Unsupported skewer group");
+            bool horizontal = kind == 0x106 || kind == 0x107 || kind == 0x134 || kind == 0x135;
+            bool negative = horizontal ? !(kind & 1) : kind & 1;
+            unsigned mask = compact ? 255 : 4095;
+            c.skewers.push_back({(horizontal ? y : x) + 32, (horizontal ? x : y) + (negative ? 0 : 16),
+                                 (param >> 12) & mask, param & mask, negative, bool(param & 0x8000000), horizontal,
+                                 bool(param & 0x10000000), lengths[length]});
         }
         if (c.ironHall() && kind == 0x118 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
@@ -931,7 +944,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.jumpBoard = {x + 16, y + 16};
             }
         }
-        if ((c.wheelRoom() || c.iceCastleHall()) && kind == 0x21 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.wheelRoom() || c.iceCastleHall() || c.spikeTower()) && kind == 0x21 && !word(entry, 6) &&
+            !dword(entry, 8)) {
             c.jumpBoard = {x + 8, y + 16};
         }
         if (c.wheelRoom() && kind == 0x7f && !word(entry, 6)) {
@@ -1213,15 +1227,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.ring = ring;
             }
         }
-        // World 3 uses the same unmasked kind as World 2, with the
-        // faster chase and edge zoom disabled. Match the full settings
-        // so a masked boss never falls back to the unmasked AI.
+        bool tiltArena = address.world == 6 && address.course == 9 && address.area == 2;
+        if (tiltArena && kind == 0x49 && !word(entry, 6) && dword(entry, 8) == 2) {
+            c.tiltPlatform = Course::Spawn{x + 96, y};
+        }
+        // Match the full settings so a masked boss never falls back to the unmasked AI.
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
-            if (fast || (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
+            if (fast || (settings == 0x111 && tiltArena) ||
+                (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
-                c.towerBoss = Course::TowerSpawn{x + 8, y + 16, fast};
+                c.towerBoss = Course::TowerSpawn{x + 8, y + 16, (settings >> 8) & 15};
             }
         }
         if (kind == 0xbd && !word(entry, 6)) {
@@ -1318,7 +1335,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             static_assert(gTileFlagsBelow100[0x22] == 0x20000);
             c.storeTile(x / 16, y / 16, 0x22);
         }
-        if ((kind == 0x35 || (kind == 0xc1 && c.iceCastleHall())) && !word(entry, 6) && !dword(entry, 8)) {
+        if ((kind == 0x35 || (kind == 0xc1 && (c.iceCastleHall() || c.spikeTower()))) && !word(entry, 6) &&
+            !dword(entry, 8)) {
             // Both Karon entries use the same origin in gKindIndexRows.
             c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
@@ -1357,7 +1375,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
     }
     std::ranges::sort(c.beetles, {}, &Course::BeetleSpawn::x);
-    std::ranges::sort(c.skewers, {}, &Course::Skewer::x);
+    std::ranges::sort(c.skewers, {}, &Course::Skewer::axis);
+    c.mixedSkewers = std::ranges::any_of(
+        c.skewers, [&](const auto &spawn) { return spawn.horizontal != c.skewers.front().horizontal; });
+    require(!c.mixedSkewers || (c.width <= 256 && c.height <= 256 && c.skewers.size() <= 12),
+            "Mixed skewer room exceeds the active window");
     if (c.liftTower()) {
         std::ranges::stable_sort(c.ironBalls, std::greater{}, &Course::IronBall::y);
     } else {
@@ -1383,7 +1405,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        !c.ropes.empty()) {
+        c.spikeTower() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1714,7 +1736,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3) ||
-                          ((room.netTower() || room.liftTower()) && e.targetArea == 2));
+                          ((room.netTower() || room.liftTower() || room.spikeTower()) && e.targetArea == 2));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall()) && e.targetArea == 2) ||
                              (room.batteryHall() && e.targetArea == 3));

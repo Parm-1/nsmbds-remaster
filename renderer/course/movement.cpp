@@ -109,6 +109,7 @@ enum PlatformMask : std::uint16_t {
     hasBlockhopper = 1u << 8,
     hasSnow = 1u << 9,
     hasHeightMushroom = 1u << 10,
+    hasTilt = 1u << 11,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -411,7 +412,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
-    roomRules.secondTower = course->secondTower();
+    roomRules.spikeFloor = course->secondTower() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->tideCourse();
@@ -431,6 +432,7 @@ void Stage::place(const Course::Entrance *entry) {
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
+    tilt = {};
     castle = {};
     if (course->snow) {
         snow.reset(*course->snow, retryRoom != nullptr);
@@ -711,7 +713,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
-        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms);
+        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms =
@@ -759,6 +761,10 @@ void Stage::place(const Course::Entrance *entry) {
         cameraX = at.x - 96;
         leadLimited = cameraX <= course->left;
     }
+    if (entranceStep && course->spikeTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
+        cameraX = entry->cameraOrigin.x;
+        cameraY = entry->cameraOrigin.y;
+    }
     if (roomRules.opening && entranceStep) {
         // The view already advanced once against the left stop before
         // the first controllable step. The course clock is running.
@@ -802,7 +808,7 @@ void Stage::place(const Course::Entrance *entry) {
             w.active = w.hub.x <= cameraX + 448 && w.hub.y >= cameraY - 192;
         }
     }
-    if (course->bridge || course->netArena() || course->liftArena()) {
+    if (course->bridge || course->netArena() || course->liftArena() || course->tiltPlatform) {
         cameraX = course->left;
         cameraLead = 0;
         leadLimited = true;
@@ -813,7 +819,7 @@ void Stage::place(const Course::Entrance *entry) {
     stoneWindow = {};
     skewers = {};
     if (!course->skewers.empty()) {
-        advanceSkewers(viewOrigin().x, false);
+        advanceSkewers(viewOrigin(), false);
     }
     guard = {};
     whomps.assign(course->whomps.size(), {});
@@ -873,7 +879,7 @@ void Stage::place(const Course::Entrance *entry) {
         leadLimited = true;
         cameraX = at.x - 128;
         cameraY = entry->y - (roomRules.cloud ? course->walking.lower : 144);
-        if (roomRules.secondTower && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
+        if (course->secondTower() && (entry->cameraOrigin.x || entry->cameraOrigin.y)) {
             cameraX = entry->cameraOrigin.x;
             cameraY = entry->cameraOrigin.y;
         }
@@ -4897,80 +4903,96 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
     return lifted;
 }
 
-// Group zero uses the medium curve and the linear return. The DS
-// truncates the step before multiplying by the return frame.
+// The short ease table includes a trailing zero outside the 27-frame
+// stroke. Keep the original order of fixed-point truncation on return.
 int Course::Skewer::extension(unsigned age) const {
-    constexpr unsigned rise = std::size(gMediumEaseTable);
     constexpr int full = 256 * unit;
-    unsigned phase = (age + (startRetracted ? 0 : delay)) % (delay + rise + hold + skewerReturnFrames);
+    unsigned rise = shortCycle ? shortStrokeFrames : std::size(gMediumEaseTable);
+    unsigned fall = shortCycle ? shortStrokeFrames : skewerReturnFrames;
+    unsigned phase = (age + (startRetracted ? 0 : delay)) % (delay + rise + hold + fall);
     if (phase < delay) {
         return 0;
     }
     phase -= delay;
+    int offset = full;
     if (phase < rise) {
-        return gMediumEaseTable[phase] * unit;
+        offset = (shortCycle ? gShortEaseTable[phase] : gMediumEaseTable[phase]) * unit;
+    } else if (phase >= rise + hold) {
+        unsigned frame = phase - rise - hold;
+        offset -= shortCycle ? gShortEaseTable[frame] * unit : int(frame) * (full / int(skewerReturnFrames));
     }
-    phase -= rise;
-    if (phase < hold) {
-        return full;
-    }
-    return full - int(phase - hold) * (full / int(skewerReturnFrames));
+    return offset * int(travel) / 16;
 }
 
 bool Course::Skewer::touches(int tip, int playerX, int feet, int halfWidth, int height) const {
     constexpr auto shaft = gITestKuiCase0FirstColliderParams;
-    constexpr auto point = gITestKuiCase0SecondColliderParams;
-    int dx = std::abs(playerX - x * unit) - halfWidth;
-    if (dx >= shaft.halfWidth) {
+    // Rotate the player box into stroke coordinates before testing the
+    // shaft and the sloping point. Horizontal tips use a narrower box.
+    int cross = horizontal ? std::abs(feet - height / 2 - axis * unit) - height / 2
+                           : std::abs(playerX - axis * unit) - halfWidth;
+    if (cross >= shaft.halfWidth) {
         return false;
     }
-    // Mirror both vertical variants into distance behind the point.
-    int depth = upward ? feet - tip : tip - (feet - height);
-    if (depth <= 0 || depth - height >= shaft.y + shaft.halfHeight) {
+    int end = horizontal ? playerX + halfWidth : feet;
+    int length = horizontal ? 2 * halfWidth : height;
+    int depth = negative ? end - tip : tip - (end - length);
+    if (depth <= 0 || depth - length >= shaft.y + shaft.halfHeight) {
         return false;
     }
     if (depth > shaft.y - shaft.halfHeight) {
         return true;
     }
-    // InitColliders sets the Y-slope edges to +/-1 at the tip and
-    // +/-16 at its base. Compare the cross products in fixed point.
-    return dx < point.halfWidth && (dx - unit) * 16 < depth * 15;
+    int radius =
+        horizontal ? gITestKuiCase3SecondColliderParams.halfHeight : gITestKuiCase0SecondColliderParams.halfWidth;
+    return cross < radius && (cross - unit) * 16 < depth * 15;
 }
 
-void Stage::advanceSkewers(int viewX, bool contact) {
+void Stage::advanceSkewers(Course::ViewOrigin view, bool contact) {
     auto &group = skewers;
     const auto &spawns = course->skewers;
-    constexpr int margin = 32 + viewPaddingX / unit;
-    while (group.first && spawns[group.first - 1].x >= viewX - margin) {
+    // The small bonus room mixes both axes and fits inside the padded
+    // view. Other rooms can slide a single window along the sorted axis.
+    bool mixed = course->mixedSkewers;
+    bool horizontal = spawns.front().horizontal;
+    int start = horizontal ? view.y : view.x;
+    int end = start + (horizontal ? 192 : 256);
+    int margin = 32 + (horizontal ? 256 : viewPaddingX / unit);
+    while (group.first && spawns[group.first - 1].axis >= start - margin) {
         --group.first;
     }
-    while (group.first < spawns.size() && spawns[group.first].x < viewX - margin) {
+    while (!mixed && group.first < spawns.size() && spawns[group.first].axis < start - margin) {
         ++group.first;
     }
     group.count = 0;
-    bool running = group.started;
-    group.age += running;
+    unsigned loaded = 0, running = group.started;
+    for (unsigned i = 0; i < 2; ++i) {
+        group.age[i] += (running >> i) & 1;
+    }
     bool hit = false;
     auto &body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     for (size_t i = group.first; i < spawns.size() && group.count < group.tips.size(); ++i) {
         const auto &spawn = spawns[i];
-        if (spawn.x > viewX + 256 + margin) {
+        if (!mixed && spawn.axis > end + margin) {
             break;
         }
-        if (spawn.x + 32 >= viewX && spawn.x - 32 <= viewX + 256) {
-            group.started = true;
+        unsigned bit = 1u << spawn.shortCycle;
+        loaded |= bit;
+        if (mixed || (spawn.axis + 32 >= start && spawn.axis - 32 <= end)) {
+            group.started |= bit;
         }
-        int offset = running ? spawn.extension(group.age) : 0;
-        int tip = spawn.home * unit + (spawn.upward ? -offset : offset);
+        int offset = (running & bit) ? spawn.extension(group.age[spawn.shortCycle]) : 0;
+        int tip = spawn.home * unit + (spawn.negative ? -offset : offset);
         group.tips[group.count++] = tip;
         if (contact && !hit) {
             hit = spawn.touches(tip, player.x, player.y, body.halfWidth, 2 * body.halfHeight);
         }
     }
     // ITestKuiGroup forgets its start stamp when its last member leaves.
-    if (!group.count) {
-        group.age = 0;
-        group.started = false;
+    group.started &= loaded;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!(loaded & (1u << i))) {
+            group.age[i] = 0;
+        }
     }
     if (hit && !protection && !exitProtection && !transform && !star) {
         if (form == Form::Small) {
@@ -6149,6 +6171,61 @@ void Stage::advanceShaftLift(const Body &before) {
     groundTimer = 0;
 }
 
+// WRift samples rider weight after advancing each spring. Only the
+// player contributes torque. Course Y points down, offset points up.
+void TiltPlatform::advance(bool occupied, int delta) {
+    auto decay = [](int &speed, int &value, int step) {
+        speed -= speed >> 5;
+        if (std::abs(speed) < step) {
+            value -= std::clamp(value, -step, step);
+        }
+    };
+    constexpr int limit = gWRiftTiltAngleLimits[2];
+    speed = std::clamp(speed + acceleration, -127, 127);
+    decay(speed, angle, 8);
+    angle = std::clamp(angle + speed, -limit, limit);
+    turn = turnAt(angle);
+    acceleration = std::clamp(-angle >> 8, -64, 64);
+    int step = std::clamp(velocity + force, -0x2000, 0x2000);
+    velocity = step;
+    decay(velocity, offset, 256);
+    // UpdateOffsetAndPosY integrates the pre-decay velocity.
+    offset = std::clamp(offset + step, -0x20000, 0x20000);
+    force = -offset >> 5;
+    if (occupied) {
+        acceleration = std::clamp(acceleration + ((192 * delta) >> 8), -64, 64);
+        force = std::max(force - 0x155, -0x2000);
+    }
+}
+
+void Stage::advanceTilt(const Body &before) {
+    auto [cx, cy] = *course->tiltPlatform;
+    auto &p = player;
+    int x = cx * unit, y = cy * unit;
+    auto [c, s] = tilt.turn;
+    constexpr int half = TiltPlatform::half;
+    Line line{x - half * c, y - tilt.offset + half * s, 2 * half * c, 2 * half * s, tilt.angle};
+    int along = p.vy < 0 ? -1 : snap(line, p, before.x, before.y);
+    riding = along >= 0;
+    tilt.advance(riding, (x - p.x) >> 12);
+    if (riding) {
+        boardAngle = tilt.angle;
+        floorShape = boardShape(boardAngle);
+        p.grounded = true;
+        p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+        groundTimer = 0;
+        p.x = x + scaled(along - half * unit, tilt.turn[0]);
+        p.y = y - tilt.offset - scaled(along - half * unit, tilt.turn[1]);
+    }
+    // Keep the boss on the same line during its run. Airborne phases
+    // still fall against the moving height at the boss's own X.
+    bool attached = boss.body.y == boss.floor && !boss.body.vy;
+    boss.floor = y - tilt.offset - divideFixed(scaled(boss.body.x - x, tilt.turn[1]), tilt.turn[0]);
+    if (attached) {
+        boss.body.y = boss.floor;
+    }
+}
+
 void Stage::advanceBoards(int viewX, int oldX, int oldY) {
     auto &p = player;
     for (auto &s : seesaws) {
@@ -6298,9 +6375,11 @@ void Stage::followHall(int x, int oldX, int vx) {
         right = course->cameraFence->x;
     }
     int minimum = course->left;
-    if (course->leftFence && cameraX >= course->leftFence->x && cameraY + 96 < course->leftFence->y) {
-        minimum = course->leftFence->x;
-        left = std::max(left, minimum * unit);
+    for (auto stop : course->leftStops) {
+        if (cameraX >= stop.x && cameraY + 96 >= stop.top && cameraY + 96 < stop.bottom) {
+            minimum = std::max(minimum, stop.x);
+            left = std::max(left, minimum * unit);
+        }
     }
     if (course->squareRoom()) {
         for (auto limit : course->scrollLimits) {
@@ -8045,7 +8124,9 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                 }
                 static constexpr const s32 *speeds[] = {gKoopaJrRunVelocityXOtherLow, gKoopaJrRunVelocityXOtherMid,
                                                         gKoopaJrRunVelocityXOtherHigh};
-                target = speeds[course->towerBoss->fast ? level : level / 2][toward < 0];
+                unsigned mode = course->towerBoss->runSpeed;
+                unsigned speed = mode == 0 ? level / 2 : std::min(mode, level);
+                target = speeds[speed][toward < 0];
             }
             if (!running && b.turnSteps) {
                 --b.turnSteps;
@@ -8054,6 +8135,11 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             a.vx += std::clamp(target - a.vx, -step, step);
             a.x += a.vx;
             int left = (course->left + 22) * unit, right = (course->left + course->width - 22) * unit;
+            if (auto deck = course->tiltPlatform) {
+                int span = TiltPlatform::half * tilt.turn[0];
+                left = deck->x * unit - span;
+                right = deck->x * unit + span;
+            }
             if (a.x < left || a.x > right) {
                 a.x = std::clamp(a.x, left, right);
                 a.vx = 0;
@@ -8543,9 +8629,13 @@ void Stage::step(Controls input) {
         if (boss.phase == TowerBoss::Intro) {
             // Input is locked for the 61-frame ready animation at half speed.
             // Only the grounded part stops the level clock.
-            if (!p.grounded) {
+            auto before = p;
+            if (!p.grounded || course->tiltPlatform) {
                 p.vy = gravity(p.vy, false);
                 move<Probes::Player>(p);
+                if (course->tiltPlatform) {
+                    advanceTilt(before);
+                }
             } else {
                 p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
             }
@@ -9014,7 +9104,7 @@ void Stage::step(Controls input) {
     }
     // Upward-facing tower spikes are solid tile 0x124. Damage
     // follows floor resolution, including the two side foot sensors.
-    if (p.grounded && roomRules.secondTower && !star && !protection && !exitProtection &&
+    if (p.grounded && roomRules.spikeFloor && !star && !protection && !exitProtection &&
         (flags(p.x - 5 * unit, p.y) == 0x10010002 || flags(p.x + 4 * unit, p.y) == 0x10010002)) {
         if (form == Form::Small) {
             die();
@@ -9140,6 +9230,9 @@ void Stage::step(Controls input) {
         riding = false;
         if (platforms & hasShaftLift) {
             advanceShaftLift(before);
+        }
+        if (platforms & hasTilt) {
+            advanceTilt(before);
         }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
@@ -9453,7 +9546,7 @@ void Stage::step(Controls input) {
         return;
     }
     if (roomRules.skewers) {
-        advanceSkewers(old.x, true);
+        advanceSkewers(old, true);
         if (!deathTicks && !transform) {
             advanceWhomps(old.x, before, diving);
         }

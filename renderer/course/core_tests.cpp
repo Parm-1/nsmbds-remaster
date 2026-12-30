@@ -6791,9 +6791,31 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 3 && s.coins == 27);
 }
 
-// Continue the stairwell replay to the normal Ghost House exit. The
-// reference is the USA cartridge after the preceding 19 normal clears.
 static void skewerMotion() {
+    // Group 1 reverses 27 entries, skipping the table's padding word.
+    // The two short pillars in the shaft travel 7/16 of a full stroke.
+    Course::Skewer side{128, 96, 30, 30, false, false, true, true, 7};
+    constexpr int scale = Body::unit;
+    CHECK(side.extension(0) == 7 * scale / 2 && side.extension(26) == 112 * scale);
+    CHECK(side.extension(56) == 112 * scale && side.extension(57) == 217 * scale / 2);
+    CHECK(!side.extension(83) && !side.extension(113) && side.extension(114) == side.extension(0));
+    for (bool left : {false, true}) {
+        side.negative = left;
+        auto contact = [&](int depth, int dy) {
+            int x = 96 + (left ? 1 : -1) * (depth - 4);
+            return side.touches(96 * scale, x * scale, (134 + dy) * scale, 4 * scale, 12 * scale);
+        };
+        CHECK(!contact(0, 0) && contact(1, 0));
+        CHECK(contact(12, 13) && !contact(12, 14));
+        CHECK(contact(17, -34) && !contact(17, -35));
+        CHECK(contact(439, 0) && !contact(440, 0));
+    }
+    TiltPlatform deck;
+    deck.advance(true, 72);
+    CHECK(!deck.angle && !deck.offset && deck.acceleration == 54 && deck.force == -0x155);
+    deck.advance(false, 0);
+    CHECK(deck.angle == 53 && deck.offset == -0x155 && deck.velocity == -330);
+
     constexpr int u = Body::unit;
     Course::Skewer spike{128, 352, 128, 128, false, false};
     CHECK(spike.extension(0) == u && spike.extension(47) == 256 * u);
@@ -6803,7 +6825,7 @@ static void skewerMotion() {
     spike.startRetracted = true;
     CHECK(!spike.extension(127) && spike.extension(128) == u);
     for (bool up : {false, true}) {
-        spike.upward = up;
+        spike.negative = up;
         auto hit = [&](int dx, int depth) {
             int tip = 416 * u;
             int feet = tip + (up ? depth : 12 - depth) * u;
@@ -7079,9 +7101,9 @@ static Address skewerPass(Stage &s, Models &models, const Resources &gpu, bool l
     auto deaths = s.deaths;
     const auto &room = s.room();
     CHECK(room.skewerHall() && room.skewers.size() == 16 && room.dryBones.size() == 1);
-    CHECK(std::ranges::count(room.skewers, true, &Course::Skewer::upward) == 5);
+    CHECK(std::ranges::count(room.skewers, true, &Course::Skewer::negative) == 5);
     CHECK(room.water && room.water->level == 496 && room.checkpoint && room.checkpoint->line == 1376);
-    CHECK(s.skewers.count == 1 && !s.skewers.age && s.skewers.tips[0] == 352 * Body::unit);
+    CHECK(s.skewers.count == 1 && !s.skewers.age[0] && s.skewers.tips[0] == 352 * Body::unit);
     unsigned hash = 2166136261u;
     auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
     for (unsigned t = 0; t < Controls::skewerTicks; ++t) {
@@ -7123,15 +7145,17 @@ static void skewerRetry(const Cartridge &cart) {
         s.step({});
     }
     CHECK(!s.dying() && s.deaths == 1 && s.atCheckpoint() && s.player.column() == 1352 && s.coins == 6);
-    CHECK(!s.skewers.age && s.skewers.first == 5 && s.skewers.count == 2);
+    CHECK(!s.skewers.age[0] && s.skewers.first == 5 && s.skewers.count == 2);
     s.restart();
-    CHECK(!s.skewers.first && !s.skewers.age && !s.atCheckpoint() && !s.coins);
+    CHECK(!s.skewers.first && !s.skewers.age[0] && !s.atCheckpoint() && !s.coins);
     for (unsigned t = 0; t <= 84; ++t) {
         s.step({1, true, t >= 27 && t < 35});
         CHECK(s.dying() == (t == 84));
     }
 }
 
+// Continue the stairwell replay to the normal Ghost House exit. The
+// reference is the USA cartridge after the preceding 19 normal clears.
 static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
     const auto &room = s.room();
     CHECK(room.ghostStairwell() && room.walking.upper == 104 && room.walking.lower == 128);
@@ -7703,7 +7727,7 @@ static std::array<Address, 4> fenceClimb(Stage s, Models &models, const Resource
         } else if (t == 2753) {
             CHECK(s.doors == 3 && s.room().netArena() && s.door.exitWait == 77);
             CHECK(s.room().water && s.waterLevel() == 480 && s.room().water->alpha == 18);
-            CHECK(s.room().towerBoss && s.room().towerBoss->fast && s.boss.body.x == 488 * Body::unit);
+            CHECK(s.room().towerBoss && s.room().towerBoss->runSpeed == 2 && s.boss.body.x == 488 * Body::unit);
             CHECK(s.netKoopas.empty() && !s.net.active && !s.net.behind);
         } else if (t == 3092) {
             // Jump three steps earlier to rebound into the left pool.
@@ -8302,6 +8326,115 @@ static void conveyorContacts() {
 }
 
 // This is a gate replay, never a course clear. The boss is in area 2.
+static Address tower6Route(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{6, 9, 1});
+    if (linked) {
+        level.preloadNext(cart, 30);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned offset = linked ? Controls::tideRunTicks : 0;
+    for (unsigned t = 0; t < offset; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::tideRun(t));
+        s.dirty.clear();
+    }
+    if (linked) {
+        CHECK(s.cleared() && !s.deaths && s.room().tideCourse() && s.advance());
+        CHECK(s.coins == 90 && s.completedStars == 22 && s.form == Form::Super);
+    }
+    CHECK(s.room().spikeTower() && s.room().jumpBoard && s.room().dryBones.size() == 3);
+    CHECK(s.room().skewers.size() == 11 && s.room().leftStops.size() == 2 && s.camera().x == 256);
+    CHECK(std::ranges::count(s.room().skewers, true, &Course::Skewer::shortCycle) == 3);
+    if (!linked) {
+        auto bonus = level.destination(1, 7);
+        CHECK(bonus && bonus->viewId == 2 && bonus->mixedSkewers && bonus->skewers.size() == 4);
+        CHECK(level.destination(1, 4) && level.destination(1, 4)->viewId == 4);
+        CHECK(bonus->starCoins.size() == 1 && bonus->starCoins[0].index == 2);
+        for (auto spike : bonus->skewers) {
+            CHECK(spike.travel == 14 && spike.delay == 120 && spike.hold == 30);
+            CHECK(spike.extension(47) == 224 * Body::unit);
+        }
+    }
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, rides = 0, views = 0, skipped = 0;
+    unsigned count = linked ? Controls::tower6RunTicks - offset : Controls::tower6Ticks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::tower6Run(t + offset) : Controls::tower6(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
+        if (room != &s.room()) {
+            room = &s.room();
+            constexpr unsigned order[]{0, 3, 4, 0};
+            CHECK(views < std::size(order) && room->viewId == order[views]);
+            FrameChanges::enter(changes, room->terrain);
+            if (views == 1) {
+                CHECK(room->skewers.size() == 5 && std::ranges::all_of(room->skewers, &Course::Skewer::horizontal));
+            } else if (views == 3) {
+                CHECK(room->tiltPlatform && room->towerBoss && room->towerBoss->runSpeed == 1);
+            }
+            ++views;
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        rides += s.onBoard();
+        auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+        mix(s.room().viewId);
+        mix(s.skewers.count);
+        for (unsigned i = 0; i < s.skewers.count; ++i) {
+            mix(s.skewers.tips[i]);
+        }
+        mix(s.tilt.angle);
+        mix(s.tilt.offset);
+        mix(s.boss.body.y);
+        mix(s.boss.phase);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(hash == (linked ? 0xf4c34fddu : 0x34500f1eu));
+    CHECK(rides == (linked ? 697u : 700u) && skipped == (linked ? 473u : 468u));
+    CHECK(views == 4 && s.doors == 3 && s.atCheckpoint() && !s.canAdvance());
+    CHECK(s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90 && s.stomps == 3);
+    CHECK(s.coins == (linked ? 5u : 12u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(s.extraLives == (linked ? 7u : 0u) && s.goal.timeBonus == (linked ? 21350 : 21850));
+    CHECK(!s.starCoinMask && s.completedStars == (linked ? 22u : 0u) && !s.remainingFixed());
+    return s.room().address;
+}
+
+static void tower6Retry(const Cartridge &cart) {
+    Level level(cart, {6, 9, 1});
+    Stage s(level);
+    // Walk off the left end after the ready animation. Falling on the
+    // floor spikes must return to the marked shaft, not the arena.
+    for (unsigned t = 0; t < 3600 && !s.dying(); ++t) {
+        s.step(t < 3068 ? Controls::tower6(t) : Controls{-1, true, false});
+    }
+    CHECK(s.dying() && s.room().tiltPlatform && s.atCheckpoint() && s.player.row() == 494);
+    for (int i = 0; i < 280 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && s.deaths == 1 && s.room().spikeTower());
+    CHECK(s.player.column() == 488 && s.player.row() == 2080 && !s.room().viewId);
+    CHECK(s.camera().x == 256 && s.camera().y == 1952 && !s.tilt.angle && !s.tilt.offset);
+    CHECK(s.boss.phase == TowerBoss::Absent && s.skewers.count == 5 && !s.skewers.age[0] && !s.skewers.age[1]);
+
+    // Re-enter the pipe in the mixed-axis Star Coin room and verify the
+    // downward exit into the antechamber clears every active pillar.
+    Level bonus(cart, {6, 9, 1}, 7);
+    Stage pipe(bonus);
+    CHECK(pipe.skewers.count == 4 && pipe.room().viewId == 2);
+    for (int t = 0; t < 320; ++t) {
+        pipe.step({0, false, false, 1});
+    }
+    CHECK(pipe.transfers == 1 && pipe.room().viewId == 4 && !pipe.skewers.count && !pipe.deaths);
+    CHECK(pipe.player.column() == 800 && pipe.player.row() == 960 && pipe.player.grounded);
+}
+
 static Address tideRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{6, 2, 1});
     if (linked) {
@@ -9564,6 +9697,9 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(cliffRoute(cart, true));
     tideRoute(cart, false);
     clears.push_back(tideRoute(cart, true));
+    tower6Route(cart, false);
+    clears.push_back(tower6Route(cart, true));
+    tower6Retry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9589,7 +9725,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=tide-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=tower6-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -10243,11 +10379,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::capsRunTicks,
                                 Controls::peteyRunTicks,
                                 Controls::cliffRunTicks,
-                                Controls::tideRunTicks};
+                                Controls::tideRunTicks,
+                                Controls::tower6RunTicks};
 constexpr std::string_view sections[]{"1-1",    "1-2",    "1-3",    "tower",  "1-4",     "1-5",   "castle", "2-1",
                                       "2-2",    "2-3",    "2-4",    "wheels", "blocks",  "drift", "mummy",  "coast",
                                       "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",  "frost",  "tower5",
-                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide"};
+                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide",  "tower6"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -10295,7 +10432,8 @@ constexpr CpuRoute capsReplay{"caps-run", houseSections + 7, Controls::capsRun};
 constexpr CpuRoute peteyReplay{"petey-run", houseSections + 8, Controls::peteyRun};
 constexpr CpuRoute cliffReplay{"cliff-run", houseSections + 9, Controls::cliffRun};
 constexpr CpuRoute tideReplay{"tide-run", houseSections + 10, Controls::tideRun};
-static_assert(tideReplay.count == std::size(sections));
+constexpr CpuRoute tower6Replay{"tower6-run", houseSections + 11, Controls::tower6Run};
+static_assert(tower6Replay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -10366,6 +10504,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-petey", peteyReplay},
     {"--benchmark-cliff", cliffReplay},
     {"--benchmark-tide", tideReplay},
+    {"--benchmark-tower6", tower6Replay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -10445,7 +10584,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "tide-run") {
+    if (route.name == "tower6-run") {
+        CHECK(skipped == (prepare ? 11968u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tiltPlatform && stage.atCheckpoint());
+        CHECK(stage.coins == 5 && stage.completedStars == 22 && !stage.starCoinMask && stage.doors == 3);
+        CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 21350 &&
+              !stage.remainingFixed());
+    } else if (route.name == "tide-run") {
         CHECK(skipped == (prepare ? 11495u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tideCourse() && stage.atCheckpoint());
         CHECK(stage.coins == 90 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 2);
@@ -10858,7 +11003,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 30);
+    CHECK(progression.size() == 31);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -10868,7 +11013,8 @@ int main(int argc, char **argv) {
         return a.world == b.world && a.course == b.course && a.node == b.node;
     }));
     CHECK(progression[28].world == 6 && progression[28].course == 1 && progression[28].node == 2);
-    CHECK(progression.back().world == 6 && progression.back().course == 2 && progression.back().node == 4);
+    CHECK(progression[29].world == 6 && progression[29].course == 2 && progression[29].node == 4);
+    CHECK(progression.back().world == 6 && progression.back().course == 9 && progression.back().node == 5);
     pacing();
     actorVertexTable();
     packedTiles();

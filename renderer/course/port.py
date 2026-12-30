@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 2)):
+for world, slot, node in normal_course_order(last=(6, 9)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -387,9 +387,16 @@ for name, pattern in [('Frames', r'mPatrolFrames >= (0x\w+)'), ('Range', r'IsPla
 parts.append('constexpr int whompScale = ' + select(battan, r'mScale.y = (0x1a00);') + ';')
 skewer = (root / 'src/ov120/i_test_kui.cpp').read_text()
 parts.append('constexpr ' + select(skewer, r'^const (s16 gMediumEaseTable\[48\] = .*?;)'))
+parts.append('constexpr ' + select(skewer, r'^const (s16 gShortEaseTable\[28\] = .*?;)'))
+short = select(skewer, r'\{(0x\w+), &ITestKui::LookupShortEase\}')
+assert short == select(skewer, r'\{(0x\w+), &ITestKui::LookupShortEaseReversed\}')
+parts.append(f'constexpr unsigned shortStrokeFrames = {short};')
+rift = (root / 'src/ov048/w_rift.cpp').read_text()
+parts.append('constexpr ' + select(rift, r'^const (u16 gWRiftTiltAngleLimits\[4\] = .*?;)'))
 retract = select(skewer, r'fallingCurves\[3\] = \{\s*\{(0x\w+), &ITestKui::ComputeLinearDecrease\}')
 parts.append(f'constexpr unsigned skewerReturnFrames = {retract};')
-for source, names in [(skewer, ['gITestKuiCase0FirstColliderParams', 'gITestKuiCase0SecondColliderParams']),
+for source, names in [(skewer, ['gITestKuiCase0FirstColliderParams', 'gITestKuiCase0SecondColliderParams',
+                                'gITestKuiCase3SecondColliderParams']),
                       (goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
                       (karon, ['gKaronColliderParams', 'gLargeKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),

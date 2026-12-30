@@ -67,6 +67,9 @@ struct Course {
     bool tideCourse() const {
         return address.world == 6 && address.course == 2 && address.area == 1;
     }
+    bool spikeTower() const {
+        return address.world == 6 && address.course == 9 && address.area == 1;
+    }
     bool peteyRoom() const {
         return address.world == 5 && address.course == 10 && address.area == 2;
     }
@@ -160,7 +163,7 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || peteyRoom() ||
-               liftTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               liftTower() || spikeTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -169,7 +172,8 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || peteyRoom();
+               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || spikeTower() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -225,9 +229,10 @@ struct Course {
     std::optional<Checkpoint> checkpoint;
     struct TowerSpawn {
         int x, y;
-        bool fast;
+        unsigned runSpeed;
     };
     std::optional<TowerSpawn> towerBoss;
+    std::optional<Spawn> tiltPlatform;
     struct Bridge {
         Spawn boss, button;
         int floor, trigger;
@@ -409,7 +414,11 @@ struct Course {
         placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, bit});
         pickups.include(column, row);
     }
-    std::optional<Spawn> cameraFence, leftFence;
+    std::optional<Spawn> cameraFence;
+    struct LeftStop {
+        int x, top, bottom;
+    };
+    std::vector<LeftStop> leftStops;
     struct Water {
         int level, rise, speed;
         unsigned event, alpha;
@@ -565,13 +574,17 @@ struct Course {
     };
     std::vector<IronBall> ironBalls;
     struct Skewer {
-        int x, home;
+        // Axis is the fixed transverse coordinate. Home and tip lie along the stroke.
+        int axis, home;
         unsigned delay, hold;
-        bool upward, startRetracted;
+        bool negative, startRetracted;
+        bool horizontal = false, shortCycle = false;
+        unsigned travel = 16; // sixteenths of the full stroke
         int extension(unsigned age) const;
         bool touches(int tip, int playerX, int feet, int halfWidth, int height) const;
     };
     std::vector<Skewer> skewers;
+    bool mixedSkewers = false;
     std::optional<Spawn> whompPatrol;
     struct Pendulum {
         int x, y, units;

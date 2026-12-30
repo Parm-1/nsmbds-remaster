@@ -1349,7 +1349,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     int maxBend = 0;
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
          ledges = false, missiles = false, nets = false;
-    bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
+    bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasTilt = false,
+         hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1432,6 +1433,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             balls |= !room->ironBalls.empty();
             hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
+            hasTilt |= room->tiltPlatform.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
             for (const auto &mount : room->batteries) {
@@ -1477,18 +1479,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
                     room->dryBones.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
-                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
-                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
-                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
-                    room->groundPlants.size() + (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) +
-                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    room->skewers.size() + 2 * room->tiltPlatform.has_value() +
+                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
+                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
+                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
+                    room->snails.size() + room->groundPlants.size() +
+                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
+                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
+                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -2616,6 +2619,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
         swingSpan = cache.swing(rope.material(0, 0x10000));
     }
+    if (hasTilt) {
+        Model deck(gpu, cart.file(FILE_ENEMY_W_RIFT_NSBMD), 0, 0x15400, 0x6100);
+        Model chain(gpu, cart.file(FILE_ENEMY_W_KUSARI_NSBMD), 0, 0x15800, 0x6360);
+        Pose panel(Pose::View::Front);
+        auto node = deck.mdl.at(64).item(0, 0);
+        // Bake the deck's translation and scale once. Its pivot remains
+        // on the collision line, while the chain below it stays upright.
+        for (unsigned offset : {4, 8, 12}) {
+            panel.send(0x1c, node.word(offset));
+        }
+        for (unsigned offset : {16, 20, 24}) {
+            panel.send(0x1b, node.word(offset));
+        }
+        panel.send(0x13, 0);
+        deck.shape(panel, 0, 0, 0, 0x70000);
+        tiltDeck = cache.append(panel, 1.f);
+        tiltDeck.rotateZ = true;
+        Pose link(Pose::View::Front);
+        link.send(0x13, 0);
+        chain.shape(link, 0, 0, 0, 0xb0000);
+        tiltChain = cache.append(link, 1.f);
+    }
     if (hasSkewers) {
         Model model(gpu, cart.file(FILE_ENEMY_I_TEST_KUI_NSBMD), 0, 0x15000, 0x17500);
         Pose pose(Pose::View::Front);
@@ -3471,16 +3496,25 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
     const auto &group = stage.skewers;
     for (unsigned i = 0; i < group.count; ++i) {
         const auto &spawn = stage.room().skewers[group.first + i];
-        int x = spawn.x - int(view.x);
-        int y = group.tips[i] - int(view.y) * Body::unit;
-        if (x <= -32 || x >= 288 || (spawn.upward ? y >= 192 * Body::unit : y <= 0)) {
+        int axis = spawn.axis - int(spawn.horizontal ? view.y : view.x);
+        int tip = group.tips[i] - int(spawn.horizontal ? view.x : view.y) * Body::unit;
+        int extent = spawn.horizontal ? 256 : 192;
+        int cross = spawn.horizontal ? 192 : 256;
+        if (axis <= -32 || axis >= cross + 32 || (spawn.negative ? tip >= extent * Body::unit : tip <= 0)) {
             continue;
         }
         auto &draw = visible.emplace_back(skewer);
-        draw.anchor = {float(x), y / float(Body::unit) + (spawn.upward ? 224 : -224), 1, 0.62f};
-        if (spawn.upward) {
+        float center = tip / float(Body::unit) + (spawn.negative ? 224 : -224);
+        if (spawn.horizontal) {
+            draw.anchor = {center, float(axis), 1, 0.62f};
             draw.rotateZ = true;
-            draw.turn = {-4096, 0};
+            draw.turn = fixedTurn(spawn.negative ? 0xc000 : 0x4000);
+        } else {
+            draw.anchor = {float(axis), center, 1, 0.62f};
+            if (spawn.negative) {
+                draw.rotateZ = true;
+                draw.turn = {-4096, 0};
+            }
         }
     }
     for (const auto &ball : stage.ironBalls) {
@@ -3889,6 +3923,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         hidden = age < door.opening;
     }
     if (stage.hasEncounter()) {
+        if (auto pivot = stage.room().tiltPlatform) {
+            float x = float(pivot->x) - float(view.x);
+            float y = float(pivot->y) - float(view.y) - stage.tilt.offset / float(Body::unit);
+            visible.emplace_back(tiltChain).anchor = {x, y + 4, 1, 0.66f};
+            auto &draw = visible.emplace_back(tiltDeck);
+            draw.anchor = {x, y, 1, 0.65f};
+            draw.turn = stage.tilt.turn;
+        }
         if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
             add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
             if (boss.phase == TowerBoss::Rest) {
