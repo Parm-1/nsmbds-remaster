@@ -347,7 +347,8 @@ struct Options {
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "
                        "NEW.ppm]\n"
-                       "g3_course --print-inputs --route NAME [--frames N]\n";
+                       "g3_course --print-inputs --route NAME [--frames N]\n"
+                       "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
             } else {
                 throw std::invalid_argument("Unknown option " + std::string(key));
@@ -568,6 +569,9 @@ int main(int argc, char **argv) try {
                     }
                     if (e.key.keysym.sym == SDLK_p) {
                         paused = !paused;
+                    }
+                    if (e.key.keysym.sym == SDLK_r && stage && !paused && !hidden()) {
+                        stage->useReserve();
                     }
                     if (e.key.keysym.sym == SDLK_c) {
                         opt.collision = !opt.collision;

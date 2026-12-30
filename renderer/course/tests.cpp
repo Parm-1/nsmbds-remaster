@@ -2904,8 +2904,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool bridge = mode == "--verify-bridge";
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
-    bool isolated = (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
-                    blocks || drift || iron || shore;
+    bool reserve = mode == "--verify-reserve";
+    bool isolated = reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3112,7 +3113,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault     ? Controls::castle
                     : summit    ? Controls::ascent
                                 : Controls::canopy;
+    if (reserve) {
+        ticks = ReserveRoute::ticks;
+        controls = ReserveRoute::input;
+    }
     for (unsigned i = 0; i < ticks; ++i) {
+        if (reserve && ReserveRoute::release(i)) {
+            CHECK(stage.useReserve());
+        }
         if (!isolated && Controls::startsNextCourse(i)) {
             CHECK(
                 stage.cleared() &&
@@ -3182,7 +3190,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     // The direct hall and short treetops routes have no unchanged frames.
     CHECK(((hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun)) ? skipped == 0
                                                                                            : skipped > 0);
-    if (shortcut) {
+    if (reserve) {
+        CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
+              stage.coins == 16);
+        CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (shortcut) {
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
         CHECK(stage.goal.points == 200 && !stage.goal.oneUp && stage.goal.timeBonus == 14950);
@@ -3522,6 +3534,7 @@ static void verifyAtlas(const char *path) {
 // cartridge or creating a Vulkan device.
 static constexpr std::string_view verificationModes[]{
     "--verify-tiles",
+    "--verify-reserve",
     "--verify-canopy",
     "--verify-summit",
     "--verify-tower",

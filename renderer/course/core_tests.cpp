@@ -4213,6 +4213,104 @@ static void goals() {
     CHECK(stage.deaths == 1 && stage.goal.phase == Finish::Playing && !stage.ticks);
 }
 
+static void reserveItems() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 320;
+    room->spawnX = 96;
+    room->spawnY = 144;
+    auto &t = room->terrain;
+    t.flags[1] = 0x10000;
+    std::fill_n(t.cells[10], 32, 1);
+    Stage s(*room);
+    auto wait = [&](unsigned count) {
+        while (count--) {
+            s.step({});
+        }
+    };
+    auto collect = [&](Reward power) {
+        s.items.push_back({s.player, power, 0});
+        s.step({});
+        CHECK(s.items.empty());
+    };
+    CHECK(!s.useReserve());
+    collect(Reward::Flower);
+    wait(45);
+    CHECK(s.form == Form::Fire && s.storedPower() == Reward::None);
+    collect(Reward::Mushroom);
+    CHECK(s.storedPower() == Reward::Mushroom && !s.useReserve());
+    collect(Reward::Flower);
+    CHECK(s.storedPower() == Reward::Flower);
+    wait(20);
+    collect(Reward::Mushroom);
+    CHECK(s.storedPower() == Reward::Flower && !s.useReserve());
+    s.step({});
+    CHECK(s.useReserve() && !s.useReserve());
+    wait(35);
+    CHECK(s.items.empty() && !s.useReserve());
+    s.step({});
+    CHECK(s.items.size() == 1 && s.storedPower() == Reward::None && !s.useReserve());
+    auto &item = s.items[0];
+    CHECK(item.kind == Reward::Flower && item.motion == Item::Motion::Hover);
+    s.player.x += 24 * Body::unit;
+    wait(8);
+    CHECK(item.body.x == s.player.x && item.scale()[0] == 1.5f && item.scale()[1] == 1.5f);
+    wait(57);
+    CHECK(item.motion == Item::Motion::FindAir);
+    // Follow the player through the intro, then fall through the initial
+    // obstruction. Leave the flower on the floor after the player moves.
+    int x = item.body.column();
+    t.cells[item.body.row() / 16][x / 16] = 1;
+    s.player.x += 48 * Body::unit;
+    wait(60);
+    CHECK(s.items.size() == 1 && item.body.column() == x && item.body.row() == 160 && item.body.grounded);
+    CHECK(s.storedPower() == Reward::None);
+    s.restart();
+    CHECK(s.items.empty() && !s.useReserve());
+    collect(Reward::Mushroom);
+    wait(45);
+    collect(Reward::Mushroom);
+    wait(22);
+    CHECK(s.storedPower() == Reward::Mushroom && s.useReserve());
+    s.restart();
+    wait(40);
+    CHECK(s.storedPower() == Reward::None && s.items.empty());
+}
+
+static void reserveRoute(const Cartridge &cart) {
+    auto room = std::make_unique<Course>();
+    cart.load({1, 1, 1}, *room);
+    Stage s(*room);
+    for (unsigned i = 0; i < ReserveRoute::ticks; ++i) {
+        if (ReserveRoute::release(i)) {
+            CHECK(s.useReserve());
+        }
+        s.step(ReserveRoute::input(i));
+        bool stored = (i >= 917 && i < 1056) || (i >= 1162 && i < 1366);
+        if (i >= 1256) {
+            CHECK(s.form == (i < 1474 ? Form::Small : Form::Super));
+        }
+        CHECK(s.storedPower() == (stored ? Reward::Mushroom : Reward::None));
+        if (i == 871 || i == 916 || (i >= 1056 && i <= 1161)) {
+            CHECK(s.items.size() == 1 && s.items[0].kind == Reward::Mushroom);
+            const auto &item = s.items[0];
+            if (i == 871) {
+                CHECK(item.body.column() == 744 && item.body.row() == 352 && !item.rise);
+            } else if (i == 916) {
+                CHECK(item.body.column() == 789 && item.body.y == 1897728 && item.scale()[0] == 4672 / 4096.f);
+            } else {
+                CHECK(item.body.x == s.player.x);
+                unsigned fall = i > 1121 ? i - 1121 : 0;
+                CHECK(item.body.y == int(336 * Body::unit + fall * (fall + 1) / 2 * 0x280));
+            }
+        }
+    }
+    CHECK(!s.deaths && s.form == Form::Super && s.items.empty() && s.coins == 16);
+    CHECK(s.player.x == 3328575 && s.player.row() == 480);
+    s.restart();
+    CHECK(!s.useReserve() && s.storedPower() == Reward::None);
+}
+
 static void coinBrickTimers() {
     // Adjacent bricks have independent countdowns, including across
     // a paused transformation. Only an actual strike consumes the last coin.
@@ -7671,6 +7769,7 @@ static std::array<Address, 6> hauntRun(const Cartridge &cart) {
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
+    reserveRoute(cart);
     coinBrickRoute(cart);
     auto clears = driftRun(cart);
     for (auto exit : hauntRun(cart)) {
@@ -8950,6 +9049,7 @@ int main(int argc, char **argv) {
     pickupAreas();
     coinContacts();
     coinProbeOrder();
+    reserveItems();
     coinBrickTimers();
     contactSeams();
     slope();

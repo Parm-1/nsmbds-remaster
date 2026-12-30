@@ -5,6 +5,23 @@
 #include <utility>
 
 namespace native {
+// Chase the World 1-1 multi-coin bonus, store it, release it and
+// catch it. After taking damage, release the reserve again to grow.
+struct ReserveRoute {
+    static constexpr unsigned ticks = 1600;
+    static bool release(unsigned tick) {
+        return tick == 1021 || tick == 1331;
+    }
+    static Controls input(unsigned tick) {
+        if (tick < 469) {
+            return Controls::pipeRoute(tick);
+        }
+        bool run = tick >= 858 && tick < 882;
+        bool jump = (tick >= 487 && tick < 509) || (tick >= 600 && tick < 840 && tick % 20 < 10);
+        return {int(run), run, jump};
+    }
+};
+
 // The same generated scene drives the portable draw-list tests and
 // the Vulkan comparison. It contains no cartridge graphics.
 struct ProjectionFixture {

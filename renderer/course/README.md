@@ -58,7 +58,22 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Horizontal Koopa flight paths, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, reserve items, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Horizontal Koopa flight paths, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+
+### Reserve items
+
+Collect a mushroom while Super or Fire, or a Fire Flower while already Fire, to store the spare. A Fire Flower replaces a stored mushroom. A mushroom leaves the stored flower in place. The reserve survives damage and travels with you to the next course. Home restores the reserve you had when you entered this course.
+
+The Linux gameplay view shows the stored item between the counters. **Press R** after the 22-update storage animation to release it. After 35 updates the item appears above the player. It follows you during its opening animation, then falls straight down. Stay underneath to catch it or step aside to let it land. A released mushroom moves across the ground and a Fire Flower stays put. The slot can fill again if you catch a power you already have.
+
+The [portable simulation](movement.cpp) handles the action independently of the keyboard and graphics backend. The [build script](port.py) reads the box timers from [SubScreenPanel](../../src/ov000/sub_screen_panel.cpp) and the drop duration from [ContentObject](../../src/ov010/content_object.cpp). The [draw list](models.cpp) uses the existing item sprites and palette. The single-view indicator stands in for the original touch panel. The full panel, touch interaction, other powers and overflow points still need work.
+
+The [World 1-1 test](test_scene.hpp) earns the multi-coin brick's bonus mushroom, catches it twice, takes damage and spends the reserve to grow again. The coverage command checks the simulation without a GPU. The Vulkan check compares every update with a full redraw.
+
+```sh
+build/linux/course/g3_course_core_tests --coverage "$rom"
+build/linux/course/g3_course_tests --verify-reserve "$rom" --scale 4 --compact
+```
 
 ## Build and run
 
@@ -83,6 +98,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | X or left Shift | Hold to run. Press to throw a fireball in Fire form |
 | Z or Space | Jump. Release early for a short hop |
 | Enter | Continue after each normal exit in World 1, including the tower and castle |
+| R | Release the [reserve item](#reserve-items) shown between the counters |
 | Home | Restart the current course at its entrance |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |

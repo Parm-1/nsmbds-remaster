@@ -253,7 +253,7 @@ bool Stage::advance() {
         return false;
     }
     completedStars += std::popcount(starCoinMask);
-    entrance = {form, coins, extraLives};
+    entrance = {form, coins, extraLives, reserveBox.power};
     level = level->nextCourse();
     home = &level->start();
     // Reuse the simulation buffers. Restart undoes old-room writes before
@@ -267,6 +267,7 @@ void Stage::restart() {
     savedStars = 0;
     coins = entrance.coins;
     extraLives = entrance.extraLives;
+    reserveBox = {entrance.reserve};
     respawn(entrance.form);
 }
 
@@ -297,6 +298,7 @@ void Stage::respawn(Form initial) {
     changes.clear();
     outlines.clear();
     coinBlocks.clear();
+    reserveBox = {reserveBox.power};
     remaining = home->startTime * unit;
     // The reference World 1-1 start is four idle ticks into the
     // course clock when control begins at the surface entrance.
@@ -5410,6 +5412,7 @@ void Stage::strike(int x, int y, unsigned info) {
         return;
     }
     Reward reward;
+    bool bonus = false;
     std::uint16_t result = 0x18; // gTileValueTable[1], spent block
     switch (table[index]) {
         case CONTENT_NONE:
@@ -5454,7 +5457,7 @@ void Stage::strike(int x, int y, unsigned info) {
             // expiry lazily against the active stage clock. The closing strike
             // spends the brick and uses only the preceding hits for the bonus.
             if (it != coinBlocks.end() && ticks - it->started >= coinBlockTicks) {
-                bool bonus = it->hits >= coinBlockBonusHits;
+                bonus = it->hits >= coinBlockBonusHits;
                 coinBlocks.erase(it);
                 if (bonus) {
                     reward = Reward::Mushroom;
@@ -5481,6 +5484,10 @@ void Stage::strike(int x, int y, unsigned info) {
     replace(x, y, 8);
     auto &bump = bumps.emplace_back(
         Bump{{column + tileSize / 2, row + tileSize, 0, -0x2000}, row + tileSize, reward, result, isBrick});
+    if (bonus) {
+        bump.bonus = true;
+        bump.entering = false;
+    }
     // ReactiveObject selects the swinging block by its strike index.
     if (!isBrick && index == 16 && reward == Reward::Mushroom) {
         bump.orbit = player.x > bump.body.x ? -1 : 1;
@@ -5804,6 +5811,84 @@ Body Bump::pose() const {
     return {body.x + offset * (Body::unit - c), homeY - offset * s};
 }
 
+// SubScreenPanel counts each box state down through zero. Keep the reserve
+// independent of the presentation so keyboard and touch can use one action.
+void Stage::storePower(Reward power) {
+    // StorePowerIfStoredAllows for the two supported stock powers.
+    if (reserveBox.power == Reward::None || (reserveBox.power == Reward::Mushroom && power == Reward::Flower)) {
+        reserveBox = {power, reserveStore};
+    }
+}
+
+bool Stage::useReserve() {
+    if (reserveBox.power == Reward::None || reserveBox.timer || dying() || transform || recovery || growthDelay ||
+        requested != form || goal.phase != Finish::Playing || pipe() != Pipe::None || transit.wait || door.entering ||
+        door.exitWait || cannon.phase != Cannon::Free) {
+        return false;
+    }
+    // The DS samples a press after advancing the panel on that update.
+    reserveBox.timer = reserveRelease + 1;
+    reserveBox.releasing = true;
+    return true;
+}
+
+void Stage::advanceReserve() {
+    if (--reserveBox.timer || !reserveBox.releasing) {
+        return;
+    }
+    auto &item = items.emplace_back(Item{{player.x, (viewOrigin().y + 32) * unit}, reserveBox.power, 0});
+    item.motion = Item::Motion::Hover;
+    reserveBox = {};
+}
+
+std::array<float, 2> Item::scale() const {
+    if (motion == Motion::Hover) {
+        unsigned phase = (age - 1) & 15;
+        float scale = 1.f + std::min(phase, 16 - phase) / 16.f;
+        return {scale, scale};
+    }
+    if (motion == Motion::Active && !rise && kind == Reward::Mushroom) {
+        // AdvanceRun stretches vertically for two eight-step halves,
+        // then horizontally for two four-step halves.
+        unsigned phase = age % 24;
+        if (phase < 16) {
+            return {1, 1.f + std::min(phase, 16 - phase) / 32.f};
+        }
+        return {1.f + 3 * std::min(phase - 16, 24 - phase) / 64.f, 1};
+    }
+    return {1, 1};
+}
+
+// AdvanceDropInFromAbove tracks the player during the scale animation.
+// A drop which starts inside a tile can pass through it until it finds air.
+void Stage::advanceDrop(Item &item) {
+    auto &b = item.body;
+    using Motion = Item::Motion;
+    if (item.motion == Motion::Hover) {
+        b.x = player.x;
+        b.y = (viewOrigin().y + 32) * unit;
+        if (item.age == dropIntro + 2) {
+            item.motion = Motion::FindAir;
+        }
+        return;
+    }
+    b.vy = std::min(8 * unit, b.vy + 0x280);
+    if (item.motion != Motion::Fall) {
+        b.y += b.vy;
+        item.motion = (flags(b.x, b.y) & solid) ? Motion::FindAir : Motion::Fall;
+    } else {
+        move<Probes::CenterFoot>(b);
+        if (b.grounded) {
+            item.motion = Motion::Active;
+            item.age = 0;
+            b.vy = 0;
+            if (item.kind == Reward::Mushroom) {
+                b.vx = gContentVelocityXBySide[0];
+            }
+        }
+    }
+}
+
 void Stage::updateRewards() {
     auto &p = player;
     advanceAndErase(items, [&](Item &item) {
@@ -5823,7 +5908,18 @@ void Stage::updateRewards() {
             addCoin();
             return true;
         }
-        if (item.flung) {
+        // For a stock item the collider was sampled on the previous
+        // pass. The object can already have moved past the player now.
+        bool stock = item.motion != Item::Motion::Standard;
+        bool contact = false;
+        if (stock && item.motion != Item::Motion::Hover && item.rise <= 8 * unit) {
+            const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+            contact = std::abs(b.x - p.x) < bounds.halfWidth + 7 * unit &&
+                      std::abs((p.y - bounds.halfHeight) - (b.y - 8 * unit)) < bounds.halfHeight + 8 * unit;
+        }
+        if (stock && item.motion != Item::Motion::Active) {
+            advanceDrop(item);
+        } else if (item.flung) {
             // The launched mushroom passes through its parent until the
             // hold expires, then rebounds and keeps scalar speed on slopes.
             b.vy = std::min(4 * unit, b.vy + 0x300);
@@ -5850,6 +5946,10 @@ void Stage::updateRewards() {
             item.rise -= step;
             b.y -= step;
             if (!item.rise) {
+                if (stock) {
+                    item.age = 0;
+                    b.vy = 0;
+                }
                 if (item.kind != Reward::Flower) {
                     b.vx = gContentVelocityXBySide[0];
                 }
@@ -5857,6 +5957,9 @@ void Stage::updateRewards() {
                     b.vy = -0x4000;
                 }
             }
+        } else if (stock) {
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            move<Probes::CenterFoot>(b);
         } else if (item.age > riseFrames + 1) {
             // AdvanceRun enters its first step without moving the object.
             b.vy = std::min(4 * unit, b.vy + 0x300);
@@ -5869,8 +5972,11 @@ void Stage::updateRewards() {
             b.column() > course->left + course->width + 32) {
             return true;
         }
-        if (item.rise > 8 * unit || transform || std::abs(b.x - p.x) >= (item.flung ? 12 : 13) * unit ||
-            p.y - b.y >= height() || b.y - p.y >= 16 * unit) {
+        if (!stock) {
+            contact = item.rise <= 8 * unit && std::abs(b.x - p.x) < (item.flung ? 12 : 13) * unit &&
+                      p.y - b.y < height() && b.y - p.y < 16 * unit;
+        }
+        if (!contact || transform || requested != form) {
             return false;
         }
         switch (item.kind) {
@@ -5880,10 +5986,16 @@ void Stage::updateRewards() {
                     if (item.flung) {
                         growthDelay = 3;
                     }
+                } else {
+                    storePower(item.kind);
                 }
                 break;
             case Reward::Flower:
-                requested = Form::Fire;
+                if (form == Form::Fire) {
+                    storePower(item.kind);
+                } else {
+                    requested = Form::Fire;
+                }
                 break;
             case Reward::Star:
                 star = 600;
@@ -5928,6 +6040,11 @@ void Stage::updateRewards() {
         if (bump.reward == Reward::Boo) {
             wakeBoo(boos.emplace_back(), b.x, bump.homeY - 24 * unit);
             boos.back().state = Boo::Emerging;
+        } else if (bump.bonus) {
+            // Mode 8 advances its first rise step on creation.
+            auto &item = items.emplace_back(
+                Item{{b.x, bump.homeY - riseSpeed, 0, -riseSpeed}, Reward::Mushroom, tileSize - riseSpeed, 1});
+            item.motion = Item::Motion::Active;
         } else if (bump.reward != Reward::None && bump.reward != Reward::Coin) {
             items.push_back({{b.x, bump.homeY}, bump.reward, tileSize});
         }
@@ -6965,6 +7082,9 @@ void Stage::step(Controls input) {
         if (deathTicks || transform) {
             return;
         }
+    }
+    if (reserveBox.timer) {
+        advanceReserve();
     }
     if (!items.empty() || !bumps.empty()) {
         updateRewards();

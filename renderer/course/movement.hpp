@@ -1926,6 +1926,10 @@ struct Item {
     unsigned age = 0;
     bool pending = false;
     bool flung = false;
+    // A bonus mushroom and a released item share the active movement state.
+    enum class Motion : std::uint8_t { Standard, Hover, FindAir, Fall, Active };
+    Motion motion = Motion::Standard;
+    std::array<float, 2> scale() const;
 };
 
 struct Koopa {
@@ -1962,6 +1966,7 @@ struct Bump {
     std::uint16_t result;
     bool brick;
     bool entering = true;
+    bool bonus = false;
     // Signed step plus one, zero for an ordinary vertical bump.
     std::int8_t orbit = 0;
     std::array<std::int16_t, 2> turn() const;
@@ -2192,6 +2197,7 @@ class Stage {
     struct {
         Form form = Form::Small;
         unsigned coins = 0, extraLives = 0;
+        Reward reserve = Reward::None;
     } entrance;
     void respawn(Form initial = Form::Small);
     bool riding = false;
@@ -2298,6 +2304,14 @@ class Stage {
     };
     std::vector<CoinBlock> coinBlocks;
     void strike(int x, int y, unsigned info);
+    struct {
+        Reward power = Reward::None;
+        unsigned timer = 0;
+        bool releasing = false;
+    } reserveBox;
+    void storePower(Reward power);
+    void advanceReserve();
+    void advanceDrop(Item &item);
     void updateRewards();
     void collectCoins(int contactX, int contactY);
     void updateShots(bool fire);
@@ -2510,6 +2524,10 @@ public:
     unsigned transform = 0, protection = 0, star = 0, extraLives = 0;
     float verticalScale() const;
     bool firePalette() const;
+    Reward storedPower() const {
+        return reserveBox.power;
+    }
+    bool useReserve();
     int facing = 1;
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;

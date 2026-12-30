@@ -153,6 +153,19 @@ window = select(countdown, r'if \(\(mCreationParam & 0xf\) == 0\) \{\s+mTimer = 
 slots = select(reactive, r'^TileStrikeEntry gTileStrikeEntries\[(\d+)\] =')
 bonus = select(reactive, r'if \(\(u8\) strikeResultBits >= (\d+)\) \{\s+strikeKeptFlag = 0;\s+tileCode = 8;')
 parts.append(f'constexpr unsigned coinBlockTicks = {window}, coinBlockBonusHits = {bonus}, coinBlockSlots = {slots};')
+# SubScreenPanel runs each handler once at timer zero before changing state.
+panel = (root / 'src/ov000/sub_screen_panel.cpp').read_text()
+def box_timer(entry):
+    return int(select(panel, entry + r'\s+gBoxStateTimers\[slot\] = (\d+);')) + 1
+
+
+store = box_timer(r'SetSlotStoredPower\(slot, storedPower\);')
+store += box_timer(r'void SubScreenPanel::EnterBoxShrinkToNormalState\(s32 slot\) \{')
+release = box_timer(r'gBoxStates\[slot\] = SUB_SCREEN_PANEL_BOX_SHRINK_FROM_NORMAL;')
+for state in ['GrowToNormal', 'ResetScale', 'Fall']:
+    release += box_timer(rf'void SubScreenPanel::EnterBox{state}State\(s32 slot\) \{{')
+intro = select(content, r'^#define CONTENT_DROP_IN_INTRO_FRAMES (\w+)')
+parts.append(f'constexpr unsigned reserveStore = {store}, reserveRelease = {release}, dropIntro = {intro};')
 items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:

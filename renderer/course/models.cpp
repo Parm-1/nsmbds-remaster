@@ -3562,7 +3562,23 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                : item.kind == Reward::Flower ? flower
                                : item.kind == Reward::Star   ? star
                                                              : life;
-        sprite(sequence[rows - 1], item.body, 1, 0.5f);
+        if (item.motion == Item::Motion::Standard) {
+            sprite(sequence[rows - 1], item.body, 1, 0.5f);
+        } else {
+            auto [sx, sy] = item.scale();
+            size_t index = visible.size();
+            add(sequence[rows - 1], item.body, sx, 0.5f, 20, shift);
+            if (visible.size() != index) {
+                visible.back().scaleY = sy;
+            }
+        }
+    }
+    // The single gameplay view places stock between the counters.
+    // Reuse the full sprite and room palette, with no new texture upload.
+    if (stage.storedPower() != Reward::None && stage.goal.phase == Finish::Playing && !stage.dying()) {
+        auto &icon = visible.emplace_back(stage.storedPower() == Reward::Flower ? flower.back() : mushroom.back());
+        icon.anchor = {128, 16, 1, 0.01f};
+        icon.paletteShift += shift;
     }
     for (auto b : stage.plantShots) {
         b.y += 8 * Body::unit;

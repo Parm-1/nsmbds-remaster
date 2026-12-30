@@ -17,7 +17,7 @@ add_custom_command(OUTPUT worm.inc matching.inc movement.inc spin.inc koopa.inc
         "${root}/include/ov011/slot_player_facing_power_acceleration.h"
         "${root}/src/ov054/counter_digit_gauge_cell_oam_entries.cpp" "${root}/src/ov000/course_scene.cpp"
         "${root}/src/ov012/goal_flag.cpp" "${root}/src/ov054/star_coin.cpp" "${root}/src/ov089/seesaw.cpp" "${root}/src/autoload_2/sine_table.cpp"
-        "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov010/projectile.cpp"
+        "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov000/sub_screen_panel.cpp" "${root}/src/ov010/projectile.cpp"
         "${root}/src/ov090/rocking_mushroom.cpp"
         "${root}/src/ov010/rotating_platform.cpp" "${root}/src/ov090/spring_mushroom.cpp"
         "${root}/src/ov020/damaging_edge_mover.cpp" "${root}/src/ov024/karon.cpp"
