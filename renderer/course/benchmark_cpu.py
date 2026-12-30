@@ -48,6 +48,7 @@ ROUTES['foyer-run'] = (lagoon_sections + ('foyer',), lagoon_checkpoints + ('foye
 ROUTES['pumpkin-run'] = (lagoon_sections + ('pumpkin',), lagoon_checkpoints + ('pumpkin-run',), '--benchmark-pumpkin')
 ROUTES['gallery-run'] = (lagoon_sections + ('gallery',), lagoon_checkpoints + ('gallery-run',), '--benchmark-gallery')
 ROUTES['stairwell-run'] = (lagoon_sections + ('stairwell',), lagoon_checkpoints + ('stairwell-run',), '--benchmark-stairwell')
+ROUTES['haunt-run'] = (lagoon_sections + ('haunt',), lagoon_checkpoints + ('haunt-run',), '--benchmark-haunt')
 ROUTES['parlor-run'] = (lagoon_sections + ('parlor',), lagoon_checkpoints + ('parlor-run',), '--benchmark-parlor')
 ROUTES['stairs-run'] = (lagoon_sections + ('stairs',), lagoon_checkpoints + ('stairs-run',), '--benchmark-stairs')
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),

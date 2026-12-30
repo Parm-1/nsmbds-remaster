@@ -6321,7 +6321,60 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 3 && s.coins == 27);
 }
 
-static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
+// Continue the stairwell replay to the normal Ghost House exit. The
+// reference is the USA cartridge after the preceding 19 normal clears.
+static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
+    const auto &room = s.room();
+    CHECK(room.ghostStairwell() && room.walking.upper == 104 && room.walking.lower == 128);
+    CHECK(room.stairs.event == 14 && !room.stairs.doorEvent && !room.stairs.cells.empty());
+    CHECK(room.sandSwitches.size() == 1 && room.sandSwitches.front().event == room.stairs.event);
+    CHECK(room.sandSwitches.front().x == 528 && room.sandSwitches.front().y == 944);
+    std::uint32_t motion = 2166136261u, scroll = motion;
+    for (unsigned t = Controls::stairwellTicks; t < Controls::hauntTicks; ++t) {
+        unsigned elapsed = t - Controls::stairwellTicks;
+        s.step(Controls::haunt(t));
+        auto view = s.camera();
+        motion = reefHash(towerSample(motion, s), s.ticks);
+        // The DS zooms in during the pose. Native retains the complete 4:3 view.
+        if (elapsed < 1270 || elapsed >= 1454) {
+            scroll = reefHash(reefHash(scroll, view.x), view.y);
+        }
+        CHECK(!s.timedDoors && !s.dying() && s.doors == (elapsed < 679 ? 5u : 6u));
+        CHECK(s.stairs.raised == (elapsed >= 164 && elapsed < 679));
+        if (elapsed == 160) {
+            CHECK(s.player.y == 944 * Body::unit && s.sandButtons.front().contacts == 1);
+        }
+        if (elapsed == 164) {
+            CHECK(s.sandButtons.front().remaining == 540 && s.stairs.step == 3);
+        }
+        if (elapsed == 540) {
+            CHECK(s.player.grounded && s.stairs.step == 0 && s.player.y == 496 * Body::unit);
+        }
+        if (elapsed == 679) {
+            CHECK(s.room().ghostExit() && s.room().goal && !s.room().goal->secret);
+            CHECK(s.room().viewId == 0 && s.room().goal->x == 1456 && s.room().goal->y == 176);
+            CHECK(s.door.exitWait == 162 && s.sandButtons.empty() && view.x == 1024 && view.y == 32);
+            for (auto cell : room.stairs.cells) {
+                CHECK(room.terrain.cells[cell.row][cell.column] == cell.original);
+            }
+        }
+        CHECK(s.cleared() == (t + 1 == Controls::hauntTicks));
+        for (const auto &draw : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        s.dirty.clear();
+    }
+    CHECK(motion == 0x7b436caeu && scroll == 0x4ab13728u);
+    CHECK(s.ticks == 5642 && !s.remainingFixed() && !s.transfers && !s.atCheckpoint());
+    CHECK(s.form == Form::Super && s.coins == 27 && s.stomps == 4 && s.extraLives == 5);
+    CHECK(s.goal.oneUp && !s.goal.points && s.goal.timeBonus == 14200);
+    CHECK(s.completedStars == 16 && s.starCoinMask == 3 && s.camera().x == 1430 && s.camera().y == 32);
+    std::cout << "haunt_run_frames=" << Controls::hauntRunTicks << " doors=" << s.doors << " coins=" << s.coins
+              << " time_bonus=" << s.goal.timeBonus << '\n';
+    return s.room().address;
+}
+
+static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
     CHECK(run.room().waterSwitch && run.room().waterSwitch->event);
@@ -6387,12 +6440,12 @@ static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, Cur
     visitStairwell(run, models, gpu);
     std::cout << "stairwell_run_frames=" << Controls::stairwellRunTicks << " doors=" << run.doors
               << " coins=" << run.coins << '\n';
-    return exit;
+    return {exit, hauntClear(run, models, gpu)};
 }
 
 // Continue from the clear without disturbing the alternate Tower inputs.
 // Hash fixed12 movement, camera and unscaled animation against melonDS.
-static Address swimReef(Stage s, Models &models, const Resources &gpu) {
+static std::array<Address, 2> swimReef(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::tower3RunTicks) && s.advance());
     CHECK(s.room().reefCourse() && s.room().address.area == 1 && !s.canAdvance());
     CHECK(s.room().water && s.waterLevel() == 192 && s.room().water->alpha == 21);
@@ -6500,7 +6553,7 @@ static Address swimReef(Stage s, Models &models, const Resources &gpu) {
     CHECK(s.player.grounded && s.ticks == 1519 && s.remainingFixed() == 1908344);
     std::cout << "coral_run_frames=" << Controls::coralRunTicks << " coins=" << s.coins << '\n';
 
-    Address exit{};
+    std::array<Address, 2> exits{};
     // Keep the pre-checkpoint restart below independent of this branch.
     // Compare player, camera and projected bubbles across all four flows.
     {
@@ -6526,7 +6579,7 @@ static Address swimReef(Stage s, Models &models, const Resources &gpu) {
         std::cout << "surge_run_frames=" << Controls::surgeRunTicks << " coins=" << run.coins
                   << " bubbles=" << jets.shown << '\n';
         jets.check(4140, 0x6dc73504u, 5137);
-        exit = lagoonClear(run, models, gpu, jets);
+        exits = lagoonClear(run, models, gpu, jets);
     }
 
     // Stay on the seafloor. The second ascent now goes right. The
@@ -6546,12 +6599,12 @@ static Address swimReef(Stage s, Models &models, const Resources &gpu) {
     CHECK(b.body.grounded && b.body.x == 280 * Body::unit && b.body.y == 184 * Body::unit);
     CHECK(b.motion == Blooper::Rest && b.frame() == 13 && s.coins == 95);
     CHECK(!s.dying() && s.deaths == deaths);
-    return exit;
+    return exits;
 }
 
 // Branch from the cleared course, keeping the original stage for the
 // alternate 3-2 inputs below. Hash each step against the USA cartridge.
-static std::array<Address, 2> fenceClimb(Stage s, Models &models, const Resources &gpu) {
+static std::array<Address, 3> fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::skywayRunTicks) && s.advance());
     CHECK(s.room().netTower() && s.room().cannons.size() == 3);
     CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
@@ -6793,7 +6846,7 @@ static std::array<Address, 2> fenceClimb(Stage s, Models &models, const Resource
     auto exit = s.room().address;
     std::cout << "tower3_run_frames=" << Controls::tower3RunTicks << " coins=" << s.coins << '\n';
 
-    auto lagoonExit = swimReef(s, models, gpu);
+    auto [lagoonExit, hauntExit] = swimReef(s, models, gpu);
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -6829,10 +6882,10 @@ static std::array<Address, 2> fenceClimb(Stage s, Models &models, const Resource
               return Controls{int(t >= 485 && t < 565), false, false, t < 485 || (t >= 565 && t < 620) ? -1 : 0};
           }) == 0xecdd24d5u);
     CHECK(s.dying() && s.deaths == deaths + 1 && !s.net.active);
-    return {exit, lagoonExit};
+    return {exit, lagoonExit, hauntExit};
 }
 
-static std::array<Address, 2> skywayClear(Stage &s, Models &models, const Resources &gpu) {
+static std::array<Address, 3> skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
     CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
     CHECK(s.mushrooms.size() == 9 && s.pulleys.size() == 6 && s.coins == 82);
@@ -6966,7 +7019,7 @@ static std::array<Address, 2> skywayClear(Stage &s, Models &models, const Resour
     return exits;
 }
 
-static std::array<Address, 5> lagoonRun(const Cartridge &cart) {
+static std::array<Address, 6> hauntRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 19);
     struct SandResources final : Resources {
@@ -7289,16 +7342,16 @@ static std::array<Address, 5> lagoonRun(const Cartridge &cart) {
     }
     shoreOpening(s, models, gpu);
     auto coastExit = s.room().address;
-    auto [towerExit, lagoonExit] = skywayClear(s, models, gpu);
+    auto [towerExit, lagoonExit, hauntExit] = skywayClear(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit};
+    return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit, hauntExit};
 }
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
     auto clears = driftRun(cart);
-    for (auto exit : lagoonRun(cart)) {
+    for (auto exit : hauntRun(cart)) {
         clears.push_back(exit);
     }
     auto room = std::make_unique<Course>();
@@ -7322,7 +7375,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=lagoon-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=haunt-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -7991,6 +8044,7 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute hauntReplay{"haunt-run", std::size(sections), Controls::hauntRun, Controls::hauntRunTicks, "haunt"};
 constexpr CpuRoute stairwellReplay{"stairwell-run", std::size(sections), Controls::stairwellRun,
                                    Controls::stairwellRunTicks, "stairwell"};
 constexpr CpuRoute galleryReplay{"gallery-run", std::size(sections), Controls::galleryRun, Controls::galleryRunTicks,
@@ -8101,7 +8155,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "stairwell-run") {
+    if (route.name == "haunt-run") {
+        CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 6);
+        CHECK(stage.ticks == 5642 && !stage.remainingFixed() && stage.stomps == 4);
+        CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 5 && stage.starCoinMask == 3);
+        CHECK(stage.goal.oneUp && stage.goal.timeBonus == 14200);
+    } else if (route.name == "stairwell-run") {
         CHECK(stage.room().ghostStairwell() && !stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.form == Form::Super && stage.player.x == 216 * Body::unit && stage.player.y == 960 * Body::unit);
         CHECK(stage.ticks == 4415 && stage.remainingFixed() == 1228816 && stage.stomps == 4);
@@ -8411,48 +8470,50 @@ int main(int argc, char **argv) {
         benchmarkHistory();
         return 0;
     }
-    bool benchmark =
-        option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
-        option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-        option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
-        option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
-        option == "--benchmark-coast" || option == "--benchmark-treetops" || option == "--benchmark-skyway" ||
-        option == "--benchmark-fence" || option == "--benchmark-dodge" || option == "--benchmark-doorway" ||
-        option == "--benchmark-loft" || option == "--benchmark-tower3" || option == "--benchmark-reef" ||
-        option == "--benchmark-coral" || option == "--benchmark-surge" || option == "--benchmark-lagoon" ||
-        option == "--benchmark-foyer" || option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
-        option == "--benchmark-stairwell" || option == "--benchmark-gallery" || option == "--benchmark-pumpkin";
+    bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
+                     option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
+                     option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
+                     option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
+                     option == "--benchmark-coast" || option == "--benchmark-treetops" ||
+                     option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
+                     option == "--benchmark-doorway" || option == "--benchmark-loft" ||
+                     option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
+                     option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer" ||
+                     option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
+                     option == "--benchmark-haunt" || option == "--benchmark-stairwell" ||
+                     option == "--benchmark-gallery" || option == "--benchmark-pumpkin";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-stairwell"  ? stairwellReplay
-                         : option == "--benchmark-gallery"  ? galleryReplay
-                         : option == "--benchmark-pumpkin"  ? pumpkinReplay
-                         : option == "--benchmark-parlor"   ? parlorReplay
-                         : option == "--benchmark-stairs"   ? stairsReplay
-                         : option == "--benchmark-foyer"    ? foyerReplay
-                         : option == "--benchmark-lagoon"   ? lagoonReplay
-                         : option == "--benchmark-surge"    ? surgeReplay
-                         : option == "--benchmark-coral"    ? coralReplay
-                         : option == "--benchmark-reef"     ? reefReplay
-                         : option == "--benchmark-tower3"   ? tower3Replay
-                         : option == "--benchmark-loft"     ? loftReplay
-                         : option == "--benchmark-doorway"  ? doorwayReplay
-                         : option == "--benchmark-dodge"    ? dodgeReplay
-                         : option == "--benchmark-fence"    ? fenceReplay
-                         : option == "--benchmark-skyway"   ? skywayReplay
-                         : option == "--benchmark-treetops" ? treetopsReplay
-                         : option == "--benchmark-coast"    ? coastReplay
-                         : option == "--benchmark-jets"     ? jetsReplay
-                         : option == "--benchmark-shoal"    ? shoalReplay
-                         : option == "--benchmark-shore"    ? shoreReplay
-                         : option == "--benchmark-mummy"    ? mummyReplay
-                         : option == "--benchmark-tomb"     ? tombReplay
-                         : option == "--benchmark-barrage"  ? barrageReplay
-                         : option == "--benchmark-iron"     ? ironReplay
-                         : option == "--benchmark-drift"    ? driftReplay
-                         : option == "--benchmark-blocks"   ? blocksReplay
-                         : option == "--benchmark-wheels"   ? wheelsReplay
-                         : option == "--benchmark-castle"   ? castleReplay
-                                                            : duelReplay;
+        CpuRoute route = option == "--benchmark-haunt"       ? hauntReplay
+                         : option == "--benchmark-stairwell" ? stairwellReplay
+                         : option == "--benchmark-gallery"   ? galleryReplay
+                         : option == "--benchmark-pumpkin"   ? pumpkinReplay
+                         : option == "--benchmark-parlor"    ? parlorReplay
+                         : option == "--benchmark-stairs"    ? stairsReplay
+                         : option == "--benchmark-foyer"     ? foyerReplay
+                         : option == "--benchmark-lagoon"    ? lagoonReplay
+                         : option == "--benchmark-surge"     ? surgeReplay
+                         : option == "--benchmark-coral"     ? coralReplay
+                         : option == "--benchmark-reef"      ? reefReplay
+                         : option == "--benchmark-tower3"    ? tower3Replay
+                         : option == "--benchmark-loft"      ? loftReplay
+                         : option == "--benchmark-doorway"   ? doorwayReplay
+                         : option == "--benchmark-dodge"     ? dodgeReplay
+                         : option == "--benchmark-fence"     ? fenceReplay
+                         : option == "--benchmark-skyway"    ? skywayReplay
+                         : option == "--benchmark-treetops"  ? treetopsReplay
+                         : option == "--benchmark-coast"     ? coastReplay
+                         : option == "--benchmark-jets"      ? jetsReplay
+                         : option == "--benchmark-shoal"     ? shoalReplay
+                         : option == "--benchmark-shore"     ? shoreReplay
+                         : option == "--benchmark-mummy"     ? mummyReplay
+                         : option == "--benchmark-tomb"      ? tombReplay
+                         : option == "--benchmark-barrage"   ? barrageReplay
+                         : option == "--benchmark-iron"      ? ironReplay
+                         : option == "--benchmark-drift"     ? driftReplay
+                         : option == "--benchmark-blocks"    ? blocksReplay
+                         : option == "--benchmark-wheels"    ? wheelsReplay
+                         : option == "--benchmark-castle"    ? castleReplay
+                                                             : duelReplay;
         benchmarkCore(Cartridge(argv[2]), route);
         return 0;
     }
@@ -8463,7 +8524,7 @@ int main(int argc, char **argv) {
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
                      "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs|"
-                     "benchmark-parlor|benchmark-pumpkin|benchmark-gallery|benchmark-stairwell]"
+                     "benchmark-parlor|benchmark-pumpkin|benchmark-gallery|benchmark-stairwell|benchmark-haunt]"
                      " ROM]\n";
         return 2;
     }

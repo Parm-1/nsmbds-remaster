@@ -1376,6 +1376,26 @@ struct Controls {
     static Controls stairwellRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : stairwell(tick - lagoonRunTicks);
     }
+    // Jump the gap, land on the switch and climb until the top step.
+    // Go through the normal exit and jump from both blocks to the pole.
+    static constexpr unsigned hauntTicks = 7426, hauntRunTicks = lagoonRunTicks + hauntTicks;
+    static Controls haunt(unsigned tick) {
+        if (tick < stairwellTicks) {
+            return stairwell(tick);
+        }
+        unsigned t = tick - stairwellTicks;
+        if (t < 541) {
+            bool climb = t >= 181 && t < 525 && (t - 181) % 43 < 26;
+            return {1, true, (t >= 80 && t < 122) || (t >= 134 && t < 140) || climb};
+        }
+        if (t < 850) {
+            return {0, false, false, -int(t < 595)};
+        }
+        return {1, true, (t >= 902 && t < 951) || (t >= 952 && t < 999) || (t >= 1000 && t < 1051)};
+    }
+    static Controls hauntRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : haunt(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }

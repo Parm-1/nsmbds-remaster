@@ -746,6 +746,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
             require(c.scrollPath.size() >= 2, "Missing scrolling camera path");
         }
+        // The stairwell switch drives flag 14 directly. The upper byte
+        // specifies the same 54 ten-tick intervals as the hall relays.
+        if (c.ghostStairwell() && kind == 0x6b && word(entry, 6) == 14 && dword(entry, 8) == 0x36000100) {
+            c.stairs.event = word(entry, 6);
+            c.sandSwitches.push_back({{x, y, c.stairs.event}, false, false});
+        }
         if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
             // Both relays drive the same stairs. Only the switch hidden
@@ -1076,7 +1082,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1417,13 +1423,19 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
             bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;
+            // Two one-way doors lead to different views of the last area.
+            // Each arrival has its own goal and no return passage.
+            bool outside =
+                e.door() && e.targetArea == 3 &&
+                ((room.ghostStairwell() && e.targetId == 0) || (room.ghostHouse() && e.timed && e.targetId == 1));
             bool house = e.door() && !e.timed &&
                          ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1));
-            bool door = e.door() && (arena || passage || house || stairwell || e.targetArea == room.address.area);
+            bool door =
+                e.door() && (arena || passage || house || stairwell || outside || e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door && !arena && !passage && !house && !stairwell) {
+            if (door && !arena && !passage && !house && !stairwell && !outside) {
                 auto exit = room.find(e.targetId);
                 if (!exit || (exit->type != 0 && !(room.netTower() && exit->door()))) {
                     continue;
@@ -1435,6 +1447,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             if (exit && exit->view == target->viewId && exit->acceptsPassage(door) &&
                 (!arena || target->towerBoss || target->bridge) &&
                 (!stairwell || (target->ghostStairwell() && !exit->type)) &&
+                (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&
+                              target->goal->secret == (e.targetId == 1))) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&
                             (target->ghostHouse() || target->ghostSideRoom())))) {
                 rooms.push_back(std::move(target));

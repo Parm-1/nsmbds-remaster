@@ -1187,7 +1187,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
                 return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
-                                    room->ghostSideRoom());
+                                    room->ghostStairwell() || room->ghostSideRoom());
             });
             hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
