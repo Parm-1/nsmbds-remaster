@@ -2555,10 +2555,11 @@ class Stage {
     bool skidding = false;
     bool wasGrounded = false;
     struct {
-        bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms,
-            contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
-            secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy;
+        bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, contactEnemies,
+            mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower,
+            holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain,
+            rightStop, skewers, icy;
+        std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterTimedDoor(const Body &before);

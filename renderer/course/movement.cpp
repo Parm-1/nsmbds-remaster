@@ -82,6 +82,21 @@ struct PointRecord {
 
 constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
+// The set of platform types is fixed at room entry. Keep it in a
+// single load for the player step, including offscreen spawns.
+enum PlatformMask : std::uint16_t {
+    noPlatforms = 0,
+    hasShaftLift = 1u << 0,
+    hasSeesaw = 1u << 1,
+    hasRockingMushroom = 1u << 2,
+    hasPulley = 1u << 3,
+    hasRope = 1u << 4,
+    hasLift = 1u << 5,
+    hasWheel = 1u << 6,
+    hasSquareLift = 1u << 7,
+    hasBlockhopper = 1u << 8,
+    hasSnow = 1u << 9,
+};
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
 constexpr unsigned halfTile = 0x08000000;
@@ -655,9 +670,12 @@ void Stage::place(const Course::Entrance *entry) {
     }
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
-    roomRules.movingPlatforms = course->snow || course->shaftLift || !seesaws.empty() || !mushrooms.empty() ||
-                                !pulleys.empty() || !course->lifts.empty() || !ropes.empty() || !wheels.empty() ||
-                                !squares.empty() || !hoppers.empty();
+    roomRules.movingPlatforms =
+        (course->shaftLift ? hasShaftLift : noPlatforms) | (!seesaws.empty() ? hasSeesaw : noPlatforms) |
+        (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
+        (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
+        (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
+        (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
@@ -8359,25 +8377,25 @@ void Stage::step(Controls input) {
     if (!launchers.empty()) {
         advanceLaunchers(before.x, before.y);
     }
-    if (roomRules.movingPlatforms) {
+    if (auto platforms = roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
-        if (course->shaftLift) {
+        if (platforms & hasShaftLift) {
             advanceShaftLift(before);
         }
-        if (!seesaws.empty()) {
+        if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
         }
-        if (!mushrooms.empty()) {
+        if (platforms & hasRockingMushroom) {
             advanceMushrooms(old.x, old.y);
         }
-        if (!pulleys.empty()) {
+        if (platforms & hasPulley) {
             advancePulleys(old.x);
         }
-        if (!ropes.empty()) {
+        if (platforms & hasRope) {
             advanceRopes();
         }
-        if (!course->lifts.empty()) {
+        if (platforms & hasLift) {
             advanceLifts(old.x, before.y);
             // Apply the same ceiling trap as a rising stone. Test the
             // carried position, after the old floor has been sampled.
@@ -8401,22 +8419,22 @@ void Stage::step(Controls input) {
                 floorShape = flat;
             }
         }
-        if (!wheels.empty()) {
+        if (platforms & hasWheel) {
             advanceWheels(old.x, old.y, before.y);
             if (riding) {
                 floorShape = flat;
             }
         }
-        if (!squares.empty()) {
+        if (platforms & hasSquareLift) {
             advanceSquares(old.x, old.y);
         }
-        if (!hoppers.empty()) {
+        if (platforms & hasBlockhopper) {
             advanceHoppers(old.x, before);
             if (deathTicks || transform) {
                 return;
             }
         }
-        if (course->snow) {
+        if (platforms & hasSnow) {
             advanceSnow(before, old.x, diving);
             if (deathTicks || transform) {
                 return;
