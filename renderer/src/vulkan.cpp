@@ -359,6 +359,10 @@ struct TerrainCommands {
     std::array<Entry, 8> entries;
     std::array<unsigned, 8> recent{0, 1, 2, 3, 4, 5, 6, 7};
     unsigned used = 0;
+    // After a full search the front entry has the smallest compatible
+    // area covering this rectangle. A promotion on an early hit cancels it.
+    vk::Rect2D tightFor{};
+    bool tight = false;
 
     // A submission without an actor draw has no render area or scissors.
     // Only the dispatch and its pipeline can vary. Keep these recordings
@@ -407,15 +411,16 @@ struct TerrainCommands {
                                            [](const T &a, Actor::Clip clip) { return a.clip == clip; })) {
                 continue;
             }
+            // If the request grew, every smaller fit would also have
+            // matched the previous search, including its tag and scissors.
+            // The front entry and its competitors have not changed.
+            if (!j && (entry.pixels <= clear.target || (tight && covers(clear.required, tightFor)))) {
+                area = entry.area;
+                cmd = *entry.cmd;
+                return true;
+            }
             i = j;
             if (entry.pixels <= clear.target) {
-                // The most recent command is already first. Reuse it
-                // without touching the eviction order or allocator.
-                if (!j) {
-                    area = entry.area;
-                    cmd = *entry.cmd;
-                    return true;
-                }
                 break;
             }
             limit = entry.pixels - 1;
@@ -443,6 +448,10 @@ struct TerrainCommands {
                 }
             }
         }
+        // On a miss fresh() stays within the search limit, so no
+        // smaller recording could have been disqualified by that limit.
+        tight = !hit || entry.pixels > clear.target;
+        tightFor = clear.required;
         area = entry.area;
         cmd = acquire(entry.cmd, device, pool);
         return hit;
