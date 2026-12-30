@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-5-3-ice-hills) clears 25 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and four in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 61 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-5-ghost-house) clears 26 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and five in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 60 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -20,8 +20,9 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 3 | 5-2 | Ice cave | `frost-run` | 91,604 |
 | 5 | 5-9 | Tower | `tower5-run` | 98,231 |
 | 7 | 5-3 | Ice hills | `glide-run` | 100,560 |
+| 8 | 5-8 | Ghost House | `manor-run` | 105,504 |
 
-Press Enter after the time bonus to continue. This sequence stops at 5-3. The [World 5 Ghost House lifts](#world-5-ghost-house-lifts) are playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. This sequence stops at the [World 5 Ghost House](#world-5-ghost-house) normal flag. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -174,9 +175,9 @@ The ROM test also runs each benchmark’s scene preparation once. With the scene
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
-Use `--benchmark-glide` to time all 25 courses through the 5-3 flag. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
+Use `--benchmark-manor` to time all 26 courses through the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
 
-The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `glide-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `manor-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
@@ -1348,9 +1349,33 @@ Both replays stop with 454 seconds remaining and zero deaths. The player holds t
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
 
+### World 5 Ghost House
+
+Start at the original entrance in cartridge slot 5-8. Run right and jump over the first Broozer. Double back up the stairs. Wait below the brick wall until the Broozer punches an opening, then jump through and climb toward the lift. Stand near the centre and face the Boo while the lift drops. At the top, jump around the right edge of the overhang to land on it. Turn away from the door to lure the Boo upward, then run left, stop at the door and press Up. Outside, jump up the steps to the normal flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-8 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route manor --frames 4945
+build/linux/course/g3_course --rom "$rom" --play --headless --route manor-run --frames 105504 --skip-unchanged
+build/linux/course/g3_course_tests --verify-manor "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" \
+    --route manor --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --runs 3
+```
+
+| Replay | Starting point | Ghost House updates | Total updates | Coins at finish | Stomps in 5-8 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `manor` | Small at 5-8 | 4,945 | 4,945 | 40 | 0 |
+| `manor-run` | World 1-1, Super on arrival | 4,944 | 105,504 | 22 | 1 |
+
+Both replays break 18 bricks, use one door and finish without a death. Each awards 100 flag points and a 15,350 time bonus. The linked player arrives with 84 coins and earns an extra life during the climb. The first 100,560 inputs match `glide-run`.
+
+The [loader](course.cpp) reads eight Broozer spawns in the hall and six in the side room. The [simulation](movement.cpp) uses fixed-point steps and imports velocity and collider data from [Crasher](../../src/ov108/crasher.cpp). The attacking side samples three heights, edits each affected row once and pauses after a successful hit. The same tile edits drive collision, Vulkan terrain updates and restart recovery. The [renderer](models.cpp) prepares four clips from the cartridge when the level is loaded. Visible instances share the cached poses and supply their own position and facing.
+
+This verifies the normal path. The secret entrance from the main hall, optional Star Coin routes and original effect timing still need separate checks. Use the alternate room start below to test the secret flag.
+
 ### World 5 Ghost House lifts
 
-The playable section starts at the standing entrance in the second area of cartridge slot 5-8. Stay near the centre while the lift tilts and drops. Let it catch you, jump left onto the upper landing, stop at the door and press Up. Outside, run right to the secret flag.
+The alternate route starts at the standing entrance in the second area of cartridge slot 5-8. Stay near the centre while the lift tilts and drops. Let it catch you, jump left onto the upper landing, stop at the door and press Up. Outside, run right to the secret flag.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-8-2 --window-height 720 --scale 4
@@ -1360,7 +1385,7 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
     --route shaft --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --runs 3
 ```
 
-The `shaft` replay finishes with 15 coins, one door transfer, 400 flag points and a 17,750 time bonus. It starts inside the alternate shaft. The normal entrance, lower Broozer stairwell and the connection to this shaft still need a continuous replay. The 25-course route ends at 5-3.
+The `shaft` replay finishes with 15 coins, one door transfer, 400 flag points and a 17,750 time bonus. It starts inside the alternate shaft and does not add a second clear to the coverage count.
 
 The [build script](port.py) extracts the sequence and movement handlers from [SavageLift](../../src/ov118/savage_lift.cpp). After boarding, the motion depends only on elapsed updates. The [compile-time adapter](lift_script.hpp) evaluates it once and stores a four-byte movement record per update. Both shafts use the same table. Their starting heights come from the area objects.
 

@@ -8207,6 +8207,57 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
 
 // No cartridge or graphics driver needed. This empty shaft includes
 // the full stop, which the secret exit replay leaves before reaching.
+static void broozerMotion() {
+    using B = Broozer;
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 24;
+    room->spawnY = 144;
+    room->startTime = 400;
+    room->broozers.push_back({128, 160});
+    auto &t = room->terrain;
+    t.flags[1] = 0x10000;
+    t.flags[2] = 0x80001;
+    t.flags[3] = 0x80000000;
+    std::fill_n(t.cells[10], 32, 3);
+    t.cells[8][5] = t.cells[9][5] = 2;
+    t.cells[8][4] = t.cells[9][4] = 1;
+    Stage s(*room);
+    for (unsigned i = 0; i < 120 && t.cells[9][5]; ++i) {
+        s.step({});
+    }
+    const auto &e = s.broozers.front();
+    CHECK(e.state == B::Charge && e.pause == 8 && e.body.grounded && !e.body.vx);
+    CHECK(!t.cells[8][5] && !t.cells[9][5] && s.dirty.size() == 2);
+    int x = e.body.x;
+    for (int i = 0; i < 7; ++i) {
+        s.step({});
+        CHECK(e.body.x == x && !e.speed);
+    }
+    s.step({});
+    CHECK(e.body.vx == -0x80 && e.speed == 0x300 && !e.pause);
+    for (int i = 0; i < 80; ++i) {
+        s.step({});
+    }
+    CHECK(e.body.column() == 92 && !e.body.vx && t.cells[8][4] == 1 && t.cells[9][4] == 1);
+    s.restart();
+    CHECK(t.cells[8][5] == 2 && t.cells[9][5] == 2);
+    s.step({});
+    for (unsigned i = 1; i <= 3; ++i) {
+        auto &enemy = s.broozers.front();
+        s.player = {enemy.body.x - u, enemy.body.y - 34 * u, 0, 2 * u};
+        s.step({});
+        CHECK(enemy.hits == i && s.stomps == i && s.player.vy < 0 && s.player.vx == -u);
+        CHECK(enemy.state == (i == 3 ? B::Falling : B::Stunned));
+        for (int j = 0; j < 6; ++j) {
+            s.step({});
+        }
+    }
+    CHECK(!s.deaths);
+}
+
 static void shaftMotion() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -8777,21 +8828,83 @@ static void tower5Retry(const Cartridge &cart) {
 // The second area also contains a separate view for the Star Coin
 // room. These tests exercise each doorway without counting a new
 // course clear until a replay links the original entrance to the flag.
+static Address manorRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 8, 1});
+    if (linked) {
+        level.preloadNext(cart, 25);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::glideRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::manorRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.room().iceHills() && !s.deaths && s.advance());
+        CHECK(s.form == Form::Super && s.coins == 84 && s.completedStars == 20);
+    }
+    CHECK(s.room().winterHouse() && s.room().address.area == 1 && s.broozers.size() == 8);
+    auto &hall = s.room();
+    // Snapshot just the breakable cells before the first actor update.
+    std::vector<Course::Spawn> bricks;
+    for (int row = hall.top / 16; row < (hall.top + hall.height) / 16; ++row) {
+        for (int col = 0; col < hall.width / 16; ++col) {
+            auto tile = hall.terrain.flags[hall.terrain.cells[row][col]];
+            if ((tile & 0x1c0000) && !(tile & 0x20000000)) {
+                bricks.push_back({col, row});
+            }
+        }
+    }
+    unsigned hash = 2166136261u, skipped = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned count = linked ? Controls::manorRunTicks - Controls::glideRunTicks : Controls::manorTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::manorRun(t + Controls::glideRunTicks) : Controls::manor(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == count));
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(s.shaftLift.tick);
+        mix(s.coins);
+        for (auto &e : s.broozers) {
+            if (e.visible()) {
+                mix(e.body.x);
+                mix(e.body.y);
+                mix(e.yaw);
+                mix(e.frame);
+            }
+        }
+        if (&s.room() != room) {
+            room = &s.room();
+            FrameChanges::enter(changes, room->terrain);
+        }
+        skipped += !changes->prepare(models, s, view, !s.dirty.empty()).changed;
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0xb5667735u : 0x703ebaabu) && skipped == (linked ? 254u : 243u));
+    CHECK(std::ranges::count_if(bricks, [&](auto at) { return !hall.terrain.cells[at.y][at.x]; }) == 18);
+    CHECK(!hall.terrain.cells[165][17] && !hall.terrain.cells[166][18]);
+    CHECK(s.room().ghostExit() && s.room().goal && !s.room().goal->secret && !s.canAdvance());
+    CHECK(s.doors == 1 && !s.transfers && !s.starCoinMask && s.stomps == unsigned(linked));
+    CHECK(s.coins == (linked ? 22u : 40u) && s.extraLives == (linked ? 6u : 0u));
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.goal.timeBonus == 15350 && s.goal.points == 100);
+    return s.room().address;
+}
+
 static void winterHouseRooms(const Cartridge &cart) {
     Level main(cart, {5, 8, 1});
     Stage s(main);
     CHECK(main.size() == 3 && s.room().winterHouse() && s.room().shaftLift);
     CHECK(s.room().shaftLift->x == 304 && s.room().shaftLift->y == 1760 && s.room().boos.size() == 2);
     CHECK(!main.destination(2, 1, true));
-    {
-        // Exercise the lift alongside every resident course without
-        // changing progression or adding a synthetic course clear.
-        Level bank(cart, {1, 1, 1});
-        bank.preloadNext(cart, normalCourseOrder().size());
-        bank.start().shaftLift = s.room().shaftLift;
-        Resources gpu;
-        Models assets(cart, gpu, bank);
-    }
     auto enter = [&](int x, int y) {
         s.player = {x * Body::unit, y * Body::unit, 0, 2 * Body::unit, true};
         for (int t = 0; t < 320; ++t) {
@@ -8800,6 +8913,7 @@ static void winterHouseRooms(const Cartridge &cart) {
     };
     enter(32, 2480);
     CHECK(s.doors == 1 && s.room().address.area == 2 && s.room().viewId == 2 && !s.room().shaftLift);
+    CHECK(s.broozers.size() == 6 && !s.dying());
     CHECK(s.room().starCoins.size() == 1 && s.room().starCoins.front().index == 1);
     enter(896, 2544);
     CHECK(s.doors == 2 && &s.room() == &main.start() && !s.shaftLift.tick);
@@ -8810,6 +8924,7 @@ static void winterHouseRooms(const Cartridge &cart) {
     Stage a(alternate);
     CHECK(alternate.size() == 2 && a.room().viewId == 1 && a.room().shaftLift);
     CHECK(a.room().shaftLift->x == 1168 && a.room().shaftLift->y == 1368);
+    CHECK(a.broozers.empty());
     CHECK(a.room().pumpkins.size() == 5 && a.room().boos.size() == 1);
     unsigned hash = 2166136261u;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
@@ -8855,6 +8970,8 @@ static void courseCoverage(const Cartridge &cart) {
     glideRetry(cart);
     glideRoute(cart, false);
     clears.push_back(glideRoute(cart, true));
+    manorRoute(cart, false);
+    clears.push_back(manorRoute(cart, true));
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -8880,7 +8997,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=glide-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=manor-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -9529,11 +9646,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::snowRunTicks,
                                 Controls::frostRunTicks,
                                 Controls::tower5RunTicks,
-                                Controls::glideRunTicks};
+                                Controls::glideRunTicks,
+                                Controls::manorRunTicks};
 constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
                                       "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
                                       "mummy", "coast", "skyway", "tower3", "lagoon", "haunt",  "skipper",
-                                      "snow",  "frost", "tower5", "glide"};
+                                      "snow",  "frost", "tower5", "glide",  "manor"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -9576,7 +9694,8 @@ constexpr CpuRoute snowReplay{"snow-run", houseSections + 2, Controls::snowRun};
 constexpr CpuRoute frostReplay{"frost-run", houseSections + 3, Controls::frostRun};
 constexpr CpuRoute tower5Replay{"tower5-run", houseSections + 4, Controls::tower5Run};
 constexpr CpuRoute glideReplay{"glide-run", houseSections + 5, Controls::glideRun};
-static_assert(glideReplay.count == std::size(sections));
+constexpr CpuRoute manorReplay{"manor-run", houseSections + 6, Controls::manorRun};
+static_assert(manorReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -9642,6 +9761,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-frost", frostReplay},
     {"--benchmark-tower5", tower5Replay},
     {"--benchmark-glide", glideReplay},
+    {"--benchmark-manor", manorReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -9721,7 +9841,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (count > houseSections) {
+    if (route.name == "manor-run") {
+        CHECK(skipped == (prepare ? 9805u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().winterHouse() && stage.room().ghostExit());
+        CHECK(stage.coins == 22 && stage.completedStars == 20 && stage.doors == 1 && stage.stomps == 1);
+        CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 15350);
+    } else if (count > houseSections) {
         CHECK(stage.cleared() && stage.form == Form::Super && stage.extraLives == 5);
         CHECK(!stage.remainingFixed() && !stage.canAdvance());
         if (route.name == "skipper-run") {
@@ -10106,12 +10231,12 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 25);
+    CHECK(progression.size() == 26);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
     // Map nodes 2, 4 and 6 are junctions. Slot 9 is the Tower.
-    constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}};
+    constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}, {5, 8, 8}};
     CHECK(std::ranges::equal(progression.last(std::size(world5)), world5, [](MapCourse a, MapCourse b) {
         return a.world == b.world && a.course == b.course && a.node == b.node;
     }));
@@ -10128,6 +10253,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    broozerMotion();
     shaftMotion();
     snowMechanics();
     blockCycles();

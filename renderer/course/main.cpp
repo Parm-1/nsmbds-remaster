@@ -105,6 +105,8 @@ constexpr Route routes[] = {
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
+    {"manor", Controls::manor, Controls::manorTicks, "5-8"},
+    {"manor-run", Controls::manorRun, Controls::manorRunTicks, "1-1", 25},
     {"shaft", Controls::shaft, Controls::shaftTicks, "5-8-2"},
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
     {"tower5-run", Controls::tower5Run, Controls::tower5RunTicks, "1-1", 23},
@@ -203,7 +205,8 @@ struct Options {
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
-                        "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, shaft, shortcut "
+                        "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-run, shaft, "
+                        "shortcut "
                         "or "
                         "shortcut-run");
                 }
@@ -364,7 +367,7 @@ struct Options {
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
-                       "tower5-run|shaft|shortcut|"
+                       "tower5-run|manor|manor-run|shaft|shortcut|"
                        "shortcut-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "

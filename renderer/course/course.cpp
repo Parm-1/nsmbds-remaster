@@ -508,6 +508,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bloopers.clear();
     c.boos.clear();
     c.pumpkins.clear();
+    c.broozers.clear();
     c.kelp.clear();
     c.bitePath.clear();
     c.rightSigns.clear();
@@ -790,6 +791,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x11c &&
             !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
+        }
+        if (c.winterHouse() && kind == 0xed && !word(entry, 6) && !dword(entry, 8)) {
+            c.broozers.push_back({x + 8, y + 16});
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.

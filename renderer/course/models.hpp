@@ -155,6 +155,7 @@ class Models {
     std::array<g3::Actor, 8> walk{};
     using Pumpkins = std::array<std::array<g3::Actor, Pumpkin::frames>, 2>;
     std::unique_ptr<Pumpkins> pumpkin;
+    std::array<std::vector<g3::Actor>, 4> broozer;
     std::array<g3::Actor, 6> boneWalk{};
     std::array<g3::Actor, 4> boneFall{};
     std::array<g3::Actor, 23> koopa{};

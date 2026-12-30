@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(5, 3)):
+for world, slot, node in normal_course_order(last=(5, 8)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -235,6 +235,7 @@ contact = (root / 'src/ov000/tile_contact.cpp').read_text()
 goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
 goomba = (root / 'src/ov010/goomba.cpp').read_text()
+crasher = (root / 'src/ov108/crasher.cpp').read_text()
 pumpkin = (root / 'src/ov071/kabochan.cpp').read_text()
 flag_entrance = (root / 'src/ov118/flag_entrance.cpp').read_text()
 koopa = (root / 'src/ov010/koopa_troopa.cpp').read_text()
@@ -290,6 +291,7 @@ for source, names in [(reactive,
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection', 'gJumpVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),
+                      (crasher, ['gCrasherVelocityXByFacing', 'gCrasherTargetVelocityXByFacing']),
                       (pumpkin, ['gKabochanAngleYTable', 'gKabochanAngleYPerCallByFacing']),
                       (junior, ['gKoopaJrRunSpeedPerCallOther', 'gKoopaJrSlowSpeedPerCallOther',
                                 'gKoopaJrRunVelocityXOtherLow', 'gKoopaJrRunVelocityXOtherMid',
@@ -374,6 +376,7 @@ for source, names in [(skewer, ['gITestKuiCase0FirstColliderParams', 'gITestKuiC
                       (goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
                       (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
+                      (crasher, ['gCrasherColliderParams']),
                       (pumpkin, ['gKabochanColliderParams']),
                       (flag_entrance, ['gFlagEntranceColliderParams']),
                       (koopa, ['gKoopaTroopaColliderParams']),

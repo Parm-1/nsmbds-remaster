@@ -1203,7 +1203,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
+    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
     bool wormFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1273,6 +1273,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
                                     room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse());
             });
+            hasBroozers |= !room->broozers.empty();
             hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
@@ -1313,10 +1314,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             capacity = std::max(
                 capacity,
                 4 * room->skipperArena.has_value() + room->rightSigns.size() + !room->chomps.empty() +
-                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->boos.size() +
-                    room->ghostSideRoom() + room->kelp.size() + room->walkers.size() + room->koopas.size() +
-                    room->mushrooms.size() + room->launchers.size() + room->springs.size() + room->seesaws.size() +
-                    room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
+                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->broozers.size() +
+                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
+                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
+                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->skewers.size() +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
@@ -1461,6 +1462,21 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         enemy.shape(p, 1, 0, 0);
         enemy.shape(p, 5, 1, 1);
         walk[i] = cache.append(p, 1.f);
+    }
+    if (hasBroozers) {
+        Model model(gpu, cart.file(FILE_ENEMY_CRASHER_NSBMD), 0, 0x5fa00, 0x13b00);
+        auto clips = Resource{cart.file(FILE_ENEMY_CRASHER_NSBCA)}.at(20);
+        constexpr unsigned parents[]{0, 0, 1, 0, 3, 0, 0};
+        for (unsigned i = 0; i < broozer.size(); ++i) {
+            broozer[i].resize(Broozer::length[i]);
+            bakeClip(broozer[i], clips.item(i), Pose::View::Front, parents, true, [&](Pose &p) {
+                model.shape(p, 0, 1, 0);
+                model.shape(p, 0, 0, 1);
+                auto draw = cache.append(p, Broozer::scale / float(Body::unit));
+                draw.yaw = true;
+                return draw;
+            });
+        }
     }
     if (hasPumpkins) {
         Model model(gpu, cart.file(FILE_ENEMY_KABOCHAN_NSBMD), 0, 0x46600, 0x4600);
@@ -4211,6 +4227,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 draw.turn = fixedTurn(f.angle);
             }
         }
+    }
+    for (auto &enemy : stage.broozers) {
+        if (!enemy.visible()) {
+            continue;
+        }
+        float x = enemy.body.x / float(Body::unit) - view.x, y = enemy.body.y / float(Body::unit) - view.y;
+        if (x < -32 || x > 288 || y < -8 || y > 240) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(broozer[enemy.clip][enemy.frame >> 12]);
+        draw.anchor = {x, y, 1.f, 0.75f};
+        draw.turn = fixedTurn(enemy.yaw);
     }
     for (auto &p : stage.pumpkins) {
         if (!p.active()) {

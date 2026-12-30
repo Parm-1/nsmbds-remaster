@@ -374,7 +374,8 @@ struct Controls {
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
-               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks;
+               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
+               tick == glideRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1649,6 +1650,169 @@ struct Controls {
         }
         return tick <= 3032 ? Controls{1, false, (tick - 2560) % 36 < 13} : Controls{};
     }
+    // World 5 Ghost House. Both starts use the original entrance.
+    // The taller player needs different timing under the stairwell bricks.
+    static constexpr unsigned manorTicks = 4945, manorRunTicks = glideRunTicks + 4944;
+    static Controls manorClimb(unsigned t, bool powered) {
+        // Jump the first patrol and wait for a two-row opening.
+        static constexpr Run entry[] = {
+            {24, 1}, {60, 1, true}, {76, 1},  {24, -1}, {12, 0, true}, {24, -1},      {36, -1, true},
+            {12, 0}, {12, 0, true}, {24, -1}, {36, 1},  {84, 1, true}, {96, 0, true},
+        };
+        if (t < 520) {
+            return sprint<entry>(t);
+        }
+        static constexpr Run small[] = {
+            {12, -1},
+            {24, 1},
+            {12, -1},
+            {24, 1, true},
+            {12, 1},
+            {12, -1, true},
+            {12, 1},
+            {24, -1, true},
+            {12, -1},
+            {12, 0, true},
+            {36, -1},
+            {48, 1, true},
+            {24, 0, true},
+            {12, -1, true},
+            {60, 1},
+            {36, 1, true},
+            {36, -1, true},
+            {12, 1, true},
+            {12, 0, true},
+            {24, -1},
+            // Cross the broken wall and climb back to the right.
+            {36, -1, true},
+            {12, -1},
+            {24, -1, true},
+            {24, 1},
+            {36, 0, true},
+            {12, 0},
+            {12, 1, true},
+            {24, 1},
+            {12, -1, true},
+            {24, 1, true},
+            {12, 0},
+            {24, 1, true},
+            {12, 1},
+            {12, 1, true},
+            {36, -1, true},
+            {12, 0},
+            {12, -1},
+            {12, 0},
+            {12, -1},
+            {12, 1, true},
+            {12, 1},
+            {12, -1, true},
+            {12, 0},
+            {12, -1, true},
+            {12, 0},
+            {36, 1, true},
+            {60, 0, true},
+            // Switch sides between the two ledges below the lift.
+            {24, 0},
+            {48, -1, true},
+            {12, 1},
+            {48, 1, true},
+            {36, -1, true},
+            {24, 1, true},
+            {12, -1},
+            {60, 0, true},
+            {12, 0},
+        };
+        static constexpr Run super[] = {
+            {24, -1},
+            {36, 1},
+            {24, 1, true},
+            {12, 0},
+            {24, -1, true},
+            {24, 0, true},
+            {12, -1},
+            {36, -1, true},
+            {12, -1},
+            {48, 1, true},
+            {12, 0, true},
+            {96, 1, true},
+            {24, -1, true},
+            {36, 1},
+            {36, -1},
+            // Cross the broken wall and climb back to the right.
+            {12, 0, true},
+            {36, -1, true},
+            {12, -1},
+            {12, -1, true},
+            {72, 0},
+            {12, -1},
+            {12, 0},
+            {24, 1},
+            {12, -1, true},
+            {60, 1, true},
+            {12, 1},
+            {24, 1, true},
+            {36, 0, true},
+            {12, -1},
+            {12, 0, true},
+            {12, 1},
+            {12, -1},
+            {24, -1, true},
+            {12, -1},
+            {48, 1, true},
+            {12, 0},
+            {12, -1, true},
+            {12, -1},
+            {24, 1, true},
+            // Switch sides between the two ledges below the lift.
+            {24, -1},
+            {36, 0, true},
+            {12, -1, true},
+            {12, -1},
+            {24, 1},
+            {48, 1, true},
+            {12, 0, true},
+            {12, -1},
+            {36, 0},
+            {12, -1, true},
+            {24, 0},
+            {12, 1},
+            {6, -1},
+            {6, 0},
+        };
+        if (t < 1780) {
+            return powered ? sprint<super>(t - 520) : sprint<small>(t - 520);
+        }
+        // Keep facing the Boo through the drop.
+        static constexpr Run lift[] = {
+            {1780, 0},
+            {12, 1},
+            // Jump around the overhang and face away to draw the Boo up.
+            {60, -1, true},
+            {12, -1},
+            {16, 1},
+            {160, 0},
+            {70, -1, true},
+            {250, 0, false, -1},
+            // Outside, scale the steps before jumping onto the pole.
+            {97, 1},
+            {48, 1, true},
+            {12, 1},
+            {24, 0, true},
+            {12, 1},
+            {48, 1, true},
+            {24, -1, true},
+            {12, 1, true},
+            {3, 1},
+            {525, 1, true},
+        };
+        return sprint<lift>(t - 1780);
+    }
+    static Controls manor(unsigned t) {
+        return manorClimb(t, false);
+    }
+    static Controls manorRun(unsigned t) {
+        return t < glideRunTicks ? glideRun(t) : manorClimb(t - glideRunTicks, true);
+    }
     // World 5 Ghost House, from the alternate shaft's standing
     // entrance. Ride the drop, then jump left to the secret door.
     static constexpr unsigned shaftTicks = 2786;
@@ -1880,6 +2044,25 @@ struct CheepChomp {
     void patrol(unsigned ticks);
     void chase(const Body &player, bool lockAim);
     void turn();
+};
+
+// ov108 Crasher uses four clips across six live movement states.
+// Keep the fixed-point clock independent of velocity during a punch.
+struct Broozer {
+    enum State : std::uint8_t { Dormant, Patrol, Turn, Look, Jump, Charge, Stunned, Falling, Gone } state = Dormant;
+    enum Clip : std::uint8_t { Walk, Wait, Hurt, Punch } clip = Walk;
+    static constexpr unsigned length[]{40, 60, 21, 40};
+    static constexpr int scale = 0xc00;
+    bool left = false, rotating = false;
+    Body body{};
+    int centre = 0, yaw = 0, frame = 0, speed = 0;
+    std::uint8_t timer = 0, scan = 0, delay = 0, pause = 0, hits = 0, contactWait = 0;
+    bool visible() const {
+        return state != Dormant && state != Gone;
+    }
+    void start(State next, CourseRandom &random);
+    bool rotate();
+    void animate();
 };
 
 struct Pumpkin {
@@ -2558,7 +2741,7 @@ class Stage {
         bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, contactEnemies,
             mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower,
             holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain,
-            rightStop, skewers, icy;
+            rightStop, skewers, icy, housePatrols;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -2651,6 +2834,10 @@ class Stage {
     void wakeBoo(Boo &boo, int x, int y);
     void spawnPumpkins(Course::ViewOrigin view, int reach = 312);
     void advancePumpkins(Course::ViewOrigin view, bool contact, bool diving = false);
+    void advanceHousePatrols(Course::ViewOrigin view, bool contact, bool diving = false);
+    void spawnBroozers(Course::ViewOrigin view, int reach = 312);
+    void advanceBroozers(Course::ViewOrigin view, bool contact, bool diving = false);
+    void moveBroozer(Broozer &enemy, Course::ViewOrigin view);
     bool hitGhostHouseEnemy();
     void spawnBoos(Course::ViewOrigin view);
     void advanceBoos(Course::ViewOrigin view, bool contact);
@@ -2916,6 +3103,7 @@ public:
         return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
     }
     std::vector<Pumpkin> pumpkins;
+    std::vector<Broozer> broozers;
     std::vector<Boo> boos;
     std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;

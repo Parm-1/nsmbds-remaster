@@ -471,6 +471,8 @@ void Stage::place(const Course::Entrance *entry) {
     firstKelp = lastKelp = 0;
     nextBooTarget = 0;
     pumpkins.assign(course->pumpkins.size(), {});
+    broozers.assign(course->broozers.size(), {});
+    roomRules.housePatrols = !pumpkins.empty() || !broozers.empty();
     boos.assign(course->boos.size(), {});
     if (course->ghostSideRoom()) {
         boos.reserve(boos.size() + 1);
@@ -998,8 +1000,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     if (door.house && !lifts.empty()) {
         advanceLifts(cameraX, player.y);
     }
-    if (!pumpkins.empty()) {
-        advancePumpkins(viewOrigin(), false);
+    if (roomRules.housePatrols) {
+        advanceHousePatrols(viewOrigin(), false);
     }
     if (!boos.empty()) {
         advanceBoos(viewOrigin(), false);
@@ -1681,8 +1683,8 @@ void Stage::advanceDoor() {
             player.vy = player.grounded && !crest ? 2 * unit : 0;
             doorStartup = player.grounded ? 0 : 4;
             exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
-            if (!pumpkins.empty()) {
-                advancePumpkins(viewOrigin(), false);
+            if (roomRules.housePatrols) {
+                advanceHousePatrols(viewOrigin(), false);
             }
             if (!lifts.empty()) {
                 advanceLifts(cameraX, player.y);
@@ -1741,6 +1743,7 @@ void Stage::advanceDoor() {
             // the end of the door reveal with the enemy patrols.
             // The door populates one extra column before the reveal.
             spawnPumpkins(viewOrigin(), 328);
+            spawnBroozers(viewOrigin(), 328);
             if (!lifts.empty()) {
                 advanceLifts(cameraX, player.y);
             }
@@ -2677,6 +2680,349 @@ void Stage::wakeBoo(Boo &boo, int x, int y) {
     boo.facing = player.column() < boo.body.column() ? -1 : 1;
     boo.targetOffset = offsets[nextBooTarget];
     nextBooTarget = (nextBooTarget + 1) & 7;
+}
+
+void Stage::advanceHousePatrols(Course::ViewOrigin view, bool contact, bool diving) {
+    if (!pumpkins.empty()) {
+        advancePumpkins(view, contact, diving);
+    }
+    if (!broozers.empty()) {
+        advanceBroozers(view, contact, diving);
+    }
+}
+
+void Broozer::start(State next, CourseRandom &random) {
+    state = next;
+    body.vx = body.vy = 0;
+    if (next == Turn) {
+        left = !left;
+        return; // keep advancing the previous clip while turning
+    }
+    frame = 0;
+    speed = Body::unit;
+    switch (next) {
+        case Patrol:
+            clip = Walk;
+            body.vx = gCrasherVelocityXByFacing[left];
+            timer = 96 + (random.advance() & 63);
+            break;
+        case Look:
+            clip = Wait;
+            speed = 0x800;
+            scan = timer = 0;
+            break;
+        case Jump:
+            clip = Punch;
+            body.vy = -0x2000;
+            break;
+        case Charge:
+            clip = Punch;
+            speed = pause = 0;
+            break;
+        case Stunned:
+        case Falling:
+            clip = Hurt;
+            speed = 0x800;
+            timer = 64;
+            if (next == Falling) {
+                yaw = 0;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+bool Broozer::rotate() {
+    int target = gFacingAngleY[left];
+    yaw += gRotateYawPerCallByFacing[left];
+    if (left ? yaw > target : yaw < target) {
+        return false;
+    }
+    yaw = target;
+    rotating = false;
+    return true;
+}
+
+void Broozer::animate() {
+    frame += speed;
+    int end = length[clip] * Body::unit;
+    if (frame >= end) {
+        frame = state == Stunned ? end - Body::unit : frame - end;
+    }
+    if (contactWait) {
+        --contactWait;
+    }
+}
+
+void Stage::spawnBroozers(Course::ViewOrigin view, int reach) {
+    for (size_t i = 0; i < broozers.size(); ++i) {
+        auto &e = broozers[i];
+        auto at = course->broozers[i];
+        if (e.state != Broozer::Dormant || at.x <= view.x - 56 || at.x > view.x + reach || at.y <= view.y - 32 ||
+            at.y > view.y + 248) {
+            continue;
+        }
+        e = {};
+        e.centre = e.body.x = at.x * unit;
+        e.body.y = at.y * unit;
+        e.left = player.x < e.body.x;
+        e.yaw = gFacingAngleY[e.left];
+        e.start(Broozer::Patrol, underwaterRandom);
+    }
+}
+
+// ov108 Crasher advances the floor line before the attacking side span.
+// A punch hits every breakable row along that span in the same update.
+void Stage::moveBroozer(Broozer &e, Course::ViewOrigin view) {
+    using B = Broozer;
+    auto &b = e.body;
+    auto start = [&](B::State next) { e.start(next, underwaterRandom); };
+    auto near = [&] { return std::abs(player.x - b.x) < 128 * unit && std::abs(player.y - b.y) < 160 * unit; };
+    bool left = player.x < b.x;
+    if (e.state == B::Charge) {
+        if (left != e.left && !e.delay) {
+            int x = b.column() - view.x, y = b.row() - view.y;
+            e.delay = x < -32 || x > 288 || y < 0 || y > 320 ? 1 : 32;
+        }
+        if (e.pause) {
+            --e.pause;
+        }
+        if (!e.pause) {
+            e.speed = std::min(e.speed + 0x300, 0x1800);
+        }
+    }
+    if (e.state == B::Jump || (e.state == B::Charge && e.delay && !--e.delay)) {
+        e.rotating |= left != e.left;
+        e.left = left;
+    }
+    if (e.state == B::Charge && !e.pause) {
+        b.vx += std::clamp(gCrasherTargetVelocityXByFacing[e.left] - b.vx, -0x80, 0x80);
+    }
+    b.vy = std::min(b.vy + 0x300, 4 * unit);
+    if (e.state == B::Falling) {
+        b.y += b.vy;
+        return;
+    }
+    int oldY = b.y;
+    b.y += b.vy;
+    if (b.grounded && b.vx) {
+        auto slope = flags(b.x, oldY);
+        if ((slope & 0x2000ff) == 0x20000a) {
+            slope = flags(b.x, oldY - tileSize);
+        }
+        if ((slope & 0x200000) && (slope & 255) < std::size(slopeSteps)) {
+            auto step = slopeSteps[slope & 255];
+            b.x += scaled(b.vx, step.cosine);
+            b.y -= scaled(b.vx, step.sine);
+        } else {
+            b.x += b.vx;
+        }
+    } else {
+        b.x += b.vx;
+    }
+    bool grounded = b.grounded;
+    b.grounded = false;
+    if (b.vy >= 0) {
+        int row = b.y & -tileSize;
+        auto floor = flags(b.x, row);
+        if ((floor & 0x2000ff) == 0x20000a || (grounded && b.y - row < 4 * unit)) {
+            auto above = flags(b.x, row - tileSize);
+            if ((above & 0x200000) && (above & 255) != 10) {
+                floor = above;
+                row -= tileSize;
+            }
+        }
+        if ((floor & 0x200000) && (floor & 255) < std::size(gTopSlopeProfiles)) {
+            int surface = row + ComputeTopSlopeDepth(floor, b.x);
+            if (surface >= oldY - 6 * unit && surface <= b.y + (grounded ? 6 * unit : 0)) {
+                b.y = surface;
+                b.grounded = true;
+            }
+        } else if (row >= oldY - 2 * unit) {
+            // Flat one-way landings support a foot crossing from above.
+            // The adjacent slope keeps its own depth test at the centre.
+            auto supports = [&](unsigned tile) {
+                return (tile & solid) || (row >= oldY && (tile & 0x80200000) == 0x80000000);
+            };
+            if (supports(floor) || supports(flags(b.x - 8 * unit, row)) || supports(flags(b.x + 8 * unit, row))) {
+                b.y = row;
+                b.grounded = true;
+            }
+        }
+        if (b.grounded) {
+            b.vy = 0;
+        }
+    } else if (e.state == B::Jump && (flags(b.x, b.y - 32 * unit) & solid)) {
+        b.y = (b.y & -tileSize) + tileSize;
+        b.vy = 0x2000;
+    }
+
+    bool wall = false;
+    if (e.state != B::Stunned) {
+        // ProbeSideTileSpan mirrors the column by one whole pixel.
+        int edge = b.x + (b.vx < 0 ? -13 : 12) * unit;
+        int previous = -1;
+        for (int height : {2, 18, 28}) {
+            int y = b.y - height * unit;
+            if ((y >> 16) == previous) {
+                continue;
+            }
+            previous = y >> 16;
+            auto tile = flags(edge, y);
+            if (e.state == B::Charge && (tile & 0x1c0000) && !(tile & 0x20000000)) {
+                replace(edge, y, 0);
+                e.pause = 8;
+                e.speed = 0;
+                wall = true;
+            } else if (tile & solid) {
+                int boundary = (edge & -tileSize) + (b.vx < 0 ? 28 : -12) * unit;
+                b.x += std::clamp(boundary - b.x, -2 * unit, 2 * unit);
+                wall = true;
+            }
+        }
+    }
+    switch (e.state) {
+        case B::Patrol: {
+            int limit = std::clamp(b.x, e.centre - 48 * unit, e.centre + 48 * unit);
+            if (wall) {
+                start(B::Turn);
+            } else if (near()) {
+                start(B::Jump);
+            } else if (std::abs(limit - e.centre) == 48 * unit) {
+                start(B::Turn);
+            } else if (e.timer) {
+                --e.timer;
+            } else {
+                start(B::Look);
+            }
+            b.x = limit;
+            break;
+        }
+        case B::Turn:
+            if (e.rotate()) {
+                start(B::Patrol);
+            }
+            break;
+        case B::Look:
+            // Align, scan right then left. Only the returning half of
+            // each sweep can trigger a jump toward the player.
+            if (e.timer) {
+                --e.timer;
+            } else if (!e.scan) {
+                e.yaw -= std::clamp(e.yaw, -0x400, 0x400);
+                if (!e.yaw) {
+                    e.scan = 1;
+                    e.timer = 8;
+                }
+            } else if (e.scan > 64) {
+                if (e.scan == 66) {
+                    e.rotating = true;
+                    start(B::Jump);
+                } else {
+                    start(B::Turn);
+                    e.left = !e.left;
+                }
+            } else {
+                int phase = e.scan & 31;
+                bool negative = e.scan++ > 32;
+                e.yaw = (negative ? -1 : 1) * std::min(phase, 32 - phase) * 0x400;
+                if (!phase) {
+                    e.timer = 16;
+                } else if (phase > 16 && near() && left == negative) {
+                    e.scan = 66;
+                    e.timer = 32;
+                    e.yaw = 0;
+                }
+            }
+            break;
+        case B::Jump:
+            if (b.grounded) {
+                start(B::Charge);
+            }
+            if (e.rotating) {
+                e.rotate();
+            }
+            break;
+        case B::Charge:
+            if (wall) {
+                b.vx = 0;
+            }
+            if (e.rotating) {
+                e.rotate();
+            } else if (!near()) {
+                start(B::Patrol);
+                e.centre = b.x;
+            }
+            break;
+        case B::Stunned:
+            if (!--e.timer) {
+                start(B::Charge);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+void Stage::advanceBroozers(Course::ViewOrigin view, bool contact, bool diving) {
+    using B = Broozer;
+    constexpr int width = scaled(gCrasherColliderParams.halfWidth, B::scale);
+    constexpr int height = scaled(gCrasherColliderParams.y + gCrasherColliderParams.halfHeight, B::scale);
+    for (auto &e : broozers) {
+        if (!e.visible()) {
+            continue;
+        }
+        moveBroozer(e, view);
+        e.animate();
+        auto &b = e.body;
+        int x = b.column() - view.x, y = b.row() - view.y;
+        if (x < -208 || x > 464 || y < -192 || y > 512) {
+            e.state = e.state == B::Falling ? B::Gone : B::Dormant;
+            continue;
+        }
+        if (!contact || e.state == B::Falling) {
+            continue;
+        }
+        if (!shots.empty()) {
+            auto shot = std::ranges::find_if(shots, [&](const Body &s) {
+                return std::abs(s.x - b.x) < width + 4 * unit &&
+                       std::abs(s.y - 4 * unit - (b.y - height / 2)) < height / 2 + 4 * unit;
+            });
+            if (shot != shots.end()) {
+                shots.erase(shot);
+                e.start(B::Falling, underwaterRandom);
+                continue;
+            }
+        }
+        if (e.contactWait) {
+            continue;
+        }
+        const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        int overlap = player.y - (b.y - height);
+        if (std::abs(player.x - b.x) >= bounds.halfWidth + width || overlap <= 0 ||
+            player.y - bounds.y - bounds.halfHeight >= b.y) {
+            continue;
+        }
+        e.contactWait = 5;
+        if (star || (diving && !exitProtection && !transform)) {
+            e.start(B::Falling, underwaterRandom);
+        } else if (!exitProtection && !transform && !player.grounded && overlap > 1 &&
+                   overlap < gStompReachLimits[player.vy >= 0 || afterStomp][0]) {
+            ++stomps;
+            e.start(++e.hits >= 3 ? B::Falling : B::Stunned, underwaterRandom);
+            bounceFromEnemy();
+            player.vx = player.x < b.x ? -unit : unit;
+        } else if (hitGhostHouseEnemy()) {
+            if (e.state == B::Turn) {
+                e.start(B::Patrol, underwaterRandom);
+            }
+            b.vx = 0;
+            e.left = player.x < b.x;
+            e.yaw = gFacingAngleY[e.left];
+        }
+    }
+    spawnBroozers(view);
 }
 
 void Stage::spawnPumpkins(Course::ViewOrigin view, int reach) {
@@ -7736,8 +8082,8 @@ void Stage::step(Controls input) {
         if (requested != form) {
             // The hit is queued. Enemies move once more before the shrink pause.
             if (requested == Form::Small) {
-                if (!pumpkins.empty()) {
-                    advancePumpkins(viewOrigin(), false);
+                if (roomRules.housePatrols) {
+                    advanceHousePatrols(viewOrigin(), false);
                 }
                 if (!boos.empty()) {
                     advanceBoos(viewOrigin(), false);
@@ -8702,8 +9048,8 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (!pumpkins.empty()) {
-        advancePumpkins(old, true, diving);
+    if (roomRules.housePatrols) {
+        advanceHousePatrols(old, true, diving);
         if (deathTicks || transform) {
             return;
         }
