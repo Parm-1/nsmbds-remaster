@@ -9223,22 +9223,26 @@ void Stage::step(Controls input) {
         cameraX = std::clamp(old.x, p.column() - 120, p.column() - 80);
         cameraY = std::clamp(old.y, p.row() - 105, p.row() - 75);
     }
-    if (petey.phase != Petey::Absent) {
-        advancePetey(before, diving);
-        if (deathTicks || transform || petey.locksPlayer()) {
-            return;
+    // All three castle fights run after the camera step. Use the
+    // room flag first so ordinary rooms skip their phase checks.
+    if (roomRules.encounter) {
+        if (petey.phase != Petey::Absent) {
+            advancePetey(before, diving);
+            if (deathTicks || transform || petey.locksPlayer()) {
+                return;
+            }
         }
-    }
-    if (skipper.phase != Skipper::Absent) {
-        advanceSkipper(before, diving);
-        if (deathTicks || transform || skipper.locksPlayer()) {
-            return;
+        if (skipper.phase != Skipper::Absent) {
+            advanceSkipper(before, diving);
+            if (deathTicks || transform || skipper.locksPlayer()) {
+                return;
+            }
         }
-    }
-    if (worm.phase != SandWorm::Absent) {
-        advanceWorm(before, diving);
-        if (deathTicks || transform || worm.locksPlayer()) {
-            return;
+        if (worm.phase != SandWorm::Absent) {
+            advanceWorm(before, diving);
+            if (deathTicks || transform || worm.locksPlayer()) {
+                return;
+            }
         }
     }
     // Skip the second pass unless a flier or possible landing needs it.

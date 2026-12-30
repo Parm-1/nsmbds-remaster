@@ -3721,102 +3721,104 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         hidden = age < door.opening;
     }
-    if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
-        add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
-        if (boss.phase == TowerBoss::Rest) {
-            pose = character.celebrate[std::min(4u, boss.frame / 30)];
-        }
-    }
-    auto castleScene = [&](const auto &w, Course::Spawn marker) {
-        using W = std::remove_cvref_t<decltype(w)>;
-        unsigned t = w.frame;
-        if (w.phase == W::Approach || (w.phase == W::Intro && t < 183)) {
-            int jump = w.phase == W::Intro ? std::max(0, int(t) - 163) : 0;
-            Body visitor{(marker.x + 3 * jump) * Body::unit, marker.y * Body::unit};
-            visitor.y += jump * (-0x4c00 + (jump + 1) * 0x180);
-            add(arena->run[(t / 6) % arena->run.size()], visitor, jump ? 1 : -1, 0.45f, 32);
-        }
-        if (w.phase == W::Key || (w.phase == W::Victory && t < 16)) {
-            auto key = castleKey;
-            key.turn = fixedTurn(t * 0x800);
-            add(key, w.key, 1, 0.39f);
-        } else if (w.phase == W::Victory) {
-            if (t < 170) {
-                pose = character.celebrate[std::min(4u, t / 30)];
+    if (stage.hasEncounter()) {
+        if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
+            add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
+            if (boss.phase == TowerBoss::Rest) {
+                pose = character.celebrate[std::min(4u, boss.frame / 30)];
             }
-        } else {
-            return false;
         }
-        return true;
-    };
-    if (const auto &room = stage.room().peteyArena) {
-        auto &s = stage.petey;
-        if (!castleScene(s, room->marker) && !(s.immune && (s.immune & 4))) {
-            auto draw = peteyClips[s.clip][s.pose()];
-            draw.turn = fixedTurn(s.yaw);
-            add(draw, s.body, 1, 0.46f, 96);
+        auto castleScene = [&](const auto &w, Course::Spawn marker) {
+            using W = std::remove_cvref_t<decltype(w)>;
+            unsigned t = w.frame;
+            if (w.phase == W::Approach || (w.phase == W::Intro && t < 183)) {
+                int jump = w.phase == W::Intro ? std::max(0, int(t) - 163) : 0;
+                Body visitor{(marker.x + 3 * jump) * Body::unit, marker.y * Body::unit};
+                visitor.y += jump * (-0x4c00 + (jump + 1) * 0x180);
+                add(arena->run[(t / 6) % arena->run.size()], visitor, jump ? 1 : -1, 0.45f, 32);
+            }
+            if (w.phase == W::Key || (w.phase == W::Victory && t < 16)) {
+                auto key = castleKey;
+                key.turn = fixedTurn(t * 0x800);
+                add(key, w.key, 1, 0.39f);
+            } else if (w.phase == W::Victory) {
+                if (t < 170) {
+                    pose = character.celebrate[std::min(4u, t / 30)];
+                }
+            } else {
+                return false;
+            }
+            return true;
+        };
+        if (const auto &room = stage.room().peteyArena) {
+            auto &s = stage.petey;
+            if (!castleScene(s, room->marker) && !(s.immune && (s.immune & 4))) {
+                auto draw = peteyClips[s.clip][s.pose()];
+                draw.turn = fixedTurn(s.yaw);
+                add(draw, s.body, 1, 0.46f, 96);
+            }
         }
-    }
-    if (const auto &room = stage.room().skipperArena) {
-        auto &s = stage.skipper;
-        if (!castleScene(s, room->marker) && (s.phase == Skipper::Fight || s.phase == Skipper::Defeat)) {
-            auto [clip, frame] = s.pose();
-            auto &big = s.fish[Skipper::boss];
-            auto draw = skipperClips[clip][frame];
-            draw.turn = fixedTurn(big.yaw);
-            add(draw, big.body, 1, 0.46f, 64);
-            if (s.phase == Skipper::Fight) {
-                for (unsigned i = 0; i < s.created; ++i) {
-                    auto &f = s.fish[i];
-                    if (f.state != Skipper::Fish::Gone) {
-                        add(fish[0][(f.age / 2) % fish[0].size()], f.body, -f.direction(), 0.44f);
+        if (const auto &room = stage.room().skipperArena) {
+            auto &s = stage.skipper;
+            if (!castleScene(s, room->marker) && (s.phase == Skipper::Fight || s.phase == Skipper::Defeat)) {
+                auto [clip, frame] = s.pose();
+                auto &big = s.fish[Skipper::boss];
+                auto draw = skipperClips[clip][frame];
+                draw.turn = fixedTurn(big.yaw);
+                add(draw, big.body, 1, 0.46f, 64);
+                if (s.phase == Skipper::Fight) {
+                    for (unsigned i = 0; i < s.created; ++i) {
+                        auto &f = s.fish[i];
+                        if (f.state != Skipper::Fish::Gone) {
+                            add(fish[0][(f.age / 2) % fish[0].size()], f.body, -f.direction(), 0.44f);
+                        }
                     }
                 }
             }
         }
-    }
-    if (const auto &room = stage.room().sandArena) {
-        using W = SandWorm;
-        const auto &w = stage.worm;
-        unsigned t = w.frame;
-        if (!castleScene(w, room->marker) && w.phase != W::Hidden && w.body.row() < room->marker.y + 81) {
-            auto [clip, frame] = w.pose();
-            auto &poses = mummy->poses[clip];
-            auto draw = poses[std::min<size_t>(frame, poses.size() - 1)];
-            if (w.phase == W::Defeat && t >= W::firstBreak) {
-                draw.count = mummy->defeatCounts[(t - W::firstBreak) / W::breakPeriod];
+        if (const auto &room = stage.room().sandArena) {
+            using W = SandWorm;
+            const auto &w = stage.worm;
+            unsigned t = w.frame;
+            if (!castleScene(w, room->marker) && w.phase != W::Hidden && w.body.row() < room->marker.y + 81) {
+                auto [clip, frame] = w.pose();
+                auto &poses = mummy->poses[clip];
+                auto draw = poses[std::min<size_t>(frame, poses.size() - 1)];
+                if (w.phase == W::Defeat && t >= W::firstBreak) {
+                    draw.count = mummy->defeatCounts[(t - W::firstBreak) / W::breakPeriod];
+                }
+                draw.clip.bottom = std::clamp(room->marker.y - int(view.y), 0, 192);
+                add(draw, w.body, w.facing, 0.46f, 96);
             }
-            draw.clip.bottom = std::clamp(room->marker.y - int(view.y), 0, 192);
-            add(draw, w.body, w.facing, 0.46f, 96);
+            if (w.fire) {
+                add(mummy->rock, w.shot, 1, 0.4f);
+            }
         }
-        if (w.fire) {
-            add(mummy->rock, w.shot, 1, 0.4f);
-        }
-    }
-    if (auto &boss = stage.castle; boss.phase != CastleBoss::Absent) {
-        using B = CastleBoss;
-        const auto &room = *stage.room().bridge;
-        unsigned t = boss.frame;
-        if (!boss.pressed() || (boss.phase == B::Collapse && t < 4)) {
-            unsigned state = boss.pressed() ? 1 + t / 2 : 0;
-            Body button{room.button.x * Body::unit, room.button.y * Body::unit};
-            add(bridge->button[state], button, 1, 0.43f, 16);
-        }
-        if (boss.phase == B::Approach || (boss.phase == B::Intro && t < 282)) {
-            Body visitor{room.boss.x * Body::unit, room.floor * Body::unit};
-            int step = std::max(0, int(t) - 230);
-            visitor.y -= std::min(192, step * 4) * Body::unit;
-            add(arena->run[(t / 6) % arena->run.size()], visitor, t < 210 ? -1 : 1, 0.45f, 32);
-        }
-        if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
-            boss.body.row() >= int(view.y)) {
-            add(bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
-        }
-        if (boss.fire) {
-            add(bridge->flame, boss.flame, boss.flame.vx < 0 ? -1 : 1, 0.4f);
-        }
-        if (boss.phase == B::Victory && t < 150) {
-            pose = character.celebrate[t / 30];
+        if (auto &boss = stage.castle; boss.phase != CastleBoss::Absent) {
+            using B = CastleBoss;
+            const auto &room = *stage.room().bridge;
+            unsigned t = boss.frame;
+            if (!boss.pressed() || (boss.phase == B::Collapse && t < 4)) {
+                unsigned state = boss.pressed() ? 1 + t / 2 : 0;
+                Body button{room.button.x * Body::unit, room.button.y * Body::unit};
+                add(bridge->button[state], button, 1, 0.43f, 16);
+            }
+            if (boss.phase == B::Approach || (boss.phase == B::Intro && t < 282)) {
+                Body visitor{room.boss.x * Body::unit, room.floor * Body::unit};
+                int step = std::max(0, int(t) - 230);
+                visitor.y -= std::min(192, step * 4) * Body::unit;
+                add(arena->run[(t / 6) % arena->run.size()], visitor, t < 210 ? -1 : 1, 0.45f, 32);
+            }
+            if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
+                boss.body.row() >= int(view.y)) {
+                add(bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+            }
+            if (boss.fire) {
+                add(bridge->flame, boss.flame, boss.flame.vx < 0 ? -1 : 1, 0.4f);
+            }
+            if (boss.phase == B::Victory && t < 150) {
+                pose = character.celebrate[t / 30];
+            }
         }
     }
     pose.scaleY = stage.transform ? stage.verticalScale() : 1.f;

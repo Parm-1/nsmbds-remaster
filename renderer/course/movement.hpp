@@ -3285,6 +3285,9 @@ public:
     size_t firstBeetle = 0;
     std::vector<Swooper> swoopers;
     std::vector<WaterCurrent> currents;
+    bool hasEncounter() const {
+        return roomRules.encounter;
+    }
     bool hasMushroomPlatforms() const {
         return roomRules.mushroomPlatforms;
     }
