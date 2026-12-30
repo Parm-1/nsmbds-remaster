@@ -122,6 +122,7 @@ goal = (root / 'src/ov012/goal_flag.cpp').read_text()
 star = (root / 'src/ov054/star_coin.cpp').read_text()
 goomba = (root / 'src/ov010/goomba.cpp').read_text()
 pumpkin = (root / 'src/ov071/kabochan.cpp').read_text()
+flag_entrance = (root / 'src/ov118/flag_entrance.cpp').read_text()
 koopa = (root / 'src/ov010/koopa_troopa.cpp').read_text()
 junior = (root / 'src/ov028/koopa_jr.cpp').read_text()
 bounds = (root / 'include/ov000/tile_contact.h').read_text()
@@ -203,6 +204,7 @@ for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderPa
                       (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
                       (pumpkin, ['gKabochanColliderParams']),
+                      (flag_entrance, ['gFlagEntranceColliderParams']),
                       (koopa, ['gKoopaTroopaColliderParams']),
                       (star, ['gStarCoinColliderParams', 'gStarCoinRaisedColliderParams'])]:
     for name in names:

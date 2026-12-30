@@ -1331,17 +1331,21 @@ The `gallery` replay starts with all 3,300 inputs from `pumpkin`. Back in the ha
 
 The [loader](course.cpp) reads the vertical lift and the left camera stop from the course. The [lift simulation](desert.cpp) uses the same platform motion as World 2. Landing tests use the previous height, then carry the player to the new height. The lift keeps moving while the player is on the floor. The [movement code](movement.cpp) checks which eight-pixel half of each step is solid and releases the collision as the switch expires.
 
-The [core tests](core_tests.cpp) check all 1,000 additional lift positions and player and camera updates against a USA replay in melonDS. A second 716-update test leaves immediately, misses the climb and slides back to the floor. The successful replay ends at (1608, 960) with the camera at (1567, 832). The Ghost House exit remains unverified.
+The [core tests](core_tests.cpp) check all 1,000 additional lift positions and player and camera updates against a USA replay in melonDS. A second 716-update test leaves immediately, misses the climb and slides back to the floor. The successful replay ends at (1608, 960) with the camera at (1567, 832).
 
 The [Vulkan tests](tests.cpp) compare the incremental image with a full native redraw using the same inputs. With compact vertices, the 1× run renders 3,418 frames and skips 882 unchanged ones.
 
 #### Timed door
 
-From the second Star Coin, turn right and drop back to the floor. Hit the brick from below and land on the switch. Run right for room to turn around, then jump left onto the stairs. At the top, turn right, release the direction keys and press Up. The `stairwell` replay enters with ten updates left on the switch.
+From the second Star Coin, turn right and drop back to the floor. Hit the brick from below and land on the switch. Run right for room to turn around, then jump left onto the stairs. Turn right at the top and **hold Up as you run into the upper door**. To reach the secret exit, turn back sooner and run into the lower door with Up held. You need ground contact. At permanent doors, release Left and Right before pressing Up.
 
-The [course loader](course.cpp) reads the two destinations from the door actors. The switch raises the stairs and reveals both doors for 540 active updates. Each door uses six tiles from the room's existing atlas. [Movement](movement.cpp) updates the collision map and marks the same twelve cells for Vulkan when visibility changes. Keeping the doors visible costs no additional actor draws or texture uploads. Taking the upper door restores the hall before the room changes.
+The [course loader](course.cpp) resolves the hidden switch and the two destinations once. The [native movement code](movement.cpp) uses the collision box from [FlagEntrance](../../src/ov118/flag_entrance.cpp) after the player's ground step. That lets the player reach the doorway and enter on the same update. The first step out of the stairwell entrance can happen on the last frame of the reveal, before the clock resumes.
 
-The [core tests](core_tests.cpp) compare all 1,600 updates after `gallery` against melonDS, including velocity, inventory, clock and camera. A second test stays on the switch for 614 updates. The returning cap launches the player into the low ceiling, the doors close and a second press opens them again. The [Vulkan comparison](tests.cpp) checks the incremental image against a full native redraw. At 1× it renders 4,655 of 5,900 frames and reuses 1,245 unchanged frames.
+The switch enables each entrance for 540 active updates. The stairs follow one update later and the visible doors follow the stairs by one more update. At expiry, the doors can still be visible for two updates after they stop accepting Up. Vulkan reuses six tiles per door from the room's atlas. Only a change in visibility marks the twelve cells for redraw. The doors require no extra actor draws or texture uploads.
+
+The `stairwell` replay releases Right and enters with ten updates left on the stair timer. The [core tests](core_tests.cpp) compare all 1,600 updates after `gallery` against melonDS, including velocity, inventory, clock and camera. A second test stays on the switch for 614 updates and checks the return of the cap, the launch into the ceiling and the next press.
+
+Six more tests compare 1,800 updates across alternate approaches with the original USA game. They cover running into both doors, entering on the last possible update, arriving one update late with and without Right held, and jumping past the entrance. The [Vulkan comparison](tests.cpp) checks the incremental image against a full native redraw. At 1× the `stairwell` replay renders 4,655 of 5,900 frames and reuses 1,245 unchanged frames.
 
 The upper door leads to (216, 960) with the camera at (88, 832). The lower door skips the stairwell.
 
@@ -1364,9 +1368,9 @@ build/linux/course/g3_course_tests --verify-shortcut-run "$rom" --scale 1 --comp
 
 The [loader](course.cpp) reads the final staircase switch directly from the cartridge. It drives the existing stair animation, collision and Vulkan terrain updates. Both outdoor doors lead to area 3. Each destination selects its own view and flagpole. The [core tests](core_tests.cpp) check both finishes from the same course entrance, including a restart after the normal clear.
 
-Both routes matched the USA DS player and clock samples through the clear. The camera matched for 7,242 normal and 6,328 secret exit updates. Each replay keeps the full 4:3 view during the 184 updates when the DS zooms in on the victory pose. The third Star Coin, door appearance effects and other ghost variants still need verification.
+Both routes matched the USA DS player and clock samples through the clear. The camera matched for 7,242 normal and 6,328 secret exit updates. Each replay keeps the full 4:3 view during the 184 updates when the DS zooms in on the victory pose. The third Star Coin, the particle burst when doors appear or vanish, and other ghost variants still need verification.
 
-The [Vulkan tests](tests.cpp) compare the incremental output against a full native redraw. At 1×, `haunt-run` reused 7,780 unchanged frames in 81,047 updates. The renderer dispatched 23,207,030 terrain workgroups out of 62,244,096 for a full redraw of every update. These are work counts on Mesa llvmpipe. DS visual parity and physical GPU performance remain unverified.
+The [Vulkan tests](tests.cpp) compare each incremental frame against a full native redraw. At 1×, both exits kept the same number of actor draws as [961f902](https://github.com/Parm-1/nsmbds-remaster/commit/961f902e08f19f7085937b2be29ccf56b92df686). The change in door timing added one command recording per replay. It reduced the cleared actor area by 10,368 pixels on `haunt` and 3,328 pixels on `shortcut`. These are work counts on Mesa llvmpipe. DS visual parity and physical GPU performance remain unverified.
 
 #### Boo encounters
 
@@ -1463,7 +1467,7 @@ build/linux/course/g3_course --rom "$rom" --play --headless --route stairwell-ru
 
 An eight-byte update covers two mask rows or four horizontal offsets. Each map origin still takes four bytes. If all rows share a known offset, the shader can bypass the entire 48-byte table. When rows use different offsets, the CPU updates only the blocks that changed. This keeps the [Vulkan and Metal buffer layouts](#cpu-and-gpu-work) unchanged.
 
-The `haunt-run` comparison uses [b2e26cb](https://github.com/Parm-1/nsmbds-remaster/commit/b2e26cbea26ebbabe19f97579554a88e2338cdc6) as the baseline. Both Linux x86-64 players submitted 73,267 frames and dispatched 23,207,030 terrain workgroups over 81,047 inputs on Mesa llvmpipe. Both cleared the Ghost House with six door transfers, four stomps, two Star Coins and no deaths.
+The `haunt-run` comparison for [d5dc85c](https://github.com/Parm-1/nsmbds-remaster/commit/d5dc85c6186d2bf7f865699c0b60f97a4b6f2b17) uses [b2e26cb](https://github.com/Parm-1/nsmbds-remaster/commit/b2e26cbea26ebbabe19f97579554a88e2338cdc6) as the baseline. Both Linux x86-64 players submitted 73,267 frames and dispatched 23,207,030 terrain workgroups over 81,047 inputs on Mesa llvmpipe. Both cleared the Ghost House with six door transfers, four stomps, two Star Coins and no deaths.
 
 | Mapped Vulkan writes | Before | After | Reduction |
 | --- | ---: | ---: | ---: |
@@ -2809,7 +2813,7 @@ At 1× the renderer leaves 16 pixels of room when the top or bottom edge moves o
 
 These rules apply when recording a new pass with automatic or instanced batching and `--actor-clears bounds`. They leave the required area, the maximum extra area, the cache size and all scales above 1× unchanged. The viewport and actor geometry stay the same.
 
-The comparison below uses [d5dc85c](https://github.com/Parm-1/nsmbds-remaster/commit/d5dc85c6186d2bf7f865699c0b60f97a4b6f2b17) as the baseline on Linux x86-64 with Mesa llvmpipe. Both players use the same inputs, one shared actor image and 1× rendering. Each row is a separate run. The longer replay includes parts of the shorter ones.
+The comparison for [961f902](https://github.com/Parm-1/nsmbds-remaster/commit/961f902e08f19f7085937b2be29ccf56b92df686) uses [d5dc85c](https://github.com/Parm-1/nsmbds-remaster/commit/d5dc85c6186d2bf7f865699c0b60f97a4b6f2b17) as the baseline on Linux x86-64 with Mesa llvmpipe. Both players use the same inputs, one shared actor image and 1× rendering. Each row is a separate run. The longer replay includes parts of the shorter ones.
 
 | Replay | Inputs | Fresh recordings before → after | Actor pixels cleared before → after |
 | --- | ---: | ---: | ---: |

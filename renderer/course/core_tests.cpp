@@ -5879,8 +5879,9 @@ static void stairLandings(Stage &s) {
 static void climbStairs(Stage &s, Models &models, const Resources &gpu, bool jumpDuringSlide) {
     const auto &room = s.room();
     const auto &t = room.terrain;
-    CHECK(room.stairs.event == 2 && room.stairs.cells.size() == 98 && room.stairs.doorEvent == 1);
-    CHECK(room.sandSwitches.back().hidden && room.sandSwitches.back().event == room.stairs.doorEvent);
+    CHECK(room.stairs.event == 2 && room.stairs.cells.size() == 98 && room.stairs.doorSwitch);
+    CHECK(*room.stairs.doorSwitch == room.sandSwitches.size() - 1);
+    CHECK(room.sandSwitches.back().hidden && room.sandSwitches.back().event == 1);
     // Restart also has to undo the switch while its timer is live.
     s.restart();
     for (auto cell : room.stairs.cells) {
@@ -6274,8 +6275,9 @@ static void waitOnSwitch(Stage run) {
         run.step({-1, true});
         auto view = run.camera();
         motion = reefHash(reefHash(reefHash(towerSample(motion, run), run.ticks), view.x), view.y);
-        bool visible = t < 1246 || t >= 1271;
-        CHECK(run.timedDoors == visible && run.stairs.raised == visible);
+        bool visible = t < 1247 || t >= 1272;
+        CHECK(run.timedDoors == visible);
+        CHECK(run.stairs.raised == (t < 1246 || t >= 1271));
         checkTimedDoors(run.room(), visible);
         run.dirty.clear();
     }
@@ -6296,7 +6298,7 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
         s.step(Controls::stairwell(t));
         auto view = s.camera();
         motion = reefHash(reefHash(reefHash(towerSample(motion, s), s.ticks), view.x), view.y);
-        CHECK(s.timedDoors == (elapsed >= 706 && elapsed < 1385));
+        CHECK(s.timedDoors == (elapsed >= 707 && elapsed < 1385));
         checkTimedDoors(hall, s.timedDoors);
         CHECK(!s.dying() && s.doors == (elapsed < 1385 ? 4u : 5u));
         if (elapsed == 706) {
@@ -6326,7 +6328,7 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
 static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
     const auto &room = s.room();
     CHECK(room.ghostStairwell() && room.walking.upper == 104 && room.walking.lower == 128);
-    CHECK(room.stairs.event == 14 && !room.stairs.doorEvent && !room.stairs.cells.empty());
+    CHECK(room.stairs.event == 14 && !room.stairs.doorSwitch && !room.stairs.cells.empty());
     CHECK(room.sandSwitches.size() == 1 && room.sandSwitches.front().event == room.stairs.event);
     CHECK(room.sandSwitches.front().x == 528 && room.sandSwitches.front().y == 944);
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -6372,6 +6374,47 @@ static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
     std::cout << "haunt_run_frames=" << Controls::hauntRunTicks << " doors=" << s.doors << " coins=" << s.coins
               << " time_bonus=" << s.goal.timeBonus << '\n';
     return s.room().address;
+}
+
+// Use the original approach to each landing, then keep holding Right
+// through the door. The reference hashes include the clock, inventory,
+// camera and the first steps after the reveal, or the fall on a miss.
+static void runningDoors(Stage &stage) {
+    auto check = [&](bool lower, unsigned up, Controls input, unsigned contact, unsigned transfer, unsigned end,
+                     std::uint32_t expected) {
+        stage.restart();
+        auto route = lower ? Controls::shortcut : Controls::stairwell;
+        for (unsigned t = 0; t < Controls::galleryTicks + 1220; ++t) {
+            stage.step(route(t));
+            stage.dirty.clear();
+        }
+        CHECK(stage.room().ghostHouse() && stage.timedDoors);
+        std::uint32_t motion = 2166136261u;
+        for (unsigned t = 1220; t < end; ++t) {
+            stage.step(t < up ? Controls{1, true} : input);
+            auto view = stage.camera();
+            motion = reefHash(reefHash(reefHash(towerSample(motion, stage), stage.ticks), view.x), view.y);
+            CHECK(stage.door.entering == (t >= contact && t < transfer));
+            CHECK(stage.doors == (transfer && t >= transfer ? 5u : 4u));
+            stage.dirty.clear();
+        }
+        CHECK(motion == expected);
+        CHECK(!stage.timedDoors && !stage.dying());
+        if (transfer) {
+            CHECK(lower ? stage.room().ghostExit() && stage.room().viewId == 1 : stage.room().ghostStairwell());
+        } else {
+            CHECK(stage.room().ghostHouse());
+        }
+    };
+    constexpr Controls runUp{1, true, false, -1};
+    check(false, 1232, runUp, 1235, 1387, 1545, 0xe209652fu);
+    check(true, 1220, runUp, 1228, 1378, 1570, 0xc34a5895u);
+    // The last contact succeeds. One update later the art is still
+    // visible but neither a running nor a stationary input can enter.
+    check(false, 1244, runUp, 1244, 1384, 1545, 0x4922521eu);
+    check(false, 1245, runUp, 0, 0, 1545, 0x6eefc86du);
+    check(false, 1245, {0, false, false, -1}, 0, 0, 1477, 0x76a579ffu);
+    check(false, 1233, {1, true, true, -1}, 0, 0, 1438, 0xf3118dbcu);
 }
 
 // Play the other exit from the same course entrance. Both flagpoles
@@ -6476,6 +6519,7 @@ static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Reso
     std::cout << "stairwell_run_frames=" << Controls::stairwellRunTicks << " doors=" << run.doors
               << " coins=" << run.coins << '\n';
     auto normal = hauntClear(run, models, gpu);
+    runningDoors(run);
     shortcutClear(run, models, gpu);
     return {exit, normal};
 }

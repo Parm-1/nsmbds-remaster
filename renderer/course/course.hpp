@@ -355,7 +355,8 @@ struct Course {
             std::uint16_t column, row, original, index;
         };
         std::vector<Cell> cells;
-        unsigned event = 0, doorEvent = 0;
+        unsigned event = 0;
+        std::optional<size_t> doorSwitch;
         std::array<unsigned, 4> duration{};
         static constexpr unsigned panel(bool raised, unsigned step, unsigned index) {
             return first + ((raised ? 0 : 4) + step) * count + index;

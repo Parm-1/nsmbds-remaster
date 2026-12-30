@@ -2153,6 +2153,8 @@ class Stage {
             lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop;
     } roomRules{};
     bool enterPassage(Controls);
+    bool enterTimedDoor(const Body &before);
+    bool beginPassage(const Course::Entrance &source, Pipe mouth, int x, int y);
     bool advanceEncounter(Controls);
     bool touchesNet(int x, int y) const;
     bool advanceNet(Controls, bool pressed);

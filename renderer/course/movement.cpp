@@ -48,7 +48,8 @@ struct TileContact {
         int px = x >> 12, py = (-y) >> 12;
         for (auto index : room.passages) {
             const auto &e = room.entrances[index];
-            if (door != e.door()) {
+            // FlagEntrance has its own collider, independent of its art.
+            if (door != e.door() || e.timed) {
                 continue;
             }
             bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
@@ -805,8 +806,43 @@ bool Stage::enterPassage(Controls input) {
     } else {
         return false;
     }
-    auto &source = *contact.source;
-    auto destination = level->destination(source.targetArea, source.targetId, contact.door);
+    return beginPassage(*contact.source, mouth, target.x, -target.y);
+}
+
+// ResolveFlagEntranceContact runs after ground movement. Unlike a tile
+// door it accepts Up with a horizontal direction, including the step
+// that first brings the player into the collider.
+bool Stage::enterTimedDoor(const Body &before) {
+    if (!level || !before.grounded || !player.grounded || skidding || turnTicks || landing >= 0) {
+        return false;
+    }
+    // The flag actor enables on cap contact four, one tick before
+    // the stair relay. The final two pre-step timer values are too late.
+    const auto &button = sandButtons[*course->stairs.doorSwitch];
+    bool pressing = button.contacts == 3 || button.contacts == 4;
+    if (!pressing && button.remaining <= 2) {
+        return false;
+    }
+    constexpr auto box = gFlagEntranceColliderParams;
+    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (auto index : course->passages) {
+        const auto &entry = course->entrances[index];
+        if (!entry.timed) {
+            continue;
+        }
+        auto at = entry.position();
+        int dx = player.x + body.x - (at.x * unit + box.x);
+        int dy = player.y - body.y - (at.y * unit - box.y);
+        if (std::abs(dx) <= box.halfWidth + body.halfWidth && std::abs(dy) <= box.halfHeight + body.halfHeight) {
+            followHall(player.x, before.x, player.vx);
+            return beginPassage(entry, Pipe::None, at.x * unit, at.y * unit);
+        }
+    }
+    return false;
+}
+
+bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int y) {
+    auto destination = level->destination(source.targetArea, source.targetId, source.door());
     if (!destination) {
         return false;
     }
@@ -815,24 +851,16 @@ bool Stage::enterPassage(Controls input) {
     transit.swapScreens = source.flags & 0x10;
     transit.fromBottom = source.flags & 1;
     transit.exit = destination->find(source.targetId);
-    transit.targetX = target.x;
-    transit.targetY = -target.y;
-    if (contact.door) {
-        // A timed door is a switch actor. Its trigger runs after the
-        // final grounded step, before the walk to the door's center.
-        if (source.timed && player.vx) {
-            int old = player.x;
-            int step = accelerate(player.vx, input, true, flat);
-            player.x += step;
-            followHall(player.x, old, step);
-        }
+    transit.targetX = x;
+    transit.targetY = y;
+    if (source.door()) {
         door.entering = true;
         door.house = course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
         door.drop = roomRules.battery && destination->mummyRoom();
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
-        door.schedule(std::max(0, std::abs(player.x - target.x) / unit - 3), roomRules.nets);
+        door.schedule(std::max(0, std::abs(player.x - x) / unit - 3), roomRules.nets);
         // Paging the larger corridor back in takes one more tick.
         if (course->ghostSideRoom()) {
             ++door.transferAt;
@@ -841,10 +869,28 @@ bool Stage::enterPassage(Controls input) {
             door.transferAt -= 2;
         }
     }
-    transit.sceneStep = !contact.door;
+    transit.sceneStep = !source.door();
     transit.aligning = mouth == Pipe::Up || mouth == Pipe::Down;
     transit.edge = source.edge(mouth);
     player.vx = player.vy = 0;
+    // On the large door's entry tick the player is already safe,
+    // but the ball still completes its last step before the freeze.
+    if (door.house && !lifts.empty()) {
+        advanceLifts(cameraX, player.y);
+    }
+    if (!pumpkins.empty()) {
+        advancePumpkins(viewOrigin(), false);
+    }
+    if (!boos.empty()) {
+        advanceBoos(viewOrigin(), false);
+    }
+    if (roomRules.nets && door.entering) {
+        advanceNetKoopas(viewOrigin(), false);
+    } else if (door.drop) {
+        advanceIronBalls(viewOrigin().x);
+    } else if (chomp.phase != CheepChomp::Waiting) {
+        advanceChomp(viewOrigin().x);
+    }
     return true;
 }
 
@@ -984,9 +1030,8 @@ int Stage::Dune::line(int localX, int *angle, bool carried) const {
     return 0;
 }
 
-// Install the same 2x3 tile pattern as the permanent house doors.
-// Collision and Vulkan see the same change. A door needs no actor
-// submission while it stays open.
+// Draw the two doors with six existing tiles each. The trigger is a
+// separate collider, so the display delay costs no actor submissions.
 void Stage::setTimedDoors(bool visible) {
     timedDoors = visible;
     for (auto index : course->passages) {
@@ -1026,6 +1071,14 @@ void Stage::advanceSand(const Body &before, bool lowering) {
     constexpr unsigned duration = 0x36 * 10;
     auto &p = player;
     std::bitset<256> events;
+    // The visible door trails the stair relay by one update. Read its
+    // previous value before advancing the cap, even on the expiry tick.
+    if (auto index = course->stairs.doorSwitch) {
+        bool visible = sandButtons[*index].remaining != 0;
+        if (timedDoors != visible) {
+            setTimedDoors(visible);
+        }
+    }
     for (size_t i = 0; i < sandButtons.size(); ++i) {
         auto &state = sandButtons[i];
         const auto &at = course->sandSwitches[i];
@@ -1121,11 +1174,8 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         }
     }
     if (course->stairs.event) {
-        bool open = events[course->stairs.doorEvent];
-        if (timedDoors != open) {
-            setTimedDoors(open);
-        }
-        bool raised = events[course->stairs.event] || open;
+        auto index = course->stairs.doorSwitch;
+        bool raised = events[course->stairs.event] || (index && sandButtons[*index].remaining);
         if (!lowering || raised) {
             advanceStairs(raised);
         }
@@ -6714,10 +6764,10 @@ void Stage::step(Controls input) {
         runHeld = input.run;
         return;
     }
-    // A standing castle exit accepts input on the last reveal step,
+    // A standing exit accepts input on the last reveal step,
     // one tick before the course timer resumes.
-    bool firstStep =
-        entranceStep || (door.exitWait == 1 && (door.bridge || door.passage || (roomRules.nets && !door.paired)));
+    bool firstStep = entranceStep || (door.exitWait == 1 && (door.bridge || door.passage || course->ghostStairwell() ||
+                                                             (roomRules.nets && !door.paired)));
     entranceStep = false;
     if (door.entering || door.exitWait) {
         held = input.jump;
@@ -6871,26 +6921,9 @@ void Stage::step(Controls input) {
     }
     if (roomRules.passages && cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None &&
         enterPassage(input)) {
-        // On the large door's entry tick the player is already safe,
-        // but the ball still completes its last step before the freeze.
-        if (door.house && !lifts.empty()) {
-            advanceLifts(cameraX, player.y);
-        }
-        if (!pumpkins.empty()) {
-            advancePumpkins(viewOrigin(), false);
-        }
-        if (!boos.empty()) {
-            advanceBoos(viewOrigin(), false);
-        }
-        if (roomRules.nets && door.entering) {
-            advanceNetKoopas(viewOrigin(), false);
-        } else if (door.drop) {
-            advanceIronBalls(viewOrigin().x);
-        } else if (chomp.phase != CheepChomp::Waiting) {
-            advanceChomp(viewOrigin().x);
-        }
         return;
     }
+    bool turning = turnTicks != 0;
     wasGrounded = p.grounded;
     if (protection) {
         --protection;
@@ -7295,6 +7328,10 @@ void Stage::step(Controls input) {
         startFall = true;
     }
     if (roomRules.timedTerrain) {
+        if (input.vertical < 0 && course->stairs.doorSwitch && !controlled && !pounding && !turning &&
+            enterTimedDoor(before)) {
+            return;
+        }
         advanceSand(before, lowering);
     }
     // The entry probe runs after motion. The plunge brake is already

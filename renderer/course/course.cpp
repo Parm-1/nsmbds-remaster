@@ -529,6 +529,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.dunes.clear();
     c.sandSwitches.clear();
     c.stairs = {};
+    unsigned doorEvent = 0;
     unsigned placed = 0;
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
@@ -760,7 +761,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 if ((event >> 8) == 2) {
                     c.stairs.event = event >> 8;
                 } else if ((event >> 8) == 1) {
-                    c.stairs.doorEvent = event >> 8;
+                    doorEvent = event >> 8;
                 }
             }
             if (c.ghostHouse() && kind == 0x124 && event == 1 && (settings == 0x200 || settings == 0x301)) {
@@ -1287,6 +1288,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     if (c.stairs.event) {
         require(set == 0x17, "Unknown stair tileset");
+        if (doorEvent) {
+            auto it = std::ranges::find(c.sandSwitches, doorEvent, &Course::Switch::event);
+            require(it != c.sandSwitches.end() && it->hidden, "Missing timed door switch");
+            c.stairs.doorSwitch = it - c.sandSwitches.begin();
+        }
         // The two timed openings occupy empty cells. The six panels
         // of a regular house door are already in the resident atlas.
         for (auto index : c.passages) {
@@ -1294,7 +1300,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (!entry.timed) {
                 continue;
             }
-            require(c.stairs.doorEvent && entry.x >= c.left && entry.x + 32 <= c.left + c.width &&
+            require(c.stairs.doorSwitch && entry.x >= c.left && entry.x + 32 <= c.left + c.width &&
                         entry.y >= c.top + 32 && entry.y + 16 <= c.top + c.height,
                     "Invalid timed door");
             for (int i = 0; i < 6; ++i) {

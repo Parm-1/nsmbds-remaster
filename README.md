@@ -32,7 +32,7 @@ In the second side room, hold Jump as you land on a pumpkin to reach the [first 
 
 The [`gallery` replay](renderer/course/README.md#second-star-coin) continues from the fourth door. Jump from a single brick onto the moving lift, ride up to the timed staircase and double back left for the second Star Coin. The replay stops on the upper landing.
 
-The [`stairwell` replay](renderer/course/README.md#timed-door) continues to the hidden switch. Press it to reveal two doors, then climb back up and enter the upper one before time runs out. The fifth door leads to the stairwell in area 2. The [normal exit](renderer/course/README.md#ghost-house-exits) replay (`haunt`) raises the last staircase and jumps to the top of the flagpole for a 1-Up. The secret exit replay (`shortcut`) takes the lower door straight to the red flagpole. Both collect two of the three Star Coins.
+The [`stairwell` replay](renderer/course/README.md#timed-door) continues to the hidden switch. Press it to reveal two timed doors. Hold Up as you run into either doorway. The upper door leads to the stairwell in area 2. The [normal exit](renderer/course/README.md#ghost-house-exits) replay (`haunt`) raises the last staircase and jumps to the top of the flagpole for a 1-Up. The secret exit replay (`shortcut`) takes the lower door straight to the red flagpole. Both collect two of the three Star Coins.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
