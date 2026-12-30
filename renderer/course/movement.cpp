@@ -733,10 +733,16 @@ void Stage::place(const Course::Entrance *entry) {
                        !hoppers.empty() || !spiked.empty();
     firebars.assign(course->firebars.size(), {});
     roomRules.skewers = !course->skewers.empty();
-    roomRules.mechanisms = !firebars.empty() || course->snow || course->shaftLift || roomRules.skewers ||
-                           course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
-                           !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
-                           !course->stones.empty() || !course->launchers.empty();
+    roomRules.mechanisms =
+        (!firebars.empty() ? Firebars : 0u) |
+        (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || course->pendulum ? SnowAndLifts
+                                                                                                        : 0u) |
+        (!batteries.empty() ? CannonMounts : 0u) |
+        (roomRules.skewers || !course->whomps.empty() || course->whompPatrol || !course->ironBalls.empty() ? Crushers
+                                                                                                           : 0u) |
+        (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
+             ? WheelsAndLaunchers
+             : 0u);
     roomRules.contactEnemies = !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
                                course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
                                !swoopers.empty() || !groundPlants.empty();

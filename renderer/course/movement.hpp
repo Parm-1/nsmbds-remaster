@@ -3709,9 +3709,11 @@ class Stage {
     bool wasGrounded = false;
     struct {
         bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
-            contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
-            spikeFloor, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute;
+            contactEnemies;
+        std::uint8_t mechanisms;
+        bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
+            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop,
+            skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -4080,8 +4082,17 @@ public:
     bool hasDesertActors() const {
         return roomRules.desert;
     }
-    bool hasMechanisms() const {
-        return roomRules.mechanisms;
+    // Group adjacent draws by room. Bullets can also appear without
+    // a visible cannon, so the live projectile list is checked separately.
+    enum Mechanism : unsigned {
+        Firebars = 1,
+        SnowAndLifts = 2,
+        CannonMounts = 4,
+        Crushers = 8,
+        WheelsAndLaunchers = 16
+    };
+    bool hasMechanisms(unsigned mask = ~0u) const {
+        return roomRules.mechanisms & mask;
     }
     bool hasAquaticActors() const {
         return roomRules.aquatic;

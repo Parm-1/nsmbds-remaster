@@ -3394,106 +3394,110 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
 }
 
 void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
-    for (size_t i = 0; i < stage.firebars.size(); ++i) {
-        auto motion = stage.firebars[i];
-        if (!motion.active) {
-            continue;
-        }
-        const auto &bar = stage.room().firebars[i];
-        int x = bar.x - int(view.x), y = bar.y - int(view.y);
-        // A rotating 16-pixel square can reach nearly 12 pixels
-        // from its centre when a corner faces the viewport.
-        int edge = bar.reach() + 12;
-        if (x <= -edge || x >= 256 + edge || y <= -edge || y >= 192 + edge) {
-            continue;
-        }
-        constexpr int unit = Body::unit;
-        auto mesh = firebar[(motion.age >> 1) & 3];
-        mesh.rotateZ = true;
-        mesh.turn = fixedTurn(motion.age * 0xa3d);
-        auto flame = [&](int fx, int fy, float scale) {
-            if (fx <= -12 * unit || fx >= 268 * unit || fy <= -12 * unit || fy >= 204 * unit) {
-                return;
-            }
-            auto &draw = visible.emplace_back(mesh);
-            draw.anchor = {fx / float(unit), fy / float(unit), scale, 0.42f};
-            draw.scaleY = scale;
-        };
-        x *= unit;
-        y *= unit;
-        flame(x, y, 0.5625f);
-        auto [dx, dy] = motion.stride(bar);
-        for (int j = 1; j <= bar.count; ++j) {
-            flame(x + dx * j, y + dy * j, 1.f);
-            if (bar.opposite) {
-                flame(x - dx * j, y - dy * j, 1.f);
-            }
-        }
-    }
-    if (stage.room().snow) {
-        drawSnow(stage, view);
-    }
-    if (auto at = stage.room().jumpBoard) {
-        int x = at->x - int(view.x), y = at->y - int(view.y);
-        if (x > -8 && x < 264 && y >= 0 && y < 210) {
-            auto &draw = visible.emplace_back(jumpBoard);
-            draw.anchor = {float(x), float(y), 1, 0.6f};
-            draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
-        }
-    }
-    if (stage.room().shaftLift) {
-        const auto &lift = stage.shaftLift;
-        float x = lift.x / float(Body::unit) - view.x, y = lift.y / float(Body::unit) - view.y;
-        if (x > -72 && x < 256 + 72 && y > -72 && y < 192 + 72) {
-            auto &draw = visible.emplace_back(shaftLift);
-            draw.anchor = {x, y, 1, 0.65f};
-            draw.turn = lift.turn;
-        }
-    }
-    for (const auto &lift : stage.squares) {
-        if (lift.pause < 0 && lift.hub.flag) {
-            continue;
-        }
-        int x = lift.hub.x - int(view.x), y = lift.hub.y - int(view.y);
-        // Include the enlarged silhouette during the switch animation.
-        const int radius = (34 * lift.scale + Body::unit - 1) / Body::unit;
-        if (x > -radius && x < 256 + radius && y > -radius && y < 192 + radius) {
-            auto &draw = visible.emplace_back(squareLift);
-            draw.scaleY = lift.scale / float(Body::unit);
-            draw.anchor = {float(x), float(y), draw.scaleY, 0.65f};
-            draw.turn = lift.turn;
-        }
-    }
-    if (auto &line = stage.pendulum; line.active) {
-        // ExtendedCurveBand duplicates the anchor and extrapolates
-        // the last point so the final span ends at the chain tip.
-        int distance = 0;
-        for (int i = 0; i < 3; ++i) {
-            auto centre = line.points[i], prev = line.points[std::max(0, i - 1)], next = line.points[i + 1];
-            int divisor = i == 2 ? 1 : 2;
-            int start = distance;
-            distance += (i ? line.lengths[i - 1] / 2 : 0) + line.lengths[i] / divisor;
-            if (distance - start < 0x100) {
+    if (stage.hasMechanisms(Stage::Firebars)) {
+        for (size_t i = 0; i < stage.firebars.size(); ++i) {
+            auto motion = stage.firebars[i];
+            if (!motion.active) {
                 continue;
             }
-            float x = centre.x / float(Body::unit) + .5f - view.x;
-            float y = centre.y / float(Body::unit) - view.y;
-            float ax = (prev.x - centre.x) / (2.f * Body::unit);
-            float ay = (centre.y - prev.y) / (2.f * Body::unit);
-            float bx = (next.x - centre.x) / float(divisor * Body::unit);
-            float by = (centre.y - next.y) / float(divisor * Body::unit);
-            if (x + std::max({ax, bx, 0.f}) < -4 || x + std::min({ax, bx, 0.f}) > 260 ||
-                y - std::max({ay, by, 0.f}) > 196 || y - std::min({ay, by, 0.f}) < -4) {
+            const auto &bar = stage.room().firebars[i];
+            int x = bar.x - int(view.x), y = bar.y - int(view.y);
+            // A rotating 16-pixel square can reach nearly 12 pixels
+            // from its centre when a corner faces the viewport.
+            int edge = bar.reach() + 12;
+            if (x <= -edge || x >= 256 + edge || y <= -edge || y >= 192 + edge) {
                 continue;
             }
-            auto &draw = visible.emplace_back(swingSpan);
-            draw.anchor = {x, y, ax, .72f};
-            draw.scaleY = ay;
-            draw.turn = {std::int16_t(std::lround(bx * 128)), std::int16_t(std::lround(by * 128))};
-            draw.paletteShift = (start >> 8) | ((distance >> 8) << 12);
+            constexpr int unit = Body::unit;
+            auto mesh = firebar[(motion.age >> 1) & 3];
+            mesh.rotateZ = true;
+            mesh.turn = fixedTurn(motion.age * 0xa3d);
+            auto flame = [&](int fx, int fy, float scale) {
+                if (fx <= -12 * unit || fx >= 268 * unit || fy <= -12 * unit || fy >= 204 * unit) {
+                    return;
+                }
+                auto &draw = visible.emplace_back(mesh);
+                draw.anchor = {fx / float(unit), fy / float(unit), scale, 0.42f};
+                draw.scaleY = scale;
+            };
+            x *= unit;
+            y *= unit;
+            flame(x, y, 0.5625f);
+            auto [dx, dy] = motion.stride(bar);
+            for (int j = 1; j <= bar.count; ++j) {
+                flame(x + dx * j, y + dy * j, 1.f);
+                if (bar.opposite) {
+                    flame(x - dx * j, y - dy * j, 1.f);
+                }
+            }
         }
     }
-    if (!stage.batteries.empty()) {
+    if (stage.hasMechanisms(Stage::SnowAndLifts)) {
+        if (stage.room().snow) {
+            drawSnow(stage, view);
+        }
+        if (auto at = stage.room().jumpBoard) {
+            int x = at->x - int(view.x), y = at->y - int(view.y);
+            if (x > -8 && x < 264 && y >= 0 && y < 210) {
+                auto &draw = visible.emplace_back(jumpBoard);
+                draw.anchor = {float(x), float(y), 1, 0.6f};
+                draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
+            }
+        }
+        if (stage.room().shaftLift) {
+            const auto &lift = stage.shaftLift;
+            float x = lift.x / float(Body::unit) - view.x, y = lift.y / float(Body::unit) - view.y;
+            if (x > -72 && x < 256 + 72 && y > -72 && y < 192 + 72) {
+                auto &draw = visible.emplace_back(shaftLift);
+                draw.anchor = {x, y, 1, 0.65f};
+                draw.turn = lift.turn;
+            }
+        }
+        for (const auto &lift : stage.squares) {
+            if (lift.pause < 0 && lift.hub.flag) {
+                continue;
+            }
+            int x = lift.hub.x - int(view.x), y = lift.hub.y - int(view.y);
+            // Include the enlarged silhouette during the switch animation.
+            const int radius = (34 * lift.scale + Body::unit - 1) / Body::unit;
+            if (x > -radius && x < 256 + radius && y > -radius && y < 192 + radius) {
+                auto &draw = visible.emplace_back(squareLift);
+                draw.scaleY = lift.scale / float(Body::unit);
+                draw.anchor = {float(x), float(y), draw.scaleY, 0.65f};
+                draw.turn = lift.turn;
+            }
+        }
+        if (auto &line = stage.pendulum; line.active) {
+            // ExtendedCurveBand duplicates the anchor and extrapolates
+            // the last point so the final span ends at the chain tip.
+            int distance = 0;
+            for (int i = 0; i < 3; ++i) {
+                auto centre = line.points[i], prev = line.points[std::max(0, i - 1)], next = line.points[i + 1];
+                int divisor = i == 2 ? 1 : 2;
+                int start = distance;
+                distance += (i ? line.lengths[i - 1] / 2 : 0) + line.lengths[i] / divisor;
+                if (distance - start < 0x100) {
+                    continue;
+                }
+                float x = centre.x / float(Body::unit) + .5f - view.x;
+                float y = centre.y / float(Body::unit) - view.y;
+                float ax = (prev.x - centre.x) / (2.f * Body::unit);
+                float ay = (centre.y - prev.y) / (2.f * Body::unit);
+                float bx = (next.x - centre.x) / float(divisor * Body::unit);
+                float by = (centre.y - next.y) / float(divisor * Body::unit);
+                if (x + std::max({ax, bx, 0.f}) < -4 || x + std::min({ax, bx, 0.f}) > 260 ||
+                    y - std::max({ay, by, 0.f}) > 196 || y - std::min({ay, by, 0.f}) < -4) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(swingSpan);
+                draw.anchor = {x, y, ax, .72f};
+                draw.scaleY = ay;
+                draw.turn = {std::int16_t(std::lround(bx * 128)), std::int16_t(std::lround(by * 128))};
+                draw.paletteShift = (start >> 8) | ((distance >> 8) << 12);
+            }
+        }
+    }
+    if (stage.hasMechanisms(Stage::CannonMounts)) {
         for (size_t i = 0; i < stage.batteries.size(); ++i) {
             const auto &state = stage.batteries[i];
             const auto &mount = stage.room().batteries[i];
@@ -3543,142 +3547,147 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             }
         }
     }
-    for (size_t i = 0; i < stage.whomps.size(); ++i) {
-        const auto &w = stage.whomps[i];
-        const auto &at = stage.room().whomps[i];
-        int x = at.x - int(view.x);
-        if (w.phase == Whomp::Broken || x <= -40 || x >= 296) {
-            continue;
-        }
-        auto &draw = visible.emplace_back((*whomp)[w.pose()]);
-        draw.anchor = {float(x), at.y - float(view.y) + w.drawOffset() / float(Body::unit), 1, 0.62f};
-    }
-    if (const auto &guard = stage.guard; guard.state != WhompPatrol::Hidden && guard.motion.phase != Whomp::Broken) {
-        float x = guard.x / float(Body::unit) - view.x;
-        if (x > -112 && x < 368) {
-            const auto &w = guard.motion;
-            unsigned index = guard.state == WhompPatrol::Attack ? w.pose() : Whomp::poseCount + guard.walk / 2;
-            auto &draw = visible.emplace_back((*whomp)[index]);
-            draw.yaw = true;
-            draw.turn = fixedTurn(guard.yaw);
-            // Battan pitches around a pivot ten pixels above its feet
-            // before yaw. Share the normal-size attack meshes and apply
-            // the translated pivot in screen space.
-            float y = stage.room().whompPatrol->y + w.offset / float(Body::unit) - view.y;
-            if (int pitch = w.pitch()) {
-                auto [c, s] = fixedTurn(pitch);
-                x -= 10.f * s / 4096.f * draw.turn[1] / 4096.f;
-                y -= 10.f * (1.f - c / 4096.f);
-            }
-            constexpr float scale = 2.f / 1.625f;
-            draw.anchor = {x, y, scale, 0.62f};
-            draw.scaleY = scale;
-        }
-    }
-    // DrawObject anchors the same 448-pixel mesh at its midpoint.
-    // A half turn swaps the ceiling and floor variants.
-    const auto &group = stage.skewers;
-    for (unsigned i = 0; i < group.count; ++i) {
-        const auto &spawn = stage.room().skewers[group.first + i];
-        int axis = spawn.axis - int(spawn.horizontal ? view.y : view.x);
-        int tip = group.tips[i] - int(spawn.horizontal ? view.x : view.y) * Body::unit;
-        int extent = spawn.horizontal ? 256 : 192;
-        int cross = spawn.horizontal ? 192 : 256;
-        if (axis <= -32 || axis >= cross + 32 || (spawn.negative ? tip >= extent * Body::unit : tip <= 0)) {
-            continue;
-        }
-        auto &draw = visible.emplace_back(skewer);
-        float center = tip / float(Body::unit) + (spawn.negative ? 224 : -224);
-        if (spawn.horizontal) {
-            draw.anchor = {center, float(axis), 1, 0.62f};
-            draw.rotateZ = true;
-            draw.turn = fixedTurn(spawn.negative ? 0xc000 : 0x4000);
-        } else {
-            draw.anchor = {float(axis), center, 1, 0.62f};
-            if (spawn.negative) {
-                draw.rotateZ = true;
-                draw.turn = {-4096, 0};
-            }
-        }
-    }
-    for (const auto &ball : stage.ironBalls) {
-        int radius = ball.large ? 32 : 16;
-        int x = ball.body.x - int(view.x) * Body::unit;
-        int y = ball.body.y - int(view.y) * Body::unit - (ball.large ? 26 * Body::unit : ball.drawHeight);
-        if (x > -radius * Body::unit && x < (256 + radius) * Body::unit && y > -radius * Body::unit &&
-            y < (192 + radius) * Body::unit) {
-            auto &draw = visible.emplace_back(ironBalls[ball.large]);
-            draw.anchor = {x / float(Body::unit), y / float(Body::unit), 1, 0.62f};
-            draw.turn = fixedTurn(ball.angle);
-        }
-    }
-    for (const auto &w : stage.wheels) {
-        if (!w.active) {
-            continue;
-        }
-        int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
-        if (x < -144 || x > 400 || y < -104 || y > 296) {
-            continue;
-        }
-        if (x >= -96 && x <= 352 && y >= -96 && y <= 288) {
-            auto &draw = visible.emplace_back(axle);
-            draw.anchor = {float(x), float(y), 1, 0.66f};
-            draw.turn = w.turn;
-        }
-        // DrawAtFourOffsets truncates the DS coordinates before
-        // projecting. Screen Y increases in the opposite direction.
-        for (unsigned arm = 0; arm < 4; ++arm) {
-            auto [dx, dy] = w.offset(arm);
-            int px = x + (dx >> 12), py = y - (-dy >> 12);
-            if (px > -48 && px < 304 && py > -8 && py < 200) {
-                visible.emplace_back(wheelPlatform).anchor = {float(px), float(py), 1, 0.65f};
-            }
-        }
-    }
-    for (auto &s : stage.seesaws) {
-        if (!s.active) {
-            continue;
-        }
-        int x = s.pivot.x - int(view.x), y = s.pivot.y - int(view.y);
-        if (x >= -144 && x <= 256 + 144 && y >= -112 && y <= 192 + 112) {
-            auto draw = board;
-            draw.anchor = {float(x), float(y), 1, 0.65f};
-            draw.turn = s.turn;
-            visible.push_back(draw);
-        }
-    }
-    if (!stage.activeStones.empty()) {
-        for (const auto &set : stoneSets) {
-            if (set.room != &stage.room()) {
+    if (stage.hasMechanisms(Stage::Crushers)) {
+        for (size_t i = 0; i < stage.whomps.size(); ++i) {
+            const auto &w = stage.whomps[i];
+            const auto &at = stage.room().whomps[i];
+            int x = at.x - int(view.x);
+            if (w.phase == Whomp::Broken || x <= -40 || x >= 296) {
                 continue;
             }
-            for (unsigned i : stage.activeStones) {
-                auto &m = stage.stones[i];
-                auto &s = set.room->stones[i];
-                int x = ((m.x + 2048) >> 12) - int(view.x);
-                if (x >= 256 || x + s.width <= 0) {
-                    continue;
+            auto &draw = visible.emplace_back((*whomp)[w.pose()]);
+            draw.anchor = {float(x), at.y - float(view.y) + w.drawOffset() / float(Body::unit), 1, 0.62f};
+        }
+        if (const auto &guard = stage.guard;
+            guard.state != WhompPatrol::Hidden && guard.motion.phase != Whomp::Broken) {
+            float x = guard.x / float(Body::unit) - view.x;
+            if (x > -112 && x < 368) {
+                const auto &w = guard.motion;
+                unsigned index = guard.state == WhompPatrol::Attack ? w.pose() : Whomp::poseCount + guard.walk / 2;
+                auto &draw = visible.emplace_back((*whomp)[index]);
+                draw.yaw = true;
+                draw.turn = fixedTurn(guard.yaw);
+                // Battan pitches around a pivot ten pixels above its feet
+                // before yaw. Share the normal-size attack meshes and apply
+                // the translated pivot in screen space.
+                float y = stage.room().whompPatrol->y + w.offset / float(Body::unit) - view.y;
+                if (int pitch = w.pitch()) {
+                    auto [c, s] = fixedTurn(pitch);
+                    x -= 10.f * s / 4096.f * draw.turn[1] / 4096.f;
+                    y -= 10.f * (1.f - c / 4096.f);
                 }
-                int y = ((m.y + 2047) >> 12) - int(view.y);
-                if (y >= 192 || y + s.height <= 0) {
-                    continue;
-                }
-                auto &draw = visible.emplace_back(set.poses[i]);
-                draw.anchor = {float(x), float(y), 1, 0.65f};
+                constexpr float scale = 2.f / 1.625f;
+                draw.anchor = {x, y, scale, 0.62f};
+                draw.scaleY = scale;
             }
-            break;
+        }
+        // DrawObject anchors the same 448-pixel mesh at its midpoint.
+        // A half turn swaps the ceiling and floor variants.
+        const auto &group = stage.skewers;
+        for (unsigned i = 0; i < group.count; ++i) {
+            const auto &spawn = stage.room().skewers[group.first + i];
+            int axis = spawn.axis - int(spawn.horizontal ? view.y : view.x);
+            int tip = group.tips[i] - int(spawn.horizontal ? view.x : view.y) * Body::unit;
+            int extent = spawn.horizontal ? 256 : 192;
+            int cross = spawn.horizontal ? 192 : 256;
+            if (axis <= -32 || axis >= cross + 32 || (spawn.negative ? tip >= extent * Body::unit : tip <= 0)) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(skewer);
+            float center = tip / float(Body::unit) + (spawn.negative ? 224 : -224);
+            if (spawn.horizontal) {
+                draw.anchor = {center, float(axis), 1, 0.62f};
+                draw.rotateZ = true;
+                draw.turn = fixedTurn(spawn.negative ? 0xc000 : 0x4000);
+            } else {
+                draw.anchor = {float(axis), center, 1, 0.62f};
+                if (spawn.negative) {
+                    draw.rotateZ = true;
+                    draw.turn = {-4096, 0};
+                }
+            }
+        }
+        for (const auto &ball : stage.ironBalls) {
+            int radius = ball.large ? 32 : 16;
+            int x = ball.body.x - int(view.x) * Body::unit;
+            int y = ball.body.y - int(view.y) * Body::unit - (ball.large ? 26 * Body::unit : ball.drawHeight);
+            if (x > -radius * Body::unit && x < (256 + radius) * Body::unit && y > -radius * Body::unit &&
+                y < (192 + radius) * Body::unit) {
+                auto &draw = visible.emplace_back(ironBalls[ball.large]);
+                draw.anchor = {x / float(Body::unit), y / float(Body::unit), 1, 0.62f};
+                draw.turn = fixedTurn(ball.angle);
+            }
         }
     }
-    for (auto &pad : stage.launchers) {
-        float x = pad.top.x - view.x, y = pad.top.y + 12 - view.y;
-        if (x < -22 || x > 278 || y < -16 || y > 216) {
-            continue;
+    if (stage.hasMechanisms(Stage::WheelsAndLaunchers)) {
+        for (const auto &w : stage.wheels) {
+            if (!w.active) {
+                continue;
+            }
+            int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
+            if (x < -144 || x > 400 || y < -104 || y > 296) {
+                continue;
+            }
+            if (x >= -96 && x <= 352 && y >= -96 && y <= 288) {
+                auto &draw = visible.emplace_back(axle);
+                draw.anchor = {float(x), float(y), 1, 0.66f};
+                draw.turn = w.turn;
+            }
+            // DrawAtFourOffsets truncates the DS coordinates before
+            // projecting. Screen Y increases in the opposite direction.
+            for (unsigned arm = 0; arm < 4; ++arm) {
+                auto [dx, dy] = w.offset(arm);
+                int px = x + (dx >> 12), py = y - (-dy >> 12);
+                if (px > -48 && px < 304 && py > -8 && py < 200) {
+                    visible.emplace_back(wheelPlatform).anchor = {float(px), float(py), 1, 0.65f};
+                }
+            }
         }
-        auto draw = launcher;
-        draw.anchor = {x, y, 1, 0.56f};
-        draw.turn = fixedTurn(pad.angle);
-        draw.scaleY = -pad.depression / 4096.f;
-        visible.push_back(draw);
+        for (auto &s : stage.seesaws) {
+            if (!s.active) {
+                continue;
+            }
+            int x = s.pivot.x - int(view.x), y = s.pivot.y - int(view.y);
+            if (x >= -144 && x <= 256 + 144 && y >= -112 && y <= 192 + 112) {
+                auto draw = board;
+                draw.anchor = {float(x), float(y), 1, 0.65f};
+                draw.turn = s.turn;
+                visible.push_back(draw);
+            }
+        }
+        if (!stage.activeStones.empty()) {
+            for (const auto &set : stoneSets) {
+                if (set.room != &stage.room()) {
+                    continue;
+                }
+                for (unsigned i : stage.activeStones) {
+                    auto &m = stage.stones[i];
+                    auto &s = set.room->stones[i];
+                    int x = ((m.x + 2048) >> 12) - int(view.x);
+                    if (x >= 256 || x + s.width <= 0) {
+                        continue;
+                    }
+                    int y = ((m.y + 2047) >> 12) - int(view.y);
+                    if (y >= 192 || y + s.height <= 0) {
+                        continue;
+                    }
+                    auto &draw = visible.emplace_back(set.poses[i]);
+                    draw.anchor = {float(x), float(y), 1, 0.65f};
+                }
+                break;
+            }
+        }
+        for (auto &pad : stage.launchers) {
+            float x = pad.top.x - view.x, y = pad.top.y + 12 - view.y;
+            if (x < -22 || x > 278 || y < -16 || y > 216) {
+                continue;
+            }
+            auto draw = launcher;
+            draw.anchor = {x, y, 1, 0.56f};
+            draw.turn = fixedTurn(pad.angle);
+            draw.scaleY = -pad.depression / 4096.f;
+            visible.push_back(draw);
+        }
     }
 }
 
