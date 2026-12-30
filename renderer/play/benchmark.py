@@ -551,6 +551,8 @@ def compare_course(args, player, movie):
                 state = tuple(fields[k] for k in ('player', 'coins', 'deaths', 'form'))
                 if route != 'run':
                     state += fields['stomps'], fields['star_mask'], fields['pipes']
+                # Door counts and exit views are checked separately below.
+                # The Ghost House routes keep four stomps after the pumpkin room.
                 target = {
                     'run': ('958,467', '9', '1', 'small'),
                     'hill': ('2047,480', '16', '0', 'super', '1', '1', '0'),
@@ -581,9 +583,9 @@ def compare_course(args, player, movie):
                     'parlor': ('1814,1264', '10', '0', 'super', '0', '0', '0'),
                     'pumpkin': ('1920,1264', '18', '0', 'super', '4', '1', '0'),
                     'gallery': ('1608,960', '18', '0', 'super', '4', '3', '0'),
-                    'stairwell': ('216,960', '18', '0', 'super', '5', '3', '0'),
-                    'haunt': ('1672,208', '18', '0', 'super', '6', '3', '0'),
-                    'shortcut': ('744,224', '18', '0', 'super', '5', '3', '0'),
+                    'stairwell': ('216,960', '18', '0', 'super', '4', '3', '0'),
+                    'haunt': ('1672,208', '18', '0', 'super', '4', '3', '0'),
+                    'shortcut': ('744,224', '18', '0', 'super', '4', '3', '0'),
                     'coral-run': ('1224,496', '97', '0', 'small', '0', '1', '1'),
                     'surge-run': ('1712,34', '0', '0', 'small', '0', '1', '1'),
                     'lagoon-run': ('760,224', '9', '0', 'small', '0', '1', '2'),
@@ -592,9 +594,9 @@ def compare_course(args, player, movie):
                     'parlor-run': ('1814,1264', '19', '0', 'super', '0', '0', '0'),
                     'pumpkin-run': ('1920,1264', '27', '0', 'super', '4', '1', '0'),
                     'gallery-run': ('1608,960', '27', '0', 'super', '4', '3', '0'),
-                    'stairwell-run': ('216,960', '27', '0', 'super', '5', '3', '0'),
-                    'haunt-run': ('1672,208', '27', '0', 'super', '6', '3', '0'),
-                    'shortcut-run': ('744,224', '27', '0', 'super', '5', '3', '0'),
+                    'stairwell-run': ('216,960', '27', '0', 'super', '4', '3', '0'),
+                    'haunt-run': ('1672,208', '27', '0', 'super', '4', '3', '0'),
+                    'shortcut-run': ('744,224', '27', '0', 'super', '4', '3', '0'),
                     'tower3': ('385,448', '0', '0', 'small', '2', '0', '0'),
                     'fence-run': ('1360,2248', '93', '0', 'small', '0', '0', '0'),
                     'dodge-run': ('1382,2088', '93', '0', 'small', '0', '0', '0'),

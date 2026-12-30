@@ -358,9 +358,9 @@ class CourseBenchmark(unittest.TestCase):
                         'parlor': ('1814,1264', 10, 'super', 0, 0, 0, 0),
                         'pumpkin': ('1920,1264', 18, 'super', 4, 1, 0, 0),
                         'gallery': ('1608,960', 18, 'super', 4, 3, 0, 0),
-                        'stairwell': ('216,960', 18, 'super', 5, 3, 0, 0),
-                        'haunt': ('1672,208', 18, 'super', 6, 3, 0, 14200),
-                        'shortcut': ('744,224', 18, 'super', 5, 3, 0, 14950),
+                        'stairwell': ('216,960', 18, 'super', 4, 3, 0, 0),
+                        'haunt': ('1672,208', 18, 'super', 4, 3, 0, 14200),
+                        'shortcut': ('744,224', 18, 'super', 4, 3, 0, 14950),
                         'coral-run': ('1224,496', 97, 'small', 0, 1, 1, 0),
                         'surge-run': ('1712,34', 0, 'small', 0, 1, 1, 0),
                         'lagoon-run': ('760,224', 9, 'small', 0, 1, 2, 20700),
@@ -369,9 +369,9 @@ class CourseBenchmark(unittest.TestCase):
                         'parlor-run': ('1814,1264', 19, 'super', 0, 0, 0, 0),
                         'pumpkin-run': ('1920,1264', 27, 'super', 4, 1, 0, 0),
                         'gallery-run': ('1608,960', 27, 'super', 4, 3, 0, 0),
-                        'stairwell-run': ('216,960', 27, 'super', 5, 3, 0, 0),
-                        'haunt-run': ('1672,208', 27, 'super', 6, 3, 0, 14200),
-                        'shortcut-run': ('744,224', 27, 'super', 5, 3, 0, 14950),
+                        'stairwell-run': ('216,960', 27, 'super', 4, 3, 0, 0),
+                        'haunt-run': ('1672,208', 27, 'super', 4, 3, 0, 14200),
+                        'shortcut-run': ('744,224', 27, 'super', 4, 3, 0, 14950),
                         'tower3': ('385,448', 0, 'small', 2, 0, 0, 22050),
                         'fence-run': ('1360,2248', 93, 'small', 0, 0, 0, 0),
                         'dodge-run': ('1382,2088', 93, 'small', 0, 0, 0, 0),
@@ -433,6 +433,8 @@ class CourseBenchmark(unittest.TestCase):
                     one_up = int((route in ('finish', 'stars', 'haunt', 'haunt-run')) != (fault == 'one_up'))
                     checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
+                    if fault == 'stomps':
+                        stomps = doors
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
@@ -834,6 +836,15 @@ class CourseBenchmark(unittest.TestCase):
         for fault in ('state', 'view', 'checkpoint', 'one_up', 'doors', 'star'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'stairwell')
+
+    def test_ghost_house_stomps_and_doors(self):
+        # All four stomps happen in the pumpkin room. Room transfers
+        # increase the door count independently, even on linked runs.
+        for course in ('stairwell', 'haunt', 'shortcut'):
+            for route in (course, course + '-run'):
+                for fault in ('stomps', 'doors'):
+                    with self.subTest(route=route, fault=fault), self.assertRaises(SystemExit):
+                        self.compare(fault, route)
 
     def test_haunt_round_trip(self):
         self.compare(route='haunt')
