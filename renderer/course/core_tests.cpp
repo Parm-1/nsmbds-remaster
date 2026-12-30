@@ -4281,15 +4281,33 @@ static void reserveRoute(const Cartridge &cart) {
     auto room = std::make_unique<Course>();
     cart.load({1, 1, 1}, *room);
     Stage s(*room);
+    // USA boot, starting at frame 4200. Include scroll registers, scalar
+    // speed (which can differ from the wall-clipped step) and both powers.
+    std::uint32_t reference = 2166136261u;
     for (unsigned i = 0; i < ReserveRoute::ticks; ++i) {
         if (ReserveRoute::release(i)) {
             CHECK(s.useReserve());
         }
         s.step(ReserveRoute::input(i));
         bool stored = (i >= 917 && i < 1056) || (i >= 1162 && i < 1366);
-        if (i >= 1256) {
-            CHECK(s.form == (i < 1474 ? Form::Small : Form::Super));
+        auto view = s.camera();
+        for (int value : {int(view.x), int(view.y), s.player.x, s.player.y, s.player.vx, -s.player.vy, int(s.coins),
+                          int(s.storedPower()), int(s.form)}) {
+            reference = (reference ^ std::uint32_t(value)) * 16777619u;
         }
+        if (i == 69 || i == 899) {
+            CHECK(s.enemies.empty());
+        } else if (i == 70 || i == 900) {
+            CHECK(s.enemies.size() == 1 && s.enemies[0].x == (i == 70 ? 392 : 1000) * Body::unit);
+        } else if (i == 950 || i == 1213) {
+            // First projected step on each side of the hill.
+            CHECK(s.enemies.size() == 1);
+            CHECK(s.enemies[0].x == (i == 950 ? 3993818 : 3470670));
+            CHECK(s.enemies[0].y == (i == 950 ? 1964141 : 1901913));
+            CHECK(s.enemies[0].vx == -Body::unit / 2);
+        }
+        bool small = i < 291 || (i >= 1263 && i < 1474);
+        CHECK(s.form == (small ? Form::Small : Form::Super));
         CHECK(s.storedPower() == (stored ? Reward::Mushroom : Reward::None));
         if (i == 871 || i == 916 || (i >= 1056 && i <= 1161)) {
             CHECK(s.items.size() == 1 && s.items[0].kind == Reward::Mushroom);
@@ -4305,6 +4323,7 @@ static void reserveRoute(const Cartridge &cart) {
             }
         }
     }
+    CHECK(reference == 0x913f456au);
     CHECK(!s.deaths && s.form == Form::Super && s.items.empty() && s.coins == 16);
     CHECK(s.player.x == 3328575 && s.player.row() == 480);
     s.restart();
@@ -4792,6 +4811,7 @@ static void route(const Cartridge &cart, bool stars) {
     unsigned tiles = 0, phases = 0;
     std::uint32_t castle = 2166136261u;
     auto length = stars ? Controls::starTicks : Controls::finishTicks;
+    std::uint32_t scroll = 2166136261u;
     unsigned poundPhases = 0, coinPhases = 0;
     for (unsigned tick = 0; tick < length; ++tick) {
         CHECK(!stage.cleared());
@@ -4846,16 +4866,22 @@ static void route(const Cartridge &cart, bool stars) {
                            int(stage.room().address.area), int(camera.x), int(camera.y)}) {
             hash = (hash ^ std::uint32_t(value)) * 16777619u;
         }
+        // Compare the original scroll registers, including black room
+        // swaps. The native view stays full size during the victory zoom.
+        if (tick < length - 256 || tick >= length - 72) {
+            scroll = ((scroll ^ camera.x) * 16777619u ^ camera.y) * 16777619u;
+        }
         if (!stars && tick + 1 == Controls::pipeTicks) {
             CHECK(stage.seconds() == 368 && castle == 0x0cfdba7eu);
-            CHECK(hash == 0x6d7f7004u && stage.coins == 26 && stage.transfers == 2);
+            CHECK(hash == 0xef766fc2u && stage.coins == 26 && stage.transfers == 2);
         }
         stage.dirty.clear();
     }
     CHECK(reference == 0x68d5fc6cu);
     CHECK(castle == (stars ? 0x34f9e115u : 0xeb764437u));
     CHECK(phases == (2u << unsigned(Finish::Clear)) - 1);
-    CHECK(hash == (stars ? 0xa99615d5u : 0x6f01d306u));
+    CHECK(scroll == (stars ? 0x691fbf6du : 0xe36062efu));
+    CHECK(hash == (stars ? 0x168583d3u : 0xef180e94u));
     CHECK(coinPhases == (2u << unsigned(StarCoin::Phase::Fall)) - 1);
     CHECK(poundPhases == (stars ? (2u << unsigned(GroundPound::Phase::Land)) - 1 : 1));
     CHECK(!stage.seconds() && stage.goal.timeBonus == (stars ? 17600u : 18050u));
@@ -8656,48 +8682,48 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
         CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
         CHECK(!stage.stairs.raised && stage.stairs.step == 3);
     } else if (route.name == "foyer-run") {
-        CHECK(skipped == (prepare ? 6371u : 0u));
+        CHECK(skipped == (prepare ? 6363u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 1691600 && stage.player.y == 1216 * Body::unit && stage.ticks == 407);
         CHECK(stage.coins == 9 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
         CHECK(stage.sandButtons.front().remaining == 364);
     } else if (route.name == "lagoon-run") {
-        CHECK(skipped == (prepare ? 6361u : 0u));
+        CHECK(skipped == (prepare ? 6353u : 0u));
         CHECK(stage.cleared() && stage.room().reefCourse() && stage.atCheckpoint() && stage.transfers == 2);
         CHECK(stage.coins == 9 && stage.completedStars == 15 && stage.extraLives == 4 && stage.starCoinMask == 1);
         CHECK(stage.goal.points == 200 && stage.goal.timeBonus == 20700 && !stage.goal.oneUp);
     } else if (route.name == "surge-run") {
-        CHECK(skipped == (prepare ? 6188u : 0u));
+        CHECK(skipped == (prepare ? 6180u : 0u));
         CHECK(stage.room().reefCourse() && stage.room().underwater && stage.atCheckpoint() && stage.transfers == 1);
         CHECK(stage.player.x == 7015104 && stage.player.y == 142400 && stage.swimming);
         CHECK(!stage.coins && stage.completedStars == 15 && stage.extraLives == 4 && stage.starCoinMask == 1);
     } else if (route.name == "coral-run") {
-        CHECK(skipped == (prepare ? 6188u : 0u));
+        CHECK(skipped == (prepare ? 6180u : 0u));
         CHECK(stage.room().reefCourse() && stage.room().underwater && stage.transfers == 1);
         CHECK(stage.player.x == 1224 * Body::unit && stage.player.y == 496 * Body::unit && stage.player.grounded);
         CHECK(stage.coins == 97 && stage.completedStars == 15 && stage.extraLives == 3 && stage.starCoinMask == 1);
     } else if (route.name == "reef-run") {
         // The simultaneous camera and room change saves one otherwise
         // redundant frame during the blackout (6,080 before 3-3, 108 here).
-        CHECK(skipped == (prepare ? 6188u : 0u));
+        CHECK(skipped == (prepare ? 6180u : 0u));
         CHECK(stage.room().reefCourse() && stage.room().underwater && stage.transfers == 1);
         CHECK(stage.player.x == 1222320 && stage.player.y == 700256 && stage.swimming && stage.ticks == 359);
         CHECK(stage.coins == 94 && stage.completedStars == 15 && stage.extraLives == 3 && !stage.starCoinMask);
     } else if (route.name == "tower3-run") {
-        CHECK(skipped == (prepare ? 6080u : 0u));
+        CHECK(skipped == (prepare ? 6072u : 0u));
         CHECK(stage.cleared() && stage.room().netArena() && stage.boss.phase == TowerBoss::Gone);
         CHECK(stage.doors == 3 && stage.ticks == 3328 && stage.goal.timeBonus == 22050);
         CHECK(stage.coins == 93 && stage.stomps == 2 && stage.completedStars == 15 && stage.extraLives == 3);
         CHECK(stage.player.x == 1579936 && stage.player.y == 448 * Body::unit && stage.player.grounded);
     } else if (route.name == "loft-run") {
-        CHECK(skipped == (prepare ? 5585u : 0u));
+        CHECK(skipped == (prepare ? 5577u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.room().viewId == 3 && stage.doors == 2 && stage.ticks == 1856 && stage.seconds() == 459);
         CHECK(stage.coins == 93 && !stage.stomps && stage.completedStars == 15 && stage.extraLives == 3);
         CHECK(stage.player.grounded && !stage.net.active && !stage.net.behind);
         CHECK(stage.player.x == 1064 * Body::unit && stage.player.y == 1120 * Body::unit);
     } else if (route.name == "doorway-run") {
-        CHECK(skipped == (prepare ? 5559u : 0u));
+        CHECK(skipped == (prepare ? 5551u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.room().viewId == 2 && stage.doors == 1 && stage.ticks == 1361 && stage.seconds() == 470);
         CHECK(stage.coins == 93 && !stage.stomps && stage.completedStars == 15 && stage.extraLives == 3);
@@ -8705,7 +8731,7 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
         CHECK(stage.player.x == 202640 && stage.player.y == 1864 * Body::unit);
     } else if (route.name == "fence-run" || route.name == "dodge-run") {
         bool dodge = route.name == "dodge-run";
-        CHECK(skipped == (prepare ? 5507u : 0u));
+        CHECK(skipped == (prepare ? 5499u : 0u));
         CHECK(!stage.cleared() && stage.room().netTower() && !stage.atCheckpoint());
         CHECK(stage.ticks + 1 == (dodge ? Controls::dodgeTicks : Controls::fenceTicks));
         CHECK(stage.coins == 93 && !stage.stomps && stage.completedStars == 15 && stage.extraLives == 3);
@@ -8713,77 +8739,77 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
         int x = dodge ? 1382 * Body::unit + Body::unit / 2 : 1360 * Body::unit;
         CHECK(stage.player.x == x && stage.player.y == (dodge ? 2088 : 2248) * Body::unit);
     } else if (route.name == "skyway-run") {
-        CHECK(skipped == (prepare ? 5471u : 0u));
+        CHECK(skipped == (prepare ? 5463u : 0u));
         CHECK(!stage.deaths);
         CHECK(stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
         CHECK(stage.ticks == 2898 && stage.coins == 93 && stage.stomps == 2 && stage.completedStars == 14);
         CHECK(stage.starCoinMask == 2 && stage.goal.timeBonus == 17250 && stage.extraLives == 3);
         CHECK(stage.player.x == 21790720 && stage.player.y == 1966080);
     } else if (route.name == "treetops-run") {
-        CHECK(skipped == (prepare ? 5396u : 0u));
+        CHECK(skipped == (prepare ? 5388u : 0u));
         CHECK(!stage.cleared() && stage.room().treetopsCourse() && stage.atCheckpoint());
         CHECK(stage.ticks == 739 && stage.coins == 85 && stage.stomps == 1 && stage.completedStars == 14);
         CHECK(stage.player.x == 7750009 && stage.player.y == 1966080);
     } else if (route.name == "coast-run") {
-        CHECK(skipped == (prepare ? 5396u : 0u));
+        CHECK(skipped == (prepare ? 5388u : 0u));
         CHECK(stage.cleared() && stage.atCheckpoint() && stage.ticks == 4351 && stage.transfers == 2);
         CHECK(stage.player.x == 1998848 && stage.player.y == 917504 && stage.completedStars == 14 &&
               stage.coins == 82 && stage.extraLives == 3 && stage.goal.timeBonus == 10650);
     } else if (route.name == "jets-run") {
-        CHECK(skipped == (prepare ? 5224u : 0u));
+        CHECK(skipped == (prepare ? 5216u : 0u));
         CHECK(stage.atCheckpoint() && !stage.cleared() && stage.room().underwater && stage.swimming &&
               stage.ticks == 2756 && stage.transfers == 1);
         CHECK(stage.player.x == 10784128 && stage.player.y == 2008384 && stage.completedStars == 14 &&
               stage.coins == 80);
     } else if (route.name == "shoal-run") {
-        CHECK(skipped == (prepare ? 5224u : 0u));
+        CHECK(skipped == (prepare ? 5216u : 0u));
         CHECK(stage.atCheckpoint() && !stage.cleared() && stage.room().underwater && stage.swimming &&
               stage.ticks == 1556 && stage.transfers == 1);
         CHECK(stage.player.x == 5407264 && stage.player.y == 1607488 && stage.completedStars == 14 &&
               stage.coins == 79);
     } else if (route.name == "shore-run") {
-        CHECK(skipped == (prepare ? 5224u : 0u));
+        CHECK(skipped == (prepare ? 5216u : 0u));
         CHECK(!stage.cleared() && stage.room().underwater && stage.swimming && stage.ticks == 356 &&
               stage.transfers == 1);
         CHECK(stage.player.x == 1345984 && stage.player.y == 1805456 && stage.completedStars == 14 &&
               stage.coins == 78);
     } else if (route.name == "mummy-run") {
-        CHECK(skipped == (prepare ? 5114u : 0u));
+        CHECK(skipped == (prepare ? 5106u : 0u));
         CHECK(stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 2 &&
               stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 4728 && stage.doors == 2 &&
               stage.goal.timeBonus == 21200 && stage.player.column() == 1012);
     } else if (route.name == "tomb-run") {
-        CHECK(skipped == (prepare ? 4382u : 0u));
+        CHECK(skipped == (prepare ? 4374u : 0u));
         CHECK(!stage.cleared() && stage.room().mummyRoom() && stage.atCheckpoint() && stage.stomps == 1 &&
               stage.completedStars == 14 && stage.coins == 78 && stage.ticks == 3137 && stage.doors == 2 &&
               stage.player.x == 2457424);
     } else if (route.name == "barrage-run") {
-        CHECK(skipped == (prepare ? 4250u : 0u));
+        CHECK(skipped == (prepare ? 4242u : 0u));
         CHECK(!stage.cleared() && stage.room().batteryHall() && stage.atCheckpoint() && stage.stomps == 1 &&
               stage.completedStars == 14 && stage.coins == 75 && stage.ticks == 2044 && stage.player.x == 3911024);
     } else if (route.name == "iron-run") {
-        CHECK(skipped == (prepare ? 4239u : 0u));
+        CHECK(skipped == (prepare ? 4231u : 0u));
         CHECK(!stage.cleared() && stage.room().address.area == 2 && stage.atCheckpoint() &&
               stage.completedStars == 14 && stage.coins == 75 && stage.doors == 1 && stage.ticks == 1366);
     } else if (route.name == "drift-run") {
-        CHECK(skipped == (prepare ? 4122u : 0u));
+        CHECK(skipped == (prepare ? 4114u : 0u));
         CHECK(stage.cleared() && stage.room().skyLiftCourse() && stage.completedStars == 14 && stage.coins == 61 &&
               !stage.doors && stage.transfers == 2 && stage.goal.timeBonus == 6200);
     } else if (route.name == "blocks-run") {
-        CHECK(skipped == (prepare ? 3584u : 0u));
+        CHECK(skipped == (prepare ? 3576u : 0u));
         CHECK(stage.cleared() && stage.room().blockCourse() && stage.completedStars == 14 && stage.coins == 48 &&
               !stage.doors && stage.transfers == 1 && stage.goal.timeBonus == 18200);
     } else if (route.name == "wheels-run") {
-        CHECK(skipped == (prepare ? 3375u : 0u));
+        CHECK(skipped == (prepare ? 3367u : 0u));
         CHECK(stage.cleared() && stage.room().secondTower() && stage.completedStars == 14 && stage.coins == 31 &&
               stage.doors == 1 && stage.transfers == 2 && stage.goal.timeBonus == 11200);
     } else if (route.name == "castle") {
-        CHECK(skipped == (prepare ? 1625u : 0u));
+        CHECK(skipped == (prepare ? 1617u : 0u));
         CHECK(!stage.cleared() && stage.atCheckpoint() && stage.completedStars == 12 && stage.starCoinMask == 2 &&
               stage.coins == 57 && stage.stomps == 2 && stage.seconds() == 456 && stage.player.column() == 4280 &&
               stage.player.row() == 432);
     } else {
-        CHECK(skipped == (prepare ? 1487u : 0u));
+        CHECK(skipped == (prepare ? 1479u : 0u));
         CHECK(stage.cleared() && stage.coins == 17 && stage.starCoinMask == 7 && stage.doors == 3 &&
               stage.goal.timeBonus == 19600);
     }

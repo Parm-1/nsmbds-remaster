@@ -23,6 +23,9 @@ struct Course {
     unsigned objects;
     std::uint16_t startTime = 0;
     Address address{};
+    bool openingCourse() const {
+        return address.world == 1 && address.course == 1;
+    }
     bool firstDesertCourse() const {
         return address.world == 2 && address.course == 1;
     }
@@ -96,10 +99,10 @@ struct Course {
         return secondTower() && address.area == 1 && viewId == 1;
     }
     bool usesCameraLead() const {
-        return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
-               wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || beachCourse() ||
-               treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+        return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
+               skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
+               beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
+               ghostExit() || netTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);

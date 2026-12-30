@@ -2153,9 +2153,10 @@ class Stage {
     bool skidding = false;
     bool wasGrounded = false;
     struct {
-        bool lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms, contactEnemies, mechanisms,
-            desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower, holdSlide,
-            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop;
+        bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms,
+            contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
+            secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
+            timedTerrain, rightStop;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterTimedDoor(const Body &before);
@@ -2341,7 +2342,7 @@ class Stage {
     unsigned flags(int x, int y) const;
     // True when the descending foot caught a corner at the side probe.
     enum class Probes { Player, BothFeet, CenterFoot, Flung };
-    template <Probes kind> bool move(Body &b);
+    template <Probes kind, typename Actor> bool move(Actor &b);
     void replace(int x, int y, std::uint16_t tile);
     void spawn(Course::ViewOrigin);
     bool treetopsBeat() const;
@@ -2367,7 +2368,7 @@ public:
         Walker(Body b) : Body(b) {}
         Walker(int x, int y, int vx = 0) : Body{x, y, vx} {}
         unsigned origin = 0;
-        std::int16_t capAngle = 0;
+        std::int16_t groundAngle = 0;
         bool winged = false;
         std::uint8_t turn = 0, facingFrames = 0, hops = 0, wait = 0, animation = 0;
     };

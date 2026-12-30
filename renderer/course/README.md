@@ -214,8 +214,16 @@ The optional ROM run checks the main exits through World 2-6, the scrolling lift
 
 | Route | Ticks | State checksum | Actor tiles | Star Coins | Time bonus |
 | --- | ---: | --- | ---: | ---: | ---: |
-| `finish` | 2,725 | `6f01d306` | 73,564 | 1 | 18,050 |
-| `stars` | 3,116 | `a99615d5` | 85,950 | 3 | 17,600 |
+| `finish` | 2,725 | `ef180e94` | 71,963 | 1 | 18,050 |
+| `stars` | 3,116 | `168583d3` | 85,677 | 3 | 17,600 |
+
+### World 1-1 camera and enemy timing
+
+Both rooms use the [horizontal lead](../../src/ov000/tile_map_view_ov000.cpp) from the DS game. The view looks up to 32 pixels ahead, relaxes against a scroll limit and stays at the same height through high jumps. A pipe latches the destination scroll on the final black frame. The [native simulation](movement.cpp) checks the previous view when activating walkers. A newly visible Goomba stands still for one update. On slopes it projects its speed along the ground using the original fixed-point angles.
+
+The [ROM tests](core_tests.cpp) compare both routes with scroll values from a clean USA boot starting at frame 4,200. The standard finish matches for 2,541 updates and the three-Star-Coin detour for 2,932. The scroll check excludes the 184-update victory zoom in each route. The native view stays full size while the DS zooms in. The state checksums above still cover each complete replay.
+
+The [reserve route](test_scene.hpp) also checks all 1,600 updates of player position, scalar speed, vertical velocity, coins, form, stored item and camera position. It checks each slope and the first hit after the Mushroom returns to the reserve.
 
 ### Moving walls on Vulkan
 

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 namespace native {
@@ -336,6 +337,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets;
+    roomRules.opening = course->openingCourse();
+    roomRules.deferredSpawn = roomRules.treetops || roomRules.opening;
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
@@ -622,6 +625,12 @@ void Stage::place(const Course::Entrance *entry) {
         cameraX = at.x - 96;
         leadLimited = cameraX <= course->left;
     }
+    if (roomRules.opening && entranceStep) {
+        // The view already advanced once against the left stop before
+        // the first controllable step. The course clock is running.
+        cameraLead -= unit / 2;
+        entranceStep = false;
+    }
     if (roomRules.launchCamera) {
         cameraY = course->top + course->height - 192;
         upperFollow = course->walking.upper * unit;
@@ -732,15 +741,16 @@ void Stage::place(const Course::Entrance *entry) {
                 break;
         }
     }
-    if (course->beachCourse() && course->goal) {
+    if (roomRules.opening || (course->beachCourse() && course->goal)) {
         cameraY = course->top + course->height - 192;
     }
     // Spawn records are sorted by X. At a mid-course entrance the
     // camera can uncover new records on either side of the player.
     const auto &walkers = course->walkers;
-    firstWalker = next = std::lower_bound(walkers.begin(), walkers.end(), viewOrigin().x - 64,
-                                          [](const auto &p, int edge) { return p.x < edge; }) -
-                         walkers.begin();
+    firstWalker = next =
+        std::lower_bound(walkers.begin(), walkers.end(), viewOrigin().x - (roomRules.opening ? 56 : 64),
+                         [](const auto &p, int edge) { return p.x < edge; }) -
+        walkers.begin();
     spawn(viewOrigin());
     if (!currents.empty()) {
         int left = viewOrigin().x;
@@ -1836,7 +1846,7 @@ g3::Camera Stage::camera(bool collision) const {
             // These exits latch the new scroll registers during the
             // last fully black frame before the player changes rooms.
             const auto &target = *transit.destination;
-            if (target.coastCourse() && target.goal) {
+            if (target.openingCourse() || (target.coastCourse() && target.goal)) {
                 view =
                     target.camera(transit.exit->position().x - 128, target.top + target.height - 192, ticks, collision);
             } else if (target.blockCourse() || (target.skyLiftCourse() && target.goal)) {
@@ -2954,17 +2964,17 @@ void Stage::spawn(Course::ViewOrigin view) {
             enemy.winged = p.winged;
         }
     };
-    // The camera trails the player on a reversal. Allow the same
-    // 208-pixel approach from the left without scanning visited spawns.
-    while (firstWalker && course->walkers[firstWalker - 1].x >= player.column() - 208) {
+    // The opening course checks both edges of the previous view.
+    // The fallback follow camera uses the player's approach from the left.
+    int left = roomRules.opening ? view.x - 56 : player.column() - 208;
+    while (firstWalker && course->walkers[firstWalker - 1].x >= left) {
         walker(course->walkers[--firstWalker]);
     }
-    // Cache the earliest column that can expose either next spawn.
-    // A walker behind the entrance depends directly on player position.
-    nextActorX = firstWalker ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
-    // Normal walker tests exclude the right edge. In 3-2 both
-    // walkers and red Koopas include the 56-pixel boundary.
-    int walkerReach = 256 + (roomRules.treetops ? 56 : (roomRules.dune ? 56 : 64) - 1);
+    // With a known left margin the reverse cursor can be checked
+    // independently. Otherwise a spawn behind us depends on the player.
+    nextActorX = firstWalker && !roomRules.opening ? std::numeric_limits<int>::min() : std::numeric_limits<int>::max();
+    // Actors created after the walk pass include the 56-pixel boundary.
+    int walkerReach = 256 + (roomRules.deferredSpawn ? 56 : (roomRules.dune ? 56 : 64) - 1);
     while (next < course->walkers.size()) {
         auto &at = course->walkers[next];
         int edge = at.x - walkerReach + (at.winged ? 2 : 0);
@@ -2988,7 +2998,7 @@ void Stage::spawn(Course::ViewOrigin view) {
                 break;
             }
         } else {
-            int reach = roomRules.treetops ? 56 : margin + (p.winged ? wingWidth / unit : 4);
+            int reach = roomRules.deferredSpawn ? 56 : margin + (p.winged ? wingWidth / unit : 4);
             int edge = p.x - 256 - reach;
             if (view.x < edge) {
                 nextActorX = std::min(nextActorX, edge);
@@ -3420,7 +3430,7 @@ void Stage::walkPokey(Body &b) {
 // Side sensors leave room for the feet to clear a step during a jump.
 // The caller knows which sensors are present. Specialize the shared
 // collision rules so walkers and items never run player-only checks.
-template <Stage::Probes kind> bool Stage::move(Body &b) {
+template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     constexpr bool controlled = kind == Probes::Player;
     constexpr bool flung = kind == Probes::Flung;
     constexpr bool centerFoot = kind == Probes::CenterFoot || flung;
@@ -3433,6 +3443,14 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // WorldObject::AdvancePosAlongAngle projects the step, preserving
     // the scalar speed for the next tick and for jump-speed selection.
     int x = b.x + b.vx, y = b.y + b.vy;
+    if constexpr (std::is_same_v<Actor, Walker>) {
+        // ReactiveObject::AdvancePositionByAngle uses the previous
+        // ground contact. Keep the original speed for wall reversals.
+        if (b.groundAngle) {
+            x = b.x + scaled(b.vx, turnAt(b.groundAngle)[0]);
+            b.groundAngle = 0;
+        }
+    }
     // TileContact supplies a separate surface velocity in quicksand.
     // Apply it once, including on the tick the player jumps out.
     if (controlled && sinking) {
@@ -3669,6 +3687,11 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             }
             if (surface >= b.y - 6 * unit && surface <= y + (grounded ? 6 * unit : 0)) {
                 y = surface;
+                if constexpr (std::is_same_v<Actor, Walker>) {
+                    if (roomRules.opening) {
+                        b.groundAngle = slopeAngles[shape & 255];
+                    }
+                }
                 if (controlled) {
                     floorShape = shape & 255;
                     // SlotPlayer::TryStartSlip. Type 7 forces a slide
@@ -6429,7 +6452,7 @@ void Stage::advanceGoal(Controls input) {
         }
         if (goal.phase <= Finish::Land) {
             int x = p.x;
-            if (goal.phase == Finish::Grab && goal.frame == 3 && course->ghostExit()) {
+            if (goal.phase == Finish::Grab && goal.frame == 3 && (roomRules.opening || course->ghostExit())) {
                 x = pole.x * unit;
             }
             cameraX = (x + cameraLead - 128 * unit) >> 12;
@@ -6437,7 +6460,9 @@ void Stage::advanceGoal(Controls input) {
     } else {
         cameraX = std::clamp(view.x, p.column() - 112, p.column() - 64);
     }
-    cameraY = std::clamp(view.y, p.row() - 176, p.row() - 48);
+    if (!roomRules.opening) {
+        cameraY = std::clamp(view.y, p.row() - 176, p.row() - 48);
+    }
 }
 
 bool Stage::checkpointSide() const {
@@ -7676,7 +7701,8 @@ void Stage::step(Controls input) {
     }
     if (course->goal && tryGoal()) {
         if (roomRules.lead) {
-            followHall(p.x, before.x, p.vx);
+            // The camera samples the tile step before the flagpole snap.
+            followHall(roomRules.opening ? tileX : p.x, before.x, p.vx);
         }
         return;
     }
@@ -7765,7 +7791,7 @@ void Stage::step(Controls input) {
             if (x != tileX && course->ghostExit()) {
                 x = tileX;
             }
-            followHall(x, before.x, roomRules.walkingBounds ? before.vx : p.vx);
+            followHall(x, before.x, roomRules.walkingBounds || roomRules.opening ? before.vx : p.vx);
         }
         if (!course->sideExits.empty()) {
             crossSideExit(before);
@@ -7822,7 +7848,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (cameraX >= nextActorX && !roomRules.treetops) {
+    if (cameraX >= nextActorX && !roomRules.deferredSpawn) {
         spawn(viewOrigin());
     }
     int bottom = (course->top + course->height + 24) * unit;
@@ -7915,6 +7941,7 @@ void Stage::step(Controls input) {
             nextActorX = std::numeric_limits<int>::min();
             return true;
         }
+        int previousX = e.x, previousY = e.y;
         if (e.winged) {
             advanceWinged(e);
         } else {
@@ -7924,7 +7951,7 @@ void Stage::step(Controls input) {
                 e.vx = 0;
             }
             if (roomRules.treetops) {
-                walkOnMushroom(e, e.capAngle);
+                walkOnMushroom(e, e.groundAngle);
                 if (treetopsBeat() && e.grounded) {
                     e.vy = -2 * unit;
                 }
@@ -7959,8 +7986,13 @@ void Stage::step(Controls input) {
             return true;
         }
         constexpr auto box = gGoombaColliderParams;
-        int top = e.y - box.y - box.halfHeight;
-        if (std::abs(e.x + box.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top || p.y - e.y >= height() - unit) {
+        // The opening course resolves the player's new position against
+        // the collider sampled before the walker advanced.
+        int contactX = roomRules.opening ? previousX : e.x;
+        int contactY = roomRules.opening ? previousY : e.y;
+        int top = contactY - box.y - box.halfHeight;
+        if (std::abs(contactX + box.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top ||
+            p.y - contactY >= height() - unit) {
             return false;
         }
         if (star) {
@@ -7999,8 +8031,9 @@ void Stage::step(Controls input) {
         died = true;
         return false;
     });
-    // In 3-2 newly visible actors are still at rest on this update.
-    if (roomRules.treetops && old.x >= nextActorX) {
+    // Newly visible actors stay at their spawn point for one update.
+    if (roomRules.deferredSpawn &&
+        (old.x >= nextActorX || (firstWalker && old.x - 56 <= course->walkers[firstWalker - 1].x))) {
         spawn(old);
     }
     if (died) {

@@ -340,14 +340,16 @@ parts.append('void rotatePad(LaunchPad &pad, s16 target, bool turning) ' +
 # AdvancePosAlongAngle indexes the original sine table with the upper
 # twelve angle bits. Resolve only the ground shapes used by TileContact.
 slopes = select(contact, r'const SlopeAngles gSlopeAnglesByShape\[19\] = \{(.*?)\};')
-directions = [((int(a, 0) & 65535) >> 4) * 2 for a in re.findall(r'\{\s*(-?0x[\da-f]+),', slopes)]
-if len(directions) != 19:
+angles = [int(a, 0) for a in re.findall(r'\{\s*(-?0x[\da-f]+),', slopes)]
+if len(angles) != 19:
     raise SystemExit('Missing slope angles')
 parts.append(select(bounds, r'^#define TILE_CONTACT_SLOPE_INDEX_FLAT \d+$'))
 parts.append('constexpr struct { s32 cosine, sine; } slopeSteps[] = {')
-for i in directions:
+for angle in angles:
+    i = ((angle & 65535) >> 4) * 2
     parts.append(f'{{{pairs[i+1]}, {pairs[i]}}},')
 parts.append('};')
+parts.append('constexpr s16 slopeAngles[] = {' + ', '.join(map(str, angles)) + '};')
 approach = (root / 'src/autoload_2/approach_target_values.cpp').read_text()
 tables(approach, ['gAngleByRatioTable'])
 parts.append(select(approach, r'^s16 ComputeAngleFromComponents\(.*?^\}').replace('FX_Div', 'pixelRatio'))
