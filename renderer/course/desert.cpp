@@ -240,7 +240,9 @@ void Stage::advanceLifts(int viewX, int oldY) {
     for (auto &lift : lifts) {
         auto &a = lift.origin;
         // Horizontal actors have a wider spawn box to include their path.
-        int margin = a.margin();
+        // VerticalQuadMover keeps its 128-pixel view radius once
+        // awake. Apply that extra reach from the platform centre.
+        int margin = course->ghostHouse() && lift.active ? a.margin() + 128 - a.width / 2 : a.margin();
         int left = a.axis == L::Rider ? lift.left() >> 12 : a.x;
         if (left > viewX + 256 + margin || left + a.width < viewX - margin) {
             lift.active = false;
@@ -298,7 +300,9 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
             // A grounded step can catch a moving platform up to half
             // a tile above the floor. Falling bodies must cross the line.
             int overlap = controlled && b.grounded && lift.origin.axis == L::Vertical ? 8 * unit : unit;
-            int line = top;
+            // Test the line before the lift moves, then carry the
+            // player to its new height on a successful landing.
+            int line = controlled && course->ghostHouse() ? lift.previousTop : top;
             if (controlled && !course->scrollPath.empty()) {
                 // Probe the prior line, then snap to its new position.
                 // A horizontal carrier can push the rider onto a higher ledge.

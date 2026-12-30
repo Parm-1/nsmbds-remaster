@@ -989,7 +989,7 @@ void Stage::advanceStairs(bool raised) {
     }
 }
 
-void Stage::advanceSand(const Body &before) {
+void Stage::advanceSand(const Body &before, bool lowering) {
     constexpr unsigned duration = 0x36 * 10;
     auto &p = player;
     std::bitset<256> events;
@@ -999,7 +999,7 @@ void Stage::advanceSand(const Body &before) {
         int x = at.x * unit;
         // Dormant switches have no timer or pending event. Reject the
         // whole swept interval before testing the cap and both sides.
-        if (!state.contacts && (std::max(before.x, p.x) < x - 8 * unit || std::min(before.x, p.x) > x + 24 * unit)) {
+        if (!state.contacts && (std::max(before.x, p.x) < x - 8 * unit || std::min(before.x, p.x) > x + 25 * unit)) {
             continue;
         }
         if (at.hidden && !state.revealed) {
@@ -1071,7 +1071,7 @@ void Stage::advanceSand(const Body &before) {
             if (!at.inverted && p.y > top + 3 * unit && p.y - height() < top + tileSize &&
                 (!p.grounded || pressed || course->ghostHouse())) {
                 int side = p.vx > 0 ? 1 : -1;
-                int edge = x + (side > 0 ? -8 : 24) * unit;
+                int edge = x + (side > 0 ? -8 : course->ghostHouse() ? 25 : 24) * unit;
                 if (pressed && before.x >= x + 17 * unit && before.x <= x + 25 * unit && p.y >= top + 4 * unit &&
                     p.vx > 0) {
                     p.x = std::max(p.x, x + 25 * unit);
@@ -1086,7 +1086,7 @@ void Stage::advanceSand(const Body &before) {
             }
         }
     }
-    if (course->stairs.event) {
+    if (course->stairs.event && (!lowering || events[course->stairs.event])) {
         advanceStairs(events[course->stairs.event]);
     }
     for (size_t i = 0; i < dunes.size(); ++i) {
@@ -1473,6 +1473,9 @@ void Stage::advanceDoor() {
             if (!pumpkins.empty()) {
                 advancePumpkins(viewOrigin(), false);
             }
+            if (!lifts.empty()) {
+                advanceLifts(cameraX, player.y);
+            }
             if (!boos.empty()) {
                 advanceBoos(viewOrigin(), false);
             }
@@ -1520,8 +1523,13 @@ void Stage::advanceDoor() {
         if (house) {
             cameraLead = 0;
             leadLimited = false;
+            // Seed visible lifts now. The first movement step shares
+            // the end of the door reveal with the enemy patrols.
             // The door populates one extra column before the reveal.
             spawnPumpkins(viewOrigin(), 328);
+            if (!lifts.empty()) {
+                advanceLifts(cameraX, player.y);
+            }
         } else if (paired) {
             // The destination keeps the player on the same face of the net.
             net.behind = behind;
@@ -3399,7 +3407,8 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
     // A slight overlap with a ledge belongs to the leading foot.
     // Below one full pixel the landed-step animation is skipped.
     int depth = b.y & (tileSize - 1);
-    bool corner = lowerWall && !upperWall && controlled && !b.grounded && b.vy > 0 &&
+    bool corner = lowerWall && !upperWall && controlled && (!b.grounded || (stairs.raised && landing >= 0)) &&
+                  b.vy > 0 &&
                   depth < (stairs.raised                             ? 4
                            : roomRules.dune || course->blockCourse() ? 2
                                                                      : 1) *
@@ -3578,7 +3587,8 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             // While running across a narrow opening, the leading foot
             // catches the opposite edge a pixel below the surface. The
             // next grounded step snaps flush without interrupting the run.
-            if (controlled && !grounded && stairs.raised && approach > b.y && !(flags(x, y) & solid)) {
+            if (controlled && (!grounded || landing >= 0) && stairs.raised && approach > b.y &&
+                !(flags(x, y) & solid)) {
                 // TileContact snaps a foot on a narrow step from a
                 // whole pixel, with a two-pixel minimum correction
                 // limit. A grazing landing can settle in two updates.
@@ -3730,7 +3740,9 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
         int sensor = x - pushed + (dx < 0 ? -9 : 8) * unit;
         // Reuse a clear pair only when the final sensors still touch
         // the same two cells after movement and floor corrections.
-        bool sameWall = clearSide && (edge >> 16) == (sensor >> 16) && (lowerY >> 16) == ((y - 4 * unit) >> 16) &&
+        // Each eight-pixel half of a step can have a different mask.
+        int shift = ((lowerFlags | upperFlags) & halfTile) ? 15 : 16;
+        bool sameWall = clearSide && (edge >> shift) == (sensor >> shift) && (lowerY >> 16) == ((y - 4 * unit) >> 16) &&
                         (upperY >> 16) == ((y - upper) >> 16);
         if (b.vx && !sameWall && ((flags(sensor, y - 4 * unit) | flags(sensor, y - upper)) & solid)) {
             b.vx = 0;
@@ -4706,6 +4718,10 @@ void Stage::followHall(int x, int oldX, int vx) {
         right = course->cameraFence->x;
     }
     int minimum = course->left;
+    if (course->leftFence && cameraX >= course->leftFence->x && cameraY + 96 < course->leftFence->y) {
+        minimum = course->leftFence->x;
+        left = std::max(left, minimum * unit);
+    }
     if (course->squareRoom()) {
         for (auto limit : course->scrollLimits) {
             if (limit.floor && cameraY + 192 >= limit.y) {
@@ -6802,6 +6818,9 @@ void Stage::step(Controls input) {
         enterPassage(input)) {
         // On the large door's entry tick the player is already safe,
         // but the ball still completes its last step before the freeze.
+        if (door.house && !lifts.empty()) {
+            advanceLifts(cameraX, player.y);
+        }
         if (!pumpkins.empty()) {
             advancePumpkins(viewOrigin(), false);
         }
@@ -7028,7 +7047,9 @@ void Stage::step(Controls input) {
         // TryLandFromFall holds the horizontal speed after an upward correction
         // onto a ledge. AdvanceFallLandedStep releases at animation frame ten
         // with input, or at the end of the 34-frame clip at double speed.
-        if (landing >= 0) {
+        // Jumping straight off the brick cancels the landing before
+        // it can zero the horizontal speed for another update.
+        if (landing >= 0 && !(pressed && p.grounded && course->ghostHouse())) {
             p.vx = 0;
             if (landing >= (input.direction ? 10 : 34)) {
                 landing = -1;
@@ -7063,7 +7084,11 @@ void Stage::step(Controls input) {
             }
         }
         if (skidding && p.grounded && p.vy >= 0) {
-            int brake = gAccelerationTable.mTurnAcceleration;
+            // The first grounded step after a fast slide brakes toward
+            // run speed before the slower turn animation takes over.
+            int brake = std::abs(p.vx) > stats.mRunSpeed && course->ghostHouse()
+                            ? gAccelerationTable.mBrakeAcceleration << 2
+                            : gAccelerationTable.mTurnAcceleration;
             p.vx -= std::clamp(p.vx, -brake, brake);
             if (!p.vx) {
                 skidding = false;
@@ -7087,6 +7112,17 @@ void Stage::step(Controls input) {
             // PLAYER_ANIMATION_TRNED plays after the eight-tick pause.
             p.vx += facing * 0x400;
             --turned;
+        } else if (slideFall && !p.grounded && !pressed && std::abs(p.vx) >= stats.mRunSpeed && course->ghostHouse()) {
+            // AdvanceSlip carries a fast slide across the gap until
+            // another jump restores air control. Set the speed once,
+            // with one extra brake step for opposing input.
+            if (groundTimer == SLOT_PLAYER_GROUND_CONTACT_FRAMES - 1) {
+                int limit = stats.mRunSpeed;
+                if (input.direction * p.vx < 0) {
+                    limit += gAccelerationTable.mInAirBrakeAcceleration;
+                }
+                p.vx = std::clamp(p.vx, -limit, limit);
+            }
         } else if (ropeJump && p.vy >= 0) {
             // SlotPlayer::UpdateTargetSpeed always selects the normal
             // walking table while balanced on a rope, even with Run.
@@ -7138,6 +7174,13 @@ void Stage::step(Controls input) {
         updateShots(!controlled && !pounding && input.run && !runHeld);
     }
     runHeld = input.run;
+    // Release the stair collision before probing the leading foot.
+    // The initial fade image still lasts a full update.
+    bool lowering =
+        stairs.raised && std::ranges::none_of(sandButtons, [](const Button &button) { return button.remaining > 1; });
+    if (lowering) {
+        setStairs(false, stairs.step);
+    }
     bool falling = !p.grounded && !groundTimer;
     const Body before = p;
     bool diving = pound.phase == GroundPound::Phase::Dive;
@@ -7196,8 +7239,12 @@ void Stage::step(Controls input) {
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
     }
+    if (lowering && before.grounded && !p.grounded && p.vy > 0 && !groundTimer) {
+        // Losing the step against a wall starts a fall without the usual grace period.
+        startFall = true;
+    }
     if (roomRules.timedTerrain) {
-        advanceSand(before);
+        advanceSand(before, lowering);
     }
     // The entry probe runs after motion. The plunge brake is already
     // visible on this tick, before AdvanceSwim starts on the next one.
@@ -7217,6 +7264,9 @@ void Stage::step(Controls input) {
         slipDelay = 0;
     }
     if ((slipping || slideFall) && p.grounded && floorShape == flat) {
+        if (slideFall && input.direction * p.vx < 0 && course->ghostHouse()) {
+            skidding = true;
+        }
         p.vy = 0;
         slideFall = false;
     }
@@ -7296,7 +7346,7 @@ void Stage::step(Controls input) {
         }
         if (!course->lifts.empty()) {
             advanceLifts(old.x, before.y);
-            if (riding && !course->scrollPath.empty()) {
+            if (riding && (!course->scrollPath.empty() || course->ghostHouse())) {
                 groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
             }
             if (riding) {

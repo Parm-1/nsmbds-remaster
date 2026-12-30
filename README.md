@@ -28,7 +28,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
 
-In the second side room, hold Jump as you land on a pumpkin to reach the [first Star Coin](renderer/course/README.md#pumpkin-rebounds). The `pumpkin` replay crosses the room in both directions, breaks two pumpkins and brings the Star Coin back into the hall. The rest of the house and its exit are still in progress.
+In the second side room, hold Jump as you land on a pumpkin to reach the [first Star Coin](renderer/course/README.md#pumpkin-rebounds). The `pumpkin` replay crosses the room in both directions, breaks two pumpkins and brings the Star Coin back into the hall.
+
+The [`gallery` replay](renderer/course/README.md#second-star-coin) continues from the fourth door. Jump from a single brick onto the moving lift, ride up to the timed staircase and double back left for the second Star Coin. The replay stops on the upper landing. The rest of the house and its exit are still in progress.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -159,6 +161,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`parlor-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the Ghost House round trip | 75,701 |
 | [`pumpkin`](renderer/course/README.md#pumpkin-rebounds) | Both side rooms, four stomps and the first Ghost House Star Coin | 3,300 |
 | [`pumpkin-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the first Ghost House Star Coin | 76,921 |
+| [`gallery`](renderer/course/README.md#second-star-coin) | Both Ghost House Star Coins via the moving lift | 4,300 |
+| [`gallery-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the second Ghost House Star Coin | 77,921 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
@@ -236,6 +240,8 @@ build/linux/course/g3_course_tests --verify-stairs "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-stairs-run "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-pumpkin "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-pumpkin-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-gallery "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-gallery-run "$rom" --scale 1 --compact
 ```
 
 ## Nintendo DS decompilation

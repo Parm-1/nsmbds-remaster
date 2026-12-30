@@ -522,6 +522,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.starCoins.clear();
     c.placedCoins.clear();
     c.cameraFence.reset();
+    c.leftFence.reset();
     c.water.reset();
     c.underwater = false;
     c.waterSwitch.reset();
@@ -535,6 +536,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if ((c.wheelRoom() || c.ghostHouse()) && word(entry, 0) == 0x114 && !word(entry, 6) && !(dword(entry, 8) & 1)) {
             // Right-hand camera stop, extending up from the lower shaft.
             c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
+        } else if (c.ghostHouse() && word(entry, 0) == 0x114 && !word(entry, 6) && dword(entry, 8) == 0x101) {
+            // The upper landing has a left stop, ending at this marker.
+            c.leftFence = {x - 1, y};
         }
         // Sliding walls often start outside the room and enter it later.
         if (word(entry, 0) == 0x12a && !word(entry, 6)) {
@@ -847,9 +851,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 require(c.cloudZone.has_value(), "Missing cloud spawn zone");
             }
         }
-        // Worlds 2-1, 2-5 and 2-6 use the free-running variants of these actors.
-        // The same IDs can be event-controlled in other courses.
-        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse()) && !word(entry, 6)) {
+        // Reuse the unlinked vertical lift in the Ghost House. Other
+        // variants of these objects can be event-controlled.
+        bool hallLift = c.ghostHouse() && kind == 0x44 && dword(entry, 8) == 0xc03;
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || hallLift) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
             if (kind == 0x113 && c.blockCourse() && !(param & ~0x30fu) && (param & 15) <= 4) {

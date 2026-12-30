@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues through both side rooms and back into the lower hall with the first Ghost House Star Coin. The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues through both side rooms and up the lift to the [second Ghost House Star Coin](#second-star-coin). The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1235,8 +1235,12 @@ build/linux/course/g3_course --rom "$rom" --play --course 3-7 --window-height 72
 build/linux/course/g3_course --rom "$rom" --play --route parlor --frames 2080 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --route pumpkin --frames 3300 --window-height 720 --scale 4
 build/linux/course/g3_course_core_tests --benchmark-pumpkin "$rom"
+build/linux/course/g3_course --rom "$rom" --play --route gallery --frames 4300 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-gallery "$rom"
 build/linux/course/g3_course_tests --verify-pumpkin "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-pumpkin-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-gallery "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-gallery-run "$rom" --scale 1 --compact
 ```
 
 | Native replay | Updates | Stop | Coins | Total Star Coins | Extra lives |
@@ -1249,8 +1253,10 @@ build/linux/course/g3_course_tests --verify-pumpkin-run "$rom" --scale 1 --compa
 | `parlor-run` | 75,701 | Lower hall after returning as Super Mario | 19 | 16 | 4 |
 | `pumpkin` | 3,300 | Lower hall with the first Ghost House Star Coin | 18 | 1 | 0 |
 | `pumpkin-run` | 76,921 | Same position after 19 clears | 27 | 17 | 4 |
+| `gallery` | 4,300 | Upper landing with two Ghost House Star Coins | 18 | 2 | 0 |
+| `gallery-run` | 77,921 | Same landing after 19 clears | 27 | 18 | 4 |
 
-Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs`, `parlor` and `pumpkin` pairs end with 391, 377, 368 and 354 seconds remaining, respectively.
+Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs`, `parlor`, `pumpkin` and `gallery` pairs end with 391, 377, 368, 354 and 331 seconds remaining, respectively.
 
 The [loader](course.cpp) reads the camera stop, both switch placements, the event relay and the six panels controlled by flag 14. The [simulation](movement.cpp) checks idle switches only when the player can reach them. A pressed switch continues counting down offscreen. The outer half of each step uses an eight-pixel collision boundary. A foot can catch a corner and settle over two updates. The [model loader](models.cpp) shares the slide pose with the World 2 sewer and the switch poses with moving sand.
 
@@ -1273,6 +1279,11 @@ The [loader](course.cpp) reads the camera stop, both switch placements, the even
 | 2663, 2688, 2722 | The first stomp launches the player through the Star Coin. The second cracks the far pumpkin. |
 | 2857, 2921 | Two more stomps break the cracked pumpkins on the way back. |
 | 2951–3299 | The fourth door transfer returns the player to the hall with the Star Coin. |
+| 3300–3550 | Turn left to face the Boo and wait for the lift. |
+| 3551–3793 | Jump onto the switch from the right and use the brick to reach the lift. |
+| 3794–3828 | Ride the lift up. |
+| 3829–4251 | Jump right onto the stairs, climb and turn left across the upper flight. |
+| 4252–4299 | Take the second Star Coin and stop at the upper wall. |
 
 The [core tests](core_tests.cpp) compare fixed-point movement, clock, inventory and camera hashes with an instrumented melonDS replay. They also check all four images, two alternate jump cadences, a restart with the switch active, a jump attempt during the forced slide and a 1,430-update sequence with two launches from the returning switch.
 
@@ -1293,6 +1304,16 @@ The [Kabochan source](../../src/ov071/kabochan.cpp) supplies the collision box a
 The [core tests](core_tests.cpp) check 1,246 live pumpkin samples in the room against a USA cartridge replay in melonDS. They include position, velocity, remaining hits, facing angle, animation frame and pulse. Another input sequence stands still through the first hit, the power change and the next hit. The successful route returns as Super Mario to (1920, 1264) after four door transfers with 354 seconds remaining.
 
 The player faces right on returning to the hall, even after entering the door from the right. The Boo behind the player starts chasing as the door closes. Stand still and it catches up 59 updates past the benchmark. The tests follow the Boo for 140 updates, including the last 40 of the replay. They also check the late jump and the timing of both power changes against the cartridge.
+
+#### Second Star Coin
+
+The `gallery` replay starts with all 3,300 inputs from `pumpkin`. Back in the hall, face left to hold the Boo still. Wait about four seconds before running left. Jump onto the switch, keep going left and jump onto the single brick. Turn right as you land and jump again to catch the rising platform. Leap right onto the steps, make five short jumps, then jump back to the left to reach the upper landing.
+
+The [loader](course.cpp) reads the vertical lift and the left camera stop from the course. The [lift simulation](desert.cpp) uses the same platform motion as World 2. Landing tests use the previous height, then carry the player to the new height. The lift keeps moving while the player is on the floor. The [movement code](movement.cpp) checks which eight-pixel half of each step is solid and releases the collision as the switch expires.
+
+The [core tests](core_tests.cpp) check all 1,000 additional lift positions and player and camera updates against a USA replay in melonDS. A second 716-update test leaves immediately, misses the climb and slides back to the floor. The successful replay ends at (1608, 960) with the camera at (1567, 832). The Ghost House exit remains unverified.
+
+The [Vulkan tests](tests.cpp) compare the incremental image with a full native redraw using the same inputs. With compact vertices, the 1× run renders 3,418 frames and skips 882 unchanged ones.
 
 #### Boo encounters
 
@@ -2644,7 +2665,11 @@ With `--actor-clears bounds`, automatic and instanced modes round the visible bo
 | 2× and 3× | 8,192 | 16 | 2 |
 | 4× and higher | 4,096 | 8 | 0 |
 
-The first match within half the budget wins. For a larger match the search continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer adds no padding on that edge or on a receding edge. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+The first match within half the budget wins. For a larger match the search normally continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer adds no padding on that edge or on a receding edge. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+
+After a complete search, the slot remembers the rectangle for which its most recent recording was the smallest fit. If the next request covers that rectangle and the same recording still qualifies, a smaller match would also have passed the earlier search. The host can stop after checking the first entry. It still checks the pass flags, pixel budget, bounds and scissors. Promoting a different entry on an early match discards that result.
+
+An instrumented 1× `gallery` run on Mesa llvmpipe compared the old and new searches on the same submissions. It checked hits, render areas and eviction order. Across 3,151 actor lookups, the search examined 8,842 entries, down from 11,026 (19.8% fewer). All choices matched. This measures CPU lookup work. GPU time, frame rate and energy use require separate measurements.
 
 Commands that run only once skip the motion estimate. Submissions for transfers, atlas updates, initial layout transitions or direct draws clear just the current tile bounds. For example, an initial 6×6 triangle inside one tile clears 16×16 pixels at 2× scale.
 

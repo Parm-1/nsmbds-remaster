@@ -29,7 +29,8 @@ COURSE_TICKS = {'run': 450, 'hill': 1017, 'damage': 1293, 'triple': 1293, 'pipe'
                 'coral': 1760, 'coral-run': 70614,
                 'surge': 2304, 'surge-run': 71158,
                 'lagoon': 4767, 'lagoon-run': 73621,
-                'foyer': 408, 'foyer-run': 74029, 'stairs': 1047, 'stairs-run': 74668, 'parlor': 2080, 'parlor-run': 75701, 'pumpkin': 3300, 'pumpkin-run': 76921}
+                'foyer': 408, 'foyer-run': 74029, 'stairs': 1047, 'stairs-run': 74668, 'parlor': 2080, 'parlor-run': 75701, 'pumpkin': 3300, 'pumpkin-run': 76921,
+                'gallery': 4300, 'gallery-run': 77921}
 # Full replay (if one exists), preceding replay and starting course for isolated segments.
 ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8'),
             'bridge': ('castle-clear', 'sky', '1-8'),
@@ -48,6 +49,7 @@ ISOLATED = {'hall': ('castle', 'sky', '1-8'), 'castle-stars': (None, 'sky', '1-8
             'stairs': ('stairs-run', 'lagoon-run', '3-7'),
             'parlor': ('parlor-run', 'lagoon-run', '3-7'),
             'pumpkin': ('pumpkin-run', 'lagoon-run', '3-7'),
+            'gallery': ('gallery-run', 'lagoon-run', '3-7'),
             'tower3': ('tower3-run', 'skyway-run', '3-8'),
             'skyway': ('skyway-run', 'coast-run', '3-2'),
             'treetops': ('treetops-run', 'coast-run', '3-2'),
@@ -408,6 +410,7 @@ def compare_course(args, player, movie):
               'stairs': 'World 3 Ghost House staircase, slide and first door',
               'parlor': 'World 3 Ghost House side room and mushroom pickup',
               'pumpkin': 'World 3 Ghost House pumpkin rebounds and Star Coin',
+              'gallery': 'World 3 Ghost House lift and second Star Coin',
               'coral-run': 'World 1-1 through the first Star Coin in World 3-3',
               'surge-run': 'World 1-1 through the upper currents in World 3-3',
               'lagoon-run': 'World 1-1 through the World 3-3 clear',
@@ -415,6 +418,7 @@ def compare_course(args, player, movie):
               'stairs-run': 'World 1-1 to the first World 3 Ghost House door',
               'parlor-run': 'World 1-1 through the Ghost House side room and back',
               'pumpkin-run': 'World 1-1 through the first Ghost House Star Coin and back',
+              'gallery-run': 'World 1-1 through the second Ghost House Star Coin',
               'tower3': 'World 3 Tower through all three doors and the boss fight',
               'tower3-run': 'World 1-1 through the World 3 Tower clear',
               'skyway': 'World 3-2 through the flagpole',
@@ -471,13 +475,13 @@ def compare_course(args, player, movie):
         print(f'DS timings weight gameplay segments by length and exclude {excluded} map ticks.')
     if route.startswith(('tomb', 'mummy')) or route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run', 'treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run'):
         print('DS timings exclude the repeated display frame after the castle drop.')
-    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
+    if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run') or route.split('-')[0] in ('shore', 'shoal', 'jets', 'coast'):
         print('DS timings exclude two extra display frames during the beach pipe transition.')
     if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run') or route.startswith('coast'):
         print('DS timings exclude one extra display frame on the return to the beach.')
-    if route in ('tower3', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run'):
+    if route in ('tower3', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run'):
         print('DS timings exclude two extra display frames at the World 3 Tower arena door.')
-    if route in ('reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run'):
+    if route in ('reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run'):
         print('DS timings exclude 2 extra display frames at the World 3-3 pipe.')
     print('melonDS 1.1 uses the full DS simulation and both screens with single-threaded software graphics.')
     print('g3_course uses a partial C++ simulation and one Vulkan view. Repeatability is checked within each program.')
@@ -564,6 +568,7 @@ def compare_course(args, player, movie):
                     'stairs': ('1425,1200', '10', '0', 'small', '0', '0', '0'),
                     'parlor': ('1814,1264', '10', '0', 'super', '0', '0', '0'),
                     'pumpkin': ('1920,1264', '18', '0', 'super', '4', '1', '0'),
+                    'gallery': ('1608,960', '18', '0', 'super', '4', '3', '0'),
                     'coral-run': ('1224,496', '97', '0', 'small', '0', '1', '1'),
                     'surge-run': ('1712,34', '0', '0', 'small', '0', '1', '1'),
                     'lagoon-run': ('760,224', '9', '0', 'small', '0', '1', '2'),
@@ -571,6 +576,7 @@ def compare_course(args, player, movie):
                     'stairs-run': ('1425,1200', '19', '0', 'small', '0', '0', '0'),
                     'parlor-run': ('1814,1264', '19', '0', 'super', '0', '0', '0'),
                     'pumpkin-run': ('1920,1264', '27', '0', 'super', '4', '1', '0'),
+                    'gallery-run': ('1608,960', '27', '0', 'super', '4', '3', '0'),
                     'tower3': ('385,448', '0', '0', 'small', '2', '0', '0'),
                     'fence-run': ('1360,2248', '93', '0', 'small', '0', '0', '0'),
                     'dodge-run': ('1382,2088', '93', '0', 'small', '0', '0', '0'),
@@ -657,6 +663,7 @@ def compare_course(args, player, movie):
                         'stairs': ('0', '3-7', '1', '0', '0', '0', '0', '0', '377'),
                         'parlor': ('0', '3-7', '1', '0', '0', '0', '0', '0', '368'),
                         'pumpkin': ('0', '3-7', '1', '1', '0', '0', '0', '0', '354'),
+                        'gallery': ('0', '3-7', '1', '2', '0', '0', '0', '0', '331'),
                         'coral-run': ('0', '3-3', '2', '16', '3', '0', '0', '0', '466'),
                         'surge-run': ('0', '3-3', '2', '16', '4', '0', '0', '0', '454'),
                         'lagoon-run': ('1', '3-3', '1', '16', '4', '20700', '200', '0', '0'),
@@ -664,6 +671,7 @@ def compare_course(args, player, movie):
                         'stairs-run': ('0', '3-7', '1', '16', '4', '0', '0', '0', '377'),
                         'parlor-run': ('0', '3-7', '1', '16', '4', '0', '0', '0', '368'),
                         'pumpkin-run': ('0', '3-7', '1', '17', '4', '0', '0', '0', '354'),
+                        'gallery-run': ('0', '3-7', '1', '18', '4', '0', '0', '0', '331'),
                         'tower3': ('1', '3-8', '2', '0', '0', '22050', '0', '0', '0'),
                         'fence-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '487'),
                         'dodge-run': ('0', '3-8', '1', '15', '3', '0', '0', '0', '485'),
@@ -722,10 +730,10 @@ def compare_course(args, player, movie):
                         raise SystemExit(f'Unexpected standalone World {castle[1]} result')
                 if state != target:
                     raise SystemExit(f'Unexpected standalone {levels} result')
-                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run'):
+                if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run'):
                     room = tuple(fields.get(k) for k in ('checkpoint', 'doors', 'final_view'))
                     room += (fields.get('side_exits', '0'),)
-                    expected_room = (('0', '4', '0', '0') if route.startswith('pumpkin') else
+                    expected_room = (('0', '4', '0', '0') if route.startswith(('pumpkin', 'gallery')) else
                                      ('0', '2', '0', '0') if route.startswith('parlor') else
                                      ('0', '0', '0', '0') if route.startswith(('foyer', 'stairs')) else
                                      ('1', '0', '1', '0') if route.startswith('lagoon') else

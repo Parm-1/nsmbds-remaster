@@ -1315,6 +1315,31 @@ struct Controls {
     static Controls pumpkinRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : pumpkin(tick - lagoonRunTicks);
     }
+    // Return to the floor switch, use the brick to board the lift,
+    // then turn back across the upper stairs for the second Star Coin.
+    static constexpr unsigned galleryTicks = 4300, galleryRunTicks = lagoonRunTicks + galleryTicks;
+    static Controls gallery(unsigned tick) {
+        if (tick < pumpkinTicks) {
+            return pumpkin(tick);
+        }
+        unsigned t = tick - pumpkinTicks;
+        if (t < 251) {
+            return {-int(t < 5)};
+        }
+        if (t < 451) {
+            bool left = t < 321 || t >= 366;
+            return {-int(left), left, (t >= 313 && t < 319) || (t >= 407 && t < 439)};
+        }
+        if (t < 728) {
+            bool right = t < 471 || t >= 508;
+            bool climb = t >= 578 && (t - 578) % 31 < 10;
+            return {int(right), right, (t >= 453 && t < 508) || (t >= 529 && t < 557) || climb};
+        }
+        return {-1, true, (t >= 764 && t < 802) || (t >= 819 && t < 857) || (t >= 866 && t < 885)};
+    }
+    static Controls galleryRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : gallery(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -2099,7 +2124,7 @@ class Stage {
     bool slideFall = false, slideBoost = false;
     void swim(Controls input, bool pressed);
     void advanceWater(const Body &before);
-    void advanceSand(const Body &before);
+    void advanceSand(const Body &before, bool lowering);
     bool advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);

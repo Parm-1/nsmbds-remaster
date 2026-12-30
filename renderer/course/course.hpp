@@ -263,7 +263,7 @@ struct Course {
         placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, bit});
         pickups.include(column, row);
     }
-    std::optional<Spawn> cameraFence;
+    std::optional<Spawn> cameraFence, leftFence;
     struct Water {
         int level, rise, speed;
         unsigned event, alpha;
