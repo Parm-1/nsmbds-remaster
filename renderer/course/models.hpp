@@ -45,6 +45,16 @@ class Models {
     std::array<g3::Actor, 2> electricity{};
     g3::Actor pump{}, cork{}, rightSign{};
     std::array<g3::Actor, 3> arrows{};
+    struct Winter {
+        std::array<std::vector<g3::Actor>, 4> spikes;
+        std::array<g3::Actor, 2> branches, caps;
+        std::array<g3::Actor, 8> brothers;
+        g3::Actor patch, landed, ball, hammer;
+        std::array<g3::Actor, 33> strips;
+        g3::Actor bend;
+    };
+    std::unique_ptr<Winter> winter;
+    void drawSnow(const Stage &, g3::Camera);
     struct Sewer {
         std::array<g3::Actor, Course::Water::banks> surface{}, submerged{};
         std::array<g3::Actor, 4> dune{};

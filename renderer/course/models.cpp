@@ -839,6 +839,24 @@ struct Cache {
         return result;
     }
 
+    g3::Actor snowStrip(Material material, unsigned length, bool bend = false) {
+        unsigned base = vertices.size();
+        g3::Actor actor{unsigned(indices.size()), 0, {}};
+        unsigned steps = bend ? 4 : 1;
+        for (unsigned i = 0; i <= steps; ++i) {
+            if (i) {
+                for (int offset : {-2, -1, 0, 0, -1, 1}) {
+                    indices.push_back(g3::Index(2 * i + offset));
+                }
+            }
+            float x = float(i * length) / steps;
+            for (float v : {0.f, 35.f}) {
+                vertices.push_back({{x, 16 - v, 0, 1}, x, v, 0xffffffffu, material.texture, material.palette});
+            }
+        }
+        return finish(actor, base);
+    }
+
     // The curve shader expands a single resident strip. Each visible
     // span needs only its two endpoint offsets and texture interval.
     g3::Actor swing(Material m) {
@@ -1010,6 +1028,38 @@ constexpr unsigned skipperParents[] = {0, 0, 1, 2, 2, 1, 0, 6, 6, 0, 0, 0, 0};
 constexpr int skipperScale = 0x14cc;
 } // namespace
 
+namespace {
+constexpr unsigned spikeParents[] = {0, 0, 0, 0, 0, 0, 0, 0};
+}
+
+// Gabon normally reads its hand and mouth after drawing. Sample
+// the animated joints once so release ticks work headless too.
+void Cartridge::readSnowSpike(Course::Snowfield &field) const {
+    auto clips = Resource{file(FILE_ENEMY_GABON_NSBCA)}.at(20);
+    constexpr unsigned lengths[] = {20, 25, 20, 20};
+    for (unsigned i = 0; i < field.clips.size(); ++i) {
+        auto clip = clips.item(i);
+        if (clip.u16(4) != lengths[i] || clip.u16(6) != std::size(spikeParents)) {
+            throw std::runtime_error("Invalid Snow Spike joint track");
+        }
+        auto &track = field.clips[i];
+        track.resize(lengths[i]);
+        for (unsigned t = 0; t < track.size(); ++t) {
+            ContactTransform root;
+            root.basis = {{{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}};
+            root.apply(sampleJoint(clip, t, 0));
+            auto joint = [&](unsigned index, int x) {
+                auto m = root;
+                m.apply(sampleJoint(clip, t, index));
+                auto v = m.project({x, 0, 0});
+                // ±90 degree yaw projects local Z onto the travel axis.
+                return Course::Snowfield::Joint{m.origin[2] + v[2], -m.origin[1] - v[1]};
+            };
+            track[t] = {joint(7, 0), joint(2, 16 * Body::unit), joint(1, 16 * Body::unit)};
+        }
+    }
+}
+
 // Bosspuku refreshes its body from joint 1 after drawing. Bake the
 // offset independently so skipped frames cannot affect collisions.
 void Cartridge::readSkipper(Course::SkipperArena &room) const {
@@ -1165,7 +1215,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool hasThrower = false, hasBellows = false, shootingPlants = false;
+    bool winterRoom = false, hasThrower = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -1233,6 +1283,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             squares |= !room->squares.empty();
             desertActors |= !room->spiked.empty();
             hasThrower |= room->boomerangBro.has_value();
+            winterRoom |= room->snow.has_value();
             for (auto &hopper : room->hoppers) {
                 stackHeights |= 1u << hopper.heads;
             }
@@ -1273,6 +1324,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
+    }
+    if (winterRoom) {
+        winter = std::make_unique<Winter>();
+        capacity = std::max<size_t>(capacity, 96);
     }
     visible.reserve(capacity + 16);
     auto bodyData = unpack(cart.file(0x6dc));
@@ -2046,25 +2101,33 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (desertActors || cloudActors || liftWidths || platformWidths || stackHeights || hasThrower) {
         desert = std::make_unique<Desert>();
     }
-    if (hasThrower) {
-        Model bro(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
-        // ThrowingBros::NotifyBeforeDraw selects the blue palette.
-        // This room has only the boomerang variant. Bake it into the
-        // 4-bit material so the vertex shader needs no variant test.
-        bro.textures.palette += 4 * 16;
+    std::optional<Model> winterBro;
+    auto bakeBro = [&](Model &bro, auto &frames) {
         auto clip = Resource{cart.file(FILE_ENEMY_HAMMER_BROS_NSBCA)}.at(20).item(0);
         constexpr unsigned parent[] = {0, 0, 0, 2, 0, 0, 5, 0, 7};
-        for (unsigned i = 0; i < desert->thrower.size(); ++i) {
+        for (unsigned i = 0; i < frames.size(); ++i) {
             Pose p(Pose::View::Walker);
-            p.animate(clip, clip.u16(4) * i / desert->thrower.size(), parent, true);
+            p.animate(clip, clip.u16(4) * i / frames.size(), parent, true);
             bro.shape(p, 4, 0, 0, 0xf0000);
-            desert->thrower[i] = cache.append(p, 1.f);
+            frames[i] = cache.append(p, 1.f);
         }
-        Model blade(gpu, cart.file(FILE_ENEMY_BOOMERANG_NSBMD), 0, 0x12200, 0x7680);
-        Pose p(Pose::View::Flag);
-        p.send(0x13, 0);
-        blade.shape(p, 0, 0, 0);
-        desert->boomerang = cache.append(p, 1.f);
+    };
+    if (hasThrower || winterRoom) {
+        winterBro.emplace(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
+        auto &bro = *winterBro;
+        if (hasThrower) {
+            // ThrowingBros::NotifyBeforeDraw selects the blue palette.
+            // This room has only the boomerang variant. Bake it into the
+            // 4-bit material so the vertex shader needs no variant test.
+            bro.textures.palette += 4 * 16;
+            bakeBro(bro, desert->thrower);
+            bro.textures.palette -= 4 * 16;
+            Model blade(gpu, cart.file(FILE_ENEMY_BOOMERANG_NSBMD), 0, 0x12200, 0x7680);
+            Pose p(Pose::View::Flag);
+            p.send(0x13, 0);
+            blade.shape(p, 0, 0, 0);
+            desert->boomerang = cache.append(p, 1.f);
+        }
     }
     if (stackHeights) {
         // Gorem's head and body share both 16x16 block faces. Bake one
@@ -2633,6 +2696,47 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             });
         }
     }
+    if (winterRoom) {
+        bakeBro(*winterBro, winter->brothers);
+        Model model(gpu, cart.file(FILE_ENEMY_GABON_NSBMD), 0, 0x2000, 0x800);
+        auto clips = Resource{cart.file(FILE_ENEMY_GABON_NSBCA)}.at(20);
+        for (unsigned i = 0; i < winter->spikes.size(); ++i) {
+            auto clip = clips.item(i);
+            auto &frames = winter->spikes[i];
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Front, spikeParents, true, [&](Pose &p) {
+                model.shape(p, 0, 0, 0, 0xf0000);
+                auto draw = cache.append(p, 1.f);
+                draw.yaw = true;
+                return draw;
+            });
+        }
+        auto item = [&](unsigned file, unsigned tex, unsigned pal, unsigned wrap = 0x30000) {
+            Model obj(gpu, cart.file(file), 0, tex, pal);
+            Pose p(Pose::View::Front);
+            p.send(0x13, 0);
+            obj.shape(p, 0, 0, 0, wrap);
+            auto draw = cache.append(p, 1.f);
+            draw.rotateZ = true;
+            return draw;
+        };
+        winter->hammer = item(FILE_ENEMY_M_HAMMER_NSBMD, 0x2400, 0xa00, 0x70000);
+        winter->ball = item(FILE_ENEMY_I_YUKIDAMA_NSBMD, 0x2500, 0xa80);
+        winter->branches[0] = item(FILE_ENEMY_I_MOMINOKI_EDA_NSBMD, 0x2600, 0xaa0);
+        winter->branches[1] = item(FILE_ENEMY_I_MOMINOKI_EDA2_NSBMD, 0x2800, 0xac0);
+        winter->patch = item(FILE_ENEMY_I_MOMINOKI_YUKI2_NSBMD, 0x2a00, 0xae0);
+        winter->landed = item(FILE_ENEMY_I_MOMINOKI_YUKI3_NSBMD, 0x2b00, 0xb00);
+        Resource data{cart.file(FILE_ENEMY_I_YUKI_YUKA_NSBTX)};
+        TextureBank bank(gpu, data.at(data.word(16)), 0x3000, 0xb20);
+        auto strip = bank.material(0, 0x10000);
+        for (unsigned i = 1; i < winter->strips.size(); ++i) {
+            winter->strips[i] = cache.snowStrip(strip, 8 * i);
+        }
+        winter->bend = cache.snowStrip(strip, 8, true);
+        for (unsigned i = 0; i < 2; ++i) {
+            winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
+        }
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
 g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
@@ -2697,7 +2801,113 @@ g3::Actor Models::Bridge::pose(const CastleBoss &boss) const {
     }
 }
 
+void Models::drawSnow(const Stage &stage, g3::Camera view) {
+    const auto &field = *stage.room().snow;
+    const auto &s = stage.snow;
+    const auto &art = *winter;
+    constexpr int unit = Body::unit;
+    auto add = [&](const g3::Actor &mesh, const Body &b, int angle, float depth, float sx = 1, float sy = 1) {
+        float x = float(b.x) / unit - view.x, y = float(b.y) / unit - view.y;
+        if (x < -48 || x > 304 || y < -48 || y > 256) {
+            return;
+        }
+        auto &a = visible.emplace_back(mesh);
+        a.anchor = {x, y, sx, depth};
+        a.scaleY = sy;
+        if (a.rotateZ || a.yaw) {
+            a.turn = fixedTurn(angle);
+        }
+    };
+    for (unsigned i = 0; i < s.branches.size(); ++i) {
+        auto at = field.branches[i];
+        auto &branch = s.branches[i];
+        add(art.branches[at.sign < 0], {(at.x + 5 * at.sign) * unit, at.y * unit}, branch.angle, 0.72f);
+        if (branch.phase != Snowfield::Branch::Empty && branch.scale) {
+            bool loaded = branch.phase <= Snowfield::Branch::Loosen;
+            add(branch.phase == Snowfield::Branch::Landed ? art.landed : art.patch, branch.body,
+                loaded ? branch.angle : 0, 0.36f, 1, float(branch.scale) / unit);
+        }
+    }
+    for (auto &e : s.spikes) {
+        if (e.state == Snowfield::Spike::Off || e.state == Snowfield::Spike::Gone) {
+            continue;
+        }
+        auto &clip = art.spikes[e.clip()];
+        auto frame = e.age / 2;
+        add(clip[e.clip() ? std::min<unsigned>(frame, clip.size() - 1) : frame % clip.size()], e.body, e.yaw, 0.46f);
+        if (e.holding()) {
+            add(art.ball, e.ball, 0, 0.35f, .25f, .25f);
+        }
+    }
+    for (auto &ball : s.balls) {
+        float scale = ball.size / 16384.f;
+        add(art.ball, ball.body, ball.body.vx > 0 ? -int(ball.age * 0x406) : int(ball.age * 0x406), 0.37f, scale,
+            scale);
+    }
+    for (auto &e : s.brothers) {
+        if (e.age && !e.gone) {
+            add(art.brothers[(e.age / 4) % art.brothers.size()], e.body, 0, 0.45f, e.dir);
+        }
+    }
+    for (auto &h : s.hammers) {
+        add(art.hammer, h, -((h.vy + 0x2600) / 0x1e0) * 0x800, 0.34f, h.vx > 0 ? 1.f : -1.f);
+    }
+
+    for (unsigned i = 0; i < field.drifts.size(); ++i) {
+        auto at = field.drifts[i];
+        int x = at.x - int(view.x), y = at.y - int(view.y), end = x + int(at.spans) * 8;
+        if (end < -16 || x > 272) {
+            continue;
+        }
+        auto surface = [&](const g3::Actor &mesh, int left) -> g3::Actor & {
+            auto &a = visible.emplace_back(mesh);
+            a.anchor = {float(left), float(y), 1, 0.23f};
+            return a;
+        };
+        if (x > 0) {
+            surface(art.caps[0], x - 16);
+        }
+        if (end < 256) {
+            surface(art.caps[1], end);
+        }
+        const auto &d = s.drifts[i];
+        if (!d.changed) {
+            surface(art.strips[at.spans], x);
+            continue;
+        }
+        // Merge adjacent flat spans. Only the compressed footprint and
+        // its recovering trail need four subdivisions per span.
+        unsigned mask = 0;
+        for (unsigned bits = d.changed; bits; bits &= bits - 1) {
+            unsigned j = std::countr_zero(bits);
+            if (d.draw[j] != Snowfield::Drift::full) {
+                mask |= 7u << (j - 2);
+            }
+        }
+        for (unsigned j = 0; j < at.spans;) {
+            unsigned flat = std::min(at.spans - j, unsigned(std::countr_zero(mask >> j)));
+            int left = x + int(j) * 8;
+            if (left >= 256) {
+                break;
+            }
+            if (left + int(std::max(flat, 1u)) * 8 > 0) {
+                auto &a = surface(flat ? art.strips[flat] : art.bend, left);
+                a.curved = true;
+                a.effect = g3::Actor::Effect::Rope;
+                a.paletteShift = (j & 7) * 8;
+                auto delta = [&](unsigned k) { return std::int16_t(Snowfield::Drift::full - d.draw[k]); };
+                a.turn = flat ? std::array<std::int16_t, 2>{} : std::array<std::int16_t, 2>{delta(j), delta(j + 2)};
+                a.scaleY = flat ? 0 : delta(j + 1);
+            }
+            j += std::max(1u, flat);
+        }
+    }
+}
+
 void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
+    if (stage.room().snow) {
+        drawSnow(stage, view);
+    }
     if (auto at = stage.room().jumpBoard) {
         int x = at->x - int(view.x), y = at->y - int(view.y);
         if (x > -8 && x < 264 && y >= 0 && y < 210) {

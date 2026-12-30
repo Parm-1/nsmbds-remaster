@@ -116,8 +116,25 @@ void main() {
     } else if ((appearance & 0x04000000u) != 0u) {
         // End pins stay fixed. Preserve the horizontal texture rate
         // as the point underneath the player moves along the line.
-        local.xy += vec2(turn) * (position.w / 128.0);
-        uv.x += 2.0 * float(turn.x) * (position.w / 128.0);
+        if ((appearance & 0x40000000u) != 0u) {
+            // SurfaceDrawer uses four quadratic samples per eight pixels.
+            // Accumulate three independently rounded terms, then truncate
+            // the height to 1/64 pixel as the DS vertex command does.
+            uint start = appearance & 63u;
+            uv.x += float(start);
+            material.y -= start; // strip U replaces the palette shift
+            if (position.y > 0.0) {
+                float t = position.x * 0.125, u = 1.0 - t;
+                vec3 weights = vec3(0.5*u*u, 0.5+u*t, 0.5*t*t);
+                vec3 heights = vec3(65536.0) - vec3(float(turn.x),scaleY,float(turn.y));
+                vec3 terms = floor(heights*weights+0.5);
+                local.y = floor((terms.x+terms.y+terms.z)/64.0)/64.0;
+            }
+            vertical = 1.0;
+        } else {
+            local.xy += vec2(turn) * (position.w / 128.0);
+            uv.x += 2.0 * float(turn.x) * (position.w / 128.0);
+        }
     } else if (any(notEqual(turn,ivec2(0)))) {
         // Share one resident mesh across every angle.
         vec2 cs = vec2(turn) / 4096.0;

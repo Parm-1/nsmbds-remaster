@@ -38,6 +38,8 @@ struct Actor {
     bool rotateZ = false;
     // Curved platforms use scaleY for stalk length in native pixels.
     // The anchor is its base and turn is the cap rotation.
+    // With Rope and no rotation, a curved span uses turn and scaleY
+    // for three fixed12 snow depressions and paletteShift for U.
     // With yaw alone, this bit selects a 192x64 rotating net.
     // Its pivot is the centre of the strip and projection depth is 256.
     bool curved = false;
@@ -409,7 +411,8 @@ public:
             if (a.effect != Actor::Effect::None) {
                 // The wave mesh already includes the highest crest.
                 // A rope's control point stays between its pins in X.
-                float dy = a.effect == Actor::Effect::Rope ? a.turn[1] / 128.f : 0.f;
+                // Snow only deforms inward, inside its flat bounds.
+                float dy = a.effect == Actor::Effect::Rope && !a.curved ? a.turn[1] / 128.f : 0.f;
                 cover(a, x0, x1, box.top + std::min(0.f, dy), box.bottom + std::max(0.f, dy));
                 finish(a);
                 continue;

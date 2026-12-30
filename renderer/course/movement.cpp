@@ -385,6 +385,11 @@ void Stage::place(const Course::Entrance *entry) {
     player = {at.x * unit, at.y * unit};
     boss = {};
     castle = {};
+    if (course->snow) {
+        snow.reset(*course->snow);
+    } else if (!snow.drifts.empty()) {
+        snow = {};
+    }
     skipper = {};
     if (course->skipperArena) {
         skipper.start(Skipper::Approach);
@@ -626,8 +631,9 @@ void Stage::place(const Course::Entrance *entry) {
     }
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
-    roomRules.movingPlatforms = !seesaws.empty() || !mushrooms.empty() || !pulleys.empty() || !course->lifts.empty() ||
-                                !ropes.empty() || !wheels.empty() || !squares.empty() || !hoppers.empty();
+    roomRules.movingPlatforms = course->snow || !seesaws.empty() || !mushrooms.empty() || !pulleys.empty() ||
+                                !course->lifts.empty() || !ropes.empty() || !wheels.empty() || !squares.empty() ||
+                                !hoppers.empty();
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
@@ -638,9 +644,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.skewers = !course->skewers.empty();
-    roomRules.mechanisms = roomRules.skewers || course->jumpBoard || !squares.empty() || course->pendulum ||
-                           !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
-                           !course->stones.empty() || !course->launchers.empty();
+    roomRules.mechanisms = course->snow || roomRules.skewers || course->jumpBoard || !squares.empty() ||
+                           course->pendulum || !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() ||
+                           !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
                                !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
@@ -7598,6 +7604,9 @@ void Stage::step(Controls input) {
     if (!items.empty() || !bumps.empty()) {
         updateRewards();
     }
+    if (snow.buried) {
+        snow.control(input, p.grounded);
+    }
     bool pressed = input.jump && !held;
     bool guided = cannon.phase != Cannon::Free;
     if (guided) {
@@ -8110,6 +8119,15 @@ void Stage::step(Controls input) {
             advanceHoppers(old.x, before);
             if (deathTicks || transform) {
                 return;
+            }
+        }
+        if (course->snow) {
+            advanceSnow(before, old.x, diving);
+            if (deathTicks || transform) {
+                return;
+            }
+            if (riding) {
+                floorShape = flat;
             }
         }
         if (steppedOff && !riding && !groundTimer) {

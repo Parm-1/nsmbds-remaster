@@ -52,6 +52,9 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool snowCourse() const {
+        return address.world == 5 && address.course == 1 && address.area == 1;
+    }
     bool skewerHall() const {
         return address.world == 3 && address.course == 9 && address.area == 1;
     }
@@ -116,7 +119,7 @@ struct Course {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
-               ghostExit() || netTower() || skewerHall() || skipperRoom() || netArena() ||
+               ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -125,7 +128,7 @@ struct Course {
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
-               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom();
+               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -218,6 +221,27 @@ struct Course {
         std::array<std::vector<Contact>, 5> clips;
     };
     std::optional<SkipperArena> skipperArena;
+    struct Snowfield {
+        struct Drift {
+            int x, y;
+            unsigned spans;
+        };
+        struct Branch {
+            int x, y, sign;
+        };
+        std::vector<Drift> drifts;
+        std::vector<Branch> branches;
+        std::vector<Spawn> spikes, brothers;
+        // Pre-sampled Gabon hand and mouth positions in fixed12.
+        struct Joint {
+            int x, y;
+        };
+        struct Frame {
+            Joint mouth, right, left;
+        };
+        std::array<std::vector<Frame>, 4> clips;
+    };
+    std::optional<Snowfield> snow;
     struct WalkerSpawn {
         int x, y;
         bool winged = false;
@@ -585,6 +609,7 @@ class Cartridge {
     void readWipe();
     void readPlantHeads(Course &room) const;
     void readBitePath(Course &room) const;
+    void readSnowSpike(Course::Snowfield &field) const;
     void readSkipper(Course::SkipperArena &room) const;
     void readSandWorm(Course::SandArena &room) const;
 

@@ -2835,7 +2835,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool skipper = mode == "--verify-skipper" || mode == "--verify-skipper-run";
+    bool snow = mode == "--verify-snow" || mode == "--verify-snow-run";
+    bool skipper = snow || mode == "--verify-skipper" || mode == "--verify-skipper-run";
     bool castleGate = skipper || mode == "--verify-castle-gate" || mode == "--verify-castle-gate-run";
     bool whomps = castleGate || mode == "--verify-whomps" || mode == "--verify-whomps-run";
     bool skewers = whomps || mode == "--verify-skewers" || mode == "--verify-skewers-run";
@@ -2861,14 +2862,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
     bool fenceRun =
-        mode == "--verify-skipper-run" || mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" ||
-        mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
-        mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" || mode == "--verify-pumpkin-run" ||
-        mode == "--verify-parlor-run" || mode == "--verify-stairs-run" || mode == "--verify-foyer-run" ||
-        mode == "--verify-lagoon-run" || mode == "--verify-surge-run" || mode == "--verify-coral-run" ||
-        mode == "--verify-reef-run" || mode == "--verify-tower3-run" || mode == "--verify-loft-run" ||
-        mode == "--verify-doorway-run" || mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
-        mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+        mode == "--verify-snow-run" || mode == "--verify-skipper-run" || mode == "--verify-castle-gate-run" ||
+        mode == "--verify-whomps-run" || mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" ||
+        mode == "--verify-haunt-run" || mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
+        mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
+        mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
+        mode == "--verify-coral-run" || mode == "--verify-reef-run" || mode == "--verify-tower3-run" ||
+        mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
+        mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
@@ -2927,10 +2928,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {shore || (treetops && !treetopsRun)                                        ? 3u
+    Level level(cart, {snow && !fenceRun                                                          ? 5u
+                       : shore || (treetops && !treetopsRun)                                      ? 3u
                        : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                   : 1u,
-                       skewers && !fenceRun                     ? 9u
+                       snow && !fenceRun                        ? 1u
+                       : skewers && !fenceRun                   ? 9u
                        : foyer && !fenceRun                     ? 7u
                        : reef && !fenceRun                      ? 3u
                        : iron                                   ? 9u
@@ -2944,7 +2947,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                                 : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, skewers       ? 20
+        level.preloadNext(cart, snow          ? 21
+                                : skewers     ? 20
                                 : foyer       ? 19
                                 : reef        ? 18
                                 : fenceRun    ? 17
@@ -2994,7 +2998,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = skipper      ? (fenceRun ? Controls::skipperRunTicks : Controls::skipperTicks)
+    auto ticks = snow         ? (fenceRun ? Controls::snowRunTicks : Controls::snowTicks)
+                 : skipper    ? (fenceRun ? Controls::skipperRunTicks : Controls::skipperTicks)
                  : castleGate ? (fenceRun ? Controls::castleGateRunTicks : Controls::castleGateTicks)
                  : whomps     ? (fenceRun ? Controls::whompsRunTicks : Controls::whompsTicks)
                  : skewers    ? (fenceRun ? Controls::skewerRunTicks : Controls::skewerTicks)
@@ -3065,7 +3070,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit     ? Controls::summitTicks
                  : third      ? Controls::canopyTicks
                               : Controls::relayTicks;
-    auto controls = skipper      ? (fenceRun ? Controls::skipperRun : Controls::skipper)
+    auto controls = snow         ? (fenceRun ? Controls::snowRun : Controls::snow)
+                    : skipper    ? (fenceRun ? Controls::skipperRun : Controls::skipper)
                     : castleGate ? (fenceRun ? Controls::castleGateRun : Controls::castleGate)
                     : whomps     ? (fenceRun ? Controls::whompsRun : Controls::whomps)
                     : skewers    ? (fenceRun ? Controls::skewerRun : Controls::skewers)
@@ -3137,21 +3143,21 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
             CHECK(stage.useReserve());
         }
         if (!isolated && Controls::startsNextCourse(i)) {
-            CHECK(
-                stage.cleared() &&
-                stage.starCoinMask ==
-                    ((i == Controls::tower3RunTicks || i == Controls::coastRunTicks || i == Controls::mummyRunTicks ||
-                      i == Controls::driftRunTicks || i == Controls::blocksRunTicks || i == Controls::wheelsRunTicks ||
-                      i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
-                         ? 0u
-                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
-                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
-                        i == Controls::hauntRunTicks)
-                         ? 2u
-                     : i == Controls::skyTicks   ? 3u
-                     : i == Controls::ridgeTicks ? 0u
-                     : i == Controls::relayTicks ? 1u
-                                                 : 7u));
+            CHECK(stage.cleared() &&
+                  stage.starCoinMask ==
+                      ((i == Controls::skipperRunTicks || i == Controls::tower3RunTicks ||
+                        i == Controls::coastRunTicks || i == Controls::mummyRunTicks || i == Controls::driftRunTicks ||
+                        i == Controls::blocksRunTicks || i == Controls::wheelsRunTicks ||
+                        i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
+                           ? 0u
+                       : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
+                       : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
+                          i == Controls::hauntRunTicks)
+                           ? 2u
+                       : i == Controls::skyTicks   ? 3u
+                       : i == Controls::ridgeTicks ? 0u
+                       : i == Controls::relayTicks ? 1u
+                                                   : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -3213,6 +3219,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (snow) {
+        CHECK(stage.room().snowCourse() && stage.cleared() && stage.atCheckpoint());
+        CHECK(stage.player.column() == 4792 && stage.player.row() == 480 && !stage.seconds());
+        CHECK(stage.form == (fenceRun ? Form::Super : Form::Small) && stage.coins == (fenceRun ? 54u : 13u));
+        CHECK(stage.completedStars == (fenceRun ? 18u : 0u));
     } else if (skipper) {
         CHECK(stage.room().skipperRoom() && stage.cleared() && stage.skipper.damage == 90);
         CHECK(stage.player.column() == 1029 && stage.player.row() == 336 && !stage.seconds());
@@ -3657,6 +3668,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-gallery-run",
     "--verify-stairwell",
     "--verify-stairwell-run",
+    "--verify-snow",
+    "--verify-snow-run",
     "--verify-skipper",
     "--verify-skipper-run",
     "--verify-castle-gate",

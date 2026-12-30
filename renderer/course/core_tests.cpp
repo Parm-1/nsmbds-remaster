@@ -8183,6 +8183,134 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
     return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit, hauntExit, waterExit};
 }
 
+static void snowMechanics() {
+    using Drift = Snowfield::Drift;
+    Drift d;
+    d.update(32, 12, false, false);
+    CHECK(d.floor[12] == 0xc000 && d.draw[12] == 0xf080 && d.floor[9] == Drift::full);
+    d.update(32, 12, false, true);
+    CHECK(d.floor[12] == -0x4000 && d.draw[12] == 0xb000);
+    CHECK(d.height(10, 0x4000) == 0x1000);
+    d.update(32, 30, true, true);
+    CHECK(d.draw[30] == 0xd800 && d.floor[30] == 0x6000);
+    CHECK(d.floor[31] == Drift::full && d.height(32, 0x7fff) == Drift::full);
+    CHECK(d.floor[12] > -0x4000 && d.draw[12] > 0xb000);
+    for (int t = 0; t < 256 && d.changed; ++t) {
+        d.update(32, -1, false, false);
+    }
+    CHECK(!d.changed && d.floor == Drift{}.floor && d.draw == Drift{}.draw);
+
+    Snowfield snow;
+    snow.buried = 180;
+    Controls input{1, true, true};
+    snow.control(input, true);
+    CHECK(!input.jump && !input.run && !input.direction && snow.buried == 173);
+    input = {1, true, true};
+    snow.control(input, true);
+    CHECK(snow.buried == 172);
+    input = {-1, true, true};
+    snow.control(input, true);
+    CHECK(snow.buried == 165);
+    snow.buried = 1;
+    snow.control(input, false);
+    CHECK(snow.buried);
+    snow.control(input, true);
+    CHECK(!snow.buried);
+}
+
+static Address snowRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 1, 1});
+    if (linked) {
+        level.preloadNext(cart, 21);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::skipperRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::skipperRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.canAdvance() && s.advance());
+    }
+    CHECK(s.room().snowCourse() && s.room().snow);
+    const auto &field = *s.room().snow;
+    CHECK(field.drifts.size() == 5 && field.branches.size() == 13 && field.spikes.size() == 7 &&
+          field.brothers.size() == 2);
+    unsigned hash = 2166136261u, actions = 0;
+    auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
+    for (unsigned t = 0; t < Controls::snowTicks; ++t) {
+        s.step(Controls::snow(t));
+        CHECK(!s.dying() && !s.transform && !s.deaths && !s.snow.buried);
+        const auto &k = s.snow;
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(k.rider);
+        if (k.rider >= 0) {
+            actions |= 1u << k.rider;
+        }
+        for (auto &d : k.drifts) {
+            mix(d.changed);
+            for (unsigned bits = d.changed; bits; bits &= bits - 1) {
+                unsigned i = std::countr_zero(bits);
+                mix(d.floor[i]);
+                mix(d.draw[i]);
+            }
+        }
+        for (auto &e : k.spikes) {
+            mix(e.state);
+            mix(e.yaw);
+            mix(e.ball.x);
+            mix(e.ball.y);
+            if (e.state == Snowfield::Spike::Carry) {
+                actions |= 32;
+            }
+        }
+        for (auto &e : k.branches) {
+            mix(e.phase);
+            mix(e.body.y);
+            mix(e.angle);
+            if (e.phase == Snowfield::Branch::Fall) {
+                actions |= 64;
+            }
+        }
+        for (auto &e : k.brothers) {
+            mix(e.phase);
+            mix(e.body.y);
+            mix(e.remaining);
+        }
+        for (auto &e : k.balls) {
+            mix(e.body.x);
+            mix(e.body.y);
+            mix(e.size);
+            actions |= 128;
+        }
+        for (auto &e : k.hammers) {
+            mix(e.x);
+            mix(e.y);
+            actions |= 256;
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    // Four drifts ridden, the last cleared in the air. Also exercise
+    // carrying, falling snow, rolling snowballs and thrown hammers.
+    CHECK(actions == 0x1ef && hash == (linked ? 0xd3c27a31u : 0x3f0d6a8cu));
+    CHECK(s.cleared() && s.atCheckpoint() && !s.canAdvance());
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 54u : 13u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask && s.stomps == 11);
+    CHECK(s.goal.timeBonus == 18300 && !s.seconds() && s.player.column() == 4792 && s.player.row() == 480);
+    return s.room().address;
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8193,6 +8321,8 @@ static void courseCoverage(const Cartridge &cart) {
     for (auto exit : hauntRun(cart)) {
         clears.push_back(exit);
     }
+    snowRoute(cart, false);
+    clears.push_back(snowRoute(cart, true));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -8214,7 +8344,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=skipper-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=snow-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -9394,6 +9524,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    snowMechanics();
     mushrooms();
     travelingCaps();
     risingStomps();

@@ -44,6 +44,18 @@ for path, actor, names in (
         tracks.append(f'constexpr int {row};')
 Path(sys.argv[1]).with_name('skipper.inc').write_text('\n'.join(tracks) + '\n')
 
+# Surface collision and drawing deliberately use different profiles.
+snow = (root / 'src/ov116/sinking_surface.cpp').read_text()
+gabon = (root / 'src/ov082/gabon.cpp').read_text()
+tracks = []
+for source, names in ((snow, ('SurfaceTargetsPower0', 'SurfaceTargetsPowerOther',
+                              'DrawTargetsPower0', 'DrawTargetsPowerOther')),
+                      (gabon, ('GabonYawByFacing', 'GabonFlightVelocityXByFacing', 'GabonThrowVelocityXByFacing'))):
+    for name in names:
+        row = select(source, rf'^const s\d+ g({name}\[\d+\] = \{{[^}}]+\}});')
+        tracks.append(f'constexpr int {row};')
+Path(sys.argv[1]).with_name('snow.inc').write_text('\n'.join(tracks) + '\n')
+
 entries = (root / 'src/main/course_entries.cpp').read_text()
 scene = (root / 'src/ov000/course_scene.cpp').read_text()
 parts.append('constexpr ' + select(scene, r'^(u32 gExtendedPaletteFileIds\[2\]\[4\] = .*?;)'))

@@ -373,7 +373,8 @@ struct Controls {
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
-               tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks;
+               tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
+               tick == skipperRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1458,6 +1459,20 @@ struct Controls {
     static Controls skipperRun(unsigned t) {
         return t < hauntRunTicks ? hauntRun(t) : skipper(t - hauntRunTicks);
     }
+
+    // Cross the drifts, avoid falling snow and clear the pole in 5-1.
+    static constexpr unsigned snowTicks = 2005, snowRunTicks = skipperRunTicks + snowTicks;
+    static Controls snow(unsigned t) {
+        auto hold = [t](unsigned start, unsigned end) { return t >= start && t < end; };
+        bool jump = hold(54, 70) || hold(145, 172) || hold(340, 355) || hold(408, 417) || hold(438, 444) ||
+                    hold(516, 540) || hold(634, 661) || hold(771, 777) || hold(790, 814) || hold(895, 919) ||
+                    hold(999, 1026) || hold(1060, 1081) || hold(1170, 1195) || hold(1196, 1211) || hold(1317, 1323) ||
+                    hold(1378, 1396) || hold(1409, 1445) || hold(1489, 1510);
+        return {1, true, jump};
+    }
+    static Controls snowRun(unsigned t) {
+        return t < skipperRunTicks ? skipperRun(t) : snow(t - skipperRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -2134,6 +2149,75 @@ struct CastleBoss {
     }
 };
 
+struct Snowfield {
+    struct Drift {
+        // Height above the owner. Last segment index <= 32, plus
+        // one control at each end for the quadratic surface.
+        static constexpr int full = 16 * Body::unit;
+        std::array<int, 34> floor, draw;
+        unsigned changed = 0;
+        Drift() {
+            floor.fill(full);
+            draw.fill(full);
+        }
+        void update(unsigned spans, int segment, bool small, bool diving);
+        int height(unsigned segment, int dx) const;
+    };
+    struct Branch {
+        enum Phase { Loaded, Sway, Loosen, Fall, Shrink, Landed, Empty };
+        Phase phase = Loaded;
+        Body body;
+        int angle = 0, scale = Body::unit;
+        unsigned age = 0;
+        void start(Phase next) {
+            phase = next;
+            age = 0;
+        }
+    };
+    struct Spike {
+        enum State { Off, Wait, Turn, Spit, Carry, Throw, Gone };
+        State state = Off;
+        Body body, ball;
+        int yaw = 0, dir = 1;
+        unsigned age = 0, cooldown = 0;
+        void start(State next) {
+            state = next;
+            age = 0;
+        }
+        unsigned clip() const {
+            return state >= Spit ? state - Spit + 1 : 0;
+        }
+        bool holding() const {
+            return state == Spit || state == Carry || (state == Throw && age < 24);
+        }
+    };
+    struct Ball {
+        Body body;
+        unsigned size = Body::unit, age = 0;
+    };
+    struct Brother {
+        enum Phase { Volley, Windup, Pending, Recover };
+        Phase phase = Volley;
+        unsigned jump = 120, rise = 0, delay = 0, remaining = 0, turn = 0;
+        Body body;
+        int dir = -1;
+        unsigned age = 0;
+        bool gone = false;
+    };
+    std::vector<Drift> drifts;
+    std::vector<Branch> branches;
+    std::vector<Spike> spikes;
+    std::vector<Ball> balls;
+    std::vector<Brother> brothers;
+    CourseRandom random{};
+    std::vector<Body> hammers;
+    int rider = -1;
+    unsigned buried = 0;
+    Controls last{};
+    void reset(const Course::Snowfield &);
+    void control(Controls &, bool grounded);
+};
+
 struct Skipper {
     enum Phase { Absent, Approach, Intro, Fight, Defeat, Key, Victory };
     struct Fish {
@@ -2315,6 +2399,10 @@ class Stage {
     void bridgeSequence();
     void wormSequence();
     void skipperSequence();
+    void advanceSnow(const Body &, int view, bool diving);
+    void advanceBranches(const Course::Snowfield &, int view);
+    void advanceSpikes(const Course::Snowfield &, int view, const Body &, bool diving);
+    void advanceBrothers(const Course::Snowfield &, int view, const Body &, bool diving);
     void advanceSkipper(const Body &, bool diving);
     void castleVictory(const Body &key, unsigned t, int left, Course::Spawn marker);
     static void dropKey(Body &key, unsigned frame, int floor);
@@ -2503,6 +2591,7 @@ public:
     CastleBoss castle;
     SandWorm worm;
     Skipper skipper;
+    Snowfield snow;
     GoalState goal;
     GroundPound pound;
     int remainingFixed() const {

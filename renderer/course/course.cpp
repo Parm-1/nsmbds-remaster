@@ -557,6 +557,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         return {};
     };
+    c.snow.reset();
+    if (c.snowCourse()) {
+        readSnowSpike(c.snow.emplace());
+    }
     // Bosspuku starts below the view. Match its flag to the KoopaJrDemo
     // trigger before the normal actor visibility filter runs.
     c.skipperArena.reset();
@@ -721,6 +725,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool waterLine = kind == 0xe7 && c.skewerHall();
         if ((!waterLine && x < c.left) || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
+        }
+        if (c.snow && !word(entry, 6)) {
+            auto &field = *c.snow;
+            unsigned param = dword(entry, 8);
+            switch (kind) {
+                case 0x110:
+                    field.branches.push_back({x + 8, y + 8, (param & 1) ? -1 : 1});
+                    break;
+                case 0x111:
+                    field.spikes.push_back({x + 16, y + 32});
+                    break;
+                case 0x112:
+                    // The owner is 128 px right of the first rendered
+                    // midpoint. The two control points straddle it.
+                    field.drifts.push_back({x, y + 16, 2 * ((param & 15) + 1)});
+                    break;
+                case 0x16:
+                    field.brothers.push_back({x + 8, y + 16});
+                    break;
+            }
         }
         // Unscaled Yajirusi, pointing right without a pivot offset.
         if (c.beachCourse() && kind == 0x5d && !word(entry, 6)) {
@@ -1498,6 +1522,9 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().skewerHall()) {
+            // ComputeNextWorldIndex(2) leads to world index 4.
+            following = std::make_unique<Level>(cart, Address{5, 1, 1});
         } else if (start().ghostHouse()) {
             following = std::make_unique<Level>(cart, Address{3, 9, 1});
         } else if (start().reefCourse()) {

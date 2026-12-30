@@ -435,6 +435,8 @@ stairwell = route('stairwell')
 stairwell_run = route('stairwell-run')
 haunt = route('haunt')
 haunt_run = route('haunt-run')
+snow = route('snow')
+snow_run = route('snow-run')
 skipper = route('skipper')
 skipper_run = route('skipper-run')
 castle_gate = route('castle-gate')
@@ -482,6 +484,7 @@ assert stairwell[:4300] == gallery and len(stairwell) == 5900
 assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
+assert snow_run == skipper_run + snow and len(snow_run) == 88441
 assert skipper[:2085] == castle_gate and skipper_run == haunt_run + skipper and len(skipper_run) == 86436
 assert castle_gate[:1129] == whomps and castle_gate_run == haunt_run + castle_gate and len(castle_gate_run) == 83132
 assert whomps[:960] == skewers and whomps_run == haunt_run + whomps and len(whomps_run) == 82176
@@ -540,6 +543,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('pumpkin', '3-7', 3300, pumpkin),
                                     ('gallery', '3-7', 4300, gallery),
                                     ('stairwell', '3-7', 5900, stairwell),
+                                    ('snow', '5-1', 2005, snow),
                                     ('skipper', '3-9', 5389, skipper),
                                     ('castle-gate', '3-9', 2085, castle_gate),
                                     ('whomps', '3-9', 1129, whomps),
@@ -552,7 +556,9 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
     assert route(name, '--course', start + '-1') == suffix
     for options in (['--course', '1-1'], ['--course', start + '-2'], ['--entrance', '0']):
         result = subprocess.run([*player, '--route', name, '--print-inputs', *options], capture_output=True, text=True)
-        assert result.returncode != 0 and 'World ' + start in result.stderr
+        # World 5-1 has only one area. The address parser rejects 5-1-2 before the route check.
+        expected = 'No such course area' if options == ['--course', '5-1-2'] else 'World ' + start
+        assert result.returncode != 0 and expected in result.stderr
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
 assert len(ridge) == 16553 and ridge[:len(duel)] == duel
 assert len(duel) == 14517 and duel[:len(spire)] == spire
@@ -608,6 +614,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pumpkin, 0x3f2e32b1), (pumpkin_run, 0xcc3870be),
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
+                       (snow, 0x96c9fa69), (snow_run, 0xfcd669ee),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),
                        (whomps, 0x53831b53), (whomps_run, 0xa85e6c9f),

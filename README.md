@@ -24,7 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**21 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2 and six in World 3. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. Both Ghost House exits count toward the same slot. The other 65 courses remain unverified.
+**22 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2, six in World 3 and one in World 5. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper before crossing the snowfields in World 5-1. Both Ghost House exits count toward the same slot. The other 64 courses remain unverified.
+
+Play [World 5-1](renderer/course/README.md#world-5-1-snow) with `--play --course 5-1` or press Enter after the World 3 Castle clear. Use `--route snow --frames 2005` to replay the snowfields or `--route snow-run --frames 88441` for the full linked route.
 
 Play [World 3 Castle](renderer/course/README.md#world-3-castle-cheepskipper) from the normal Ghost House exit or start with `--play --course 3-9`. To replay the full castle through key pickup and the time bonus, use `--route skipper --frames 5389`. The linked replay uses `--route skipper-run --frames 86436` and starts at World 1-1.
 
@@ -175,6 +177,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`shortcut-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 20 clears with the secret exit | 80,133 |
 | [`skipper`](renderer/course/README.md#world-3-castle-cheepskipper) | World 3 Castle entrance through Cheepskipper and the key | 5,389 |
 | [`skipper-run`](renderer/course/README.md#world-3-castle-cheepskipper) | World 1-1 through 21 native clears | 86,436 |
+| [`snow`](renderer/course/README.md#world-5-1-snow) | World 5-1 through the checkpoint and flag | 2,005 |
+| [`snow-run`](renderer/course/README.md#world-5-1-snow) | World 1-1 through 22 native clears | 88,441 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 
