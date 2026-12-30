@@ -63,13 +63,13 @@ def check_atlas(fields, compare, full):
 
 
 def check_terrain_view(fields):
-    # Camera plus six vectors of actor coverage. The baseline player
-    # can predate both counters. Every submission accounts for all seven.
+    # Every submission accounts for the camera and six coverage vectors.
+    # Eight-byte blocks also accept older players that wrote whole vectors.
     if 'terrain_view_bytes' not in fields and 'reused_view_bytes' not in fields:
         return
     uploaded = int(fields.get('terrain_view_bytes', -1))
     reused = int(fields.get('reused_view_bytes', -1))
-    if (min(uploaded, reused) < 0 or uploaded % 16 or reused % 16
+    if (min(uploaded, reused) < 0 or uploaded % 8 or reused % 8
             or uploaded + reused != 112 * int(fields['rendered_frames'])):
         raise SystemExit('Inconsistent terrain view bytes')
 

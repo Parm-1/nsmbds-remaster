@@ -1412,7 +1412,7 @@ Tracking the full batch of 98 cells accounts for the lower workgroup count. Comb
 
 #### Visibility mask uploads
 
-Each Vulkan frame slot holds two 96-byte visibility masks. One marks tiles with no foreground and the other marks transparent near scenery. Each `uvec4` in [terrain.comp](../shaders/terrain.comp) covers four rows of 32 tiles. [The upload code](../src/vulkan.cpp) compares those 16-byte blocks with a CPU copy. When just one block changes, it writes 16 bytes to mapped memory. The first terrain submission after geometry initializes the entire active mask because geometry can overwrite that memory.
+Each Vulkan frame slot holds two 96-byte visibility masks. One marks tiles with no foreground and the other marks transparent near scenery. Each `uvec4` in [terrain.comp](../shaders/terrain.comp) covers four rows of 32 tiles. [The upload code](../src/vulkan.cpp) compares each half of the vector with its CPU copy and writes eight bytes when a pair of rows changes. The first terrain submission after geometry initializes the entire active mask because geometry can overwrite that memory.
 
 [The CPU tile list](../include/g3/terrain.hpp) packs runs of four adjacent tiles separately from individual tiles. While combining the four parts of a row, the same addition now accumulates the tile counts and the run bits. The order and size of the GPU inputs stay the same.
 
@@ -1441,21 +1441,41 @@ build/linux/course/g3_course --rom "$rom" --play --headless --route gallery-run 
 
 #### Camera and actor coverage uploads
 
-The renderer sends one 16-byte camera record and six 16-byte vectors of actor coverage to Vulkan. Each vector covers four rows of 8×8 tiles. The [upload code](../src/vulkan.cpp) compares these seven blocks with a CPU copy for the current buffer. It can update the HUD or one actor row without rewriting the rest. Geometry shares this memory, so the first terrain submission after geometry restores all seven blocks.
+The Vulkan shader reads a 16-byte camera record and six 16-byte vectors of actor coverage. [The host](../src/vulkan.cpp) can update the camera position, the frame and HUD options, or any pair of actor rows independently. Each update takes eight bytes. Geometry shares this memory, so the first terrain submission after geometry restores the full 112 bytes.
 
 When three upload slots use one color image, the most recent drawing can come from a different slot. Reusing the pose still requires the right mask for this slot. With a separate image for each slot, an unchanged pose can skip the mask comparison altogether. The [pixel tests](tests.cpp) cover both cases.
 
-The [previous player](https://github.com/Parm-1/nsmbds-remaster/commit/f586b9273cf6fa51c19be04c5713a7532af8ba09) wrote 112 bytes per submission in shared-image mode. The table compares the same post-warmup inputs on Linux x86-64 with Mesa llvmpipe. The combined columns add the tile list, projection and indirect dispatch writes. These are host writes to mapped Vulkan buffers. Timing, energy and physical memory traffic need separate measurements.
+The [previous player](https://github.com/Parm-1/nsmbds-remaster/commit/f586b9273cf6fa51c19be04c5713a7532af8ba09) wrote 112 bytes per submission in shared-image mode. The table below shows the earlier switch to 16-byte updates on Linux x86-64 with Mesa llvmpipe, using the same inputs after warmup. The combined columns add the tile list, projection and indirect dispatch writes. These are host writes to mapped Vulkan buffers. Timing, energy and physical memory traffic need separate measurements.
 
 | Replay | Submissions | View bytes before → after | Fewer view bytes | Combined bytes before → after | Fewer combined bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `stairwell` | 4,655 | 521,360 → 198,016 | 62.0% | 1,206,951 → 883,607 | 26.8% |
 | `stairwell-run` | 71,915 | 8,054,480 → 3,843,264 | 52.3% | 20,450,236 → 16,239,020 | 20.6% |
 
-To reproduce the linked run, check that `terrain_view_bytes + reused_view_bytes` equals `112 × rendered_frames`. Use `--route stairwell --frames 5900` for the short run.
+To check the linked run on any version with these counters, verify that `terrain_view_bytes + reused_view_bytes` equals `112 × rendered_frames`. Use `--route stairwell --frames 5900` for the short run.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --headless --route stairwell-run --frames 79521 \
+  --scale 1 --actor-images 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
+```
+
+#### Eight-byte camera and terrain updates
+
+An eight-byte update covers two mask rows or four horizontal offsets. Each map origin still takes four bytes. If all rows share a known offset, the shader can bypass the entire 48-byte table. When rows use different offsets, the CPU updates only the blocks that changed. This keeps the [Vulkan and Metal buffer layouts](#cpu-and-gpu-work) unchanged.
+
+The `haunt-run` comparison uses [b2e26cb](https://github.com/Parm-1/nsmbds-remaster/commit/b2e26cbea26ebbabe19f97579554a88e2338cdc6) as the baseline. Both Linux x86-64 players submitted 73,267 frames and dispatched 23,207,030 terrain workgroups over 81,047 inputs on Mesa llvmpipe. Both cleared the Ghost House with six door transfers, four stomps, two Star Coins and no deaths.
+
+| Mapped Vulkan writes | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Camera and actor coverage | 3,895,952 | 3,063,512 | 21.4% |
+| Terrain projection | 4,827,236 | 3,984,740 | 17.5% |
+| Both sets of uniforms | 8,723,188 | 7,048,252 | 19.2% |
+| Including tile IDs and indirect commands | 16,567,355 | 14,892,419 | 10.1% |
+
+The first two rows measure `terrain_view_bytes` and `projection_bytes`. The last row also includes `terrain_id_bytes` and `terrain_dispatch_bytes`. These are CPU writes to mapped memory. GPU cache traffic, elapsed time and battery use need separate measurements on hardware.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --headless --route haunt-run --frames 81047 \
   --scale 1 --actor-images 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
 ```
 

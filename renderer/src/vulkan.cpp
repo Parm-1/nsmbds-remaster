@@ -78,7 +78,8 @@ static_assert(offsetof(TerrainDamage, tiles) == 0 && sizeof(TerrainDamage) == 24
 // Upload only changed uniform blocks. The mapped memory can be
 // write-combined, so compare against the CPU copy for this slot.
 // A geometry submission can overwrite the entire uniform range.
-template <size_t bytes, class T> unsigned uploadBlocks(std::byte *dst, T &saved, const T &next, bool valid) {
+template <class T> unsigned uploadBlocks(std::byte *dst, T &saved, const T &next, bool valid) {
+    constexpr size_t bytes = std::min(sizeof(T), sizeof(std::uint64_t));
     static_assert(sizeof(T) % bytes == 0);
     if (!valid) {
         std::memcpy(dst, &next, sizeof(T));
@@ -89,9 +90,13 @@ template <size_t bytes, class T> unsigned uploadBlocks(std::byte *dst, T &saved,
     auto src = std::as_bytes(std::span(&next, 1));
     unsigned written = 0;
     for (size_t i = 0; i < sizeof(T); i += bytes) {
-        if (std::memcmp(old.data() + i, src.data() + i, bytes) != 0) {
-            std::memcpy(dst + i, src.data() + i, bytes);
-            std::memcpy(old.data() + i, src.data() + i, bytes);
+        // Keep one load for the comparison and both stores. The compiler
+        // cannot otherwise assume that writing dst leaves src intact.
+        std::array<std::byte, bytes> block;
+        std::memcpy(block.data(), src.data() + i, bytes);
+        if (std::memcmp(old.data() + i, block.data(), bytes) != 0) {
+            std::memcpy(dst + i, block.data(), bytes);
+            std::memcpy(old.data() + i, block.data(), bytes);
             written += bytes;
         }
     }
@@ -1702,17 +1707,17 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     } else if (!prefix) {
         return false;
     }
-    // One uvec4 covers four tile rows in each visibility mask.
+    // Each half of a uniform vector holds two mask rows or four X
+    // offsets. The two map origins remain independent four-byte words.
     auto *mapped = slot.upload.mapped + vramSize;
     const bool valid = slot.projectionValid;
+    unsigned written = 0, checked = 0;
     auto update = [&](unsigned offset, auto &saved, const auto &next) {
-        constexpr size_t bytes = sizeof(next) == sizeof(TerrainScroll::emptyNear) ? 16 : sizeof(next);
-        auto written = uploadBlocks<bytes>(mapped + offset, saved, next, valid);
-        stats.terrainProjectionBytes += written;
-        stats.reusedProjectionBytes += sizeof(next) - written;
+        written += uploadBlocks(mapped + offset, saved, next, valid);
+        checked += sizeof(next);
     };
     update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
-    for (unsigned i = 0; i < scroll.rows.size(); ++i) {
+    auto project = [&](unsigned i) {
         auto origin = scroll.mapOrigin(i);
         update(topOffset + i * sizeof(origin), slot.origins[i], origin);
         // Initialize each slot after geometry. Uniform pans can then
@@ -1720,10 +1725,14 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
         if (!valid || !(origin & TerrainScroll::uniformOrigin)) {
             update(scrollOffset + i * sizeof(scroll.rows[i]), slot.offsets[i], scroll.rows[i]);
         }
-    }
+    };
+    project(0);
+    project(1);
     if (stats.nearMask) {
         update(nearOffset, slot.emptyNear, scroll.emptyNear);
     }
+    stats.terrainProjectionBytes += written;
+    stats.reusedProjectionBytes += checked - written;
     slot.projectionValid = true;
     if (queries) {
         stats.emptyForegroundGroups += damage.countInside(emptyForeground.tiles);
@@ -1864,11 +1873,11 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
                 actors = list = {};
             }
         }
-        // The camera and six actor coverage vectors have different
-        // lifetimes. A shared color image can reuse a pose drawn from
+        // Camera XY, frame/options and each pair of actor rows can
+        // change independently. A shared image can reuse a pose from
         // another slot, so only a per-slot hit guarantees the same mask.
-        unsigned written = keep && !sharedColor ? uploadBlocks<16>(dst, slot.view.camera, view.camera, slot.terrain)
-                                                : uploadBlocks<16>(dst, slot.view, view, slot.terrain);
+        unsigned written = keep && !sharedColor ? uploadBlocks(dst, slot.view.camera, view.camera, slot.terrain)
+                                                : uploadBlocks(dst, slot.view, view, slot.terrain);
         stats.terrainViewBytes += written;
         stats.reusedViewBytes += sizeof(view) - written;
         // The same damage also restores vacated screen tiles. Only a

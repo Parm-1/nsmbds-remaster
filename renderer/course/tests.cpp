@@ -401,9 +401,9 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
     CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
     // Each pose reaches all three slots even when only one draw is
-    // needed. After initialization just the vector covering row 4 moves.
-    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 6 * 16);
-    CHECK(gpu.terrainStats().reusedViewBytes == 6 * 96);
+    // needed. After initialization only the pair containing row 4 changes.
+    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 6 * 8);
+    CHECK(gpu.terrainStats().reusedViewBytes == 6 * 104);
     bool rows = clears != g3::ActorClears::Bounds;
     bool rectangles = clears == g3::ActorClears::Rectangles;
     bool split = clears == g3::ActorClears::Spans;
@@ -417,7 +417,7 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
     }
     CHECK(rgb(32) == 0xff && rgb(96) == 0 && gpu.terrainStats().actorPasses == 7);
     // C and the returning A find their own slot's mask intact.
-    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 8 * 16);
+    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 8 * 8);
     CHECK(gpu.terrainStats().reusedViewBytes + gpu.terrainStats().terrainViewBytes == 13 * 112);
 
     // Keep the mesh and pose constant when changing the sampled colors.
@@ -1723,22 +1723,25 @@ static void projectionPixels(unsigned scale) {
     constexpr auto table = 3 * sizeof(scroll.rows[0]);
     // Column zero is transparent on both layers. Touch both ends of
     // a block, then cross the boundary on each side in all three slots.
-    constexpr auto block = 3 * 4 * sizeof(empty.tiles[0]);
-    empty.tiles[8] = empty.tiles[11] = scroll.emptyNear[12] = scroll.emptyNear[15] = 1;
+    constexpr auto block = 3 * 2 * sizeof(empty.tiles[0]);
+    empty.tiles[8] = empty.tiles[9] = scroll.emptyNear[12] = scroll.emptyNear[13] = 1;
     CHECK(submit(0, 0, 0) == 2 * block);
-    empty.tiles[12] = 1;
+    empty.tiles[10] = 1;
     CHECK(submit(0, 0, 0) == block);
     scroll.emptyNear[11] = 1;
     CHECK(submit(0, 0, 0) == block);
     CHECK(submit(0, 0, 0) == 0);
-    // Disjoint changes within the old 12-row regions stay independent.
-    empty.tiles[0] = empty.tiles[7] = scroll.emptyNear[16] = scroll.emptyNear[23] = 1;
+    // Opposite halves of a single shader vector update independently.
+    empty.tiles[0] = empty.tiles[3] = scroll.emptyNear[20] = scroll.emptyNear[23] = 1;
     CHECK(submit(0, 0, 0) == 4 * block);
     empty = {};
     scroll.emptyNear = {};
     CHECK(submit(0, 0, 0) == 8 * block);
     CHECK(submit(0, 1, 1) == 2 * word);
+    auto beforePan = sparse.terrainStats().terrainViewBytes;
     CHECK(submit(1, 2, 1) == word);
+    // The camera moves without changing the frame, options or actors.
+    CHECK(sparse.terrainStats().terrainViewBytes - beforePan == block);
     CHECK(submit(1, 0, 1) == word);
     CHECK(submit(2, 0, 2) == word);
     CHECK(submit(2, 0, 2) == 0);
@@ -1748,7 +1751,11 @@ static void projectionPixels(unsigned scale) {
     CHECK(submit(2, 3, 2, 23) == table);
     CHECK(submit(511, 512, 256) == 2 * word);
     CHECK(submit(2, 3, 2, 23) == 2 * word);
-    CHECK(submit(2, 3, 2, 0) == table);
+    // Moving the split rewrites only its old and new four-row blocks.
+    CHECK(submit(2, 3, 2, 0) == 2 * block);
+    CHECK(submit(2, 3, 2, 3) == block);
+    CHECK(submit(2, 3, 2, 4) == 2 * block);
+    CHECK(submit(2, 3, 2, 4) == 0);
 
     // The HBlank rate at line 190 changes only the final scanline.
     terrain.layers[0].rows[190].horizontalRate = 0;
@@ -2032,9 +2039,9 @@ static void pixels() {
     }
     // The first terrain submission above restored one slot. Two
     // others still need full view data. Subsequent HUD changes only
-    // affect the 16-byte camera, leaving all six coverage vectors intact.
-    CHECK(gpu.terrainStats().terrainViewBytes - dispatch.terrainViewBytes == 2 * 112 + 4 * 16);
-    CHECK(gpu.terrainStats().reusedViewBytes - dispatch.reusedViewBytes == 4 * 96);
+    // affect the frame/options pair, leaving XY and actor coverage intact.
+    CHECK(gpu.terrainStats().terrainViewBytes - dispatch.terrainViewBytes == 2 * 112 + 4 * 8);
+    CHECK(gpu.terrainStats().reusedViewBytes - dispatch.reusedViewBytes == 4 * 104);
     // Four singles and eight aligned runs in the complete bottom row.
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 8 + sizeof(g3::TerrainDamage::TileHeader)));
     // Geometry left the commands intact. Only the slot that drew the

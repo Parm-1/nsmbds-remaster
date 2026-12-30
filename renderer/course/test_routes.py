@@ -56,10 +56,10 @@ for mode, rendered, skip in [('0', '2', False), ('1', '4', True), ('1', '0', Tru
 grid = dict(rendered_frames='3', terrain_groups='1536')
 check_terrain_dispatches(grid)
 check_terrain_view(grid)
-for written in (0, 16, 112, 336):
+for written in (0, 8, 16, 112, 328, 336):
     check_terrain_view(dict(grid, terrain_view_bytes=str(written), reused_view_bytes=str(336 - written)))
 for fields in (dict(terrain_view_bytes='336'), dict(reused_view_bytes='336'),
-               dict(terrain_view_bytes='328', reused_view_bytes='8'),
+               dict(terrain_view_bytes='332', reused_view_bytes='4'),
                dict(terrain_view_bytes='352', reused_view_bytes='-16'),
                dict(terrain_view_bytes='16', reused_view_bytes='304')):
     try:
