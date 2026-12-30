@@ -52,6 +52,9 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool iceHills() const {
+        return address.world == 5 && address.course == 3 && address.area == 1;
+    }
     bool frostCourse() const {
         return address.world == 5 && address.course == 2;
     }
@@ -126,7 +129,7 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -135,7 +138,7 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse();
+               frostCourse() || iceHills();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -364,6 +367,7 @@ struct Course {
         int x, y, side, direction;
     };
     std::vector<BeetleSpawn> beetles;
+    std::vector<Spawn> snails;
     std::vector<Spawn> manholes, swoopers;
     struct FishSpawn {
         int x, y;

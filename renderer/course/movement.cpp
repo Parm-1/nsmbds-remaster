@@ -373,7 +373,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.treetops = course->treetopsCourse();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
-    roomRules.iceCave = course->iceCave();
+    roomRules.icy = course->iceCave() || course->iceHills();
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
@@ -468,6 +468,7 @@ void Stage::place(const Course::Entrance *entry) {
     // underwater room on the clean USA route. Coin pulses, currents
     // and every third Blooper ascent advance this same stream.
     underwaterRandom.state = course->reefCourse() && course->underwater ? 0x1ce22c8c : 0xdec48d95;
+    snails.assign(course->snails.size(), {});
     beetles.clear();
     beetleSpawned.assign(course->beetles.size(), false);
     firstBeetle = 0;
@@ -657,7 +658,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
-    roomRules.sewerActors = roomRules.sewer || roomRules.iceCave || !swoopers.empty() || course->waterSwitch ||
+    roomRules.sewerActors = roomRules.sewer || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
                             roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
@@ -665,7 +666,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.mechanisms = course->snow || roomRules.skewers || course->jumpBoard || !squares.empty() ||
                            course->pendulum || !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() ||
                            !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
-    roomRules.contactEnemies = !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
+    roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
                                course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     ring = {};
@@ -7820,7 +7821,17 @@ void Stage::step(Controls input) {
     }
     bool climbing = roomRules.nets && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
     bool controlled = climbing || guided;
-    if (roomRules.iceCave) {
+    if (roomRules.icy) {
+        // TryStartSlipOnSlideSlope enters the attack from Down. Ice
+        // alone does not force it. Keep the downhill direction until
+        // the player jumps or releases into a turn.
+        if (input.vertical > 0 && p.grounded && floorShape != flat && !controlled &&
+            pound.phase == GroundPound::Phase::None && !pressed && !slipping) {
+            crouched = false;
+            slipping = true;
+            facing = slopeSteps[floorShape].sine < 0 ? 1 : -1;
+            skidding = false;
+        }
         // Probe pipe entrances first. Once inside a low passage the
         // standing side and head probes must clear before rising.
         if (crouched && input.vertical <= 0) {
@@ -7829,7 +7840,7 @@ void Stage::step(Controls input) {
                 crouched = false;
             }
         }
-        if (input.vertical > 0 && p.grounded && floorShape == flat && !controlled && !jumpBoard.timer &&
+        if (input.vertical > 0 && p.grounded && floorShape == flat && !controlled && !slipping && !jumpBoard.timer &&
             pound.phase == GroundPound::Phase::None) {
             crouched = true;
         }
@@ -8005,7 +8016,7 @@ void Stage::step(Controls input) {
                 forcedRise = ropeJump;
             }
         }
-        bool ice = roomRules.iceCave && p.grounded && !riding && p.vy >= 0 && (flags(p.x, p.y) & 0xf000) == 0x1000;
+        bool ice = roomRules.icy && p.grounded && !riding && p.vy >= 0 && (flags(p.x, p.y) & 0xf000) == 0x1000;
         if (skidding && p.grounded && p.vy >= 0) {
             // The first grounded step after a fast slide brakes toward
             // run speed before the slower turn animation takes over.
@@ -8631,6 +8642,9 @@ void Stage::step(Controls input) {
         if (course->boomerangBro) {
             advanceThrower(old.x, box.halfWidth, box.halfHeight, diving);
         }
+        if (!snails.empty()) {
+            advanceSnails(old, box.halfWidth, box.halfHeight, diving);
+        }
         if (!course->beetles.empty()) {
             advanceBeetles(old.x, box.halfWidth, box.halfHeight);
         }
@@ -8681,7 +8695,10 @@ void Stage::step(Controls input) {
             p.y - contactY >= height() - unit) {
             return false;
         }
-        if (star) {
+        if (star || (slipping && roomRules.icy)) {
+            if (slipping && !star) {
+                ++slideHits;
+            }
             return true;
         }
         if (exitProtection || transform) {

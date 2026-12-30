@@ -374,7 +374,7 @@ struct Controls {
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
-               tick == skipperRunTicks || tick == snowRunTicks;
+               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1495,6 +1495,27 @@ struct Controls {
     static Controls frostRun(unsigned t) {
         return t < snowRunTicks ? snowRun(t) : frost(t - snowRunTicks);
     }
+
+    // Slide through the opening pack, jump for the first Star Coin
+    // and duck under the ice before the Snailicorns. The standing
+    // probes hit the tunnel roof earlier in Super form. Adjust the
+    // final jumps for the speed carried out of the tunnel.
+    static constexpr unsigned glideTicks = 2312, glideRunTicks = frostRunTicks + 2329;
+    static Controls iceHills(unsigned t, bool powered) {
+        auto hold = [t](unsigned first, unsigned end) { return t >= first && t < end; };
+        bool jump = hold(503, 528) || hold(620, 645) || hold(715, 775) || hold(776, 821) || hold(872, 882) ||
+                    hold(930, 935) || hold(1004, 1034) || hold(1140, 1144) || hold(1170, 1188) || hold(1278, 1288) ||
+                    hold(1369, 1377);
+        jump |= powered ? hold(1411, 1421) || hold(1508, 1528) || hold(1626, 1651) || hold(1683, 1713)
+                        : hold(1407, 1417) || hold(1492, 1497) || hold(1597, 1622) || hold(1680, 1710);
+        return {hold(1318, 1362) ? -1 : 1, true, jump, hold(94, 400) || hold(1049, 1128) ? 1 : 0};
+    }
+    static Controls glide(unsigned t) {
+        return iceHills(t, false);
+    }
+    static Controls glideRun(unsigned t) {
+        return t < frostRunTicks ? frostRun(t) : iceHills(t - frostRunTicks, true);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -1818,6 +1839,13 @@ struct Fish {
     bool large = false, rising = false;
     unsigned school = 0; // One-based zone index. Placed fish have no owner.
     void advance(unsigned ticks);
+};
+struct Snailicorn {
+    enum Phase { Dormant, Wait, Patrol, Turn, Aim, Jump, Charge, Brake, Slide, Recover, Gone } phase = Dormant;
+    Body body;
+    int direction = 1, yaw = 0, landingSpeed = 0, drag = 0;
+    unsigned timer = 0, delay = 0, hold = 0, animation = 0, clip = 0, range = 144;
+    bool icy = false, blocked = false, resumeTurn = false;
 };
 struct SpikyBeetle {
     Body body;
@@ -2433,7 +2461,7 @@ class Stage {
         bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, iceCave;
+            timedTerrain, rightStop, skewers, icy;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterTimedDoor(const Body &before);
@@ -2539,6 +2567,7 @@ class Stage {
     void advanceSquares(int viewX, int viewY);
     void advanceHoppers(int viewX, const Body &before);
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
+    void advanceSnails(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceBeetles(int viewX, int halfWidth, int halfHeight);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     void advanceIronBalls(int viewX);
@@ -2733,6 +2762,7 @@ public:
     std::vector<Blockhopper> hoppers;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
+    std::vector<Snailicorn> snails;
     std::vector<SpikyBeetle> beetles;
     std::vector<bool> beetleSpawned;
     size_t firstBeetle = 0;

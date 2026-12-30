@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**23 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2, six in World 3 and two in World 5. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper before crossing the snowfields in World 5-1 and taking the normal exit from the ice cave in World 5-2. Both Ghost House exits count toward the same slot. The other 63 courses remain unverified.
+**24 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2, six in World 3 and three in World 5. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper before crossing the snowfields in 5-1, taking the normal exit from the ice cave in 5-2 and sliding down the ice hills in 5-3. Both Ghost House exits count toward the same slot. The other 62 courses remain unverified.
 
-Play [World 5-2](renderer/course/README.md#world-5-2-ice-cave) with `--play --course 5-2` or press Enter after clearing 5-1. Hold Down while running to coast under the low brick ledge. Jump with Up held to enter the ceiling pipe at the right end of the cave. Use `--route frost-run --frames 91604` for the linked replay from 1-1.
+Play [World 5-3](renderer/course/README.md#world-5-3-ice-hills) with `--play --course 5-3` or press Enter after clearing 5-2. Hold Down on a slope to slide through the opening pack. Use `--route glide-run --frames 93933` for the linked replay from 1-1.
 
 Play [World 5-1](renderer/course/README.md#world-5-1-snow) with `--play --course 5-1` or press Enter after the World 3 Castle clear. Use `--route snow --frames 2073` to replay the snowfields or `--route snow-run --frames 88509` for the linked route through 5-1.
 
@@ -181,6 +181,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`skipper-run`](renderer/course/README.md#world-3-castle-cheepskipper) | World 1-1 through 21 native clears | 86,436 |
 | [`snow`](renderer/course/README.md#world-5-1-snow) | World 5-1 through the checkpoint and flag | 2,073 |
 | [`snow-run`](renderer/course/README.md#world-5-1-snow) | World 1-1 through 22 native clears | 88,509 |
+| [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
+| [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 24 native clears | 93,933 |
 | [`frost`](renderer/course/README.md#world-5-2-ice-cave) | World 5-2 through the normal flag | 3,095 |
 | [`frost-run`](renderer/course/README.md#world-5-2-ice-cave) | World 1-1 through 23 native clears | 91,604 |
 

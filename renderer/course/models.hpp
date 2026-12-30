@@ -69,6 +69,7 @@ class Models {
     };
     std::unique_ptr<Sewer> sewer;
     std::vector<g3::Actor> beetleFrames;
+    std::array<std::vector<g3::Actor>, 3> snailFrames;
     std::vector<g3::Actor> kelp;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     std::array<std::vector<g3::Actor>, 2> fish;

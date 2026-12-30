@@ -44,6 +44,19 @@ for path, actor, names in (
         tracks.append(f'constexpr int {row};')
 Path(sys.argv[1]).with_name('skipper.inc').write_text('\n'.join(tracks) + '\n')
 
+# Donketu uses different acceleration on ice, with the same charge
+# target on both surfaces. Keep its facing table in cartridge order.
+snail = (root / 'src/ov036/donketu.cpp').read_text()
+tracks = []
+for name in ('MoveVelocityXByFacing', 'AccelTargetXByFacing', 'SpeedPerCallBySurfaceFlag'):
+    row = select(snail, rf'^const s32 gDonketu({name}\[2\] = \{{[^}}]+\}});')
+    tracks.append(f'constexpr int {row};')
+hold = select(snail, r'^#define DONKETU_HOLD_FRAMES_AFTER_DAMAGE (\w+)')
+tracks.append(f'constexpr unsigned holdAfterHit = {hold};')
+params = select(snail, r'^const ColliderParams gDonketuColliderParams = \{([^}]+)\};').split(',')
+tracks.append('constexpr int contact[] = {' + ','.join(params[:4]) + '};')
+Path(sys.argv[1]).with_name('snail.inc').write_text('\n'.join(tracks) + '\n')
+
 # Surface collision and drawing deliberately use different profiles.
 snow = (root / 'src/ov116/sinking_surface.cpp').read_text()
 gabon = (root / 'src/ov082/gabon.cpp').read_text()

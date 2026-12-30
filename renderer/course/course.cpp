@@ -498,6 +498,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.arrows.clear();
     c.manholes.clear();
     c.beetles.clear();
+    c.snails.clear();
     c.swoopers.clear();
     c.currents.clear();
     c.angledCoins.clear();
@@ -865,6 +866,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                                      gLiftPauseFrameCounts[speed], word(entry, 6) ? 1u << (word(entry, 6) - 1) : 0});
             }
         }
+        if (c.iceHills() && kind == 0x59 && !word(entry, 6) && !dword(entry, 8)) {
+            c.snails.push_back({x + 8, y + 16});
+        }
         if (c.iceCave() && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0xdb && !(param & ~0x31u)) {
@@ -888,7 +892,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xc6 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if ((c.duneCourse() && !settings) || (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
+            if (((c.duneCourse() || c.iceHills()) && !settings) ||
+                (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
                 ((c.squareRoom() || c.reefCourse()) && (settings == 0 || settings == 0x10000000u)) ||
@@ -1283,7 +1288,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.iceHills() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1551,6 +1556,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().frostCourse()) {
+            following = std::make_unique<Level>(cart, Address{5, 3, 1});
         } else if (start().snowCourse()) {
             following = std::make_unique<Level>(cart, Address{5, 2, 1});
         } else if (start().skewerHall()) {

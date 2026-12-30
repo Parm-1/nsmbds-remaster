@@ -4,7 +4,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
-add_custom_command(OUTPUT snow.inc skipper.inc worm.inc matching.inc movement.inc spin.inc koopa.inc
+add_custom_command(OUTPUT snail.inc snow.inc skipper.inc worm.inc matching.inc movement.inc spin.inc koopa.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
     DEPENDS port.py "${root}/src/main/view_bounds_checks.cpp"
         "${root}/src/ov010/quad_grid.cpp" "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/main/course_entries.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
@@ -27,7 +27,7 @@ add_custom_command(OUTPUT snow.inc skipper.inc worm.inc matching.inc movement.in
         "${root}/include/ov034/battan.h"
         "${root}/src/ov120/i_test_kui.cpp"
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
-        "${root}/src/ov116/sinking_surface.cpp" "${root}/src/ov082/gabon.cpp"
+        "${root}/src/ov036/donketu.cpp" "${root}/src/ov116/sinking_surface.cpp" "${root}/src/ov082/gabon.cpp"
         "${root}/src/ov111/growing_block.cpp" "${root}/src/ov054/flying_block.cpp"
         "${root}/src/ov018/bosspuku.cpp" "${root}/src/ov050/surface_jumper.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
@@ -38,7 +38,7 @@ add_custom_command(OUTPUT snow.inc skipper.inc worm.inc matching.inc movement.in
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp models.cpp snow.inc skipper.inc worm.inc matching.inc movement.inc spin.inc koopa.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp snail.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp models.cpp snail.inc snow.inc skipper.inc worm.inc matching.inc movement.inc spin.inc koopa.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

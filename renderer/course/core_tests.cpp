@@ -8513,6 +8513,85 @@ static void frostRetry(const Cartridge &cart) {
     CHECK(!s.atCheckpoint() && s.room().viewId == 1 && !s.coins && s.deaths == 1);
 }
 
+static Address glideRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 3, 1});
+    if (linked) {
+        level.preloadNext(cart, 23);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::frostRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::frostRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.canAdvance() && s.advance());
+    }
+    CHECK(s.room().iceHills() && s.snails.size() == 5);
+    unsigned hash = 2166136261u, phases = 0, slip = 0, duck = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < (linked ? Controls::glideRunTicks - Controls::frostRunTicks : Controls::glideTicks); ++t) {
+        s.step(Controls::iceHills(t, linked));
+        auto view = s.camera();
+        CHECK(!s.dying() && !s.deaths && !s.transform);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        slip += s.slipping;
+        duck += s.crouched;
+        for (const auto &a : s.snails) {
+            phases |= 1u << a.phase;
+            mix(a.phase);
+            mix(a.body.x);
+            mix(a.body.y);
+            mix(a.yaw);
+            mix(a.clip);
+            mix(a.animation);
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0x5064714au : 0x7c108a17u));
+    CHECK(slip == 287 && duck == 87 && s.slideHits == 6 && s.stomps == 8);
+    for (auto phase : {Snailicorn::Patrol, Snailicorn::Jump, Snailicorn::Charge, Snailicorn::Slide, Snailicorn::Recover,
+                       Snailicorn::Gone}) {
+        CHECK(phases & (1u << phase));
+    }
+    CHECK(s.cleared() && s.atCheckpoint() && !s.transfers && !s.doors && !s.canAdvance());
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 69u : 7u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && s.starCoinMask == 1);
+    CHECK(!s.seconds() && s.goal.timeBonus == (linked ? 12900u : 12950u));
+    CHECK(s.player.column() == 4584 && s.player.row() == 1008);
+    return s.room().address;
+}
+
+static void glideRetry(const Cartridge &cart) {
+    Level level(cart, {5, 3, 1});
+    Stage s(level);
+    // Run into the first Snailicorn instead of jumping off its back.
+    for (unsigned t = 0; t < 1300 && !s.dying(); ++t) {
+        s.step(t < 1170 ? Controls::glide(t) : Controls{1, true, false});
+    }
+    CHECK(s.dying() && s.ticks == 1190 && s.atCheckpoint());
+    for (int i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && s.deaths == 1 && s.starCoinMask == 1);
+    CHECK(s.player.column() == 2184 && s.player.row() == 720 && s.coins == 2 && !s.slideHits);
+    for (const auto &a : s.snails) {
+        CHECK(a.phase == Snailicorn::Dormant);
+    }
+    s.restart();
+    CHECK(!s.starCoinMask && !s.atCheckpoint() && s.deaths == 1);
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8529,6 +8608,9 @@ static void courseCoverage(const Cartridge &cart) {
     frostRetry(cart);
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
+    glideRetry(cart);
+    glideRoute(cart,false);
+    clears.push_back(glideRoute(cart,true));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -8550,7 +8632,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=frost-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=glide-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 

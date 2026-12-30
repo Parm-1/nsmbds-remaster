@@ -1215,8 +1215,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool hasBeetles = false, hasBats = false, winterRoom = false, hasHammer = false, hasThrower = false,
-         hasBellows = false, shootingPlants = false;
+    bool hasSnails = false, hasBeetles = false, hasBats = false, winterRoom = false, hasHammer = false,
+         hasThrower = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -1227,6 +1227,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
             hasBats |= !room->swoopers.empty();
+            hasSnails |= !room->snails.empty();
             hasBeetles |= !room->beetles.empty();
             stairs |= !room->stairs.cells.empty();
             groundPlants |= !room->groundPlants.empty();
@@ -1322,10 +1323,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
                     room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->groundPlants.size() +
-                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
-                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
+                    room->groundPlants.size() + (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) +
+                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -1435,7 +1436,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             character.grab[i] = player(finishing, 5, 6 * i);
             character.leap[i] = player(finishing, 27, 8 * i);
         }
-        if (chute || stairs) {
+        if (chute || stairs || hasSnails) {
             // PLAYER_ANIMATION_SLIP in gStartAnimationTable.
             character.slip = player(finishing, 0, 0);
         }
@@ -2766,9 +2767,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
         }
     }
-    if (hasBeetles) {
+    if (hasBeetles || hasSnails) {
         poses(small, false, true);
         poses(large, true, true);
+    }
+    if (hasBeetles) {
         Model model(gpu, cart.file(FILE_ENEMY_TOGE_MET_BODY_NSBMD), 0, 0x3900, 0xc10);
         auto clip = Resource{cart.file(FILE_ENEMY_MET_NSBCA)}.at(20).item(0);
         constexpr unsigned parents[]{0, 0, 1, 2, 2, 2, 2, 2};
@@ -2786,6 +2789,26 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             mesh.rotateZ = true;
             return mesh;
         });
+    }
+    if (hasSnails) {
+        // Donketu's five matrix slots match its joints. The vertex shader
+        // supplies yaw, including the intermediate frames of a reversal.
+        Model snail(gpu, cart.file(FILE_ENEMY_DONKETU_NSBMD), 0, 0x3c00, 0xf00);
+        auto clips = Resource{cart.file(FILE_ENEMY_DONKETU_NSBCA)}.at(20);
+        constexpr unsigned parents[]{0, 0, 1, 0, 3};
+        for (unsigned i = 0; i < snailFrames.size(); ++i) {
+            auto &frames = snailFrames[i];
+            auto clip = clips.item(i);
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Front, parents, true, [&](Pose &pose) {
+                snail.shape(pose, 0, 2, 1, 0xf0000);
+                snail.shape(pose, 0, 1, 0, 0xf0000);
+                snail.shape(pose, 0, 0, 2, 0xf0000);
+                auto mesh = cache.append(pose, 1.f);
+                mesh.yaw = true;
+                return mesh;
+            });
+        }
     }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
@@ -3825,6 +3848,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         float depth = stage.hasNets() && !at.behind ? 0.38f : 0.7f;
         sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8) * Body::unit, y * Body::unit}, 1, depth);
+    }
+    for (const auto &a : stage.snails) {
+        if (a.phase == Snailicorn::Dormant || a.phase == Snailicorn::Gone) {
+            continue;
+        }
+        auto mesh = snailFrames[a.clip][a.animation / 2];
+        mesh.turn = fixedTurn(a.yaw);
+        add(mesh, a.body, 1, 0.44f, 32);
     }
     if (stage.hasSewerActors()) {
         for (const auto &a : stage.beetles) {
