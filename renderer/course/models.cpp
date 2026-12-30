@@ -1195,7 +1195,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
             balls |= !room->ironBalls.empty();
-            hasWhomps |= !room->whomps.empty();
+            hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
             batteries |= !room->batteries.empty();
             pendulum |= room->pendulum.has_value();
@@ -1230,14 +1230,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
                     3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + 5 * room->whomps.size() + room->ironBalls.size() + 5 * room->wheels.size() +
-                    room->jumpBoard.has_value() + room->squares.size() + room->netKoopas.size() +
-                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->skewers.size() + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
+                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -2580,6 +2580,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (int i = Whomp::riseSteps / 2; i < Whomp::riseFrames; ++i) {
             bake(Whomp::riseBase + Whomp::riseSteps / 2 + i, 2, i);
         }
+        for (unsigned i = 0; i < WhompPatrol::walkFrames; ++i) {
+            bake(Whomp::poseCount + i, 3, i);
+        }
     }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
@@ -2737,6 +2740,28 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
         auto &draw = visible.emplace_back((*whomp)[w.pose()]);
         draw.anchor = {float(x), at.y - float(view.y) + w.drawOffset() / float(Body::unit), 1, 0.62f};
+    }
+    if (const auto &guard = stage.guard; guard.state != WhompPatrol::Hidden && guard.motion.phase != Whomp::Broken) {
+        float x = guard.x / float(Body::unit) - view.x;
+        if (x > -112 && x < 368) {
+            const auto &w = guard.motion;
+            unsigned index = guard.state == WhompPatrol::Attack ? w.pose() : Whomp::poseCount + guard.walk / 2;
+            auto &draw = visible.emplace_back((*whomp)[index]);
+            draw.yaw = true;
+            draw.turn = fixedTurn(guard.yaw);
+            // Battan pitches around a pivot ten pixels above its feet
+            // before yaw. Share the normal-size attack meshes and apply
+            // the translated pivot in screen space.
+            float y = stage.room().whompPatrol->y + w.offset / float(Body::unit) - view.y;
+            if (int pitch = w.pitch()) {
+                auto [c, s] = fixedTurn(pitch);
+                x -= 10.f * s / 4096.f * draw.turn[1] / 4096.f;
+                y -= 10.f * (1.f - c / 4096.f);
+            }
+            constexpr float scale = 2.f / 1.625f;
+            draw.anchor = {x, y, scale, 0.62f};
+            draw.scaleY = scale;
+        }
     }
     // DrawObject anchors the same 448-pixel mesh at its midpoint.
     // A half turn swaps the ceiling and floor variants.

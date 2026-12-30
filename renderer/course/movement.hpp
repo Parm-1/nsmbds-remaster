@@ -1423,6 +1423,23 @@ struct Controls {
     static Controls whompsRun(unsigned t) {
         return t < hauntRunTicks ? hauntRun(t) : whomps(t - hauntRunTicks);
     }
+    // Cross the one-way platforms, catch the rider-driven rope, then
+    // release above the charging Whomp. Brake before the ceiling
+    // skewers and run through the gap as they retract together.
+    static constexpr unsigned castleGateTicks = 2085, castleGateRunTicks = hauntRunTicks + castleGateTicks;
+    static Controls castleGate(unsigned t) {
+        if (t < whompsTicks) {
+            return whomps(t);
+        }
+        int direction = t >= 2051 ? 0 : t >= 2025 ? -1 : t >= 1700 ? 1 : t >= 1473 ? 0 : t >= 1434 ? -1 : 1;
+        auto hold = [t](unsigned start, unsigned end) { return t >= start && t < end; };
+        bool jump = hold(1183, 1207) || hold(1226, 1246) || hold(1280, 1305) || hold(1347, 1377) || hold(1424, 1432) ||
+                    hold(1804, 1808) || hold(1853, 1856) || hold(1906, 1935);
+        return {direction, true, jump};
+    }
+    static Controls castleGateRun(unsigned t) {
+        return t < hauntRunTicks ? hauntRun(t) : castleGate(t - hauntRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -1916,11 +1933,27 @@ struct Whomp {
     bool solid() const;
     int pose() const;
     int drawOffset() const;
+    int pitch() const;
     static constexpr int tiltSteps = 16, riseSteps = 64;
     static constexpr int tiltBase = 1 + jumpFrames, flat = tiltBase + tiltSteps - 1;
     // Two extra flat poses for the yaw wobble. After the rise reaches
     // vertical the remaining clip frames can again be shared in pairs.
     static constexpr int riseBase = flat + 3, poseCount = riseBase + riseSteps + riseFrames - riseSteps / 2;
+};
+
+// The large Battan walks on a level platform, turns at gaps and
+// changes speed without restarting its half-frame walk counter.
+struct WhompPatrol {
+    static constexpr unsigned walkFrames = 48;
+    enum State : unsigned char { Hidden, Walk, Turn, Chase, Attack };
+    State state = Hidden;
+    Whomp motion;
+    int x = 0, yaw = 0;
+    unsigned walk = 0, steps = 0;
+    bool left = false, chaseAfterTurn = false;
+    void start(int origin, int playerX);
+    int velocity() const;
+    void advance(int playerX, bool edge);
 };
 
 struct DryBones {
@@ -2325,7 +2358,7 @@ class Stage {
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceSkewers(int viewX, bool contact);
-    void advanceWhomps(const Body &before, bool diving);
+    void advanceWhomps(int viewX, const Body &before, bool diving);
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
@@ -2579,6 +2612,7 @@ public:
         bool started = false;
     } skewers;
     std::vector<Whomp> whomps;
+    WhompPatrol guard;
     std::vector<ScatterCoin> scatterCoins;
     std::vector<DryBones> dryBones;
     struct {

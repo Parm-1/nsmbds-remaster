@@ -700,9 +700,10 @@ void Stage::place(const Course::Entrance *entry) {
     if (!course->skewers.empty()) {
         advanceSkewers(viewOrigin().x, false);
     }
+    guard = {};
     whomps.assign(course->whomps.size(), {});
     scatterCoins.clear();
-    scatterCoins.reserve(4 * whomps.size());
+    scatterCoins.reserve(4 * (whomps.size() + course->whompPatrol.has_value()));
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
@@ -4375,11 +4376,75 @@ int Whomp::pose() const {
 }
 
 int Whomp::drawOffset() const {
+    return phase == Rise ? -2 * pitch() : offset - pitch() * whompScale / unit;
+}
+
+int Whomp::pitch() const {
     if (phase == Rise) {
-        return -2 * std::max(0, BATTAN_TILT_ANGLE_LIMIT - tick * whompRise);
+        return std::max(0, BATTAN_TILT_ANGLE_LIMIT - tick * whompRise);
     }
-    int angle = phase == Down ? BATTAN_TILT_ANGLE_LIMIT : phase == Tilt ? tick * whompTilt : 0;
-    return offset - angle * whompScale / unit;
+    return phase == Down ? BATTAN_TILT_ANGLE_LIMIT : phase == Tilt ? tick * whompTilt : 0;
+}
+
+void WhompPatrol::start(int origin, int playerX) {
+    state = Walk;
+    x = origin;
+    left = playerX < x;
+    yaw = gFacingAngleY[left];
+}
+
+int WhompPatrol::velocity() const {
+    return state == Walk ? gBattanVelocityByFacing[left] : state == Chase ? gBattanFastVelocityByFacing[left] : 0;
+}
+
+void WhompPatrol::advance(int playerX, bool edge) {
+    if (state == Attack) {
+        motion.advance(std::abs(playerX - x));
+        if (motion.phase == Whomp::Waiting) {
+            state = Walk;
+            walk = 0;
+        }
+        return;
+    }
+    if (state == Turn) {
+        yaw += gRotateYawPerCallByFacing[left];
+        if (yaw >= gFacingAngleY[0] || yaw <= gFacingAngleY[1]) {
+            yaw = gFacingAngleY[left];
+            state = chaseAfterTurn ? Chase : Walk;
+            if (state == Walk) {
+                walk = 0;
+            }
+            chaseAfterTurn = false;
+        }
+    } else {
+        if (!edge) {
+            x += velocity();
+        }
+        int distance = std::abs(playerX - x);
+        bool reverse = edge;
+        if (state == Walk) {
+            if (++steps >= patrolFrames) {
+                steps = 0;
+                reverse = true;
+            }
+            if (!reverse && distance < patrolRange) {
+                if (left == (playerX < x)) {
+                    state = Chase;
+                } else {
+                    reverse = chaseAfterTurn = true;
+                }
+            }
+        } else if (distance < gBattanPlayerDistanceByIndex[1]) {
+            state = Attack;
+            motion.advance(0);
+            return;
+        }
+        if (reverse) {
+            state = Turn;
+            left = !left;
+        }
+    }
+    walk = (walk + (state == Chase ? 4 : 1)) % (2 * walkFrames);
 }
 
 bool ScatterCoin::visible() const {
@@ -4388,7 +4453,7 @@ bool ScatterCoin::visible() const {
            ((COIN_BLINK_START_FRAMES - 1 - left) / (COIN_BLINK_INTERVAL_FRAMES + 1)) % 2;
 }
 
-void Stage::advanceWhomps(const Body &before, bool diving) {
+void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
     if (!scatterCoins.empty()) {
         auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
         advanceAndErase(scatterCoins, [&](ScatterCoin &coin) {
@@ -4413,17 +4478,28 @@ void Stage::advanceWhomps(const Body &before, bool diving) {
         });
     }
     auto &p = player;
-    for (size_t i = 0; i < whomps.size(); ++i) {
-        auto &w = whomps[i];
-        const auto &at = course->whomps[i];
-        int dx = p.x - at.x * unit;
-        // Battan resolves contacts from the previous tilt before moving.
+    auto hurt = [&] {
+        if (!protection && !exitProtection && !transform && !deathTicks) {
+            if (form == Form::Small) {
+                die();
+            } else {
+                pound = {};
+                changeForm(Form::Small);
+                protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+                recovery = 2;
+            }
+        }
+    };
+    auto contact = [&](Whomp &w, int x, int floor, bool large, bool left) {
+        // Battan resolves the previous frame's contacts before moving.
+        int feet = floor + w.offset;
+        auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
         if (w.solid()) {
-            auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-            int width = 14 * whompScale + bounds.halfWidth;
-            int feet = at.y * unit + w.offset;
-            int top = feet - 9 * whompScale;
-            if (std::abs(dx) < width && p.y >= top && p.y - 2 * bounds.halfHeight < feet - whompScale) {
+            int centre = x + (large ? (left ? -28 : 28) * unit : 0);
+            int width = (large ? 48 * unit : 14 * whompScale) + bounds.halfWidth;
+            int top = feet - (large ? 20 * unit : 9 * whompScale);
+            int dx = p.x - centre;
+            if (std::abs(dx) < width && p.y >= top && p.y - 2 * bounds.halfHeight < feet - (large ? 0 : whompScale)) {
                 bool above = before.y <= top && p.vy >= 0;
                 if (star || (above && diving)) {
                     w.phase = Whomp::Broken;
@@ -4433,36 +4509,64 @@ void Stage::advanceWhomps(const Body &before, bool diving) {
                     p.vy = 0;
                     p.grounded = true;
                 } else if (w.phase == Whomp::Tilt) {
-                    if (!protection && !exitProtection && !transform) {
-                        if (form == Form::Small) {
-                            die();
-                        } else {
-                            pound = {};
-                            changeForm(Form::Small);
-                            protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
-                            recovery = 2;
-                        }
-                    }
+                    hurt();
                 } else {
-                    p.x = at.x * unit + (dx < 0 ? -width : width);
+                    p.x = centre + (dx < 0 ? -width : width);
                     p.vx = 0;
                 }
             }
-        }
-        if (w.phase == Whomp::Broken) {
-            // Battan emits one kind-3 coin immediately and one on each
-            // of the next three ticks, towards the approaching player.
-            if (w.tick < 4) {
-                unsigned bits = underwaterRandom.advance() >> 16;
-                int speed = bits & 0xfff;
-                int vy = -gScatterVelocityYByRandom[(bits >> 4) & 7] - unit;
-                scatterCoins.push_back(
-                    {{(at.x - 24) * unit, (at.y - 4) * unit + w.offset, bits & 1 ? -speed : speed, vy}});
-                ++w.tick;
+        } else if (large && (w.phase == Whomp::Waiting || w.phase == Whomp::Tilt) &&
+                   std::abs(p.x - x) < 32 * unit + bounds.halfWidth && p.y >= feet - 92 * unit &&
+                   p.y - 2 * bounds.halfHeight < feet) {
+            // AdvanceJumpThenTiltToLimit and the recovery clip suppress damage.
+            if (star) {
+                w.phase = Whomp::Broken;
+                w.tick = 0;
+            } else {
+                hurt();
             }
-            continue;
         }
-        w.advance(std::abs(dx));
+        if (w.phase == Whomp::Broken && w.tick < 4) {
+            unsigned bits = underwaterRandom.advance() >> 16;
+            int speed = bits & 0xfff;
+            int vy = -gScatterVelocityYByRandom[(bits >> 4) & 7] - unit;
+            scatterCoins.push_back(
+                {{x + gBattanCoinOffsetXByFacing[left], feet - 4 * unit, bits & 1 ? -speed : speed, vy}});
+            ++w.tick;
+        }
+    };
+    for (size_t i = 0; i < whomps.size(); ++i) {
+        auto &w = whomps[i];
+        const auto &at = course->whomps[i];
+        if (w.solid() || w.phase == Whomp::Broken) {
+            contact(w, at.x * unit, at.y * unit, false, true);
+        }
+        w.advance(std::abs(p.x - at.x * unit));
+    }
+    if (!course->whompPatrol) {
+        return;
+    }
+    const auto &at = *course->whompPatrol;
+    if (guard.state == WhompPatrol::Hidden) {
+        constexpr int margin = 32 + viewPaddingX / unit;
+        if (at.x >= viewX - margin && at.x <= viewX + 256 + margin) {
+            guard.start(at.x * unit, p.x);
+        }
+        return;
+    }
+    if (guard.motion.phase == Whomp::Broken && guard.motion.tick == 4) {
+        return;
+    }
+    if (guard.x < (viewX - 192) * unit || guard.x > (viewX + 448) * unit) {
+        guard = {};
+        return;
+    }
+    int floor = at.y * unit;
+    contact(guard.motion, guard.x, floor, true, guard.left);
+    if (guard.motion.phase != Whomp::Broken) {
+        int vx = guard.velocity();
+        bool edge = vx && !flags(guard.x + vx + gBattanTileOffsetXByFacing[guard.left], floor + 4 * unit);
+        guard.advance(p.x, edge);
     }
 }
 
@@ -8227,7 +8331,7 @@ void Stage::step(Controls input) {
     if (roomRules.skewers) {
         advanceSkewers(old.x, true);
         if (!deathTicks && !transform) {
-            advanceWhomps(before, diving);
+            advanceWhomps(old.x, before, diving);
         }
         if (deathTicks || transform) {
             return;

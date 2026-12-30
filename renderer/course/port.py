@@ -243,6 +243,14 @@ for name, pattern in [('Range', r'IsPlayerWithinDistance\((0x\w+)\)'),
 for name in ['FAR_ENOUGH', 'LIMIT']:
     angle = select(angles, rf'^#define BATTAN_TILT_ANGLE_{name} (0x\w+)')
     parts.append(f'constexpr int BATTAN_TILT_ANGLE_{name} = {angle};')
+for name in ('gBattanPlayerDistanceByIndex', 'gBattanVelocityByFacing', 'gBattanFastVelocityByFacing',
+             'gBattanTileOffsetXByFacing', 'gBattanCoinOffsetXByFacing'):
+    parts.append('constexpr ' + select(battan, rf'^const (s32 {name}\[2\] = .*?;)'))
+for name in ('gFacingAngleY', 'gRotateYawPerCallByFacing'):
+    parts.append('constexpr ' + select(reactive, rf'^(s16 {name}\[2\] = .*?;)'))
+patrol = battan[battan.index('BOOL Battan::AdvancePatrolFlipOrMoveFast()'):battan.index('BOOL Battan::AdvanceFlipFacingAndRotateYaw()')]
+for name, pattern in [('Frames', r'mPatrolFrames >= (0x\w+)'), ('Range', r'IsPlayerWithinDistance\((0x\w+)\)')]:
+    parts.append(f'constexpr int patrol{name} = {select(patrol, pattern)};')
 parts.append('constexpr int whompScale = ' + select(battan, r'mScale.y = (0x1a00);') + ';')
 skewer = (root / 'src/ov120/i_test_kui.cpp').read_text()
 parts.append('constexpr ' + select(skewer, r'^const (s16 gMediumEaseTable\[48\] = .*?;)'))

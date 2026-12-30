@@ -724,10 +724,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
             c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
         }
-        // Battan's stationary, normal-sized variant. The larger patrol
-        // uses a different facing, collider and attack sequence.
-        if (c.skewerHall() && kind == 0x40 && !word(entry, 6) && dword(entry, 8) == 0x10) {
-            c.whomps.push_back({x + 8, y + 16});
+        if (c.skewerHall() && kind == 0x40 && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            if (param == 0x10) {
+                c.whomps.push_back({x + 8, y + 16});
+            } else if (param == 1) {
+                require(!c.whompPatrol, "Multiple patrolling Whomps");
+                c.whompPatrol = Course::Spawn{x + 8, y + 16};
+            }
         }
         // gKindIndexRows maps these two vertical placements to the
         // full-count ITestKui variants. Both use synchronized group 0.
@@ -744,9 +748,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
             }
         }
-        if ((c.ironHall() || c.batteryHall()) && kind == 0xad && !word(entry, 6)) {
+        if ((c.ironHall() || c.batteryHall() || c.skewerHall()) && kind == 0xad && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if ((settings & ~0xfu) == 0x01000000) {
+            // PendulumChain ignores the starting amplitude and phase
+            // when driven by a rider, including 3-Castle's amplitude 6.
+            if ((settings & ~0xfffu) == 0x01000000) {
                 c.pendulum = Course::Pendulum{x, y, 4 + std::min(4, int(settings & 15))};
             }
         }

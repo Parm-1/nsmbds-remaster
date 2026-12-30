@@ -105,6 +105,8 @@ constexpr Route routes[] = {
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
+    {"castle-gate", Controls::castleGate, Controls::castleGateTicks, "3-9"},
+    {"castle-gate-run", Controls::castleGateRun, Controls::castleGateRunTicks, "1-1", 20},
     {"whomps", Controls::whomps, Controls::whompsTicks, "3-9"},
     {"whomps-run", Controls::whompsRun, Controls::whompsRunTicks, "1-1", 20},
     {"skewers", Controls::skewers, Controls::skewerTicks, "3-9"},
@@ -189,7 +191,7 @@ struct Options {
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
-                        "skewers-run, whomps, whomps-run, shortcut or "
+                        "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, shortcut or "
                         "shortcut-run");
                 }
             } else if (key == "--print-inputs") {
@@ -347,7 +349,8 @@ struct Options {
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
-                       "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|shortcut|"
+                       "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
+                       "castle-gate-run|shortcut|"
                        "shortcut-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "

@@ -441,6 +441,7 @@ struct Course {
         bool touches(int tip, int playerX, int feet, int halfWidth, int height) const;
     };
     std::vector<Skewer> skewers;
+    std::optional<Spawn> whompPatrol;
     struct Pendulum {
         int x, y, units;
     };

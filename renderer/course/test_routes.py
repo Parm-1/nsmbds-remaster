@@ -435,6 +435,8 @@ stairwell = route('stairwell')
 stairwell_run = route('stairwell-run')
 haunt = route('haunt')
 haunt_run = route('haunt-run')
+castle_gate = route('castle-gate')
+castle_gate_run = route('castle-gate-run')
 whomps = route('whomps')
 whomps_run = route('whomps-run')
 skewers = route('skewers')
@@ -478,6 +480,7 @@ assert stairwell[:4300] == gallery and len(stairwell) == 5900
 assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
+assert castle_gate[:1129] == whomps and castle_gate_run == haunt_run + castle_gate and len(castle_gate_run) == 83132
 assert whomps[:960] == skewers and whomps_run == haunt_run + whomps and len(whomps_run) == 82176
 assert skewer_run == haunt_run + skewers and len(skewer_run) == 82007
 assert shortcut[:5119] == stairwell[:5119] and len(shortcut) == 6512
@@ -534,6 +537,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('pumpkin', '3-7', 3300, pumpkin),
                                     ('gallery', '3-7', 4300, gallery),
                                     ('stairwell', '3-7', 5900, stairwell),
+                                    ('castle-gate', '3-9', 2085, castle_gate),
                                     ('whomps', '3-9', 1129, whomps),
                                     ('skewers', '3-9', 960, skewers),
                                     ('haunt', '3-7', 7426, haunt),
@@ -600,6 +604,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pumpkin, 0x3f2e32b1), (pumpkin_run, 0xcc3870be),
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
+                       (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),
                        (whomps, 0x53831b53), (whomps_run, 0xa85e6c9f),
                        (skewers, 0xc2c4daa5), (skewer_run, 0x624ef201),
                        (haunt, 0x67ea282a), (haunt_run, 0x6b587f21),

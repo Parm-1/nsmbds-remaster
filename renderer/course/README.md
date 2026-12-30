@@ -1270,7 +1270,7 @@ A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instr
 
 ### World 3 Castle skewers
 
-Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. The verified route ends at the raised ledge beyond the three stationary Whomps. The swinging rope, larger patrolling Whomp and boss encounter still need work. The castle does not count toward the 20 verified clears.
+Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. The verified route now reaches the [boss door](#world-3-castle-boss-door). The arena transition and boss encounter still need work. The castle does not count toward the 20 verified clears.
 
 Wait for the first ceiling skewer to retract, run across the first two pits, and brake on the narrow ledge between the third and fourth skewers. After the next stroke, jump the step, cross the Dry Bones platform and jump from the edge over the water. Turning back under the ceiling skewer after the checkpoint provides a quick respawn test.
 
@@ -1306,6 +1306,25 @@ build/linux/course/g3_course_tests --verify-whomps "$rom" --scale 4 --compact
 Both routes extend the checkpoint inputs by 169 updates. They reach the ledge with 475 seconds remaining. Use `--verify-whomps-run` to check redraws through the linked route. These are native regression tests. Comparison with original DS timing and rendering is still pending.
 
 The [stationary Battan](../../src/ov034/battan.cpp) waits until the player is within 72 pixels horizontally, jumps, holds at the apex and tips forward. Contact begins at three quarters of the tilt. The [simulation](movement.cpp) uses fixed-point motion, handles landing, damage and recovery, and reuses the native coin probes for the [scattered coins](../../src/ov010/coin.cpp). The scatter uses a deterministic local random stream. [Model loading](models.cpp) prepares each distinct clip frame and orientation once for all three enemies. The renderer selects a resident mesh and updates its position each frame. The [tests](core_tests.cpp) exercise the full motion cycle, collision timing, both player forms, coin pickups and reset.
+
+### World 3 Castle boss door
+
+Run off the high ledge, jump from the narrow platforms above the water and catch the rope in midair. Hold Right through the swing and jump again to release above the charging Whomp. Brake on the stone floor before the next ceiling skewer. When it retracts, run through and use short jumps across the gaps. Jump up the last tall step, then run down to the door. The current route stops there.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route castle-gate --frames 2085 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compact
+```
+
+| Native replay | Updates | Start | At (3608, 480) |
+| --- | ---: | --- | --- |
+| `castle-gate` | 2,085 | Castle entrance | Small, 13 coins |
+| `castle-gate-run` | 83,132 | World 1-1 | Super, 41 coins, 18 Star Coins |
+
+Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
+
+The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
 
 ### Castle skewer implementation
 

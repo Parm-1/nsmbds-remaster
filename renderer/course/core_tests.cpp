@@ -6760,6 +6760,35 @@ static void skewerMotion() {
     }
 }
 
+static void patrolMotion() {
+    constexpr int u = Body::unit;
+    WhompPatrol guard;
+    guard.start(300 * u, 0);
+    CHECK(guard.left && guard.velocity() == -0x400 && guard.yaw == -0x2000);
+    guard.advance(0, true);
+    CHECK(guard.x == 300 * u && guard.state == WhompPatrol::Turn && !guard.velocity());
+    for (int i = 0; i < 16; ++i) {
+        guard.advance(0, false);
+    }
+    CHECK(!guard.left && guard.yaw == 0x2000 && guard.state == WhompPatrol::Walk);
+    // The player approaches from behind. Turn before charging.
+    guard.advance(200 * u, false);
+    CHECK(guard.state == WhompPatrol::Turn && guard.chaseAfterTurn);
+    for (int i = 0; i < 16; ++i) {
+        guard.advance(200 * u, false);
+    }
+    CHECK(guard.state == WhompPatrol::Chase && guard.velocity() == -u);
+    guard.advance(guard.x - 65 * u, false);
+    CHECK(guard.state == WhompPatrol::Chase);
+    guard.advance(guard.x - 64 * u, false);
+    CHECK(guard.state == WhompPatrol::Attack && guard.motion.phase == Whomp::Jump);
+    int stationary = guard.x;
+    for (unsigned i = 0; i < 397; ++i) {
+        guard.advance(0, false);
+    }
+    CHECK(guard.state == WhompPatrol::Walk && guard.x == stationary && !guard.walk);
+}
+
 static void whompMotion() {
     Whomp w;
     w.advance(72 * Body::unit);
@@ -6780,6 +6809,74 @@ static void whompMotion() {
     }
     CHECK(std::ranges::all_of(seen, [](bool visited) { return visited; }));
     CHECK(w.phase == Whomp::Waiting && !w.drawOffset());
+}
+
+static void castleGatePass(Stage &s, Models &models, const Resources &gpu, bool linked) {
+    const auto &room = s.room();
+    CHECK(room.pendulum && room.pendulum->x == 2288 && room.pendulum->y == 336 && room.pendulum->units == 5);
+    CHECK(room.whompPatrol && room.whompPatrol->x == 2424 && room.whompPatrol->y == 464);
+    CHECK(s.guard.state == WhompPatrol::Hidden);
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
+    for (unsigned t = Controls::whompsTicks; t < Controls::castleGateTicks; ++t) {
+        s.step(Controls::castleGate(t));
+        CHECK(!s.dying() && !s.transform && s.atCheckpoint());
+        auto &line = s.pendulum;
+        auto &guard = s.guard;
+        CHECK(bool(line.grip) == (t >= 1248 && t < 1280));
+        if (t == 1230) {
+            CHECK(guard.state == WhompPatrol::Walk);
+            auto hit = s;
+            hit.player = {guard.x, 464 * Body::unit, 0, 0, true};
+            hit.step({});
+            CHECK(hit.dying() == !linked && hit.form == Form::Small);
+            CHECK(!linked || (hit.transform && hit.protection));
+            auto invincible = s;
+            invincible.player = {guard.x, 464 * Body::unit, 0, 0, true};
+            invincible.star = 100;
+            for (int i = 0; i < 4; ++i) {
+                invincible.step({});
+            }
+            CHECK(invincible.guard.motion.phase == Whomp::Broken && invincible.scatterCoins.size() == 4);
+            CHECK(invincible.scatterCoins.front().body.x < guard.x);
+        } else if (t == 1280) {
+            CHECK(line.heldTicks == 32 && line.dx == 3252);
+        } else if (t == 1300) {
+            CHECK(guard.state == WhompPatrol::Attack && guard.motion.phase == Whomp::Jump);
+        } else if (t == 1345) {
+            CHECK(guard.motion.phase == Whomp::Down && guard.motion.solid());
+            auto rider = s;
+            rider.player = {guard.x, 443 * Body::unit, 0, 2 * Body::unit};
+            rider.step({});
+            CHECK(rider.player.grounded && rider.player.y == 444 * Body::unit);
+        }
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(line.grip);
+        mix(line.dx);
+        mix(line.phase);
+        mix(guard.x);
+        mix(guard.yaw);
+        mix(guard.walk);
+        mix(guard.state);
+        mix(guard.motion.pose());
+        mix(guard.motion.offset);
+        for (unsigned j = 0; j < s.skewers.count; ++j) {
+            mix(s.skewers.tips[j]);
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0x03845569u : 0x98dc574au));
+    CHECK(s.player.column() == 3608 && s.player.row() == 480 && !s.player.vx && s.player.grounded);
+    CHECK(!s.cleared() && s.seconds() == 454 && s.coins == (linked ? 41u : 13u));
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && !s.starCoinMask);
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.pendulum.active && s.guard.state == WhompPatrol::Hidden);
 }
 
 static void whompPass(Stage s, Models &models, const Resources &gpu, bool linked) {
@@ -6840,6 +6937,7 @@ static void whompPass(Stage s, Models &models, const Resources &gpu, bool linked
     CHECK(hash == 0x1f8b4c7du && !s.cleared() && s.seconds() == 475);
     CHECK(s.player.column() == 1919 && s.player.row() == 384 && s.player.grounded);
     CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
+    castleGatePass(s, models, gpu, linked);
 }
 
 static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
@@ -9293,6 +9391,7 @@ int main(int argc, char **argv) {
     reserveItems();
     skewerMotion();
     whompMotion();
+    patrolMotion();
     musicClock();
     coinBrickTimers();
     contactSeams();

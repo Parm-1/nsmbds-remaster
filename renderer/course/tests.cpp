@@ -2835,7 +2835,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool whomps = mode == "--verify-whomps" || mode == "--verify-whomps-run";
+    bool castleGate = mode == "--verify-castle-gate" || mode == "--verify-castle-gate-run";
+    bool whomps = castleGate || mode == "--verify-whomps" || mode == "--verify-whomps-run";
     bool skewers = whomps || mode == "--verify-skewers" || mode == "--verify-skewers-run";
     bool shortcut = mode == "--verify-shortcut" || mode == "--verify-shortcut-run";
     bool haunt = skewers || shortcut || mode == "--verify-haunt" || mode == "--verify-haunt-run";
@@ -2858,14 +2859,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun =
-        mode == "--verify-whomps-run" || mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" ||
-        mode == "--verify-haunt-run" || mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
-        mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
-        mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
-        mode == "--verify-coral-run" || mode == "--verify-reef-run" || mode == "--verify-tower3-run" ||
-        mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
-        mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+    bool fenceRun = mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" ||
+                    mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
+                    mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
+                    mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
+                    mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
+                    mode == "--verify-coral-run" || mode == "--verify-reef-run" || mode == "--verify-tower3-run" ||
+                    mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
+                    mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" ||
+                    mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
@@ -2991,7 +2993,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = whomps      ? (fenceRun ? Controls::whompsRunTicks : Controls::whompsTicks)
+    auto ticks = castleGate  ? (fenceRun ? Controls::castleGateRunTicks : Controls::castleGateTicks)
+                 : whomps    ? (fenceRun ? Controls::whompsRunTicks : Controls::whompsTicks)
                  : skewers   ? (fenceRun ? Controls::skewerRunTicks : Controls::skewerTicks)
                  : shortcut  ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
                  : haunt     ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
@@ -3060,7 +3063,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = whomps      ? (fenceRun ? Controls::whompsRun : Controls::whomps)
+    auto controls = castleGate  ? (fenceRun ? Controls::castleGateRun : Controls::castleGate)
+                    : whomps    ? (fenceRun ? Controls::whompsRun : Controls::whomps)
                     : skewers   ? (fenceRun ? Controls::skewerRun : Controls::skewers)
                     : shortcut  ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
                     : haunt     ? (fenceRun ? Controls::hauntRun : Controls::haunt)
@@ -3207,10 +3211,16 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
     } else if (skewers) {
         CHECK(stage.room().skewerHall() && stage.atCheckpoint() && !stage.cleared());
-        CHECK(stage.player.column() == (whomps ? 1919 : 1412) && stage.player.row() == (whomps ? 384 : 448) &&
+        CHECK(stage.player.column() == (castleGate ? 3608
+                                        : whomps   ? 1919
+                                                   : 1412) &&
+              stage.player.row() == (castleGate ? 480
+                                     : whomps   ? 384
+                                                : 448) &&
               stage.player.grounded);
         CHECK(stage.form == (fenceRun ? Form::Super : Form::Small));
-        CHECK(stage.coins == (fenceRun ? 33u : 6u) && stage.completedStars == (fenceRun ? 18u : 0u));
+        CHECK(stage.coins == (castleGate ? (fenceRun ? 41u : 13u) : (fenceRun ? 33u : 6u)) &&
+              stage.completedStars == (fenceRun ? 18u : 0u));
     } else if (shortcut) {
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
@@ -3638,6 +3648,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-gallery-run",
     "--verify-stairwell",
     "--verify-stairwell-run",
+    "--verify-castle-gate",
+    "--verify-castle-gate-run",
     "--verify-whomps",
     "--verify-whomps-run",
     "--verify-skewers",
