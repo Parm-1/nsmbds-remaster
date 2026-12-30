@@ -179,6 +179,9 @@ sections = [('1-1', 3116), ('1-2', 2956), ('1-3', 2373), ('tower', 6072),
             ('1-4', 2036), ('1-5', 2608), ('castle', 1988)]
 report = ''.join(f'route=castle section={name} ticks={n} {timings}\n' for name, n in sections)
 report += f'route=castle ticks=21149 {timings}\n'
+duel_report = ''.join(f'route=duel section={name} ticks={n} {timings}\n' for name, n in sections[:4])
+duel_report += f'route=duel ticks=14517 {timings}\n'
+assert parse_replay(duel_report, 'duel')['tower']['ticks'] == 6072
 samples = parse_replay(report)
 assert samples['castle']['ticks'] == 1988 and samples['total']['ticks'] == 21149
 for invalid in (report.split('\n', 1)[1], report.replace('6072', '6071'), report.replace('runs=11', 'runs=1'),
@@ -274,6 +277,19 @@ shortcut_chain = foyer_chain[:-1] + [('shortcut', 6512)]
 shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings}\n' for name, n in shortcut_chain)
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
+normal_chain = haunt_chain.copy()
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329)]:
+    normal_chain.append((section, ticks))
+    key = section + '-run'
+    report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
+    report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
+    assert parse_replay(report, key)[section]['ticks'] == ticks
+try:
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'glide-run')
+except ValueError:
+    pass
+else:
+    raise AssertionError('accepted the wrong World 5 section order')
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')

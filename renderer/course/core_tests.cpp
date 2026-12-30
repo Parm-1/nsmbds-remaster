@@ -9426,10 +9426,16 @@ constexpr unsigned boundaries[]{0,
                                 Controls::skywayRunTicks,
                                 Controls::tower3RunTicks,
                                 Controls::lagoonRunTicks,
-                                Controls::foyerRunTicks};
+                                Controls::hauntRunTicks,
+                                Controls::skipperRunTicks,
+                                Controls::snowRunTicks,
+                                Controls::frostRunTicks,
+                                Controls::tower5RunTicks,
+                                Controls::glideRunTicks};
 constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
                                       "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
-                                      "mummy", "coast", "skyway", "tower3", "lagoon", "foyer"};
+                                      "mummy", "coast", "skyway", "tower3", "lagoon", "haunt",  "skipper",
+                                      "snow",  "frost", "tower5", "glide"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -9450,21 +9456,29 @@ constexpr CpuRoute castleReplay{"castle", 7, Controls::castle, Controls::castleT
 constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
-constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
-constexpr CpuRoute shortcutReplay{"shortcut-run", std::size(sections), Controls::shortcutRun,
-                                  Controls::shortcutRunTicks, "shortcut"};
-constexpr CpuRoute hauntReplay{"haunt-run", std::size(sections), Controls::hauntRun, Controls::hauntRunTicks, "haunt"};
-constexpr CpuRoute stairwellReplay{"stairwell-run", std::size(sections), Controls::stairwellRun,
-                                   Controls::stairwellRunTicks, "stairwell"};
-constexpr CpuRoute galleryReplay{"gallery-run", std::size(sections), Controls::galleryRun, Controls::galleryRunTicks,
+// The normal exit is the shared prefix into the castle. Earlier house
+// checkpoints and the secret exit override only the final section.
+constexpr unsigned houseSections = 20;
+static_assert(boundaries[houseSections] == Controls::hauntRunTicks);
+constexpr unsigned reefSections = houseSections - 1, towerSections = reefSections - 1;
+constexpr CpuRoute shortcutReplay{"shortcut-run", houseSections, Controls::shortcutRun, Controls::shortcutRunTicks,
+                                  "shortcut"};
+constexpr CpuRoute hauntReplay{"haunt-run", houseSections, Controls::hauntRun};
+constexpr CpuRoute stairwellReplay{"stairwell-run", houseSections, Controls::stairwellRun, Controls::stairwellRunTicks,
+                                   "stairwell"};
+constexpr CpuRoute galleryReplay{"gallery-run", houseSections, Controls::galleryRun, Controls::galleryRunTicks,
                                  "gallery"};
-constexpr CpuRoute pumpkinReplay{"pumpkin-run", std::size(sections), Controls::pumpkinRun, Controls::pumpkinRunTicks,
+constexpr CpuRoute pumpkinReplay{"pumpkin-run", houseSections, Controls::pumpkinRun, Controls::pumpkinRunTicks,
                                  "pumpkin"};
-constexpr CpuRoute parlorReplay{"parlor-run", std::size(sections), Controls::parlorRun, Controls::parlorRunTicks,
-                                "parlor"};
-constexpr CpuRoute stairsReplay{"stairs-run", std::size(sections), Controls::stairsRun, Controls::stairsRunTicks,
-                                "stairs"};
-constexpr CpuRoute foyerReplay{"foyer-run", std::size(sections), Controls::foyerRun};
+constexpr CpuRoute parlorReplay{"parlor-run", houseSections, Controls::parlorRun, Controls::parlorRunTicks, "parlor"};
+constexpr CpuRoute stairsReplay{"stairs-run", houseSections, Controls::stairsRun, Controls::stairsRunTicks, "stairs"};
+constexpr CpuRoute foyerReplay{"foyer-run", houseSections, Controls::foyerRun, Controls::foyerRunTicks, "foyer"};
+constexpr CpuRoute skipperReplay{"skipper-run", houseSections + 1, Controls::skipperRun};
+constexpr CpuRoute snowReplay{"snow-run", houseSections + 2, Controls::snowRun};
+constexpr CpuRoute frostReplay{"frost-run", houseSections + 3, Controls::frostRun};
+constexpr CpuRoute tower5Replay{"tower5-run", houseSections + 4, Controls::tower5Run};
+constexpr CpuRoute glideReplay{"glide-run", houseSections + 5, Controls::glideRun};
+static_assert(glideReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -9525,6 +9539,11 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-stairwell", stairwellReplay},
     {"--benchmark-haunt", hauntReplay},
     {"--benchmark-shortcut", shortcutReplay},
+    {"--benchmark-skipper", skipperReplay},
+    {"--benchmark-snow", snowReplay},
+    {"--benchmark-frost", frostReplay},
+    {"--benchmark-tower5", tower5Replay},
+    {"--benchmark-glide", glideReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -9604,7 +9623,32 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "shortcut-run") {
+    if (count > houseSections) {
+        CHECK(stage.cleared() && stage.form == Form::Super && stage.extraLives == 5);
+        CHECK(!stage.remainingFixed() && !stage.canAdvance());
+        if (route.name == "skipper-run") {
+            CHECK(skipped == (prepare ? 8408u : 0u));
+            CHECK(stage.room().skipperRoom() && stage.skipper.phase == Skipper::Victory && stage.coins == 41);
+            CHECK(stage.doors == 1 && stage.completedStars == 18 && stage.starCoinMask == 0);
+        } else if (route.name == "snow-run") {
+            CHECK(skipped == (prepare ? 8518u : 0u));
+            CHECK(stage.room().snowCourse() && stage.atCheckpoint() && stage.coins == 53);
+            CHECK(stage.stomps == 8 && stage.completedStars == 18 && stage.starCoinMask == 0);
+        } else if (route.name == "frost-run") {
+            CHECK(skipped == (prepare ? 8884u : 0u));
+            CHECK(stage.room().frostCourse() && stage.atCheckpoint() && stage.coins == 56);
+            CHECK(stage.transfers == 2 && stage.completedStars == 18 && stage.starCoinMask == 0);
+        } else if (route.name == "tower5-run") {
+            CHECK(skipped == (prepare ? 9444u : 0u));
+            CHECK(stage.room().liftArena() && stage.boss.phase == TowerBoss::Gone && stage.coins == 71);
+            CHECK(stage.doors == 1 && stage.completedStars == 18 && stage.starCoinMask == 2);
+        } else {
+            CHECK(route.name == "glide-run" && skipped == (prepare ? 9551u : 0u));
+            CHECK(stage.room().iceHills() && stage.atCheckpoint() && stage.coins == 84);
+            CHECK(stage.slideHits == 6 && stage.completedStars == 19 && stage.starCoinMask == 1);
+        }
+    } else if (route.name == "shortcut-run") {
+        CHECK(skipped == (prepare ? 7706u : 0u));
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
         CHECK(stage.goal.points == 200 && !stage.goal.oneUp && stage.goal.timeBonus == 14950);
@@ -9612,37 +9656,43 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
         CHECK(stage.form == Form::Super && stage.ticks == 4950 && !stage.remainingFixed());
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 3);
     } else if (route.name == "haunt-run") {
+        CHECK(skipped == (prepare ? 7774u : 0u));
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 6);
         CHECK(stage.ticks == 5642 && !stage.remainingFixed() && stage.stomps == 4);
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 5 && stage.starCoinMask == 3);
         CHECK(stage.goal.oneUp && stage.goal.timeBonus == 14200);
     } else if (route.name == "stairwell-run") {
+        CHECK(skipped == (prepare ? 7600u : 0u));
         CHECK(stage.room().ghostStairwell() && !stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.form == Form::Super && stage.player.x == 216 * Body::unit && stage.player.y == 960 * Body::unit);
         CHECK(stage.ticks == 4415 && stage.remainingFixed() == 1228816 && stage.stomps == 4);
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 3);
     } else if (route.name == "gallery-run") {
+        CHECK(skipped == (prepare ? 7237u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 4);
         CHECK(stage.form == Form::Super && stage.player.x == 1608 * Body::unit && stage.player.y == 960 * Body::unit);
         CHECK(stage.ticks == 3037 && stage.remainingFixed() == 1355500 && stage.stomps == 4);
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 3);
     } else if (route.name == "pumpkin-run") {
+        CHECK(skipped == (prepare ? 7038u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 4);
         CHECK(stage.form == Form::Super && stage.player.x == 1920 * Body::unit && stage.player.y == 1264 * Body::unit);
         CHECK(stage.ticks == 2037 && stage.remainingFixed() == 1447500 && stage.stomps == 4);
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 1);
     } else if (route.name == "parlor-run") {
+        CHECK(skipped == (prepare ? 6684u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.transfers && stage.doors == 2);
         CHECK(stage.form == Form::Super && stage.player.x == 7433181 && stage.player.y == 1264 * Body::unit);
         CHECK(stage.ticks == 1427 && stage.remainingFixed() == 1503436);
         CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
     } else if (route.name == "stairs-run") {
+        CHECK(skipped == (prepare ? 6393u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 5837002 && stage.player.y == 1200 * Body::unit && stage.ticks == 1046);
         CHECK(stage.coins == 19 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
         CHECK(!stage.stairs.raised && stage.stairs.step == 3);
     } else if (route.name == "foyer-run") {
-        CHECK(skipped == (prepare ? 6365u : 0u));
+        CHECK(skipped == (prepare ? 6363u : 0u));
         CHECK(stage.room().ghostHouse() && !stage.cleared() && !stage.atCheckpoint() && !stage.transfers);
         CHECK(stage.player.x == 1691600 && stage.player.y == 1216 * Body::unit && stage.ticks == 407);
         CHECK(stage.coins == 9 && stage.completedStars == 16 && stage.extraLives == 4 && !stage.starCoinMask);
@@ -10083,22 +10133,9 @@ int main(int argc, char **argv) {
         courseCoverage(cart);
         // Exercise the benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
-        cpuSample<true>(cart, duelReplay);
-        cpuSample<true>(cart, castleReplay);
-        cpuSample<true>(cart, wheelsReplay);
-        cpuSample<true>(cart, blocksReplay);
-        cpuSample<true>(cart, driftReplay);
-        cpuSample<true>(cart, ironReplay);
-        cpuSample<true>(cart, shoalReplay);
-        cpuSample<false>(cart, jetsReplay);
-        cpuSample<true>(cart, jetsReplay);
-        cpuSample<false>(cart, coastReplay);
-        cpuSample<true>(cart, coastReplay);
-        cpuSample<false>(cart, treetopsReplay);
-        cpuSample<true>(cart, treetopsReplay);
-        cpuSample<false>(cart, skywayReplay);
-        cpuSample<true>(cart, skywayReplay);
-        cpuSample<false>(cart, fenceReplay);
-        cpuSample<true>(cart, fenceReplay);
+        for (const auto &entry : cpuBenchmarks) {
+            cpuSample<false>(cart, entry.route);
+            cpuSample<true>(cart, entry.route);
+        }
     }
 }

@@ -12,6 +12,7 @@ from benchmark import ROUTE_TICKS, paired_times
 SECTIONS = ('1-1', '1-2', '1-3', 'tower', '1-4', '1-5', 'castle')
 CHECKPOINTS = ('stars', 'relay', 'summit', 'duel', 'ridge', 'sky', 'castle')
 ROUTES = {
+    'duel': (SECTIONS[:4], CHECKPOINTS[:4], '--benchmark'),
     'castle': (SECTIONS, CHECKPOINTS, '--benchmark-castle'),
     'drift-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift'),
                   CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
@@ -54,6 +55,13 @@ ROUTES['parlor-run'] = (lagoon_sections + ('parlor',), lagoon_checkpoints + ('pa
 ROUTES['stairs-run'] = (lagoon_sections + ('stairs',), lagoon_checkpoints + ('stairs-run',), '--benchmark-stairs')
 ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coast-run', 'treetops-run'),
                           '--benchmark-treetops')
+
+# Only the normal house exit continues through the castle and the snowfields.
+sections, checkpoints, _ = ROUTES['haunt-run']
+for name in ('skipper', 'snow', 'frost', 'tower5', 'glide'):
+    sections += (name,)
+    checkpoints += (name + '-run',)
+    ROUTES[name + '-run'] = (sections, checkpoints, '--benchmark-' + name)
 
 METRICS = ('median_simulation_ns', 'median_simulation_and_scene_ns')
 

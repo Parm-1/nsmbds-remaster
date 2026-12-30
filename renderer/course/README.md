@@ -161,6 +161,7 @@ build/core/course/g3_course_core_tests --coverage "$rom"
 build/core/course/g3_course_core_tests --benchmark "$rom"
 build/core/course/g3_course_core_tests --benchmark-castle "$rom"
 build/core/course/g3_course_core_tests --benchmark-wheels "$rom"
+build/core/course/g3_course_core_tests --benchmark-glide "$rom"
 ```
 
 The `--benchmark-history` option needs no ROM or graphics driver. It measures CPU time for draw comparison, actor coverage, damage, repaint selection and history updates in a generated 17-quad scene. Each scenario alternates between two frames. One changes a palette, one moves the last quad by a tile and one pans the scene by a pixel. The control retains projected bounds, rebuilds the tile mask and copies all 17 records. The incremental path skips unchanged records and reuses the mask on palette changes. Both run the same comparison and repaint planner.
@@ -172,6 +173,10 @@ Use `--benchmark` for the first tower fight (`duel`), `--benchmark-castle` for t
 The ROM test also runs each benchmark’s scene preparation once. With the scene clock advancing once on pipe entry, `duel` reuses 1,487 images, `castle` reuses 1,625, `wheels-run` reuses 3,375, `blocks-run` reuses 3,584 and `drift-run` reuses 4,122. A change to these counts now fails the ROM test before timing a release build.
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
+
+Use `--benchmark-glide` to time all 25 courses through the 5-3 flag. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
+
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `glide-run` for the full route. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
