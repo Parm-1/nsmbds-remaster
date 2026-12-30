@@ -75,6 +75,29 @@ static_assert(sizeof(TerrainView) == 112);
 static_assert(offsetof(TerrainView, coverage) == 16);
 static_assert(offsetof(TerrainDamage, tiles) == 0 && sizeof(TerrainDamage) == 24 * sizeof(std::uint32_t));
 
+// Upload only changed uniform blocks. The mapped memory can be
+// write-combined, so compare against the CPU copy for this slot.
+// A geometry submission can overwrite the entire uniform range.
+template <size_t bytes, class T> unsigned uploadBlocks(std::byte *dst, T &saved, const T &next, bool valid) {
+    static_assert(sizeof(T) % bytes == 0);
+    if (!valid) {
+        std::memcpy(dst, &next, sizeof(T));
+        saved = next;
+        return sizeof(T);
+    }
+    auto old = std::as_writable_bytes(std::span(&saved, 1));
+    auto src = std::as_bytes(std::span(&next, 1));
+    unsigned written = 0;
+    for (size_t i = 0; i < sizeof(T); i += bytes) {
+        if (std::memcmp(old.data() + i, src.data() + i, bytes) != 0) {
+            std::memcpy(dst + i, src.data() + i, bytes);
+            std::memcpy(old.data() + i, src.data() + i, bytes);
+            written += bytes;
+        }
+    }
+    return written;
+}
+
 // Count the area of the strips emitted by clear.vert for benchmarking.
 // Empty strips contribute zero. Interior gaps count as cleared pixels.
 unsigned clearedTiles(const TerrainDamage &coverage, unsigned spansPerRow) {
@@ -516,6 +539,7 @@ struct Slot {
     // it survives a geometry pass even when the tile list does not.
     vk::DispatchIndirectCommand terrainDispatch{};
     // Host copies let us compare without reading write-combined Vulkan memory.
+    TerrainView view{};
     TerrainDamage foreground;
     // Cache exactly what was uploaded, including the tagged origins.
     decltype(TerrainScroll::top) origins{};
@@ -1678,32 +1702,14 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     } else if (!prefix) {
         return false;
     }
-    // One uvec4 covers four tile rows in each visibility mask. Keep
-    // the other blocks resident when only the floor or ceiling moves.
-    // Always compare against the CPU copy, never the mapped buffer.
+    // One uvec4 covers four tile rows in each visibility mask.
     auto *mapped = slot.upload.mapped + vramSize;
     const bool valid = slot.projectionValid;
     auto update = [&](unsigned offset, auto &saved, const auto &next) {
         constexpr size_t bytes = sizeof(next) == sizeof(TerrainScroll::emptyNear) ? 16 : sizeof(next);
-        static_assert(sizeof(next) % bytes == 0);
-        auto old = std::as_writable_bytes(std::span(&saved, 1));
-        auto src = std::as_bytes(std::span(&next, 1));
-        // Geometry can overwrite the whole slot between terrain draws.
-        if (!valid) {
-            std::memcpy(mapped + offset, src.data(), sizeof(next));
-            std::memcpy(old.data(), src.data(), sizeof(next));
-            stats.terrainProjectionBytes += sizeof(next);
-            return;
-        }
-        for (size_t i = 0; i < sizeof(next); i += bytes) {
-            if (std::memcmp(old.data() + i, src.data() + i, bytes) == 0) {
-                stats.reusedProjectionBytes += bytes;
-                continue;
-            }
-            std::memcpy(mapped + offset + i, src.data() + i, bytes);
-            std::memcpy(old.data() + i, src.data() + i, bytes);
-            stats.terrainProjectionBytes += bytes;
-        }
+        auto written = uploadBlocks<bytes>(mapped + offset, saved, next, valid);
+        stats.terrainProjectionBytes += written;
+        stats.reusedProjectionBytes += sizeof(next) - written;
     };
     update(emptyOffset, slot.foreground.tiles, emptyForeground.tiles);
     for (unsigned i = 0; i < scroll.rows.size(); ++i) {
@@ -1847,10 +1853,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         slot.keepActors = keep;
         if (keep) {
             ++stats.reusedActors;
-            // A shared image can have been drawn from a different upload
-            // slot. Republish its coverage with this slot's new camera.
             view.coverage = output.history.covered;
-            std::memcpy(dst, &view, sharedColor ? sizeof(view) : sizeof(Camera));
         } else {
             if (reuseMask) {
                 ++stats.reusedActorMasks;
@@ -1860,8 +1863,14 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             if (region.left == region.right) {
                 actors = list = {};
             }
-            std::memcpy(dst, &view, sizeof(view));
         }
+        // The camera and six actor coverage vectors have different
+        // lifetimes. A shared color image can reuse a pose drawn from
+        // another slot, so only a per-slot hit guarantees the same mask.
+        unsigned written = keep && !sharedColor ? uploadBlocks<16>(dst, slot.view.camera, view.camera, slot.terrain)
+                                                : uploadBlocks<16>(dst, slot.view, view, slot.terrain);
+        stats.terrainViewBytes += written;
+        stats.reusedViewBytes += sizeof(view) - written;
         // The same damage also restores vacated screen tiles. Only a
         // rotating attachment needs a separate comparison for the screen.
         auto sceneryDamage = windowDamage;

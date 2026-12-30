@@ -60,6 +60,18 @@ def check_atlas(fields, compare, full):
         raise SystemExit('No atlas refresh after warmup. Try --route sky or --route mummy-run.')
 
 
+def check_terrain_view(fields):
+    # Camera plus six vectors of actor coverage. The baseline player
+    # can predate both counters. Every submission accounts for all seven.
+    if 'terrain_view_bytes' not in fields and 'reused_view_bytes' not in fields:
+        return
+    uploaded = int(fields.get('terrain_view_bytes', -1))
+    reused = int(fields.get('reused_view_bytes', -1))
+    if (min(uploaded, reused) < 0 or uploaded % 16 or reused % 16
+            or uploaded + reused != 112 * int(fields['rendered_frames'])):
+        raise SystemExit('Inconsistent terrain view bytes')
+
+
 def check_terrain_dispatches(fields):
     # Older players only report workgroups. A cached command still runs,
     # but the host may write none of its three 32-bit words.
@@ -298,6 +310,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         if threads not in (32, 64) or not 0 <= groups <= 768 * int(fields['rendered_frames']):
             raise SystemExit('Inconsistent terrain workload')
         check_terrain_dispatches(fields)
+        check_terrain_view(fields)
         fields['terrain_invocations'] = str(groups * threads)
         if 'empty_foreground_groups' in fields:
             empty = int(fields['empty_foreground_groups'])
@@ -738,7 +751,7 @@ def compare(args, route):
                 'color_bytes', 'atlas_builds', 'atlas_dispatches', 'atlas_groups',
                 'terrain_groups', 'terrain_threads', 'terrain_invocations', 'vram_upload_bytes', 'vram_page_bytes',
                 'terrain_dispatches', 'terrain_dispatch_bytes', 'terrain_id_bytes',
-                'projection_bytes', 'reused_projection_bytes',
+                'terrain_view_bytes', 'reused_view_bytes', 'projection_bytes', 'reused_projection_bytes',
                 'near_mask', 'empty_foreground_groups', 'empty_near_groups',
                 'projected_distant_groups', 'projected_near_groups',
                 'batched_presents', 'partial_presents', 'present_regions', 'present_region_pixels',

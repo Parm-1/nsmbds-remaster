@@ -725,6 +725,8 @@ int main(int argc, char **argv) try {
                   << " vram_upload_bytes=" << stats.vramUploadBytes - warmup.vramUploadBytes
                   << " vram_page_bytes=" << stats.vramPageBytes - warmup.vramPageBytes
                   << " terrain_id_bytes=" << stats.terrainIdBytes - warmup.terrainIdBytes
+                  << " terrain_view_bytes=" << stats.terrainViewBytes - warmup.terrainViewBytes
+                  << " reused_view_bytes=" << stats.reusedViewBytes - warmup.reusedViewBytes
                   << " projection_bytes=" << stats.terrainProjectionBytes - warmup.terrainProjectionBytes
                   << " reused_projection_bytes=" << stats.reusedProjectionBytes - warmup.reusedProjectionBytes
                   << " atlas_builds=" << builds

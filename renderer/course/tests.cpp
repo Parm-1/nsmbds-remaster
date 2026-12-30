@@ -399,6 +399,10 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         }
     }
     CHECK(gpu.terrainStats().actorPasses == 3 && gpu.terrainStats().reusedActors == 6);
+    // Each pose reaches all three slots even when only one draw is
+    // needed. After initialization just the vector covering row 4 moves.
+    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 6 * 16);
+    CHECK(gpu.terrainStats().reusedViewBytes == 6 * 96);
     bool rows = clears != g3::ActorClears::Bounds;
     bool rectangles = clears == g3::ActorClears::Rectangles;
     bool split = clears == g3::ActorClears::Spans;
@@ -411,6 +415,9 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         draw(x, x == 32, false);
     }
     CHECK(rgb(32) == 0xff && rgb(96) == 0 && gpu.terrainStats().actorPasses == 7);
+    // C and the returning A find their own slot's mask intact.
+    CHECK(gpu.terrainStats().terrainViewBytes == 3 * 112 + 8 * 16);
+    CHECK(gpu.terrainStats().reusedViewBytes + gpu.terrainStats().terrainViewBytes == 13 * 112);
 
     // Keep the mesh and pose constant when changing the sampled colors.
     draw(32, false, true);
@@ -1196,6 +1203,9 @@ static void surfacePixels(g3::ColorBuffering buffering) {
         CHECK(after.actorProjections == 1 && after.reusedActorBounds == i);
         CHECK(after.reusedActorMasks == (buffering == g3::ColorBuffering::Shared ? i : 0u));
         CHECK(after.actorUploadBytes - before.actorUploadBytes == (i < 3 ? 48 : 8));
+        // The texture changes without moving the surface or the camera.
+        CHECK(after.terrainViewBytes - before.terrainViewBytes == (i < 3 ? 112 : 0));
+        CHECK(after.reusedViewBytes - before.reusedViewBytes == (i < 3 ? 0 : 112));
         auto pixels = gpu.pixels();
         for (unsigned y = 0; y < 32; ++y) {
             unsigned row = std::min(15u, (2 * y + 1) * 3 / 8);
@@ -2019,6 +2029,11 @@ static void pixels() {
         gpu.submitTerrain(hud, true, {}, ground);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
     }
+    // The first terrain submission above restored one slot. Two
+    // others still need full view data. Subsequent HUD changes only
+    // affect the 16-byte camera, leaving all six coverage vectors intact.
+    CHECK(gpu.terrainStats().terrainViewBytes - dispatch.terrainViewBytes == 2 * 112 + 4 * 16);
+    CHECK(gpu.terrainStats().reusedViewBytes - dispatch.reusedViewBytes == 4 * 96);
     // Four singles and eight aligned runs in the complete bottom row.
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 8 + sizeof(g3::TerrainDamage::TileHeader)));
     // Geometry left the commands intact. Only the slot that drew the

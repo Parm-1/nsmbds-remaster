@@ -1410,6 +1410,26 @@ build/linux/course/g3_course --rom "$rom" --play --headless --route gallery-run 
   --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
 ```
 
+#### Camera and actor coverage uploads
+
+The renderer sends one 16-byte camera record and six 16-byte vectors of actor coverage to Vulkan. Each vector covers four rows of 8×8 tiles. The [upload code](../src/vulkan.cpp) compares these seven blocks with a CPU copy for the current buffer. It can update the HUD or one actor row without rewriting the rest. Geometry shares this memory, so the first terrain submission after geometry restores all seven blocks.
+
+When three upload slots use one color image, the most recent drawing can come from a different slot. Reusing the pose still requires the right mask for this slot. With a separate image for each slot, an unchanged pose can skip the mask comparison altogether. The [pixel tests](tests.cpp) cover both cases.
+
+The [previous player](https://github.com/Parm-1/nsmbds-remaster/commit/f586b9273cf6fa51c19be04c5713a7532af8ba09) wrote 112 bytes per submission in shared-image mode. The table compares the same post-warmup inputs on Linux x86-64 with Mesa llvmpipe. The combined columns add the tile list, projection and indirect dispatch writes. These are host writes to mapped Vulkan buffers. Timing, energy and physical memory traffic need separate measurements.
+
+| Replay | Submissions | View bytes before → after | Fewer view bytes | Combined bytes before → after | Fewer combined bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `stairwell` | 4,655 | 521,360 → 198,016 | 62.0% | 1,206,951 → 883,607 | 26.8% |
+| `stairwell-run` | 71,915 | 8,054,480 → 3,843,264 | 52.3% | 20,450,236 → 16,239,020 | 20.6% |
+
+To reproduce the linked run, check that `terrain_view_bytes + reused_view_bytes` equals `112 × rendered_frames`. Use `--route stairwell --frames 5900` for the short run.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --headless --route stairwell-run --frames 79521 \
+  --scale 1 --actor-images 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
+```
+
 ### World 3-3 underwater entrance
 
 Start at the beach with `--play --course 3-3`. Jump across the pool, stand on the green pipe and hold Down. Tap Jump to swim beneath the first Blooper. The `reef` replay stops at the first sign. The `coral` replay follows the same opening inputs, swims above the Cheep Cheeps and dives into the shaft. Turn left as you sink and swim back under the wall for the first Star Coin. To follow `surge`, walk right along the floor until the Blooper rises. Tap Jump to climb the shaft and swim right above the checkpoint. For `lagoon`, turn back, drop to the blue switch and press it from above. Swim right along the lower passage. Hold Up under the ceiling pipe, then run and jump to the flag. Each `-run` variant starts in World 1-1 and carries your counters through the tower.
@@ -1879,6 +1899,8 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `terrain_dispatches` | Terrain compute dispatches after warmup. A submission can skip terrain while updating the actor layer |
 | `terrain_dispatch_bytes` | Bytes the CPU wrote to the indirect terrain commands. Each dispatch can reuse all three words, change just the height or replace all 12 bytes |
 | `terrain_id_bytes` | Bytes the CPU wrote for individual terrain tiles, four-tile runs and the list header. A retained list can issue workgroups with zero new bytes |
+| `terrain_view_bytes` | Bytes written to the camera and actor coverage blocks, including first use of a slot |
+| `reused_view_bytes` | Camera and coverage bytes left in the slot because the previous data still applies |
 | `projection_bytes` | Bytes written to Vulkan for the foreground mask, map origins, row offsets and optional near mask. |
 | `reused_projection_bytes` | Bytes skipped because that frame slot already holds the same projection data. |
 | `batched_presents` | Combined render and display submissions |

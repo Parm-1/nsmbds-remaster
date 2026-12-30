@@ -4,8 +4,8 @@ import subprocess
 import sys
 
 from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
-                       check_overlay_upload, check_submissions, check_terrain_dispatches, check_window_snapshot,
-                       paired_times)
+                       check_overlay_upload, check_submissions, check_terrain_dispatches, check_terrain_view,
+                       check_window_snapshot, paired_times)
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
@@ -55,6 +55,20 @@ for mode, rendered, skip in [('0', '2', False), ('1', '4', True), ('1', '0', Tru
 # A renderer predating dispatch counters can still be the baseline.
 grid = dict(rendered_frames='3', terrain_groups='1536')
 check_terrain_dispatches(grid)
+check_terrain_view(grid)
+for written in (0, 16, 112, 336):
+    check_terrain_view(dict(grid, terrain_view_bytes=str(written), reused_view_bytes=str(336 - written)))
+for fields in (dict(terrain_view_bytes='336'), dict(reused_view_bytes='336'),
+               dict(terrain_view_bytes='328', reused_view_bytes='8'),
+               dict(terrain_view_bytes='352', reused_view_bytes='-16'),
+               dict(terrain_view_bytes='16', reused_view_bytes='304')):
+    try:
+        check_terrain_view({**grid, **fields})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(fields)
+
 for written in (0, 4, 12, 16, 24):
     check_terrain_dispatches(dict(grid, terrain_dispatches='2', terrain_dispatch_bytes=str(written)))
 check_terrain_dispatches(dict(grid, terrain_groups='0', terrain_dispatches='0', terrain_dispatch_bytes='0'))
