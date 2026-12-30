@@ -3666,7 +3666,13 @@ unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
-    auto info = cellFlags(*course, x >> 16, y >> 16, course->terrain.cells[y >> 16][x >> 16]);
+    // Tile 0 is empty in the common table for every area. Air probes
+    // need neither the flag table nor the goal and quadrant overrides.
+    auto id = course->terrain.cells[y >> 16][x >> 16];
+    if (!id) {
+        return 0;
+    }
+    auto info = cellFlags(*course, x >> 16, y >> 16, id);
     // TileContact quadrant masks 0101 and 1010 fill the left or right
     // eight pixels in both rows. Retain the seam on the empty side too.
     if (info == (halfTile | 5) || info == (halfTile | 10)) {
