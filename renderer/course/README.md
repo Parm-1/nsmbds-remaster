@@ -176,7 +176,7 @@ All three benchmarks warm up the two paths and alternate their order for 11 runs
 
 Use `--benchmark-glide` to time all 25 courses through the 5-3 flag. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
 
-The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `glide-run` for the full route. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `glide-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 

@@ -179,9 +179,8 @@ sections = [('1-1', 3116), ('1-2', 2956), ('1-3', 2373), ('tower', 6072),
             ('1-4', 2036), ('1-5', 2608), ('castle', 1988)]
 report = ''.join(f'route=castle section={name} ticks={n} {timings}\n' for name, n in sections)
 report += f'route=castle ticks=21149 {timings}\n'
-duel_report = ''.join(f'route=duel section={name} ticks={n} {timings}\n' for name, n in sections[:4])
-duel_report += f'route=duel ticks=14517 {timings}\n'
-assert parse_replay(duel_report, 'duel')['tower']['ticks'] == 6072
+duel_report = f'route=duel ticks=14517 {timings}\n'
+assert parse_replay(duel_report, 'duel')['total']['ticks'] == 14517
 samples = parse_replay(report)
 assert samples['castle']['ticks'] == 1988 and samples['total']['ticks'] == 21149
 for invalid in (report.split('\n', 1)[1], report.replace('6072', '6071'), report.replace('runs=11', 'runs=1'),

@@ -12,7 +12,8 @@ from benchmark import ROUTE_TICKS, paired_times
 SECTIONS = ('1-1', '1-2', '1-3', 'tower', '1-4', '1-5', 'castle')
 CHECKPOINTS = ('stars', 'relay', 'summit', 'duel', 'ridge', 'sky', 'castle')
 ROUTES = {
-    'duel': (SECTIONS[:4], CHECKPOINTS[:4], '--benchmark'),
+    # The original --benchmark command reports one total for all four courses.
+    'duel': ((), (), '--benchmark'),
     'castle': (SECTIONS, CHECKPOINTS, '--benchmark-castle'),
     'drift-run': (SECTIONS + ('2-1', '2-2', '2-3', '2-4', 'wheels', 'blocks', 'drift'),
                   CHECKPOINTS[:-1] + ('castle-clear', 'dunes', 'cloud-run', 'drain-run', 'oasis-run', 'wheels-run',
