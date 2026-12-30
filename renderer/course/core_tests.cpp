@@ -8614,9 +8614,25 @@ static void glideRetry(const Cartridge &cart) {
     CHECK(!s.starCoinMask && !s.atCheckpoint() && s.deaths == 1);
 }
 
-static Address tower5Route(const Cartridge &cart, bool linked) {
-    Level level(cart, linked ? Address{1,1,1} : Address{5,9,1});
-    if(linked)level.preloadNext(cart,24);
+// Keep the timed benchmark unchanged. These two detours collect the
+// first and third Star Coins with ordinary controls in either form.
+static Controls tower5Stars(unsigned t) {
+    if (t >= 500 && t < 610) {
+        // Run out to the right, coast through the coin and return.
+        return {t < 532 ? 1 : t < 575 ? 0 : -1, true};
+    }
+    if (t >= 3922 && t < 3965) {
+        // Tap jump to pass above the iron balls but below the ledge.
+        return {t < 3945 ? 1 : -1, true, t < 3925};
+    }
+    return Controls::tower5(t);
+}
+
+static Address tower5Route(const Cartridge &cart, bool linked, bool allStars = false) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 9, 1});
+    if (linked) {
+        level.preloadNext(cart, 24);
+    }
     Stage s(level);
     Resources gpu;
     Models models(cart, gpu, level);
@@ -8635,7 +8651,13 @@ static Address tower5Route(const Cartridge &cart, bool linked) {
     unsigned hash = 2166136261u, riding = 0, balls = 0, large = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     for (unsigned t = 0; t < Controls::tower5Ticks; ++t) {
-        s.step(Controls::tower5(t));
+        s.step(allStars ? tower5Stars(t) : Controls::tower5(t));
+        if (allStars) {
+            unsigned expected = t >= (linked ? 561u : 565u) ? 1u : 0u;
+            expected |= t >= (linked ? 2331u : 2350u) ? 2u : 0u;
+            expected |= t >= (linked ? 3960u : 3961u) ? 4u : 0u;
+            CHECK(s.starCoinMask == expected);
+        }
         auto view = s.camera();
         CHECK(!s.dying() && !s.deaths && !s.transform);
         mix(s.player.x);
@@ -8662,12 +8684,16 @@ static Address tower5Route(const Cartridge &cart, bool linked) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == (linked ? 0x0136d690u : 0x0bf10ec8u));
-    CHECK(riding == 3780 && balls == 9920 && large == 1759);
+    if (allStars) {
+        CHECK(hash == (linked ? 0x865f45e0u : 0x69159478u));
+    } else {
+        CHECK(hash == (linked ? 0x0136d690u : 0x0bf10ec8u));
+    }
+    CHECK(riding == (allStars ? 3888u : 3780u) && balls == 9920 && large == 1759);
     CHECK(s.cleared() && !s.atCheckpoint() && s.doors == 1 && !s.transfers && !s.canAdvance());
     CHECK(s.room().liftArena() && s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90);
-    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 84u : 12u));
-    CHECK(s.completedStars == (linked ? 19u : 0u) && s.starCoinMask == 2 && s.stomps == 3);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 84u : 12u) + (allStars ? 3u : 0u));
+    CHECK(s.completedStars == (linked ? 19u : 0u) && s.starCoinMask == (allStars ? 7u : 2u) && s.stomps == 3);
     CHECK(!s.seconds() && s.goal.timeBonus == 18600 && s.player.column() == 353 && s.player.row() == 464);
     return s.room().address;
 }
@@ -8712,6 +8738,9 @@ static void courseCoverage(const Cartridge &cart) {
     tower5Retry(cart);
     tower5Route(cart, false);
     clears.push_back(tower5Route(cart, true));
+    // Collecting all three Star Coins still counts as one course.
+    tower5Route(cart, false, true);
+    tower5Route(cart, true, true);
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {

@@ -1346,7 +1346,7 @@ Ride the central lift, using the side ledges to clear the iron balls. Cross to t
 
 The [lift](../../src/ov088/rider_started_quad.cpp) starts when a rider lands and climbs half a pixel per update. Its collision line stops at y = 288. The [camera](../../src/ov010/path_scroll_marker.cpp) follows nine course points at changing rates. The simulation keeps both positions in fixed point and uses the same line for player, Dry Bones and iron ball contacts. The course reader includes eight iron balls in the launch channels beyond the view edges. It sorts them by height once, then activates them as the camera ascends. The Vulkan actor pass reuses the existing models.
 
-Both replays collect the middle Star Coin. The retry test lets the first iron ball hit the player, then checks the camera, lift and hazard reset. The other Star Coins, exact collision timing and boss presentation still need comparison with the original game.
+Both benchmark replays collect the middle Star Coin. The [coverage tests](core_tests.cpp) also clear the Tower with all three Star Coins as Small and Super Mario. For the first, run right and coast through it before returning to the left. For the third, tap jump as you leave the short central platform. Pass over the iron balls and land below the right ledge. The tests check the pickup tick for each form and keep all three coins through the boss door. A retry test checks the camera, lift and hazard reset after the first iron ball hits the player. Exact collision timing and boss presentation still need comparison with the original game.
 
 ### World 5-3 ice hills
 
