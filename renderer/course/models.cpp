@@ -1099,6 +1099,29 @@ void Cartridge::readSnowSpike(Course::Snowfield &field) const {
     }
 }
 
+// SlotPlayer uses joint 5 instead of the standing collider offset during
+// hanging clips. Decode just the path from the root at room load time.
+void Cartridge::readHangTracks(Course::HangTracks &tracks) const {
+    auto data = unpack(file(FILE_PLAYER_PLNOVS_LZ_BIN));
+    auto clips = Resource{data}.at(20);
+    auto read = [&](auto &track, unsigned index, unsigned rate = 1) {
+        auto clip = clips.item(index);
+        for (unsigned i = 0; i < track.size(); ++i) {
+            ContactTransform m;
+            m.basis = {{{-4096, 0, 0}, {0, 4096, 0}, {0, 0, -4096}}};
+            m.apply(sampleJoint(clip, i * rate, 1));
+            m.apply(sampleJoint(clip, i * rate, 5));
+            track[i] = {m.origin[0], -m.origin[1]};
+        }
+    };
+    read(tracks.lower, 21);
+    read(tracks.up, 22, 3);
+    read(tracks.wait, 23);
+    read(tracks.left, 24);
+    read(tracks.right, 25);
+    read(tracks.grab, 42);
+}
+
 // Keep BossPackun joint contacts independent of draw frequency. The root
 // and joint 4 are the only intermediate transforms on these two paths.
 void Cartridge::readPetey(Course::PeteyArena &room) const {
@@ -1273,8 +1296,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false;
     bool rollingShots = false;
-    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, missiles = false,
-         nets = false;
+    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
+         ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1355,7 +1378,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             balls |= !room->ironBalls.empty();
             hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
-            batteries |= !room->batteries.empty();
+            ledges |= bool(room->hangTracks);
+            size_t batteryActors = 0;
+            for (const auto &mount : room->batteries) {
+                columns |= mount.segments != 0;
+                batteries |= mount.segments == 0;
+                batteryActors += mount.segments ? mount.segments : 3;
+            }
             missiles |= room->bulletCapacity() != 0;
             rollingShots |= std::ranges::any_of(room->bulletZones, &Course::BulletZone::aimAtPlayer);
             pendulum |= room->pendulum.has_value();
@@ -1393,20 +1422,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
-                    room->dryBones.size() + 3 * room->batteries.size() + room->bulletCapacity() +
-                    3 * room->pendulum.has_value() + room->skewers.size() +
-                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
-                    room->snails.size() + room->groundPlants.size() +
-                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
-                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    room->dryBones.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
+                    room->skewers.size() + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
+                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
+                    room->groundPlants.size() + (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) +
+                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -1450,6 +1478,30 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
             for (unsigned i = 0; i < character.swing.size(); ++i) {
                 character.swing[i] = player(finishing, 26, 16 * i);
+            }
+        }
+        if (ledges) {
+            character.ledge = std::make_unique<Character::LedgePoses>();
+            auto &clips = *character.ledge;
+            auto key = [&](unsigned clip, unsigned frame = 0) {
+                auto actor = player(finishing, clip, frame, Pose::View::Front);
+                actor.yaw = true;
+                actor.turn = fixedTurn(clip < 21 ? 0 : 0x8000);
+                return actor;
+            };
+            clips.stand = key(18);
+            clips.hang = key(23);
+            for (unsigned i = 0; i < clips.grab.size(); ++i) {
+                clips.grab[i] = key(42, i);
+            }
+            for (unsigned i = 0; i < clips.lower.size(); ++i) {
+                clips.lower[i] = key(21, i);
+                clips.up[i] = key(22, 3 * i);
+            }
+            for (unsigned i = 0; i < clips.steps.size(); ++i) {
+                for (unsigned j = 0; j < clips.steps[i].size(); ++j) {
+                    clips.steps[i][j] = key((i < 2 ? 19 : 24) + i % 2, j * 5);
+                }
             }
         }
         if (wheels) {
@@ -2454,6 +2506,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         barrel.shape(tube, 0, 0, 0);
         battery->barrel = cache.append(tube, 1.f);
     }
+    if (columns) {
+        // Both ObjRotCannon models reference the same TEX0 bank.
+        auto barrel = cart.file(FILE_ENEMY_OBJ_ROT_CANNON_A_NSBMD);
+        auto textures = Model::upload(gpu, barrel, 0x5000, 0x5500);
+        for (unsigned i : {0u, 1u}) {
+            Model model(i ? cart.file(FILE_ENEMY_OBJ_ROT_CANNON_B_NSBMD) : barrel, 0, textures);
+            Pose pose(Pose::View::Front);
+            if (i) {
+                // The support mesh has a translated root joint.
+                pose.send(0x1c, 0);
+                pose.send(0x1c, -341);
+                pose.send(0x1c, 0);
+            }
+            pose.send(0x13, 0);
+            model.shape(pose, 0, 1, 0);
+            model.shape(pose, 0, 0, 1);
+            auto &draw = battery->segment[i];
+            draw = cache.append(pose, 1.f);
+            draw.yaw = true;
+        }
+    }
     // Generator-only rooms need the missile mesh without cannon assets.
     if (missiles) {
         auto data = unpack(cart.file(0x56f).subspan(4));
@@ -3256,6 +3329,17 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             if (state.timer < 0 || x < -12 || x >= 268) {
                 continue;
             }
+            if (mount.segments) {
+                int base = mount.base - int(view.y);
+                for (unsigned j = 0; j < mount.segments; ++j, base -= 16) {
+                    if (base > 0 && base < 208) {
+                        auto &draw = visible.emplace_back(battery->segment[(mount.followers >> j) & 1]);
+                        draw.turn = fixedTurn(state.yaw(mount, j));
+                        draw.anchor = {float(x), float(base), 1.f, 0.62f};
+                    }
+                }
+                continue;
+            }
             float y = float(mount.base - int(view.y) - 8);
             int age = 31 - state.pulse;
             int pulse = age < 16 ? std::min(age + 1, 15 - age) : age < 23 && (age & 1) ? 4 : 0;
@@ -3591,6 +3675,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                              : character.netWait;
             pose.yaw = true;
             pose.turn = fixedTurn(net.angle + (net.behind ? 0 : 0x8000));
+        }
+    }
+    if (auto ledge = stage.ledge; ledge.attached() && !stage.dying()) {
+        const auto &clips = *character.ledge;
+        switch (ledge.phase) {
+            case Stage::Ledge::Catch:
+                pose = clips.grab[ledge.frame];
+                break;
+            case Stage::Ledge::Lower:
+                pose = clips.lower[ledge.frame];
+                break;
+            case Stage::Ledge::Up:
+                pose = clips.up[ledge.frame];
+                break;
+            default:
+                pose = p.vx            ? clips.steps[2 * ledge.below() + (p.vx > 0)][ledge.frame / 40]
+                       : ledge.below() ? clips.hang
+                                       : clips.stand;
+                break;
         }
     }
     if (stage.hanging && !stage.dying()) {

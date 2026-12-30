@@ -37,7 +37,8 @@ ROUTE_TICKS = {
     'stairwell': 5900, 'stairwell-run': 79521,
     'haunt': 7426, 'haunt-run': 81047,
     'snow': 2073, 'snow-run': 88509,
-    'manor': 4945, 'manor-run': 105504, 'caps': 8848, 'caps-run': 114351, 'petey': 5890, 'petey-run': 120259, 'ice-gate': 1750, 'shaft': 2786,
+    'manor': 4945, 'manor-run': 105504, 'caps': 8848, 'caps-run': 114351, 'petey': 5890, 'petey-run': 120259,
+    'cliff': 2302, 'cliff-run': 122545, 'ice-gate': 1750, 'shaft': 2786,
     'tower5': 6627, 'tower5-run': 98231,
     'glide': 2312, 'glide-run': 100560,
     'frost': 3095, 'frost-run': 91604,
@@ -49,7 +50,7 @@ ROUTE_TICKS = {
     'skyway': 2899, 'skyway-run': 64897,
     'walls': 4540,
 }
-STARTS = {'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
+STARTS = {'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
 
 
 RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
@@ -457,7 +458,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         state += (fields['star_mask'],)
     if route in ('relay', 'canopy', 'summit', 'tower', 'ascent', 'vault', 'spire', 'walls', 'duel', 'ridge', 'sky',
                  'castle', 'castle-clear', 'hall', 'castle-stars', 'bridge', 'desert', 'dunes', 'cloud', 'cloud-run',
-                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'ice-gate', 'shaft'):
+                 'chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'cliff', 'cliff-run', 'ice-gate', 'shaft'):
         state += tuple(fields[k] for k in ('cleared', 'final_course', 'final_area', 'pipes', 'total_star_coins',
                                            'star_mask', 'goal_points', 'goal_one_up'))
         target = {
@@ -502,6 +503,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'caps-run': ('4120,480', '36', '6', '0', 'super', '6', '1', '5-4', '1', '0', '21', '4', '200', '0'),
             'petey': ('789,480', '21', '13', '0', 'small', '0', '1', '5-10', '2', '0', '1', '1', '0', '0'),
             'petey-run': ('789,480', '59', '13', '0', 'super', '6', '1', '5-10', '2', '0', '22', '1', '0', '0'),
+            'cliff': ('4296,480', '10', '3', '0', 'small', '0', '1', '6-1', '1', '0', '0', '0', '200', '0'),
+            'cliff-run': ('4296,480', '74', '3', '0', 'super', '6', '1', '6-1', '1', '0', '22', '0', '200', '0'),
             'ice-gate': ('5040,384', '21', '10', '0', 'small', '0', '0', '5-10', '1', '0', '1', '1', '0', '0'),
             'shaft': ('712,240', '15', '0', '0', 'small', '0', '1', '5-8', '3', '0', '0', '0', '400', '0'),
             'tower5': ('353,464', '12', '3', '0', 'small', '0', '1', '5-9', '2', '0', '1', '2', '0', '0'),
@@ -578,10 +581,11 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
         }[route]
         if state != target:
             raise SystemExit(f'Unexpected {route} result in World {target[7]}')
-    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'ice-gate', 'shaft'):
+    if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'cliff', 'cliff-run', 'ice-gate', 'shaft'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('1', '0', '20150', '1', '0', '0') if route.startswith('petey') else
+        target = (('1', '0', '12950', '0', '0', '0') if route.startswith('cliff') else
+                  ('1', '0', '20150', '1', '0', '0') if route.startswith('petey') else
                   ('1', '0', '10600', '0', '0', '0') if route.startswith('caps') else
                   ('0', '0', '15350', '1', '0', '0') if route.startswith('manor') else
                   ('1', '461', '0', '0', '0', '0') if route == 'ice-gate' else

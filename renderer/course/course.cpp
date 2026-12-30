@@ -591,6 +591,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         require(signal && signal == listener && arena.left && arena.marker.x == arena.left + 232,
                 "Missing castle actors");
     };
+    c.hangTracks.reset();
+    if (c.cliffCourse()) {
+        auto tracks = std::make_shared<Course::HangTracks>();
+        readHangTracks(*tracks);
+        c.hangTracks = std::move(tracks);
+    }
     c.peteyArena.reset();
     if (c.peteyRoom()) {
         auto arena = std::make_shared<Course::PeteyArena>();
@@ -822,6 +828,30 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 // Bob kind 1 selects the slower horizontal speed. The
                 // plain palette suppresses vertical motion without a trail.
                 c.fish.push_back({x + 8, y + 16, false, 0x400});
+            }
+        }
+        if (c.cliffCourse() && kind == 0xf1 && !word(entry, 6)) {
+            // ObjRotCannon::TryInitOnCreate, fixed shot timing.
+            auto param = dword(entry, 8);
+            if (!(param & 0x10000000u)) {
+                c.batteries.push_back({x + 8, y + 16, 0, uint8_t(1 + ((param >> 16) & 7)), uint8_t(param >> 8),
+                                       uint8_t(param), uint8_t(param >> 20)});
+                // Supports follow the next barrel above, falling back to
+                // the nearest one below. Resolve this once at load time.
+                auto &column = c.batteries.back();
+                for (int i = 0; i < column.segments; ++i) {
+                    int j = i;
+                    while (j < column.segments && ((column.followers >> j) & 1)) {
+                        ++j;
+                    }
+                    if (j == column.segments) {
+                        j = i;
+                        while (j > 0 && ((column.followers >> j) & 1)) {
+                            --j;
+                        }
+                    }
+                    column.leader[i] = j;
+                }
             }
         }
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
@@ -1288,7 +1318,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.
         bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
-        bool horizontal = kind == 0x96 && c.treetopsCourse() && (dword(entry, 8) & ~1u) == 0x10;
+        bool horizontal = kind == 0x96 && (c.treetopsCourse() || c.cliffCourse()) && (dword(entry, 8) & ~1u) == 0x10;
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
@@ -1345,7 +1375,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

@@ -400,6 +400,7 @@ void Stage::place(const Course::Entrance *entry) {
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
     roomRules.passages = !course->passages.empty();
+    roomRules.ledges = course->cliffCourse();
     roomRules.treetops = course->treetopsCourse();
     roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
     roomRules.nets = course->netTower();
@@ -544,6 +545,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     handFrame = 0;
     held = runHeld = startFall = jumping = false;
+    ledge = {};
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
@@ -3753,9 +3755,75 @@ void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
     }
 }
 
-// IronBall and BigIronBall share the same flat-floor motion. Keep
-// velocity even while grounded. A fall or wall hit starts the original
-// series of half-speed bounces, stopping below 3/16 pixel per tick.
+// AdvanceWallWalk and AdvanceHang share the scaled speed target. A jump
+// from a ledge keeps that cap in flight (mFixedJumpFlag).
+void Stage::moveOnLedge(Controls input, bool pressed) {
+    auto &p = player;
+    auto &phase = ledge.phase;
+    auto &frame = ledge.frame;
+    if (phase == Ledge::Walk && input.vertical > 0) {
+        ledge = {Ledge::Lower};
+    } else if (phase == Ledge::Walk && pressed) {
+        ledge = {Ledge::Jump};
+        p.vy = -0x3008;
+        jumping = true;
+        landing = -1;
+        jumpChain = jumpStage = 0;
+    } else if (phase == Ledge::Hang && input.vertical < 0) {
+        ledge = {Ledge::Up};
+    } else if (phase == Ledge::Lower || phase == Ledge::Catch || phase == Ledge::Up) {
+        // Jump_hang transfers after frame 9. Hang_up plays at 3x.
+        if (++frame == (phase == Ledge::Catch ? 10u : 12u)) {
+            ledge = {phase == Ledge::Up ? Ledge::Walk : Ledge::Hang};
+        }
+    } else if (phase != Ledge::Jump) {
+        // gWallAnimationSpeeds and gHangAnimationSpeeds, 30-frame cycle.
+        int speed = std::abs(p.vx) >> 8;
+        frame = speed ? (frame + std::max(8, speed + 2)) % (30 * 8) : 0;
+    }
+    int limit = input.run ? 0x1400 : unit;
+    p.vx = std::clamp(accelerate(p.vx, input, phase != Ledge::Jump, flat), -limit, limit);
+    if (input.direction) {
+        facing = input.direction;
+    }
+    p.vy = phase == Ledge::Jump ? gravity(p.vy, input.jump) : 2 * unit;
+}
+
+Course::HangTracks::Point Stage::hangOffset() const {
+    const auto &tracks = *course->hangTracks;
+    auto t = ledge.frame;
+    auto offset = ledge.phase == Ledge::Catch   ? tracks.grab[t]
+                  : ledge.phase == Ledge::Up    ? tracks.up[t]
+                  : ledge.phase == Ledge::Lower ? tracks.lower[t]
+                                                : (player.vx < 0   ? tracks.left
+                                                   : player.vx > 0 ? tracks.right
+                                                                   : tracks.wait)[t / 8];
+    int scale = form == Form::Small ? 0x1200 : 0x2000;
+    return {scaled(offset.x, scale), scaled(offset.y, scale)};
+}
+
+void Stage::landOnLedge(const Body &before) {
+    auto &p = player;
+    if (!p.grounded) {
+        if (ledge.attached()) {
+            ledge = {};
+        }
+        return;
+    }
+    if ((flags(p.x, p.y) & 0xfffc) != 0x9400) {
+        ledge = {};
+    } else if (!ledge.attached()) {
+        // TryLandFromFall catches the edge unless this was the short
+        // fixed jump. Walking in from solid ground stays upright.
+        ledge = {before.grounded || ledge.phase == Ledge::Jump ? Ledge::Walk : Ledge::Catch};
+        p.vx = std::clamp(p.vx, -0x1400, 0x1400);
+        skidding = false;
+        turnTicks = turned = 0;
+    } else if (ledge.phase == Ledge::Hang && before.vx && !p.vx) {
+        ledge = {Ledge::Up};
+    }
+}
+
 // The base of a KillerCannon is one pixel inside the supporting tile.
 // Its top and side contacts inhibit firing while the player is touching it.
 int Stage::touchBatteries(const Body &before) {
@@ -3780,12 +3848,12 @@ int Stage::touchBatteries(const Body &before) {
             int side = dx < 0 ? 1 : -1;
             p.x = (mount.x - (side > 0 ? 16 : -17)) * unit;
             p.vx = 0;
-            batteries[i].timer = 192;
+            batteries[i].touch();
             return side;
         } else {
             continue;
         }
-        batteries[i].timer = 192;
+        batteries[i].touch();
     }
     return 0;
 }
@@ -3805,7 +3873,48 @@ std::array<std::int16_t, 2> Stage::Bullet::roll(unsigned tick) const {
     return frames[std::min(tick - rollStart, unsigned(frames.size() - 1))];
 }
 
-void Stage::advanceBatteries(int viewX, bool diving) {
+// ObjRotCannon increments the angle by 0x400 per tick. Keep only the
+// elapsed phase and compute yaw for visible segments at submission.
+int Stage::Battery::yaw(const Course::Battery &mount, unsigned i) const {
+    int start = ((mount.facing ^ flipped) >> i) & 1 ? -0x4000 : 0x4000;
+    int steps = std::max(0, int(phase[i]) - int(turn));
+    return start + steps * ((mount.reverse >> i) & 1 ? -0x400 : 0x400);
+}
+
+void Stage::turnColumn(size_t index, int viewY) {
+    auto &state = batteries[index];
+    const auto &mount = course->batteries[index];
+    // AdvanceCurrentFunc runs bottom to top. Supports watch the first
+    // barrel above, or the closest below if there is none above. The
+    // latter has already advanced by the time we sample it.
+    for (int i = 0; i < mount.segments; ++i) {
+        auto &phase = state.phase[i];
+        // SetCurrentFunc runs the new handler's initialization immediately.
+        if (phase >= Battery::turn) {
+            if (phase < Battery::settled) {
+                ++phase;
+            } else if (!state.contact) {
+                state.flipped ^= 1u << i;
+                phase = 0;
+            }
+        } else if ((mount.followers >> i) & 1) {
+            if (state.phase[mount.leader[i]] >= Battery::turn) {
+                phase = Battery::turn;
+            }
+        } else if (++phase == 32) {
+            // The 32-tick shot and 64-tick wait advance even when the
+            // muzzle is offscreen or ten small shots already exist.
+            int y = mount.base - 16 * i - 8;
+            if (y > viewY - 8 && y < viewY + 200 && bullets.size() < 10) {
+                bool left = ((mount.facing ^ state.flipped) >> i) & 1;
+                bullets.push_back({mount.x * unit, y * unit, left ? -1 : 1});
+            }
+        }
+    }
+    state.contact = false;
+}
+
+void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
     const auto &p = player;
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     for (auto &shot : bullets) {
@@ -3816,6 +3925,11 @@ void Stage::advanceBatteries(int viewX, bool diving) {
         shot.x += shot.direction * unit;
         int dx = shot.x + shot.direction * 2 * unit - p.x;
         int dy = p.y - box.y - shot.y;
+        if (ledge.below()) {
+            auto offset = hangOffset();
+            dx -= offset.x;
+            dy = p.y + offset.y - shot.y;
+        }
         if (std::abs(dx) >= box.halfWidth + 12 * unit || std::abs(dy) >= box.halfHeight + 7 * unit) {
             continue;
         }
@@ -3845,6 +3959,8 @@ void Stage::advanceBatteries(int viewX, bool diving) {
             }
         } else if (offset < -88 || offset > 344) {
             state = {};
+        } else if (mount.segments) {
+            turnColumn(i, viewY);
         } else if (state.pulse > 0) {
             --state.pulse;
         } else if (state.timer) {
@@ -3881,6 +3997,9 @@ void Stage::advanceBatteries(int viewX, bool diving) {
     }
 }
 
+// IronBall and BigIronBall share the same flat-floor motion. Keep
+// velocity even while grounded. A fall or wall hit starts the original
+// series of half-speed bounces, stopping below 3/16 pixel per tick.
 void Stage::advanceIronBalls(int viewX) {
     enum Contact : unsigned { Empty = 0, Stopped = 1, Broken = 2 };
     auto terrain = [&](int x, int y, bool shatter) {
@@ -4266,6 +4385,9 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             unsigned mask = solid | (floor >= b.y ? 0x80000000u : 0u);
             // The previous slope search may have changed the row.
             auto centre = row == floor ? shape : flags(x, y);
+            if (controlled && roomRules.ledges && (centre & 0xfffc) == 0x9400 && floor >= b.y) {
+                return true;
+            }
             if (centerFoot) {
                 return bool(centre & mask);
             }
@@ -6978,8 +7100,14 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         int width = k.flying() ? body.halfWidth : 6 * unit;
         int reach = k.flying() ? 2 * body.halfHeight : height() - unit;
         int top = b.y - box.y - box.halfHeight;
-        if (k.grace || transform || deathTicks || std::abs(b.x + box.x - p.x) >= box.halfWidth + width || p.y <= top ||
-            p.y - top >= reach + 2 * box.halfHeight) {
+        int dx = b.x + box.x - p.x, dy = p.y - top;
+        if (this->ledge.below()) {
+            auto offset = hangOffset();
+            dx -= offset.x;
+            dy += offset.y + body.halfHeight;
+        }
+        if (k.grace || transform || deathTicks || std::abs(dx) >= box.halfWidth + width || dy <= 0 ||
+            dy >= reach + 2 * box.halfHeight) {
             return false;
         }
         if (star) {
@@ -8481,7 +8609,7 @@ void Stage::step(Controls input) {
         pendulum.cooldown = 10;
     }
     bool climbing = roomRules.nets && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
-    bool controlled = climbing || guided;
+    bool controlled = climbing || guided || ledge.phase != Ledge::Free;
     if (roomRules.icy) {
         // TryStartSlipOnSlideSlope enters the attack from Down. Ice
         // alone does not force it. Keep the downhill direction until
@@ -8525,6 +8653,8 @@ void Stage::step(Controls input) {
     }
     if (pendulum.grip) {
         p.vx = p.vy = 0;
+    } else if (ledge.phase != Ledge::Free) {
+        moveOnLedge(input, pressed);
     } else if (jumpBoard.timer) {
         // AdvancePlayerLaunch clears movement input during compression.
         // A fresh press, or releasing a jump held at contact, boosts it.
@@ -8820,6 +8950,9 @@ void Stage::step(Controls input) {
         } else if (!batteries.empty()) {
             pipeSide = touchBatteries(before);
         }
+    }
+    if (roomRules.ledges) {
+        landOnLedge(before);
     }
     if (roomRules.nets && (advanceNetKoopas(old, diving) || touchSparks())) {
         return;
@@ -9280,7 +9413,7 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.bulletSources) {
-        advanceBatteries(old.x, diving);
+        advanceBatteries(old.x, old.y, diving);
         if (deathTicks || transform) {
             return;
         }

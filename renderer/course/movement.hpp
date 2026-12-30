@@ -375,7 +375,7 @@ struct Controls {
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
-               tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks;
+               tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1889,6 +1889,34 @@ struct Controls {
     static constexpr unsigned peteyTicks = 5890, peteyRunTicks = capsRunTicks + peteyTicks + 18;
     static Controls petey(unsigned t);
     static Controls peteyRun(unsigned t);
+    // World 6-1. The linked run retains Super form, so it needs
+    // different wall-jump inputs and reaches the pole 16 ticks earlier.
+    static constexpr unsigned cliffTicks = 2302, cliffRunTicks = peteyRunTicks + 2286;
+    static Controls cliff(unsigned t) {
+        static constexpr Run path[] = {
+            {10, 1},        {50, 1, true}, {50, 1},        {60, 1, true},  {10, 0},       {20, 1, true},  {40, 1},
+            {90, 1, true},  {10, 1},       {70, 1, true},  {10, 1},        {10, 1, true}, {20, 1},        {20, -1},
+            {20, 0, true},  {190, 1},      {20, 1, true},  {6, -1},        {18, 1},       {18, 1, true},  {12, -1},
+            {18, 1, true},  {12, 1},       {24, 1, true},  {6, -1},        {12, 1, true}, {12, 1},        {12, 1, true},
+            {46, 1},        {8, 1, true},  {48, 1},        {112, 1, true}, {8, 0},        {24, 1, true},  {16, -1},
+            {16, -1, true}, {16, 1, true}, {8, 1},         {8, 1, true},   {48, 1},       {104, 1, true}, {25, 1},
+            {5, 1, true},   {20, 0},       {35, -1},       {30, 1},        {24, 0, true}, {6, -1},        {36, 1, true},
+            {6, 1},         {6, 1, true},  {24, 1},        {12, 1, true},  {24, 1},       {72, 1, true},  {6, 1},
+            {12, 1, true},  {24, 1},       {132, 1, true}, {6, 1},         {12, 1, true}, {30, 1}};
+        return sprint<path>(t);
+    }
+    static Controls cliffRun(unsigned t) {
+        static constexpr Run path[] = {
+            {30, 1},       {20, 1, true}, {60, 1},        {60, 1, true},  {10, 0},        {10, 1, true}, {50, 1},
+            {90, 1, true}, {10, 1},       {70, 1, true},  {10, 0},        {20, 1, true},  {30, 0},       {190, 1, true},
+            {10, 0},       {30, 0, true}, {6, -1},        {18, -1, true}, {18, 1},        {30, 1, true}, {12, -1},
+            {6, 1, true},  {18, 1},       {24, -1, true}, {6, -1},        {82, 1, true},  {8, 0},        {128, 1, true},
+            {8, 0},        {8, 0, true},  {8, 1},         {32, 1, true},  {8, 1},         {8, 1, true},  {64, 1},
+            {88, 1, true}, {25, 1},       {5, 1, true},   {5, 0},         {10, 1, true},  {40, -1},      {30, 1},
+            {30, 0, true}, {6, -1},       {30, 1, true},  {6, 1},         {84, 1, true},  {72, 1},       {18, 1, true},
+            {42, 1},       {6, -1, true}, {6, 1, true},   {18, 1},        {108, 1, true}, {6, 1},        {12, 1, true}};
+        return t < peteyRunTicks ? peteyRun(t) : sprint<path>(t - peteyRunTicks);
+    }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -2956,7 +2984,7 @@ class Stage {
         bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors;
+            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors, ledges;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -3078,8 +3106,12 @@ class Stage {
     void advanceBeetles(int viewX, int halfWidth, int halfHeight);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     void advanceIronBalls(int viewX);
+    void turnColumn(size_t index, int viewY);
+    void moveOnLedge(Controls input, bool pressed);
+    Course::HangTracks::Point hangOffset() const;
+    void landOnLedge(const Body &before);
     int touchBatteries(const Body &before);
-    void advanceBatteries(int viewX, bool diving);
+    void advanceBatteries(int viewX, int viewY, bool diving);
     void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
     void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
@@ -3223,6 +3255,15 @@ public:
     std::vector<IronBall> ironBalls;
     struct Battery {
         int timer = -1, pulse = 0;
+        static constexpr unsigned turn = 96, settled = turn + 32;
+        std::array<unsigned char, 8> phase{};
+        unsigned char flipped = 0;
+        bool contact = false;
+        int yaw(const Course::Battery &mount, unsigned i) const;
+        void touch() {
+            contact = true;
+            timer = 192;
+        }
     };
     struct Bullet {
         int x, y, direction, fall = 0;
@@ -3472,6 +3513,18 @@ public:
     std::vector<NetKoopa> netKoopas;
     Body sparkPosition(const Course::Spark &spark) const;
     // Ceiling hand-over-hand travel, in half animation frames.
+    // Wall-walk ledges use the same origin while standing and hanging.
+    // The jump from the ledge retains its own speed limits until landing.
+    struct Ledge {
+        enum Phase { Free, Walk, Lower, Catch, Hang, Up, Jump } phase = Free;
+        unsigned frame = 0;
+        bool attached() const {
+            return phase != Free && phase != Jump;
+        }
+        bool below() const {
+            return attached() && phase != Walk;
+        }
+    } ledge;
     bool hanging = false;
     unsigned handFrame = 0;
     bool swimming = false;

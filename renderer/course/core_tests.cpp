@@ -8268,6 +8268,97 @@ static void conveyorContacts() {
 }
 
 // This is a gate replay, never a course clear. The boss is in area 2.
+static Address cliffRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{6, 1, 1});
+    if (linked) {
+        level.preloadNext(cart, 28);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned offset = linked ? Controls::peteyRunTicks : 0;
+    for (unsigned t = 0; t < offset; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::cliffRun(t));
+        s.dirty.clear();
+    }
+    if (linked) {
+        CHECK(s.cleared() && s.room().peteyRoom() && !s.deaths && s.advance());
+        CHECK(s.completedStars == 22 && s.coins == 59 && s.form == Form::Super);
+    }
+    const auto &room = s.room();
+    CHECK(room.cliffCourse() && room.batteries.size() == 7 && room.koopas.size() == 4);
+    CHECK(room.hangTracks && room.starCoins.size() == 3 && room.bulletCapacity() == 10);
+    if (!linked) {
+        Stage idle = s;
+        const auto &column = room.batteries.back();
+        const auto &state = idle.batteries.back();
+        CHECK(column.x == 216 && column.top() == 416 && column.leader[0] == 1);
+        for (unsigned t = 0; t < 31; ++t) {
+            idle.step({});
+        }
+        CHECK(idle.bullets.empty());
+        idle.step({});
+        CHECK(idle.bullets.size() == 2 && idle.bullets[0].y == 440 * Body::unit && idle.bullets[0].direction == 1);
+        CHECK(idle.bullets[1].y == 424 * Body::unit && idle.bullets[1].direction == -1);
+        for (unsigned t = 32; t < 97; ++t) {
+            idle.step({});
+        }
+        CHECK(state.yaw(column, 1) == 0x4400 && state.yaw(column, 0) == 0x4000);
+        for (unsigned t = 97; t < 161; ++t) {
+            idle.step({});
+        }
+        CHECK(idle.bullets.size() == 4 && idle.bullets[2].direction == -1 && idle.bullets[3].direction == 1);
+    }
+    std::optional<FrameChanges> changes;
+    FrameChanges::enter(changes, room.terrain);
+    unsigned hash = 2166136261u, hanging = 0, shots = 0;
+    unsigned count = linked ? Controls::cliffRunTicks - offset : Controls::cliffTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::cliffRun(t + offset) : Controls::cliff(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
+        CHECK(s.bullets.size() <= 10);
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        for (int x : {int(s.ledge.phase), int(s.ledge.frame), int(s.bullets.size()), s.player.x, s.player.y,
+                      int(f.actors.size())}) {
+            hash = (hash ^ x) * 16777619u;
+        }
+        hanging += s.ledge.below();
+        shots += !s.bullets.empty();
+        if (!linked && t == 310) {
+            // Branch with real inputs to exercise climb, lower, and the
+            // fixed jump separately from the through route.
+            Stage probe = s;
+            using L = Stage::Ledge;
+            CHECK(probe.ledge.phase == L::Hang);
+            for (int i = 0; i < 15; ++i) {
+                probe.step({-1, true, false, -1});
+            }
+            CHECK(probe.ledge.phase == L::Walk);
+            for (int i = 0; i < 16; ++i) {
+                probe.step({0, true, false, 1});
+            }
+            CHECK(probe.ledge.phase == L::Hang);
+            for (int i = 0; i < 14; ++i) {
+                probe.step({0, true, false, -1});
+            }
+            CHECK(probe.ledge.phase == L::Walk);
+            probe.step({0, true, true});
+            CHECK(probe.ledge.phase == L::Jump && probe.player.vy < 0);
+        }
+    }
+    CHECK(hash == (linked ? 0x59004732u : 0xbb114141u));
+    CHECK(hanging == (linked ? 101u : 103u) && shots == (linked ? 1050u : 1096u));
+    CHECK(s.atCheckpoint() && !s.canAdvance() && s.player.column() == 4296 && s.player.row() == 480);
+    CHECK(s.goal.timeBonus == 12950 && !s.remainingFixed() && s.stomps == 3);
+    CHECK(s.coins == (linked ? 74u : 10u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(!s.starCoinMask && s.completedStars == (linked ? 22u : 0u));
+    return room.address;
+}
+
 static Address peteyRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{5, 10, 1});
     if (linked) {
@@ -9361,6 +9452,8 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(capsRoute(cart, true));
     peteyRoute(cart, false);
     clears.push_back(peteyRoute(cart, true));
+    cliffRoute(cart, false);
+    clears.push_back(cliffRoute(cart, true));
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9386,7 +9479,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=petey-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=cliff-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -10038,11 +10131,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::glideRunTicks,
                                 Controls::manorRunTicks,
                                 Controls::capsRunTicks,
-                                Controls::peteyRunTicks};
-constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
-                                      "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
-                                      "mummy", "coast", "skyway", "tower3", "lagoon", "haunt",  "skipper",
-                                      "snow",  "frost", "tower5", "glide",  "manor",  "caps",   "petey"};
+                                Controls::peteyRunTicks,
+                                Controls::cliffRunTicks};
+constexpr std::string_view sections[]{"1-1",    "1-2",    "1-3",    "tower",  "1-4",     "1-5",   "castle", "2-1",
+                                      "2-2",    "2-3",    "2-4",    "wheels", "blocks",  "drift", "mummy",  "coast",
+                                      "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",  "frost",  "tower5",
+                                      "glide",  "manor",  "caps",   "petey",  "cliff"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -10088,7 +10182,8 @@ constexpr CpuRoute glideReplay{"glide-run", houseSections + 5, Controls::glideRu
 constexpr CpuRoute manorReplay{"manor-run", houseSections + 6, Controls::manorRun};
 constexpr CpuRoute capsReplay{"caps-run", houseSections + 7, Controls::capsRun};
 constexpr CpuRoute peteyReplay{"petey-run", houseSections + 8, Controls::peteyRun};
-static_assert(peteyReplay.count == std::size(sections));
+constexpr CpuRoute cliffReplay{"cliff-run", houseSections + 9, Controls::cliffRun};
+static_assert(cliffReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -10157,6 +10252,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-manor", manorReplay},
     {"--benchmark-caps", capsReplay},
     {"--benchmark-petey", peteyReplay},
+    {"--benchmark-cliff", cliffReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -10236,7 +10332,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "petey-run") {
+    if (route.name == "cliff-run") {
+        CHECK(skipped == (prepare ? 11171u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().cliffCourse() && stage.atCheckpoint());
+        CHECK(stage.coins == 74 && stage.completedStars == 22 && !stage.starCoinMask && stage.stomps == 3);
+        CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 12950 &&
+              !stage.remainingFixed());
+    } else if (route.name == "petey-run") {
         CHECK(skipped == (prepare ? 11096u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().peteyRoom() && stage.atCheckpoint());
         CHECK(stage.coins == 59 && stage.completedStars == 21 && stage.starCoinMask == 1 && stage.stomps == 13);
@@ -10637,15 +10739,16 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 28);
+    CHECK(progression.size() == 29);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
     // Map nodes 2, 4 and 6 are junctions. Slot 9 is the Tower.
     constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}, {5, 8, 8}, {5, 4, 10}, {5, 10, 11}};
-    CHECK(std::ranges::equal(progression.last(std::size(world5)), world5, [](MapCourse a, MapCourse b) {
+    CHECK(std::ranges::equal(progression.subspan(21, std::size(world5)), world5, [](MapCourse a, MapCourse b) {
         return a.world == b.world && a.course == b.course && a.node == b.node;
     }));
+    CHECK(progression.back().world == 6 && progression.back().course == 1 && progression.back().node == 2);
     pacing();
     actorVertexTable();
     packedTiles();

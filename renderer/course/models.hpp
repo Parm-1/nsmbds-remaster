@@ -17,6 +17,13 @@ class Models {
         std::array<g3::Actor, 12> run{};
         std::array<g3::Actor, 8> swim{}, traverse{};
         g3::Actor grip{};
+        struct LedgePoses {
+            g3::Actor stand{}, hang{};
+            std::array<g3::Actor, 12> lower{}, up{};
+            std::array<g3::Actor, 10> grab{};
+            std::array<std::array<g3::Actor, 6>, 4> steps{};
+        };
+        std::unique_ptr<LedgePoses> ledge;
         std::array<g3::Actor, 8> climb{}, across{};
         std::array<g3::Actor, 4> punch{};
         g3::Actor netWait{};
@@ -86,6 +93,7 @@ class Models {
         // Each of the two castle heights has an idle and recoil pose.
         std::array<g3::Actor, 2> idle{}, stand{};
         g3::Actor barrel{}, bullet{}, rollingBullet{};
+        std::array<g3::Actor, 2> segment{};
     };
     std::unique_ptr<BatterySet> battery;
     g3::Actor ring{};

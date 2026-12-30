@@ -61,6 +61,9 @@ struct Course {
     bool mushroomRun() const {
         return address.world == 5 && address.course == 4 && address.area == 1;
     }
+    bool cliffCourse() const {
+        return address.world == 6 && address.course == 1 && address.area == 1;
+    }
     bool peteyRoom() const {
         return address.world == 5 && address.course == 10 && address.area == 2;
     }
@@ -153,8 +156,8 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || iceCastleHall() || peteyRoom() || liftTower() || netArena() ||
-               (sewerCourse() && address.area == 1 && goal);
+               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || peteyRoom() || liftTower() ||
+               netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -163,7 +166,7 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse() || peteyRoom();
+               frostCourse() || iceHills() || winterHouse() || cliffCourse() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -344,11 +347,24 @@ struct Course {
     std::vector<BumpPlatform> platforms;
     struct Battery {
         int x, base, extensions;
+        // A fixed cannon has a stand and optional extensions. Rotating
+        // columns consist of individually animated 16-pixel segments.
+        unsigned char segments = 0, followers = 0, facing = 0, reverse = 0;
+        std::array<unsigned char, 8> leader{};
         int top() const {
-            return base - 33 - 16 * extensions;
+            return segments ? base - 16 * segments : base - 33 - 16 * extensions;
         }
     };
     std::vector<Battery> batteries;
+    struct HangTracks {
+        struct Point {
+            int x, y;
+        };
+        std::array<Point, 12> lower, up;
+        std::array<Point, 10> grab;
+        std::array<Point, 30> wait, left, right;
+    };
+    std::shared_ptr<const HangTracks> hangTracks;
     struct SpawnZone {
         int left, top, right, bottom, altitude;
     };
@@ -682,6 +698,7 @@ class Cartridge {
     void readPlantHeads(Course &room) const;
     void readBitePath(Course &room) const;
     void readSnowSpike(Course::Snowfield &field) const;
+    void readHangTracks(Course::HangTracks &tracks) const;
     void readPetey(Course::PeteyArena &room) const;
     void readSkipper(Course::SkipperArena &room) const;
     void readSandWorm(Course::SandArena &room) const;
