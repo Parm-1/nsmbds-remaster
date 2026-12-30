@@ -12,13 +12,13 @@ using W = SandWorm;
 constexpr int unit = Body::unit;
 constexpr int buried = 89 * unit;
 
+} // namespace
+
 // AdvancePathToMarkerThenDrop, followed by half-height rebounds.
-void dropKey(W &w, const Course::SandArena &arena) {
-    auto &k = w.key;
-    int floor = arena.marker.y * unit;
-    if (w.frame <= 40) {
+void Stage::dropKey(Body &k, unsigned frame, int floor) {
+    if (frame <= 40) {
         k.x += k.vx;
-        int t = w.frame;
+        int t = frame;
         k.y = floor + (k.vy - floor) * (40 - t) / 40 - t * (40 - t) * unit / 5;
         if (t == 40) {
             k.vx = 0;
@@ -33,7 +33,6 @@ void dropKey(W &w, const Course::SandArena &arena) {
         }
     }
 }
-} // namespace
 
 void SandWorm::shakeView(bool active) {
     // Slot shake preset 7. The room is one screen high, so the
@@ -115,16 +114,23 @@ void Stage::wormSequence() {
         }
         return;
     }
+    castleVictory(w.key, t, left, room.marker);
+}
+
+void Stage::castleVictory(const Body &key, unsigned t, int left, Course::Spawn marker) {
+    auto &p = player;
+    int floor = marker.y * unit;
     // Align to the key, count the time bonus and walk through the
     // opened passage. Retain the full 4:3 view during the DS zooms.
     if ((t < 17 || t > 19) && t <= 587) {
         ++ticks;
     }
     if (t <= 16) {
-        p.x += std::clamp(w.key.x - p.x, -unit, unit);
+        p.x += std::clamp(key.x - p.x, -unit, unit);
     }
     if (t >= 298 && t < 318 && t % 5 == 3) {
-        replace((left + 240) * unit, floor - 16 * unit * int(4 - (t - 298) / 5), 0);
+        int exit = left + (course->skipperArena ? 256 : 240);
+        replace(exit * unit, floor - 16 * unit * int(4 - (t - 298) / 5), 0);
     }
     if (t == 316 || t == 526) {
         p.vx = 2 * unit;
@@ -132,10 +138,15 @@ void Stage::wormSequence() {
         p.vy = std::min(p.vy + 0x580, 4 * unit);
         p.x += p.vx;
         stride += p.vx;
-        p.y = floor;
+        // The water castle exit steps down two tiles past the wall.
+        if (course->skipperArena && p.x >= (left + 288) * unit) {
+            p.y = std::min(floor + 32 * unit, p.y + p.vy);
+        } else {
+            p.y = floor;
+        }
         if (t == 364) {
             p.vx = p.vy = 0;
-        } else if (t > 526 && p.x >= (room.marker.x + 284) * unit) {
+        } else if (t > 526 && p.x >= (marker.x + 284) * unit) {
             goal.phase = Finish::Clear;
         }
     }
@@ -177,7 +188,7 @@ void Stage::advanceWorm(const Body &before, bool diving) {
         return;
     }
     if (w.phase == W::Key) {
-        dropKey(w, room);
+        dropKey(w.key, t, floor);
         if (std::abs(before.x - w.key.x) <= 15 * unit && before.y > w.key.y - 36 * unit &&
             before.y - height() < w.key.y) {
             w.start(W::Victory);

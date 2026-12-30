@@ -6811,7 +6811,80 @@ static void whompMotion() {
     CHECK(w.phase == Whomp::Waiting && !w.drawOffset());
 }
 
-static void castleGatePass(Stage &s, Models &models, const Resources &gpu, bool linked) {
+static Address skipperPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
+    auto deaths = s.deaths;
+    auto stomps = s.stomps;
+    unsigned hash = 2166136261u, actions = 0;
+    auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
+    for (unsigned t = Controls::castleGateTicks; t < Controls::skipperTicks; ++t) {
+        s.step(Controls::skipper(t));
+        CHECK(!s.dying() && !s.transform);
+        const auto &k = s.skipper;
+        if (t < 2262) {
+            CHECK(s.room().skewerHall() && k.phase == Skipper::Absent);
+        } else {
+            CHECK(s.room().skipperRoom() && s.waterLevel() == 352);
+            if (t == 2262) {
+                auto &arena = *s.room().skipperArena;
+                CHECK(arena.home.x == 848 && arena.home.y == 384 && arena.left == 512);
+                CHECK(arena.marker.x == 744 && arena.marker.y == 304 && arena.trigger == 625);
+                CHECK(s.player.column() == 184 && s.player.row() == 336);
+            }
+        }
+        CHECK(k.damage == (t < 3001 ? 0u : t < 3974 ? 30u : t < 4543 ? 60u : 90u));
+        if (k.phase == Skipper::Fight) {
+            CHECK(s.camera().x == 512);
+            if (t == 2957) {
+                auto miss = s;
+                for (unsigned j = 0; j < 60 && !miss.dying() && !miss.transform; ++j) {
+                    miss.step({});
+                }
+                CHECK(linked ? bool(miss.transform) : miss.dying());
+            }
+        }
+        if (t == 4702) {
+            CHECK(k.phase == Skipper::Key && !k.frame);
+        }
+        if (t == 4767) {
+            CHECK(k.phase == Skipper::Victory && !k.frame);
+        }
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(k.phase);
+        mix(k.frame);
+        mix(k.damage);
+        mix(k.active);
+        mix(k.order);
+        mix(k.index);
+        mix(k.timer);
+        mix(k.key.x);
+        mix(k.key.y);
+        for (auto &f : k.fish) {
+            mix(f.body.x);
+            mix(f.body.y);
+            mix(f.state);
+            mix(f.yaw);
+        }
+        if (k.active < Skipper::none) {
+            actions |= 1u << k.active;
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0xbf0e5806u && actions == 15 && s.skipper.created == 3);
+    CHECK(s.cleared() && !s.seconds() && s.goal.timeBonus && s.stomps == stomps + 3);
+    CHECK(s.player.column() == 1029 && s.player.row() == 336 && s.deaths == deaths);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 41u : 13u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask);
+    return s.room().address;
+}
+
+static Address castleGatePass(Stage &s, Models &models, const Resources &gpu, bool linked) {
     const auto &room = s.room();
     CHECK(room.pendulum && room.pendulum->x == 2288 && room.pendulum->y == 336 && room.pendulum->units == 5);
     CHECK(room.whompPatrol && room.whompPatrol->x == 2424 && room.whompPatrol->y == 464);
@@ -6877,9 +6950,15 @@ static void castleGatePass(Stage &s, Models &models, const Resources &gpu, bool 
     CHECK(!s.cleared() && s.seconds() == 454 && s.coins == (linked ? 41u : 13u));
     CHECK(s.form == (linked ? Form::Super : Form::Small) && !s.starCoinMask);
     CHECK(s.completedStars == (linked ? 18u : 0u) && !s.pendulum.active && s.guard.state == WhompPatrol::Hidden);
+    auto exit = skipperPass(s, models, gpu, linked);
+    // The caller also runs the hall checkpoint retry on a copy of
+    // this stage. Undo both rooms' tile writes before that replay.
+    s.restart();
+    CHECK(s.room().skewerHall() && s.skipper.phase == Skipper::Absent);
+    return exit;
 }
 
-static void whompPass(Stage s, Models &models, const Resources &gpu, bool linked) {
+static Address whompPass(Stage s, Models &models, const Resources &gpu, bool linked) {
     constexpr int u = Body::unit;
     CHECK(s.whomps.size() == 3 && s.room().whomps[0].x == 1528 && s.room().whomps[2].y == 480);
     auto contact = s;
@@ -6937,10 +7016,10 @@ static void whompPass(Stage s, Models &models, const Resources &gpu, bool linked
     CHECK(hash == 0x1f8b4c7du && !s.cleared() && s.seconds() == 475);
     CHECK(s.player.column() == 1919 && s.player.row() == 384 && s.player.grounded);
     CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
-    castleGatePass(s, models, gpu, linked);
+    return castleGatePass(s, models, gpu, linked);
 }
 
-static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
+static Address skewerPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
     auto deaths = s.deaths;
     const auto &room = s.room();
     CHECK(room.skewerHall() && room.skewers.size() == 16 && room.dryBones.size() == 1);
@@ -6970,7 +7049,7 @@ static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool link
     CHECK(!s.cleared() && s.player.x == 5787471 && s.player.row() == 448 && s.seconds() == 479);
     CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
     CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask);
-    whompPass(s, models, gpu, linked);
+    return whompPass(s, models, gpu, linked);
 }
 
 static void skewerRetry(const Cartridge &cart) {
@@ -7124,7 +7203,7 @@ static void shortcutClear(Stage &stage, Models &models, const Resources &gpu) {
               << " time_bonus=" << stage.goal.timeBonus << '\n';
 }
 
-static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
+static std::array<Address, 3> lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
     CHECK(run.room().waterSwitch && run.room().waterSwitch->event);
@@ -7193,16 +7272,16 @@ static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Reso
     auto normal = hauntClear(run, models, gpu);
     Stage corridor = run;
     CHECK(corridor.canAdvance() && corridor.advance());
-    skewerPass(corridor, models, gpu, true);
+    auto waterExit = skewerPass(corridor, models, gpu, true);
     runningDoors(run);
     shortcutClear(run, models, gpu);
     CHECK(!run.canAdvance() && !run.advance());
-    return {exit, normal};
+    return {exit, normal, waterExit};
 }
 
 // Continue from the clear without disturbing the alternate Tower inputs.
 // Hash fixed12 movement, camera and unscaled animation against melonDS.
-static std::array<Address, 2> swimReef(Stage s, Models &models, const Resources &gpu) {
+static std::array<Address, 3> swimReef(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::tower3RunTicks) && s.advance());
     CHECK(s.room().reefCourse() && s.room().address.area == 1 && !s.canAdvance());
     CHECK(s.room().water && s.waterLevel() == 192 && s.room().water->alpha == 21);
@@ -7310,7 +7389,7 @@ static std::array<Address, 2> swimReef(Stage s, Models &models, const Resources 
     CHECK(s.player.grounded && s.ticks == 1519 && s.remainingFixed() == 1908344);
     std::cout << "coral_run_frames=" << Controls::coralRunTicks << " coins=" << s.coins << '\n';
 
-    std::array<Address, 2> exits{};
+    std::array<Address, 3> exits{};
     // Keep the pre-checkpoint restart below independent of this branch.
     // Compare player, camera and projected bubbles across all four flows.
     {
@@ -7361,7 +7440,7 @@ static std::array<Address, 2> swimReef(Stage s, Models &models, const Resources 
 
 // Branch from the cleared course, keeping the original stage for the
 // alternate 3-2 inputs below. Hash each step against the USA cartridge.
-static std::array<Address, 3> fenceClimb(Stage s, Models &models, const Resources &gpu) {
+static std::array<Address, 4> fenceClimb(Stage s, Models &models, const Resources &gpu) {
     CHECK(Controls::startsNextCourse(Controls::skywayRunTicks) && s.advance());
     CHECK(s.room().netTower() && s.room().cannons.size() == 3);
     CHECK(s.room().sparks.size() == 8 && s.room().netPanels.size() == 2);
@@ -7603,7 +7682,7 @@ static std::array<Address, 3> fenceClimb(Stage s, Models &models, const Resource
     auto exit = s.room().address;
     std::cout << "tower3_run_frames=" << Controls::tower3RunTicks << " coins=" << s.coins << '\n';
 
-    auto [lagoonExit, hauntExit] = swimReef(s, models, gpu);
+    auto [lagoonExit, hauntExit, waterExit] = swimReef(s, models, gpu);
 
     // The alternate captures waited one neutral step at the entrance.
     auto alternate = [&](unsigned ticks, auto input) {
@@ -7639,10 +7718,10 @@ static std::array<Address, 3> fenceClimb(Stage s, Models &models, const Resource
               return Controls{int(t >= 485 && t < 565), false, false, t < 485 || (t >= 565 && t < 620) ? -1 : 0};
           }) == 0xecdd24d5u);
     CHECK(s.dying() && s.deaths == deaths + 1 && !s.net.active);
-    return {exit, lagoonExit, hauntExit};
+    return {exit, lagoonExit, hauntExit, waterExit};
 }
 
-static std::array<Address, 3> skywayClear(Stage &s, Models &models, const Resources &gpu) {
+static std::array<Address, 4> skywayClear(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.cleared() && s.canAdvance() && Controls::startsNextCourse(Controls::coastRunTicks));
     CHECK(s.advance() && s.room().treetopsCourse() && s.room().viewId == 0);
     CHECK(s.mushrooms.size() == 9 && s.pulleys.size() == 6 && s.coins == 82);
@@ -7776,7 +7855,7 @@ static std::array<Address, 3> skywayClear(Stage &s, Models &models, const Resour
     return exits;
 }
 
-static std::array<Address, 6> hauntRun(const Cartridge &cart) {
+static std::array<Address, 7> hauntRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
     level.preloadNext(cart, 20);
     struct SandResources final : Resources {
@@ -8099,9 +8178,9 @@ static std::array<Address, 6> hauntRun(const Cartridge &cart) {
     }
     shoreOpening(s, models, gpu);
     auto coastExit = s.room().address;
-    auto [towerExit, lagoonExit, hauntExit] = skywayClear(s, models, gpu);
+    auto [towerExit, lagoonExit, hauntExit, waterExit] = skywayClear(s, models, gpu);
     CHECK(gpu.textures.size() == textures && gpu.palettes.size() == palettes);
-    return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit, hauntExit};
+    return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit, hauntExit, waterExit};
 }
 
 // Keep the denominator independent of the preload chain. A readable
@@ -8135,7 +8214,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=haunt-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=skipper-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 

@@ -2835,7 +2835,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool castleGate = mode == "--verify-castle-gate" || mode == "--verify-castle-gate-run";
+    bool skipper = mode == "--verify-skipper" || mode == "--verify-skipper-run";
+    bool castleGate = skipper || mode == "--verify-castle-gate" || mode == "--verify-castle-gate-run";
     bool whomps = castleGate || mode == "--verify-whomps" || mode == "--verify-whomps-run";
     bool skewers = whomps || mode == "--verify-skewers" || mode == "--verify-skewers-run";
     bool shortcut = mode == "--verify-shortcut" || mode == "--verify-shortcut-run";
@@ -2859,15 +2860,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun = mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" ||
-                    mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
-                    mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
-                    mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
-                    mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
-                    mode == "--verify-coral-run" || mode == "--verify-reef-run" || mode == "--verify-tower3-run" ||
-                    mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
-                    mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" ||
-                    mode == "--verify-bounds-run";
+    bool fenceRun =
+        mode == "--verify-skipper-run" || mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" ||
+        mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
+        mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" || mode == "--verify-pumpkin-run" ||
+        mode == "--verify-parlor-run" || mode == "--verify-stairs-run" || mode == "--verify-foyer-run" ||
+        mode == "--verify-lagoon-run" || mode == "--verify-surge-run" || mode == "--verify-coral-run" ||
+        mode == "--verify-reef-run" || mode == "--verify-tower3-run" || mode == "--verify-loft-run" ||
+        mode == "--verify-doorway-run" || mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
+        mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
@@ -2993,138 +2994,140 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = castleGate  ? (fenceRun ? Controls::castleGateRunTicks : Controls::castleGateTicks)
-                 : whomps    ? (fenceRun ? Controls::whompsRunTicks : Controls::whompsTicks)
-                 : skewers   ? (fenceRun ? Controls::skewerRunTicks : Controls::skewerTicks)
-                 : shortcut  ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
-                 : haunt     ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
-                 : stairwell ? (fenceRun ? Controls::stairwellRunTicks : Controls::stairwellTicks)
-                 : gallery   ? (fenceRun ? Controls::galleryRunTicks : Controls::galleryTicks)
-                 : pumpkin   ? (fenceRun ? Controls::pumpkinRunTicks : Controls::pumpkinTicks)
-                 : parlor    ? (fenceRun ? Controls::parlorRunTicks : Controls::parlorTicks)
-                 : stairs    ? (fenceRun ? Controls::stairsRunTicks : Controls::stairsTicks)
-                 : foyer     ? (fenceRun ? Controls::foyerRunTicks : Controls::foyerTicks)
-                 : lagoon    ? (fenceRun ? Controls::lagoonRunTicks : Controls::lagoonTicks)
-                 : surge     ? (fenceRun ? Controls::surgeRunTicks : Controls::surgeTicks)
-                 : coral     ? (fenceRun ? Controls::coralRunTicks : Controls::coralTicks)
-                 : reef      ? (fenceRun ? Controls::reefRunTicks : Controls::reefTicks)
-                 : tower3    ? (fenceRun ? Controls::tower3RunTicks : Controls::tower3Ticks)
-                 : loft      ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
-                 : doorway   ? (fenceRun ? Controls::doorwayRunTicks : Controls::doorwayTicks)
-                 : dodge     ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
-                 : fence     ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
-                 : skyway    ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
-                 : treetops  ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
-                 : coast     ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
-                 : chomp     ? Controls::chompTicks
-                 : swimHit   ? Controls::swimHitTicks
-                 : jets      ? (shoreRun ? Controls::jetsRunTicks : Controls::jetsTicks)
-                 : shoal     ? (shoreRun ? Controls::shoalRunTicks : Controls::shoalTicks)
-                 : shoreRun  ? Controls::shoreRunTicks
-                 : shore     ? Controls::shoreTicks
-                 : mummy     ? (ironRun ? Controls::mummyRunTicks : Controls::mummyTicks)
-                 : tomb      ? (ironRun ? Controls::tombRunTicks : Controls::tombTicks)
-                 : barrage   ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
-                 : ironRun   ? Controls::ironRunTicks
-                 : iron      ? Controls::ironTicks
-                 : driftRun  ? Controls::driftRunTicks
-                 : drift     ? Controls::driftTicks
-                 : blocksRun ? Controls::blocksRunTicks
-                 : blocks    ? Controls::blocksTicks
-                 : wheelsRun ? Controls::wheelsRunTicks
-                 : wheels    ? Controls::wheelsTicks
-                 : oasisRun  ? Controls::oasisRunTicks
-                 : oasis     ? Controls::oasisTicks
-                 : drainRun  ? Controls::drainRunTicks
-                 : drain     ? Controls::drainTicks
-                 : floodRun  ? Controls::floodRunTicks
-                 : flood     ? Controls::floodTicks
-                 : sewerRun  ? Controls::sewerRunTicks
-                 : sewer     ? Controls::sewerTicks
-                 : chuteRun  ? Controls::chuteRunTicks
-                 : chute     ? Controls::chuteTicks
-                 : cloudRun  ? Controls::cloudRunTicks
-                 : cloud     ? Controls::cloudTicks
-                 : dunes     ? Controls::dunesTicks
-                 : desert    ? Controls::desertTicks
-                 : clear     ? Controls::castleClearTicks
-                 : bridge    ? Controls::bridgeTicks
-                 : stars     ? Controls::castleStarTicks
-                 : hall      ? Controls::hallTicks
-                 : walls     ? Controls::wallsTicks
-                 : castle    ? Controls::castleTicks
-                 : sky       ? Controls::skyTicks
-                 : ridge     ? Controls::ridgeTicks
-                 : duel      ? Controls::duelTicks
-                 : spire     ? Controls::spireTicks
-                 : vault     ? Controls::vaultTicks
-                 : ascent    ? Controls::ascentTicks
-                 : tower     ? Controls::towerTicks
-                 : summit    ? Controls::summitTicks
-                 : third     ? Controls::canopyTicks
-                             : Controls::relayTicks;
-    auto controls = castleGate  ? (fenceRun ? Controls::castleGateRun : Controls::castleGate)
-                    : whomps    ? (fenceRun ? Controls::whompsRun : Controls::whomps)
-                    : skewers   ? (fenceRun ? Controls::skewerRun : Controls::skewers)
-                    : shortcut  ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
-                    : haunt     ? (fenceRun ? Controls::hauntRun : Controls::haunt)
-                    : stairwell ? (fenceRun ? Controls::stairwellRun : Controls::stairwell)
-                    : gallery   ? (fenceRun ? Controls::galleryRun : Controls::gallery)
-                    : pumpkin   ? (fenceRun ? Controls::pumpkinRun : Controls::pumpkin)
-                    : parlor    ? (fenceRun ? Controls::parlorRun : Controls::parlor)
-                    : stairs    ? (fenceRun ? Controls::stairsRun : Controls::stairs)
-                    : foyer     ? (fenceRun ? Controls::foyerRun : Controls::foyer)
-                    : lagoon    ? (fenceRun ? Controls::lagoonRun : Controls::lagoon)
-                    : surge     ? (fenceRun ? Controls::surgeRun : Controls::surge)
-                    : coral     ? (fenceRun ? Controls::coralRun : Controls::coral)
-                    : reef      ? (fenceRun ? Controls::reefRun : Controls::reef)
-                    : tower3    ? (fenceRun ? Controls::tower3Run : Controls::tower3)
-                    : loft      ? (fenceRun ? Controls::loftRun : Controls::loft)
-                    : doorway   ? (fenceRun ? Controls::doorwayRun : Controls::doorway)
-                    : dodge     ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
-                    : fence     ? (fenceRun ? Controls::fenceRun : Controls::fence)
-                    : skyway    ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
-                    : treetops  ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
-                    : coast     ? (shoreRun ? Controls::coastRun : Controls::coast)
-                    : chomp     ? Controls::chomp
-                    : swimHit   ? Controls::swimHit
-                    : jets      ? (shoreRun ? Controls::jetsRun : Controls::jets)
-                    : shoal     ? (shoreRun ? Controls::shoalRun : Controls::shoal)
-                    : shoreRun  ? Controls::shoreRun
-                    : shore     ? Controls::shore
-                    : mummy     ? (ironRun ? Controls::mummyRun : Controls::mummy)
-                    : tomb      ? (ironRun ? Controls::tombRun : Controls::tomb)
-                    : barrage   ? (ironRun ? Controls::barrageRun : Controls::barrage)
-                    : ironRun   ? Controls::ironRun
-                    : iron      ? Controls::iron
-                    : driftRun  ? Controls::driftRun
-                    : drift     ? Controls::drift
-                    : blocksRun ? Controls::blocksRun
-                    : blocks    ? Controls::blocks
-                    : wheelsRun ? Controls::wheelsRun
-                    : wheels    ? Controls::wheels
-                    : oasisRun  ? Controls::oasisRun
-                    : oasis     ? Controls::oasis
-                    : drainRun  ? Controls::drainRun
-                    : drain     ? Controls::drain
-                    : floodRun  ? Controls::floodRun
-                    : flood     ? Controls::flood
-                    : sewerRun  ? Controls::sewerRun
-                    : sewer     ? Controls::sewer
-                    : chuteRun  ? Controls::chuteRun
-                    : chute     ? Controls::chute
-                    : cloudRun  ? Controls::cloudRun
-                    : cloud     ? Controls::cloud
-                    : dunes     ? Controls::dunes
-                    : desert    ? Controls::desert
-                    : clear     ? Controls::castleClear
-                    : bridge    ? Controls::bridge
-                    : stars     ? Controls::castleStars
-                    : hall      ? Controls::hall
-                    : walls     ? Controls::walls
-                    : vault     ? Controls::castle
-                    : summit    ? Controls::ascent
-                                : Controls::canopy;
+    auto ticks = skipper      ? (fenceRun ? Controls::skipperRunTicks : Controls::skipperTicks)
+                 : castleGate ? (fenceRun ? Controls::castleGateRunTicks : Controls::castleGateTicks)
+                 : whomps     ? (fenceRun ? Controls::whompsRunTicks : Controls::whompsTicks)
+                 : skewers    ? (fenceRun ? Controls::skewerRunTicks : Controls::skewerTicks)
+                 : shortcut   ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
+                 : haunt      ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
+                 : stairwell  ? (fenceRun ? Controls::stairwellRunTicks : Controls::stairwellTicks)
+                 : gallery    ? (fenceRun ? Controls::galleryRunTicks : Controls::galleryTicks)
+                 : pumpkin    ? (fenceRun ? Controls::pumpkinRunTicks : Controls::pumpkinTicks)
+                 : parlor     ? (fenceRun ? Controls::parlorRunTicks : Controls::parlorTicks)
+                 : stairs     ? (fenceRun ? Controls::stairsRunTicks : Controls::stairsTicks)
+                 : foyer      ? (fenceRun ? Controls::foyerRunTicks : Controls::foyerTicks)
+                 : lagoon     ? (fenceRun ? Controls::lagoonRunTicks : Controls::lagoonTicks)
+                 : surge      ? (fenceRun ? Controls::surgeRunTicks : Controls::surgeTicks)
+                 : coral      ? (fenceRun ? Controls::coralRunTicks : Controls::coralTicks)
+                 : reef       ? (fenceRun ? Controls::reefRunTicks : Controls::reefTicks)
+                 : tower3     ? (fenceRun ? Controls::tower3RunTicks : Controls::tower3Ticks)
+                 : loft       ? (fenceRun ? Controls::loftRunTicks : Controls::loftTicks)
+                 : doorway    ? (fenceRun ? Controls::doorwayRunTicks : Controls::doorwayTicks)
+                 : dodge      ? (fenceRun ? Controls::dodgeRunTicks : Controls::dodgeTicks)
+                 : fence      ? (fenceRun ? Controls::fenceRunTicks : Controls::fenceTicks)
+                 : skyway     ? (treetopsRun ? Controls::skywayRunTicks : Controls::skywayTicks)
+                 : treetops   ? (treetopsRun ? Controls::treetopsRunTicks : Controls::treetopsTicks)
+                 : coast      ? (shoreRun ? Controls::coastRunTicks : Controls::coastTicks)
+                 : chomp      ? Controls::chompTicks
+                 : swimHit    ? Controls::swimHitTicks
+                 : jets       ? (shoreRun ? Controls::jetsRunTicks : Controls::jetsTicks)
+                 : shoal      ? (shoreRun ? Controls::shoalRunTicks : Controls::shoalTicks)
+                 : shoreRun   ? Controls::shoreRunTicks
+                 : shore      ? Controls::shoreTicks
+                 : mummy      ? (ironRun ? Controls::mummyRunTicks : Controls::mummyTicks)
+                 : tomb       ? (ironRun ? Controls::tombRunTicks : Controls::tombTicks)
+                 : barrage    ? (ironRun ? Controls::barrageRunTicks : Controls::barrageTicks)
+                 : ironRun    ? Controls::ironRunTicks
+                 : iron       ? Controls::ironTicks
+                 : driftRun   ? Controls::driftRunTicks
+                 : drift      ? Controls::driftTicks
+                 : blocksRun  ? Controls::blocksRunTicks
+                 : blocks     ? Controls::blocksTicks
+                 : wheelsRun  ? Controls::wheelsRunTicks
+                 : wheels     ? Controls::wheelsTicks
+                 : oasisRun   ? Controls::oasisRunTicks
+                 : oasis      ? Controls::oasisTicks
+                 : drainRun   ? Controls::drainRunTicks
+                 : drain      ? Controls::drainTicks
+                 : floodRun   ? Controls::floodRunTicks
+                 : flood      ? Controls::floodTicks
+                 : sewerRun   ? Controls::sewerRunTicks
+                 : sewer      ? Controls::sewerTicks
+                 : chuteRun   ? Controls::chuteRunTicks
+                 : chute      ? Controls::chuteTicks
+                 : cloudRun   ? Controls::cloudRunTicks
+                 : cloud      ? Controls::cloudTicks
+                 : dunes      ? Controls::dunesTicks
+                 : desert     ? Controls::desertTicks
+                 : clear      ? Controls::castleClearTicks
+                 : bridge     ? Controls::bridgeTicks
+                 : stars      ? Controls::castleStarTicks
+                 : hall       ? Controls::hallTicks
+                 : walls      ? Controls::wallsTicks
+                 : castle     ? Controls::castleTicks
+                 : sky        ? Controls::skyTicks
+                 : ridge      ? Controls::ridgeTicks
+                 : duel       ? Controls::duelTicks
+                 : spire      ? Controls::spireTicks
+                 : vault      ? Controls::vaultTicks
+                 : ascent     ? Controls::ascentTicks
+                 : tower      ? Controls::towerTicks
+                 : summit     ? Controls::summitTicks
+                 : third      ? Controls::canopyTicks
+                              : Controls::relayTicks;
+    auto controls = skipper      ? (fenceRun ? Controls::skipperRun : Controls::skipper)
+                    : castleGate ? (fenceRun ? Controls::castleGateRun : Controls::castleGate)
+                    : whomps     ? (fenceRun ? Controls::whompsRun : Controls::whomps)
+                    : skewers    ? (fenceRun ? Controls::skewerRun : Controls::skewers)
+                    : shortcut   ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
+                    : haunt      ? (fenceRun ? Controls::hauntRun : Controls::haunt)
+                    : stairwell  ? (fenceRun ? Controls::stairwellRun : Controls::stairwell)
+                    : gallery    ? (fenceRun ? Controls::galleryRun : Controls::gallery)
+                    : pumpkin    ? (fenceRun ? Controls::pumpkinRun : Controls::pumpkin)
+                    : parlor     ? (fenceRun ? Controls::parlorRun : Controls::parlor)
+                    : stairs     ? (fenceRun ? Controls::stairsRun : Controls::stairs)
+                    : foyer      ? (fenceRun ? Controls::foyerRun : Controls::foyer)
+                    : lagoon     ? (fenceRun ? Controls::lagoonRun : Controls::lagoon)
+                    : surge      ? (fenceRun ? Controls::surgeRun : Controls::surge)
+                    : coral      ? (fenceRun ? Controls::coralRun : Controls::coral)
+                    : reef       ? (fenceRun ? Controls::reefRun : Controls::reef)
+                    : tower3     ? (fenceRun ? Controls::tower3Run : Controls::tower3)
+                    : loft       ? (fenceRun ? Controls::loftRun : Controls::loft)
+                    : doorway    ? (fenceRun ? Controls::doorwayRun : Controls::doorway)
+                    : dodge      ? (fenceRun ? Controls::dodgeRun : Controls::dodge)
+                    : fence      ? (fenceRun ? Controls::fenceRun : Controls::fence)
+                    : skyway     ? (treetopsRun ? Controls::skywayRun : Controls::skyway)
+                    : treetops   ? (treetopsRun ? Controls::treetopsRun : Controls::treetops)
+                    : coast      ? (shoreRun ? Controls::coastRun : Controls::coast)
+                    : chomp      ? Controls::chomp
+                    : swimHit    ? Controls::swimHit
+                    : jets       ? (shoreRun ? Controls::jetsRun : Controls::jets)
+                    : shoal      ? (shoreRun ? Controls::shoalRun : Controls::shoal)
+                    : shoreRun   ? Controls::shoreRun
+                    : shore      ? Controls::shore
+                    : mummy      ? (ironRun ? Controls::mummyRun : Controls::mummy)
+                    : tomb       ? (ironRun ? Controls::tombRun : Controls::tomb)
+                    : barrage    ? (ironRun ? Controls::barrageRun : Controls::barrage)
+                    : ironRun    ? Controls::ironRun
+                    : iron       ? Controls::iron
+                    : driftRun   ? Controls::driftRun
+                    : drift      ? Controls::drift
+                    : blocksRun  ? Controls::blocksRun
+                    : blocks     ? Controls::blocks
+                    : wheelsRun  ? Controls::wheelsRun
+                    : wheels     ? Controls::wheels
+                    : oasisRun   ? Controls::oasisRun
+                    : oasis      ? Controls::oasis
+                    : drainRun   ? Controls::drainRun
+                    : drain      ? Controls::drain
+                    : floodRun   ? Controls::floodRun
+                    : flood      ? Controls::flood
+                    : sewerRun   ? Controls::sewerRun
+                    : sewer      ? Controls::sewer
+                    : chuteRun   ? Controls::chuteRun
+                    : chute      ? Controls::chute
+                    : cloudRun   ? Controls::cloudRun
+                    : cloud      ? Controls::cloud
+                    : dunes      ? Controls::dunes
+                    : desert     ? Controls::desert
+                    : clear      ? Controls::castleClear
+                    : bridge     ? Controls::bridge
+                    : stars      ? Controls::castleStars
+                    : hall       ? Controls::hall
+                    : walls      ? Controls::walls
+                    : vault      ? Controls::castle
+                    : summit     ? Controls::ascent
+                                 : Controls::canopy;
     if (reserve) {
         ticks = ReserveRoute::ticks;
         controls = ReserveRoute::input;
@@ -3202,13 +3205,19 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(stats.atlasGroups <= full.terrainStats().atlasGroups);
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
     // Every tick changes the view or a visible actor on these short routes.
-    CHECK(((skewers && !fenceRun) || (hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun))
+    CHECK(((skewers && !skipper && !fenceRun) || (hall && !stars && !bridge) ||
+           (treetops && !fence && !skyway && !treetopsRun))
               ? skipped == 0
               : skipped > 0);
     if (reserve) {
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (skipper) {
+        CHECK(stage.room().skipperRoom() && stage.cleared() && stage.skipper.damage == 90);
+        CHECK(stage.player.column() == 1029 && stage.player.row() == 336 && !stage.seconds());
+        CHECK(stage.form == (fenceRun ? Form::Super : Form::Small) && stage.coins == (fenceRun ? 41u : 13u));
+        CHECK(stage.completedStars == (fenceRun ? 18u : 0u));
     } else if (skewers) {
         CHECK(stage.room().skewerHall() && stage.atCheckpoint() && !stage.cleared());
         CHECK(stage.player.column() == (castleGate ? 3608
@@ -3648,6 +3657,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-gallery-run",
     "--verify-stairwell",
     "--verify-stairwell-run",
+    "--verify-skipper",
+    "--verify-skipper-run",
     "--verify-castle-gate",
     "--verify-castle-gate-run",
     "--verify-whomps",

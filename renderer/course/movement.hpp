@@ -1440,6 +1440,24 @@ struct Controls {
     static Controls castleGateRun(unsigned t) {
         return t < hauntRunTicks ? hauntRun(t) : castleGate(t - hauntRunTicks);
     }
+    // Cross the water, stomp Cheepskipper three times, dodge two
+    // SurfaceJumpers and follow the key to the exit.
+    static constexpr unsigned skipperTicks = 5389, skipperRunTicks = hauntRunTicks + skipperTicks;
+    static Controls skipper(unsigned t) {
+        if (t < castleGateTicks) {
+            return castleGate(t);
+        }
+        if (t == castleGateTicks) {
+            return {0, false, false, -1};
+        }
+        auto hold = [t](unsigned start, unsigned end) { return t >= start && t < end; };
+        bool jump = hold(2376, 2422) || hold(2436, 2455) || hold(2960, 2993) || hold(3932, 3965) || hold(4226, 4252) ||
+                    hold(4372, 4400) || hold(4500, 4533);
+        return {int(t < 2530 || t >= 4700), true, jump};
+    }
+    static Controls skipperRun(unsigned t) {
+        return t < hauntRunTicks ? hauntRun(t) : skipper(t - hauntRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -2116,6 +2134,45 @@ struct CastleBoss {
     }
 };
 
+struct Skipper {
+    enum Phase { Absent, Approach, Intro, Fight, Defeat, Key, Victory };
+    struct Fish {
+        enum State { Waiting, Swim, Dive, Rise, Jump, Gone };
+        State state = Waiting;
+        Body body;
+        int target = 0, yaw = -0x2000;
+        unsigned age = 0, level = 0;
+        int direction() const {
+            return body.vx < 0 ? -1 : 1;
+        }
+    };
+    static constexpr unsigned boss = 3, none = 4;
+    std::array<Fish, 4> fish{};
+    Phase phase = Absent;
+    unsigned frame = 0, damage = 0, immune = 0;
+    unsigned order = 0, index = 0, timer = 0, active = none;
+    unsigned created = 0, spawnTimer = 60;
+    Body key;
+    CourseRandom random{};
+    unsigned level() const {
+        return std::min(2u, damage / 30);
+    }
+    void shuffle();
+    bool request(unsigned actor);
+    void release(unsigned actor);
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    bool locksPlayer() const {
+        return phase == Intro || phase == Victory;
+    }
+    bool holdsClock() const {
+        return locksPlayer() || phase == Defeat || phase == Key;
+    }
+    std::pair<unsigned, unsigned> pose() const;
+};
+
 struct SandWorm {
     enum Phase {
         Absent,
@@ -2257,6 +2314,10 @@ class Stage {
     void advanceBridge(const Body &before);
     void bridgeSequence();
     void wormSequence();
+    void skipperSequence();
+    void advanceSkipper(const Body &, bool diving);
+    void castleVictory(const Body &key, unsigned t, int left, Course::Spawn marker);
+    static void dropKey(Body &key, unsigned frame, int floor);
     void advanceWorm(const Body &before, bool diving);
     void advanceBoss(int oldX, int oldY, bool diving);
     void finishTower();
@@ -2441,6 +2502,7 @@ public:
     TowerBoss boss;
     CastleBoss castle;
     SandWorm worm;
+    Skipper skipper;
     GoalState goal;
     GroundPound pound;
     int remainingFixed() const {

@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**20 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2 and five in World 3. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), then finishes the [Ghost House](renderer/course/README.md#ghost-house-exits). Both exits count toward the same slot. The other 66 courses remain unverified.
+**21 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2 and six in World 3. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. Both Ghost House exits count toward the same slot. The other 65 courses remain unverified.
 
-[World 3 Castle](renderer/course/README.md#world-3-castle-boss-door) is playable through the boss door approach from the normal Ghost House exit or with `--play --course 3-9`. Try `--route castle-gate --frames 2085` for the rope, Whomp patrol and final skewers, or `--route castle-gate-run --frames 83132` to carry progress from World 1-1. The boss room and castle clear are still unfinished.
+Play [World 3 Castle](renderer/course/README.md#world-3-castle-cheepskipper) from the normal Ghost House exit or start with `--play --course 3-9`. To replay the full castle through key pickup and the time bonus, use `--route skipper --frames 5389`. The linked replay uses `--route skipper-run --frames 86436` and starts at World 1-1.
 
 To play the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house), start with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
 
@@ -173,6 +173,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`haunt-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 20 clears with the normal exit | 81,047 |
 | [`shortcut`](renderer/course/README.md#ghost-house-exits) | Ghost House entrance to the red flagpole | 6,512 |
 | [`shortcut-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 20 clears with the secret exit | 80,133 |
+| [`skipper`](renderer/course/README.md#world-3-castle-cheepskipper) | World 3 Castle entrance through Cheepskipper and the key | 5,389 |
+| [`skipper-run`](renderer/course/README.md#world-3-castle-cheepskipper) | World 1-1 through 21 native clears | 86,436 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 

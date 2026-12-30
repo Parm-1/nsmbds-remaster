@@ -547,6 +547,49 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.goal.reset();
     c.towerBoss.reset();
     c.bridge.reset();
+    auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
+        auto zones = block(8);
+        for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
+            if (zones[i + 8] == id) {
+                int left = word(zones, i), top = word(zones, i + 2);
+                return Course::SpawnZone{left, top, left + word(zones, i + 4), top + word(zones, i + 6), altitude};
+            }
+        }
+        return {};
+    };
+    // Bosspuku starts below the view. Match its flag to the KoopaJrDemo
+    // trigger before the normal actor visibility filter runs.
+    c.skipperArena.reset();
+    if (c.skipperRoom()) {
+        auto &arena = c.skipperArena.emplace();
+        unsigned signal = 0, listener = 0;
+        for (size_t i = 0; i < c.objects; ++i) {
+            auto entry = actors.subspan(i * 12, 12);
+            int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+            switch (word(entry, 0)) {
+                case 0x41:
+                    arena.home = {x + 48, y};
+                    listener = word(entry, 6);
+                    break;
+                case 0x27:
+                    require((dword(entry, 8) & 15) == 4, "Unsupported water castle demo");
+                    if (auto zone = spawnZone((dword(entry, 8) >> 20) & 255, 0)) {
+                        require(zone->right - zone->left == 288, "Invalid water castle width");
+                        arena.left = zone->left + 16; // centre the 256-pixel view
+                    }
+                    arena.trigger = x - 0x70 + 1;
+                    signal = word(entry, 6);
+                    break;
+                case 0x81:
+                    arena.marker = {x - 8, y + 16};
+
+                    break;
+            }
+        }
+        require(signal && signal == listener && arena.left && arena.marker.x == arena.left + 232,
+                "Missing water castle actors");
+        readSkipper(arena);
+    }
     c.sandArena.reset();
     if (c.mummyRoom()) {
         auto &arena = c.sandArena.emplace();
@@ -921,7 +964,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 && (c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
+        if (kind == 0xe7 && (c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() || c.skipperRoom() ||
                              (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
@@ -949,16 +992,6 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.upperStop = {x + 32, y};
             }
         }
-        auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
-            auto zones = block(8);
-            for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
-                if (zones[i + 8] == id) {
-                    int left = word(zones, i), top = word(zones, i + 2);
-                    return Course::SpawnZone{left, top, left + word(zones, i + 4), top + word(zones, i + 6), altitude};
-                }
-            }
-            return {};
-        };
         // PukupukuCreator, rectangular mode. A missing zone (including
         // zone 2 in World 3-1) has no usable activation bounds.
         if (c.coastCourse() && address.area == 2 && kind == 0xb9 && !word(entry, 6) && !(dword(entry, 8) & 0xf0)) {
@@ -1171,6 +1204,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     if (!c.scrollPath.empty()) {
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
@@ -1539,8 +1573,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3) || (room.netTower() && e.targetArea == 2));
-            bool passage =
-                e.door() && ((room.ironHall() && e.targetArea == 2) || (room.batteryHall() && e.targetArea == 3));
+            bool passage = e.door() && (((room.ironHall() || room.skewerHall()) && e.targetArea == 2) ||
+                                        (room.batteryHall() && e.targetArea == 3));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
             bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;

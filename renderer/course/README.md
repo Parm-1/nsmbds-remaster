@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#ghost-house-exits) clears 20 of 86 main-world course slots, seven in World 1, eight in World 2 and five in World 3. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 66 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-3-castle-cheepskipper) clears 21 of 86 main-world course slots, seven in World 1, eight in World 2 and six in World 3. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 65 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1270,7 +1270,7 @@ A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instr
 
 ### World 3 Castle skewers
 
-Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. The verified route now reaches the [boss door](#world-3-castle-boss-door). The arena transition and boss encounter still need work. The castle does not count toward the 20 verified clears.
+Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. The verified route enters the [boss door](#world-3-castle-boss-door) and defeats [Cheepskipper](#world-3-castle-cheepskipper).
 
 Wait for the first ceiling skewer to retract, run across the first two pits, and brake on the narrow ledge between the third and fourth skewers. After the next stroke, jump the step, cross the Dry Bones platform and jump from the edge over the water. Turning back under the ceiling skewer after the checkpoint provides a quick respawn test.
 
@@ -1309,7 +1309,7 @@ The [stationary Battan](../../src/ov034/battan.cpp) waits until the player is wi
 
 ### World 3 Castle boss door
 
-Run off the high ledge, jump from the narrow platforms above the water and catch the rope in midair. Hold Right through the swing and jump again to release above the charging Whomp. Brake on the stone floor before the next ceiling skewer. When it retracts, run through and use short jumps across the gaps. Jump up the last tall step, then run down to the door. The current route stops there.
+Run off the high ledge, jump from the narrow platforms above the water and catch the rope in midair. Hold Right through the swing and jump again to release above the charging Whomp. Brake on the stone floor before the next ceiling skewer. When it retracts, run through and use short jumps across the gaps. Jump up the last tall step, then run down to the door. Press Up to enter the boss room. The short `castle-gate` replay stops just before that input.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route castle-gate --frames 2085 --window-height 720 --scale 4
@@ -1325,6 +1325,29 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 3 Castle Cheepskipper
+
+Jump across the water from the end of the first platform. Jump again to clear the steps and approach the bridge. Watch for the smaller fish between attacks. Land three stomps on Cheepskipper and follow the key to the right. The route ends after the time bonus and exit walk.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-9
+build/linux/course/g3_course --rom "$rom" --play --route skipper --frames 5389 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route skipper-run --frames 86436 --skip-unchanged
+build/linux/course/g3_course_tests --verify-skipper "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-skipper "$rom" --scale 4 --compact
+```
+
+| Replay | Ticks | Starts at | Finish |
+| --- | ---: | --- | --- |
+| `skipper` | 5,389 | World 3 Castle | Small, 13 coins |
+| `skipper-run` | 86,436 | World 1-1 | Super, 41 coins, 18 Star Coins |
+
+Both runs reach area 2 through the door, deal 90 damage and collect the key with zero deaths and a 20,500-point time bonus. Use `castle-gate` for comparisons against earlier builds that stop outside the door.
+
+[The encounter](skipper.cpp) uses movement, attack order and timing tables from [Bosspuku](../../src/ov018/bosspuku.cpp) and [SurfaceJumper](../../src/ov050/surface_jumper.cpp). The controller schedules four swimmers in a fixed array. Each eligible swimmer advances the shared countdown. A defeated child yields its slot. The [loader](course.cpp) resolves the flag, zone and underwater spawn before filtering visible objects.
+
+[Models](models.cpp) samples the boss contact from joint 1 at load time. Gameplay can advance without rendering or reading back GPU data. Vulkan draws cached animation poses and reuses the smaller fish, castle door, visitor and key resources when earlier courses already loaded them. The simulation uses a local random stream. Exact DS attack sequences, cutscene timing, facial texture changes, splash and defeat effects still need comparison with original gameplay. The route does not verify alternate ways to defeat the boss or access to the next world.
 
 ### Castle skewer implementation
 

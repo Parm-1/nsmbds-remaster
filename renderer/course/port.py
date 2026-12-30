@@ -32,6 +32,18 @@ for name in ('PartialRiseHoldTimers', 'PartialKindHoldTimers', 'SubmergeHoldTime
     tracks.append(f'constexpr unsigned {name}[] = {row};')
 Path(sys.argv[1]).with_name('worm.inc').write_text('\n'.join(tracks) + '\n')
 
+tracks = []
+for path, actor, names in (
+    ('ov018/bosspuku', 'Bosspuku', ('MoveVelocityByLevel', 'ActionTimerMinimums', 'JumpVelocities', 'ActionOrders')),
+    ('ov050/surface_jumper', 'SurfaceJumper', ('MoveVelocitiesByLevel', 'SpeedPerCallByLevel',
+                                             'AngleYStepByLevel', 'DiveAccelerations', 'JumpVelocities')),
+):
+    source = (root / f'src/{path}.cpp').read_text()
+    for name in names:
+        row = select(source, rf'^const [su]\d+ g({actor}{name}\[\d+\].*?);')
+        tracks.append(f'constexpr int {row};')
+Path(sys.argv[1]).with_name('skipper.inc').write_text('\n'.join(tracks) + '\n')
+
 entries = (root / 'src/main/course_entries.cpp').read_text()
 scene = (root / 'src/ov000/course_scene.cpp').read_text()
 parts.append('constexpr ' + select(scene, r'^(u32 gExtendedPaletteFileIds\[2\]\[4\] = .*?;)'))

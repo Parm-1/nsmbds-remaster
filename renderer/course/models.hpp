@@ -122,9 +122,11 @@ class Models {
     struct Mummy {
         std::array<std::vector<g3::Actor>, 7> poses;
         std::array<unsigned, 4> defeatCounts{};
-        g3::Actor key{}, rock{};
+        g3::Actor rock{};
     };
     std::unique_ptr<Mummy> mummy;
+    g3::Actor castleKey{};
+    std::array<std::vector<g3::Actor>, 5> skipperClips;
     std::array<g3::Actor, 8> springs{};
     struct StoneSet {
         const Course *room;

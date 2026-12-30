@@ -1005,6 +1005,34 @@ struct Cache {
 };
 } // namespace
 
+namespace {
+constexpr unsigned skipperParents[] = {0, 0, 1, 2, 2, 1, 0, 6, 6, 0, 0, 0, 0};
+constexpr int skipperScale = 0x14cc;
+} // namespace
+
+// Bosspuku refreshes its body from joint 1 after drawing. Bake the
+// offset independently so skipped frames cannot affect collisions.
+void Cartridge::readSkipper(Course::SkipperArena &room) const {
+    auto clips = Resource{file(FILE_ENEMY_BOSSPUKU_NSBCA)}.at(20);
+    constexpr unsigned lengths[] = {19, 47, 33, 21, 11};
+    for (unsigned i = 0; i < room.clips.size(); ++i) {
+        auto clip = clips.item(i);
+        if (clip.u16(4) != lengths[i] || clip.u16(6) != std::size(skipperParents)) {
+            throw std::runtime_error("Invalid Cheepskipper joint track");
+        }
+        auto &track = room.clips[i];
+        track.resize(lengths[i]);
+        for (unsigned t = 0; t < track.size(); ++t) {
+            ContactTransform m;
+            m.basis = {{{skipperScale, 0, 0}, {0, skipperScale, 0}, {0, 0, skipperScale}}};
+            m.apply(sampleJoint(clip, t, 0));
+            m.apply(sampleJoint(clip, t, 1));
+            auto offset = m.project({0, -4 * Body::unit, 0});
+            track[t] = {m.origin[0] + offset[0], -m.origin[1] - offset[1], m.origin[2] + offset[2]};
+        }
+    }
+}
+
 // SandWorm::RefreshNodePositionsAfterDraw samples joints 1-4, 6
 // and 8. Keep these small tracks in the portable core so collision
 // never depends on rendering, resolution or a GPU readback.
@@ -1126,7 +1154,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
-    bool wormFight = false, hasSkewers = false, hasWhomps = false;
+    bool wormFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1166,7 +1194,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBloopers |= !room->bloopers.empty();
             hasBoos |= !room->boos.empty() || room->ghostSideRoom();
             hasKelp |= !room->kelp.empty();
-            fishPresent[0] |= !room->fishZones.empty();
+            fishPresent[0] |= !room->fishZones.empty() || room->skipperRoom();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
             }
@@ -1179,7 +1207,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             fight |= room->towerBoss.has_value();
             wormFight |= room->sandArena.has_value();
-            bossDoor |= room->batteryHall();
+            bossDoor |= room->batteryHall() || room->skewerHall();
+            waterFight |= room->skipperArena.has_value();
             if (room->bridge) {
                 bridgeFight = true;
                 Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
@@ -1225,19 +1254,20 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                room->rightSigns.size() + !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() +
-                    room->pumpkins.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
-                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
-                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                4 * room->skipperArena.has_value() + room->rightSigns.size() + !room->chomps.empty() +
+                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->boos.size() +
+                    room->ghostSideRoom() + room->kelp.size() + room->walkers.size() + room->koopas.size() +
+                    room->mushrooms.size() + room->launchers.size() + room->springs.size() + room->seesaws.size() +
+                    room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
+                    (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->skewers.size() +
+                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
+                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
+                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
+                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -1609,7 +1639,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || bossDoor || wormFight) {
+    if (fight || bridgeFight || bossDoor || wormFight || waterFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -1632,7 +1662,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || wormFight) {
+    if (fight || bridgeFight || wormFight || waterFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         auto sample = [&](unsigned clip, unsigned key) {
@@ -1723,12 +1753,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 poses.push_back(cache.append(p, 1.f));
             }
         }
+    }
+    if (wormFight || waterFight) {
         Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
         Pose drop(Pose::View::Front);
         drop.send(0x13, 0);
         key.shape(drop, 0, 0, 0);
-        mummy->key = cache.append(drop, 4.5f);
-        mummy->key.yaw = true;
+        castleKey = cache.append(drop, 4.5f);
+        castleKey.yaw = true;
+    }
+    if (wormFight) {
         Model rock(gpu, cart.file(FILE_ENEMY_I_SANDOBOSS_ISHI_NSBMD), 0, 0x5cf00, 0x17700);
         Pose shot(Pose::View::Front);
         shot.send(0x13, 0);
@@ -2584,6 +2618,21 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bake(Whomp::poseCount + i, 3, i);
         }
     }
+    if (waterFight) {
+        Model model(gpu, cart.file(FILE_ENEMY_BOSSPUKU_NSBMD), 0, 0x1000, 0xc800);
+        auto clips = Resource{cart.file(FILE_ENEMY_BOSSPUKU_NSBCA)}.at(20);
+        for (unsigned i = 0; i < skipperClips.size(); ++i) {
+            auto clip = clips.item(i);
+            auto &frames = skipperClips[i];
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Front, skipperParents, true, [&](Pose &p) {
+                model.shape(p, 0, 0, 0, 0xf0000);
+                auto draw = cache.append(p, skipperScale / 4096.f);
+                draw.yaw = true;
+                return draw;
+            });
+        }
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
 g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
@@ -3154,25 +3203,51 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = character.celebrate[std::min(4u, boss.frame / 30)];
         }
     }
-    if (const auto &room = stage.room().sandArena) {
-        using W = SandWorm;
-        const auto &w = stage.worm;
+    auto castleScene = [&](const auto &w, Course::Spawn marker) {
+        using W = std::remove_cvref_t<decltype(w)>;
         unsigned t = w.frame;
         if (w.phase == W::Approach || (w.phase == W::Intro && t < 183)) {
             int jump = w.phase == W::Intro ? std::max(0, int(t) - 163) : 0;
-            Body visitor{(room->marker.x + 3 * jump) * Body::unit, room->marker.y * Body::unit};
+            Body visitor{(marker.x + 3 * jump) * Body::unit, marker.y * Body::unit};
             visitor.y += jump * (-0x4c00 + (jump + 1) * 0x180);
             add(arena->run[(t / 6) % arena->run.size()], visitor, jump ? 1 : -1, 0.45f, 32);
         }
         if (w.phase == W::Key || (w.phase == W::Victory && t < 16)) {
-            auto key = mummy->key;
+            auto key = castleKey;
             key.turn = fixedTurn(t * 0x800);
             add(key, w.key, 1, 0.39f);
         } else if (w.phase == W::Victory) {
             if (t < 170) {
                 pose = character.celebrate[std::min(4u, t / 30)];
             }
-        } else if (w.phase != W::Hidden && w.body.row() < room->marker.y + 81) {
+        } else {
+            return false;
+        }
+        return true;
+    };
+    if (const auto &room = stage.room().skipperArena) {
+        auto &s = stage.skipper;
+        if (!castleScene(s, room->marker) && (s.phase == Skipper::Fight || s.phase == Skipper::Defeat)) {
+            auto [clip, frame] = s.pose();
+            auto &big = s.fish[Skipper::boss];
+            auto draw = skipperClips[clip][frame];
+            draw.turn = fixedTurn(big.yaw);
+            add(draw, big.body, 1, 0.46f, 64);
+            if (s.phase == Skipper::Fight) {
+                for (unsigned i = 0; i < s.created; ++i) {
+                    auto &f = s.fish[i];
+                    if (f.state != Skipper::Fish::Gone) {
+                        add(fish[0][(f.age / 2) % fish[0].size()], f.body, -f.direction(), 0.44f);
+                    }
+                }
+            }
+        }
+    }
+    if (const auto &room = stage.room().sandArena) {
+        using W = SandWorm;
+        const auto &w = stage.worm;
+        unsigned t = w.frame;
+        if (!castleScene(w, room->marker) && w.phase != W::Hidden && w.body.row() < room->marker.y + 81) {
             auto [clip, frame] = w.pose();
             auto &poses = mummy->poses[clip];
             auto draw = poses[std::min<size_t>(frame, poses.size() - 1)];

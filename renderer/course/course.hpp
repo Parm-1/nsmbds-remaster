@@ -55,6 +55,9 @@ struct Course {
     bool skewerHall() const {
         return address.world == 3 && address.course == 9 && address.area == 1;
     }
+    bool skipperRoom() const {
+        return address.world == 3 && address.course == 9 && address.area == 2;
+    }
     bool ironHall() const {
         return address.world == 2 && address.course == 9 && address.area == 1;
     }
@@ -113,7 +116,8 @@ struct Course {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
-               ghostExit() || netTower() || skewerHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               ghostExit() || netTower() || skewerHall() || skipperRoom() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -121,7 +125,7 @@ struct Course {
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
-               ghostStairwell() || ghostExit() || netTower() || skewerHall();
+               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -204,6 +208,16 @@ struct Course {
         std::array<std::vector<Joints>, 5> clips;
     };
     std::optional<SandArena> sandArena;
+    struct SkipperArena {
+        Spawn home{}, marker{};
+        int trigger = 0, left = 0;
+        // Animation-local centre of the body contact, in fixed12.
+        struct Contact {
+            int x, y, z;
+        };
+        std::array<std::vector<Contact>, 5> clips;
+    };
+    std::optional<SkipperArena> skipperArena;
     struct WalkerSpawn {
         int x, y;
         bool winged = false;
@@ -571,6 +585,7 @@ class Cartridge {
     void readWipe();
     void readPlantHeads(Course &room) const;
     void readBitePath(Course &room) const;
+    void readSkipper(Course::SkipperArena &room) const;
     void readSandWorm(Course::SandArena &room) const;
 
 public:

@@ -275,8 +275,8 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
 }
 bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
-           (boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
-            (course->goal && !course->goal->secret));
+           (skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory ||
+            worm.phase == SandWorm::Victory || (course->goal && !course->goal->secret));
 }
 
 bool Stage::advance() {
@@ -351,7 +351,8 @@ void Stage::place(const Course::Entrance *entry) {
     // including respawns and same-area transfers.
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
-    roomRules.encounter = course->towerBoss || course->bridge || course->sandArena || !course->chomps.empty();
+    roomRules.encounter =
+        course->towerBoss || course->bridge || course->skipperArena || course->sandArena || !course->chomps.empty();
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
@@ -384,6 +385,10 @@ void Stage::place(const Course::Entrance *entry) {
     player = {at.x * unit, at.y * unit};
     boss = {};
     castle = {};
+    skipper = {};
+    if (course->skipperArena) {
+        skipper.start(Skipper::Approach);
+    }
     worm = {};
     if (const auto &arena = course->sandArena) {
         worm.start(SandWorm::Approach);
@@ -720,7 +725,8 @@ void Stage::place(const Course::Entrance *entry) {
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
     }
-    if ((roomRules.sewer || roomRules.battery || course->mummyRoom()) && entry && !entry->slideEntry()) {
+    if ((roomRules.sewer || roomRules.battery || course->mummyRoom() || course->skipperRoom()) && entry &&
+        !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
         cameraY = at.y - course->walking.upper;
@@ -909,7 +915,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     if (source.door()) {
         door.entering = true;
         door.house = course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
-        door.drop = roomRules.battery && destination->mummyRoom();
+        door.drop =
+            (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom());
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
@@ -1644,7 +1651,7 @@ void Stage::advanceDoor() {
         door.passage = passage;
         door.house = house;
         door.paired = paired;
-        door.drop = passage && course->mummyRoom();
+        door.drop = passage && (course->mummyRoom() || course->skipperRoom());
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
         door.exitWait = door.arena ? 77 : door.passage ? 74 : Door::reveal;
@@ -7306,6 +7313,15 @@ bool Stage::advanceEncounter(Controls input) {
         }
         return true;
     }
+    if (!deathTicks && skipper.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        skipperSequence();
+        if (skipper.phase == Skipper::Victory && skipper.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
     if (!deathTicks && worm.locksPlayer()) {
         held = input.jump;
         runHeld = input.run;
@@ -7418,8 +7434,8 @@ void Stage::step(Controls input) {
     }
     // CourseScene runs its clock during a model change, even while the
     // player and world animations are held. Zero at entry means untimed.
-    bool clockHeld = roomRules.encounter &&
-                     (worm.holdsClock() || boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
+    bool clockHeld = roomRules.encounter && (skipper.holdsClock() || worm.holdsClock() || boss.holdsClock() ||
+                                             (boss.phase == TowerBoss::Intro && player.grounded));
     if (!firstStep && !deathTicks && remaining && !clockHeld) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
@@ -8302,6 +8318,12 @@ void Stage::step(Controls input) {
     if (spin.active) {
         cameraX = std::clamp(old.x, p.column() - 120, p.column() - 80);
         cameraY = std::clamp(old.y, p.row() - 105, p.row() - 75);
+    }
+    if (skipper.phase != Skipper::Absent) {
+        advanceSkipper(before, diving);
+        if (deathTicks || transform || skipper.locksPlayer()) {
+            return;
+        }
     }
     if (worm.phase != SandWorm::Absent) {
         advanceWorm(before, diving);
