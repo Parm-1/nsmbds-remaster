@@ -2718,7 +2718,7 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         }
     }
     if (!stage.activeStones.empty()) {
-        for (auto &set : stoneSets) {
+        for (const auto &set : stoneSets) {
             if (set.room != &stage.room()) {
                 continue;
             }
@@ -2873,8 +2873,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (view.wipePhase() == g3::Camera::blackPhase) {
         return visible;
     }
-    auto add = [this, originX = float(view.x), originY = float(view.y)](
-                   const g3::Actor &pose, const Body &b, int sign, float depth, int reach = 20, unsigned palette = 0) {
+    auto add = [this, originX = float(view.x), originY = float(view.y)](const g3::Actor &pose, const Body &b,
+                                                                        float sign, float depth, float reach = 20,
+                                                                        unsigned palette = 0) {
         float x = float(b.x) / Body::unit - originX;
         if (x < -reach || x > 256 + reach) {
             return;
@@ -2882,7 +2883,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         float y = float(b.y) / Body::unit - originY;
         if (y >= -16 && y <= 240) {
             auto &draw = visible.emplace_back(pose);
-            draw.anchor = {x, y, float(sign), depth};
+            draw.anchor = {x, y, sign, depth};
             draw.paletteShift += palette;
         }
     };
@@ -3155,19 +3156,20 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         drawMechanisms(stage, view);
     }
     if (sky && stage.hasSkyActors()) {
-        for (auto &plant : stage.plants) {
-            int extent = plant.extension();
-            if (!extent) {
-                continue;
-            }
-            auto pose = extent == 32 ? sky->plant[(plant.cycle - 32) / 5 % sky->plant.size()] : sky->emerge[extent / 4];
+        for (const auto &plant : stage.plants) {
             // The four orientations share the posed model, textures
             // and yaw animation. Clip the retracting stem at the rim.
-            auto rim = plant.rim;
+            const auto &rim = plant.rim;
             int x = rim.x - int(view.x), y = rim.y - int(view.y);
             if (x <= -32 || x >= 288 || y <= -32 || y >= 224) {
                 continue;
             }
+            int extent = plant.extension();
+            if (!extent) {
+                continue;
+            }
+            auto &pose = visible.emplace_back(extent == 32 ? sky->plant[(plant.cycle - 32) / 5 % sky->plant.size()]
+                                                           : sky->emerge[extent / 4]);
             int sign = 1;
             if (rim.horizontal()) {
                 pose.swapAxes = true;
@@ -3189,7 +3191,6 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
             pose.turn = fixedTurn(plant.yaw);
             pose.anchor = {float(x), float(y), float(sign), 0.44f};
-            visible.push_back(pose);
         }
         auto egg = [&](Body b) {
             b.y -= 6 * Body::unit;
@@ -3240,9 +3241,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 continue;
             }
             int half = lift.origin.width / 2;
-            int x = lift.left() + half * Body::unit;
+            // All platforms in a stream share their horizontal bounds.
+            float x = float(lift.left() + half * Body::unit) / Body::unit - view.x;
+            if (x < -half || x > 256 + half) {
+                continue;
+            }
+            const auto &platform = desert->lifts[lift.origin.width / 16];
             for (int j = 0; j < lift.count(); ++j) {
-                add(desert->lifts[lift.origin.width / 16], {x, lift.top(j) + 8 * Body::unit}, 1, 0.45f, half);
+                float y = float(lift.top(j) + 8 * Body::unit) / Body::unit - view.y;
+                if (y >= -16 && y <= 240) {
+                    visible.emplace_back(platform).anchor = {x, y, 1, 0.45f};
+                }
             }
         }
         if (auto &r = stage.thrower; r.age > 3) {
@@ -3400,8 +3409,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             // are instance attributes, including the enlarged bite.
             int scale = plant.giant ? 2 : 1;
             float x = float(plant.base.x) / Body::unit - view.x;
+            if (x < -32 * scale || x > 256 + 32 * scale) {
+                continue;
+            }
             float y = float(plant.base.y) / Body::unit - view.y;
-            if (x >= -32 * scale && x <= 256 + 32 * scale && y >= -16 && y <= 192 + 48 * scale) {
+            if (y >= -16 && y <= 192 + 48 * scale) {
                 auto pose = plant.age / 6;
                 auto &mesh = visible.emplace_back(plant.shooting ? sewer->shooting[pose] : sewer->plant[pose]);
                 mesh.turn = fixedTurn(plant.yaw);
@@ -3667,7 +3679,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.turn = fixedTurn(p.yaw);
     }
     for (auto &e : stage.enemies) {
-        auto &pose = e.winged ? (*flyingWalk)[(e.wait ? 8 : 0) + e.animation / 4] : walk[stage.ticks / 5 % walk.size()];
+        const auto &pose =
+            e.winged ? (*flyingWalk)[(e.wait ? 8 : 0) + e.animation / 4] : walk[stage.ticks / 5 % walk.size()];
         add(pose, e, e.vx < 0 ? -1 : 1, 0.75f);
     }
     for (auto &k : stage.dryBones) {

@@ -4337,6 +4337,63 @@ static void starCoinVisibility(Stage &stage, Models &models) {
     stage.starCoins.swap(saved);
 }
 
+static void plantAndLiftVisibility() {
+    // Keep the default actors outside this view and move one prop at a time.
+    constexpr int x = 512, y = 256, unit = Body::unit;
+    auto room = ProjectionFixture::makeRoom();
+    room->lifts.push_back({Course::Lift::Stream, x - 48, y - 8, 48, 128, 1, 0});
+    room->pipePlants.push_back({x + 288, y + 40, Pipe::Left});
+    room->groundPlants.push_back({x + 320, y + 288, true});
+    ProjectionFixture scene(std::move(room));
+    auto &stage = scene.stage;
+    auto draw = [&] { return scene.models.draw(stage, {x, y}); };
+    CHECK(draw().empty());
+
+    auto &lift = stage.lifts.front();
+    lift.active = true;
+    // The three stream members share X but straddle both inclusive Y limits.
+    auto platforms = draw();
+    CHECK(platforms.size() == 3);
+    for (unsigned i = 0; i < platforms.size(); ++i) {
+        CHECK((platforms[i].anchor == g3::Vec{-24, -16.f + i * 128, 1, 0.45f}));
+    }
+    lift.offset = 1;
+    CHECK(draw().size() == 2);
+    lift.origin.x--;
+    CHECK(draw().empty());
+    lift.origin = {Course::Lift::Horizontal, x + 256, y, 48, 128, 1, 0};
+    CHECK(draw().empty());
+    lift.offset = 0;
+    CHECK(draw().size() == 1);
+    lift.active = false;
+
+    auto &pipe = stage.plants.front();
+    pipe.cycle = 12;
+    CHECK(draw().empty());
+    pipe.rim.x--;
+    auto emerging = draw();
+    CHECK(emerging.size() == 1 && emerging[0].swapAxes && emerging[0].clip.right == 256);
+    CHECK((emerging[0].anchor == g3::Vec{307, 40, -1, 0.44f}));
+    pipe.rim.x = x + 80;
+    auto clipped = draw();
+    CHECK(clipped.size() == 1 && clipped[0].clip.right == 80);
+    pipe.cycle = 0;
+    CHECK(draw().empty());
+
+    auto &plant = stage.groundPlants.front();
+    plant.age = 0;
+    auto giant = draw();
+    CHECK(giant.size() == 1 && giant[0].scaleY == 2);
+    CHECK((giant[0].anchor == g3::Vec{320, 288, 2, 0.43f}));
+    ++plant.base.x;
+    CHECK(draw().empty());
+    plant.giant = false;
+    plant.base = {(x - 32) * unit, (y - 16) * unit};
+    CHECK(draw().size() == 1);
+    --plant.base.x;
+    CHECK(draw().empty());
+}
+
 static void trackedActors() {
     ProjectionFixture scene;
     auto &stage = scene.stage;
@@ -8694,6 +8751,7 @@ int main(int argc, char **argv) {
     uniformPanOcclusion();
     hiddenPanOffsets();
     nearFootprints();
+    plantAndLiftVisibility();
     trackedActors();
     actorProjection();
     fractionalScroll();

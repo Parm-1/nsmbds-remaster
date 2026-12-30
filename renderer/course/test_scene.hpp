@@ -2,6 +2,7 @@
 #include "models.hpp"
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace native {
 // The same generated scene drives the portable draw-list tests and
@@ -56,17 +57,30 @@ struct ProjectionFixture {
         return room;
     }
 
-    std::unique_ptr<Course> room = makeRoom();
+    std::unique_ptr<Course> room;
     Stage stage{*room};
     Models models;
 
-    ProjectionFixture() {
-        // Use one triangle with two palette entries for all four poses.
+    explicit ProjectionFixture(std::unique_ptr<Course> layout = makeRoom()) : room(std::move(layout)) {
+        // Use one triangle with two palette entries for all poses.
         g3::Actor pose{0, 3, {}};
         stage.player.grounded = true;
         stage.bumps.push_back({{1216 * Body::unit, 648 * Body::unit}, 0, Reward::None, 0, true});
         models.small.idle = models.starCoin = models.brick = pose;
         models.brick.paletteShift = 1;
+        if (!room->lifts.empty()) {
+            models.desert = std::make_unique<Models::Desert>();
+            models.desert->lifts.fill(pose);
+        }
+        if (!room->pipePlants.empty()) {
+            models.sky = std::make_unique<Models::CloudModels>();
+            models.sky->plant.fill(pose);
+            models.sky->emerge.fill(pose);
+        }
+        if (!room->groundPlants.empty()) {
+            models.sewer = std::make_unique<Models::Sewer>();
+            models.sewer->plant.fill(pose);
+        }
         models.stoneSets.emplace_back(room.get()).poses.push_back(pose);
     }
 };
