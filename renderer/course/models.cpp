@@ -3778,7 +3778,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.scaleY = scale;
         visible.push_back(draw);
     }
-    if (stage.hasMechanisms()) {
+    // A generator alone has no model. Keep live missiles in the same
+    // draw order as cannons and other moving scenery.
+    if (stage.hasMechanisms() || !stage.bullets.empty()) {
         drawMechanisms(stage, view);
     }
     if (sky && stage.hasSkyActors()) {

@@ -711,7 +711,7 @@ void Stage::place(const Course::Entrance *entry) {
                        !hoppers.empty() || !spiked.empty();
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms = course->snow || course->shaftLift || roomRules.skewers || course->jumpBoard ||
-                           !squares.empty() || course->pendulum || roomRules.bulletSources ||
+                           !squares.empty() || course->pendulum || !batteries.empty() ||
                            !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
                            !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
