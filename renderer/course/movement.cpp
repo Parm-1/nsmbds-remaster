@@ -231,6 +231,36 @@ int gravity(int vy, bool held) {
     return std::min(vy - gVerticalAccelerationTables[0][band], -gVerticalTargetTables[0][0]);
 }
 } // namespace
+// SSEQ uses 48 pulses per quarter note. A sound alarm accumulates the
+// tempo toward 240, independently of vertical blank. Round up to the
+// alarm that executes the command, then down to its video update.
+// Keep the absolute pulse count across loops to avoid accumulating drift.
+void Stage::CueClock::schedule(const MusicCues &music) {
+    constexpr unsigned alarmCycles = 174592, frameCycles = 560190;
+    auto pulse = std::uint64_t(music.pulses[index]) + offset;
+    auto alarms = (pulse * 240 + music.tempo - 1) / music.tempo;
+    // The first interactive update occurs partway through the music.
+    // Calibrated against gSeqVariables[2] at the two USA entrances.
+    unsigned lead = (delay ? 59 : 62) * frameCycles / 16;
+    auto cycles = alarms * alarmCycles;
+    next = delay + unsigned(cycles > lead ? (cycles - lead) / frameCycles : 0);
+    if (++index == music.pulses.size()) {
+        index = music.loopStart;
+        offset += music.loopLength;
+    }
+}
+
+void Stage::CueClock::start(const MusicCues &music, unsigned reveal) {
+    *this = {};
+    if (music.pulses.empty()) {
+        next = ~0u;
+        return;
+    }
+    // The sequencer restarts five updates after the exit wipe.
+    delay = reveal ? reveal + 5 : 0;
+    schedule(music);
+}
+
 Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
     level = &rooms;
 }
@@ -338,6 +368,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets;
     roomRules.opening = course->openingCourse();
+    cueClock.start(course->music);
+    musicCue = false;
     roomRules.deferredSpawn = roomRules.treetops || roomRules.opening;
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
@@ -1790,6 +1822,7 @@ void Stage::transfer() {
         transit.swapScreens = swap;
         transit.fromBottom = bottom;
         transit.wait = transit.timing(*course).open;
+        cueClock.start(course->music, transit.wait);
     }
 }
 g3::Camera Stage::camera(bool collision) const {
@@ -1863,6 +1896,56 @@ g3::Camera Stage::camera(bool collision) const {
     view.setCounters(coins, seconds());
     return view;
 }
+void Stage::advanceWalker(Walker &e) {
+    bool dunes = roomRules.dune;
+    if (e.winged) {
+        advanceWinged(e);
+    } else {
+        int speed = e.vx;
+        e.vy = std::min(e.vy + 0x300, 4 * unit);
+        if (e.turn) {
+            e.vx = 0;
+        }
+        if (roomRules.treetops) {
+            walkOnMushroom(e, e.groundAngle);
+            if (treetopsBeat() && e.grounded) {
+                e.vy = -2 * unit;
+            }
+        } else {
+            move<Probes::BothFeet>(e);
+            if (roomRules.opening && e.grounded) {
+                e.hopping = musicCue;
+                if (musicCue) {
+                    e.vy = -goombaHop;
+                }
+            }
+        }
+        if (e.turn) {
+            --e.turn;
+            e.vx = speed;
+        } else if (dunes) {
+            // Goomba::AdvanceStopFlipSequence pauses for the turn.
+            if (speed != e.vx) {
+                e.turn = 5;
+            }
+            if (speed > 0) {
+                for (const auto &plant : plants) {
+                    if (plant.rim.direction != Pipe::Left || plant.extension() != 32 || plant.defeated) {
+                        continue;
+                    }
+                    int dx = plant.rim.x * unit - e.x;
+                    if (dx > 0 && dx <= 32 * unit && std::abs(plant.rim.y * unit - e.y) <= 16 * unit) {
+                        e.x -= speed;
+                        e.vx = -speed;
+                        e.turn = 6;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Goomba::AdvanceFacingMove integrates the previous vertical speed
 // before gravity. Four short hops alternate with a walking interval.
 void Stage::advanceWinged(Walker &e) {
@@ -6872,6 +6955,10 @@ bool Stage::advanceEncounter(Controls input) {
 }
 
 void Stage::step(Controls input) {
+    // Music continues through model changes and pipe reveals.
+    if (roomRules.opening) {
+        musicCue = (goal.phase == Finish::Playing || goal.phase == Finish::Grab) && cueClock.advance(course->music);
+    }
     if (goal.phase != Finish::Playing) {
         if (!cleared()) {
             ++ticks;
@@ -7005,6 +7092,14 @@ void Stage::step(Controls input) {
         return;
     }
     if (requested != form) {
+        // A dropped item changes the player on contact. Walkers finish
+        // that update before the actor pause begins on the next one.
+        if (roomRules.opening) {
+            for (auto &e : enemies) {
+                advanceWalker(e);
+            }
+            recovery = 2;
+        }
         changeForm(requested);
         return;
     }
@@ -7942,56 +8037,31 @@ void Stage::step(Controls input) {
             return true;
         }
         int previousX = e.x, previousY = e.y;
-        if (e.winged) {
-            advanceWinged(e);
-        } else {
-            int speed = e.vx;
-            e.vy = std::min(e.vy + 0x300, 4 * unit);
-            if (e.turn) {
-                e.vx = 0;
+        advanceWalker(e);
+        // RequestEndIfOutOfBounds uses an 8-pixel half-width in
+        // addition to the padded view. Deletion follows on the next tick.
+        constexpr int margin = viewPaddingX + 8 * unit;
+        if (roomRules.opening) {
+            if (e.retiring) {
+                return true;
             }
-            if (roomRules.treetops) {
-                walkOnMushroom(e, e.groundAngle);
-                if (treetopsBeat() && e.grounded) {
-                    e.vy = -2 * unit;
-                }
-            } else {
-                move<Probes::BothFeet>(e);
-            }
-            if (e.turn) {
-                --e.turn;
-                e.vx = speed;
-            } else if (dunes) {
-                // Goomba::AdvanceStopFlipSequence pauses for the turn.
-                if (speed != e.vx) {
-                    e.turn = 5;
-                }
-                if (speed > 0) {
-                    for (const auto &plant : plants) {
-                        if (plant.rim.direction != Pipe::Left || plant.extension() != 32 || plant.defeated) {
-                            continue;
-                        }
-                        int dx = plant.rim.x * unit - e.x;
-                        if (dx > 0 && dx <= 32 * unit && std::abs(plant.rim.y * unit - e.y) <= 16 * unit) {
-                            e.x -= speed;
-                            e.vx = -speed;
-                            e.turn = 6;
-                            break;
-                        }
-                    }
-                }
-            }
+            e.retiring = e.x < old.x * unit - margin || e.x > (old.x + 256) * unit + margin;
+        } else if (e.column() < old.x - 64 && e.column() < p.column() - 208) {
+            return true;
         }
-        if (e.y > bottom || (e.column() < old.x - 64 && e.column() < p.column() - 208)) {
+        if (e.y > bottom) {
             return true;
         }
         constexpr auto box = gGoombaColliderParams;
-        // The opening course resolves the player's new position against
-        // the collider sampled before the walker advanced.
-        int contactX = roomRules.opening ? previousX : e.x;
-        int contactY = roomRules.opening ? previousY : e.y;
+        // On the opening routes the moving player meets the advanced
+        // walker, while an idle player receives contact on the next step.
+        bool idle = roomRules.opening && p.x == before.x;
+        int contactX = idle ? previousX : e.x;
+        int contactY = idle ? previousY : e.y;
         int top = contactY - box.y - box.halfHeight;
-        if (std::abs(contactX + box.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top ||
+        int width = roomRules.opening && form == Form::Small ? gPowerBoundsRectRow0.halfWidth
+                                                             : gPowerBoundsRectRows1256.halfWidth;
+        if (std::abs(contactX + box.x - p.x) >= width + box.halfWidth || p.y <= top ||
             p.y - contactY >= height() - unit) {
             return false;
         }
@@ -8008,7 +8078,7 @@ void Stage::step(Controls input) {
         // IsWithinStompReach uses the falling row after a rebound,
         // even while rising. The collider stores half the overlap.
         int overlap = p.y - top;
-        if (!p.grounded && overlap / 2 > 0 && overlap < gStompReachLimits[p.vy >= 0 || afterStomp][0]) {
+        if (!p.grounded && overlap / 2 > 0 && overlap < gStompReachLimits[p.vy >= 0 || afterStomp][e.hopping ? 3 : 0]) {
             ++stomps;
             bounceFromEnemy();
             if (e.winged) {
@@ -8025,7 +8095,12 @@ void Stage::step(Controls input) {
         pound = {};
         if (form != Form::Small) {
             changeForm(Form::Small);
-            protection = 60;
+            if (roomRules.opening) {
+                protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+                recovery = 2;
+            } else {
+                protection = 60;
+            }
             return false;
         }
         died = true;

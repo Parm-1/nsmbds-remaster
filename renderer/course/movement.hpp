@@ -2369,9 +2369,12 @@ public:
         Walker(int x, int y, int vx = 0) : Body{x, y, vx} {}
         unsigned origin = 0;
         std::int16_t groundAngle = 0;
-        bool winged = false;
+        bool winged : 1 = false;
+        bool retiring : 1 = false;
+        bool hopping : 1 = false;
         std::uint8_t turn = 0, facingFrames = 0, hops = 0, wait = 0, animation = 0;
     };
+    void advanceWalker(Walker &e);
     void advanceWinged(Walker &e);
     std::vector<Walker> enemies;
     std::vector<Body> shots;
@@ -2423,6 +2426,20 @@ public:
     unsigned liftFlags = 0;
     JumpBoard jumpBoard;
     BoomerangBro thrower;
+    struct CueClock {
+        unsigned frame = 0, next = 0, index = 0, offset = 0;
+        unsigned delay = 0;
+        void schedule(const MusicCues &music);
+        void start(const MusicCues &music, unsigned reveal = 0);
+        bool advance(const MusicCues &music) {
+            if (frame++ != next || music.pulses.empty()) {
+                return false;
+            }
+            schedule(music);
+            return true;
+        }
+    } cueClock;
+    bool musicCue = false;
     unsigned musicDelay = 0;
     std::vector<Blockhopper> hoppers;
     std::vector<SpikedEnemy> spiked;

@@ -225,6 +225,12 @@ The [ROM tests](core_tests.cpp) compare both routes with scroll values from a cl
 
 The [reserve route](test_scene.hpp) also checks all 1,600 updates of player position, scalar speed, vertical velocity, coins, form, stored item and camera position. It checks each slope and the first hit after the Mushroom returns to the reserve.
 
+### World 1-1 music cues and Goomba hops
+
+The [cartridge loader](course.cpp) reads the surface song’s tempo and cue track once when loading the room. The simulation schedules the next cue in integer sound-clock cycles. It keeps the fractional timing across loops and runs independently of input, audio output and Vulkan presentation. This lets the [Goomba movement code](../../src/ov010/goomba.cpp) trigger a grounded hop even in a headless replay. The native player still has no music playback.
+
+The USA tests check 49 cues across four runs, including an 8,000-update loop test, the two pipe routes and the reserve route. All 910 updates with a Goomba present on the reserve route check its lifetime, position and velocity through the hop, power loss and recovery. The entrance timing and contact order are calibrated for these World 1-1 routes. Other songs and enemies still need their own checks.
+
 ### Moving walls on Vulkan
 
 The tower and first castle reuse the same nine stone tiles and four spike strips. The [loader](stone_textures.hpp) expands them once when the first room with moving stones loads. It resolves each 4 × 4 block's palette selector and interpolation mode, rounds the final channels to RGBA8 and preserves transparent spike pixels. Each visible wall still uses up to nine quads and two spike strips.

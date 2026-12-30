@@ -35,6 +35,93 @@ u16 word(Bytes data, size_t pos) {
 u32 dword(Bytes data, size_t pos) {
     return word(data, pos) | (u32(word(data, pos + 2)) << 16);
 }
+// SDAT sequence 26, track 14 carries the surface song's writes to
+// variable 2. Follow the control flow once when loading the validated
+// cartridge. No notes, samples or sequence data are needed by the player.
+MusicCues readSurfaceCues(Bytes archive) {
+    auto info = slice(archive, dword(archive, 24), dword(archive, 28));
+    auto fat = slice(archive, dword(archive, 32), dword(archive, 36));
+    auto sequences = dword(info, 8);
+    auto file = word(info, dword(info, sequences + 4 + 26 * 4));
+    auto entry = 12 + file * 16;
+    auto sequence = slice(archive, dword(fat, entry), dword(fat, entry + 4));
+    auto begin = dword(sequence, 24);
+    auto data = slice(sequence, begin, sequence.size() - begin);
+    auto byte = [&](unsigned at) {
+        require(at < data.size(), "Invalid music cue offset");
+        return data[at];
+    };
+    auto address = [&](unsigned at) { return word(data, at) | (unsigned(byte(at + 2)) << 16); };
+    unsigned pos = 3; // Skip the track allocation command.
+    unsigned start = 0;
+    while (byte(pos) == 0x93) {
+        if (byte(pos + 1) == 14) {
+            start = address(pos + 2);
+        }
+        pos += 5;
+    }
+    require(start && byte(pos + 2) == 0xe1, "Missing surface music track or tempo");
+    MusicCues music;
+    music.tempo = word(data, pos + 3);
+    require(music.tempo, "Invalid surface tempo");
+    // This track has nonblocking notes, explicit rests, single-level
+    // calls and one backward jump. Only rests consume sequence time.
+    auto variable = [&]() {
+        unsigned value = 0;
+        for (int n = 0; n < 4; ++n) {
+            unsigned part = byte(pos++);
+            value = (value << 7) | (part & 127);
+            if (part < 128) {
+                return value;
+            }
+        }
+        throw std::runtime_error("Invalid sequence length");
+    };
+    unsigned pulse = 0, resume = 0;
+    std::vector<std::pair<unsigned, unsigned>> positions;
+    pos = start;
+    for (unsigned budget = 0; budget < data.size(); ++budget) {
+        if (!resume) {
+            positions.emplace_back(pos, pulse);
+        }
+        auto op = byte(pos++);
+        if (op < 0x80) {
+            ++pos;
+            variable();
+        } else if (op == 0x80) {
+            pulse += variable();
+        } else if (op == 0x81) {
+            variable();
+        } else if (op == 0xb0) {
+            if (byte(pos) == 2 && word(data, pos + 1) == 1) {
+                music.pulses.push_back(pulse);
+            }
+            pos += 3;
+        } else if (op >= 0xc0 && op <= 0xca) {
+            require(op != 0xc7 || !byte(pos), "Blocking note in cue track");
+            ++pos;
+        } else if (op == 0x95 && !resume) {
+            resume = pos + 3;
+            pos = address(pos);
+        } else if (op == 0xfd && resume) {
+            pos = resume;
+            resume = 0;
+        } else if (op == 0x94 && !resume) {
+            auto target = address(pos);
+            auto loop = std::ranges::find(positions, target, &std::pair<unsigned, unsigned>::first);
+            require(loop != positions.end() && loop->second < pulse, "Invalid surface music loop");
+            music.loopStart =
+                std::lower_bound(music.pulses.begin(), music.pulses.end(), loop->second) - music.pulses.begin();
+            music.loopLength = pulse - loop->second;
+            require(music.loopStart < music.pulses.size(), "Missing repeating music cues");
+            return music;
+        } else {
+            throw std::runtime_error("Unsupported surface cue command");
+        }
+    }
+    throw std::runtime_error("Unterminated surface music track");
+}
+
 void copy(Bytes data, void *dest, size_t capacity) {
     require(data.size() <= capacity, "Course resource exceeds its destination");
     if (!data.empty()) {
@@ -344,6 +431,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto entries = block(5);
     require(view.size() >= 16 && entries.size() >= 20, "Area lacks a view or entrance");
     c.address = address;
+    c.music = c.openingCourse() && address.area == 1 ? readSurfaceCues(file(3)) : MusicCues{};
     c.entrances.clear();
     for (size_t i = 0; i + 20 <= entries.size(); i += 20) {
         auto e = entries.subspan(i, 20);

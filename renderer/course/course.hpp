@@ -17,7 +17,15 @@ struct Address {
     unsigned index() const;
 };
 enum class Pipe { None, Up, Down, Left, Right };
+// Only the cue track of the surface music is needed here. The DS
+// sequence player advances in audio ticks, independent of the game clock.
+struct MusicCues {
+    std::vector<unsigned> pulses;
+    unsigned tempo = 0, loopStart = 0, loopLength = 0;
+};
+
 struct Course {
+    MusicCues music;
     g3::Terrain terrain{};
     int left, top, width, height, spawnX, spawnY;
     unsigned objects;
