@@ -402,7 +402,7 @@ void Stage::place(const Course::Entrance *entry) {
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
     roomRules.passages = !course->passages.empty();
-    roomRules.ledges = course->cliffCourse();
+    roomRules.ledges = bool(course->hangTracks);
     roomRules.treetops = course->treetopsCourse();
     roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
     roomRules.nets = course->netTower();
@@ -726,17 +726,20 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
-    roomRules.sewerActors = roomRules.sewer || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
+    roomRules.chute = roomRules.sewer || course->redSwitch;
+    roomRules.sewerActors = roomRules.chute || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
                             roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
+    firebars.assign(course->firebars.size(), {});
     roomRules.skewers = !course->skewers.empty();
-    roomRules.mechanisms = course->snow || course->shaftLift || roomRules.skewers || course->jumpBoard ||
-                           !squares.empty() || course->pendulum || !batteries.empty() ||
+    roomRules.mechanisms = !firebars.empty() || course->snow || course->shaftLift || roomRules.skewers ||
+                           course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
                            !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
                            !course->stones.empty() || !course->launchers.empty();
-    roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
-                               course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
+    roomRules.contactEnemies = !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
+                               course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
+                               !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -3875,7 +3878,9 @@ void Stage::landOnLedge(const Body &before) {
         }
         return;
     }
-    if ((flags(p.x, p.y) & 0xfffc) != 0x9400) {
+    // TileContact tests bit 10 for one-way support and SlotPlayer
+    // tests the surface kind in bits 12..15. Edge caps retain both.
+    if ((flags(p.x, p.y) & 0xf400) != 0x9400) {
         ledge = {};
     } else if (!ledge.attached()) {
         // TryLandFromFall catches the edge unless this was the short
@@ -4450,7 +4455,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             unsigned mask = solid | (floor >= b.y ? 0x80000000u : 0u);
             // The previous slope search may have changed the row.
             auto centre = row == floor ? shape : flags(x, y);
-            if (controlled && roomRules.ledges && (centre & 0xfffc) == 0x9400 && floor >= b.y) {
+            if (controlled && roomRules.ledges && (centre & 0xf400) == 0x9400 && floor >= b.y) {
                 return true;
             }
             if (centerFoot) {
@@ -6970,20 +6975,25 @@ void Stage::collectCoins(int contactX, int contactY) {
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
     for (auto at : course->placedCoins) {
-        if (placedCoinMask & at.bit || at.behind != net.behind || std::abs(at.column * 16 + 8 - p.column()) > 17) {
+        if (placedCoinMask & at.bit || at.behind != net.behind ||
+            std::abs(at.column * 16 + 8 + at.halfX * 8 - p.column()) > 17) {
             continue;
         }
+        // Coin::TryInitOnCreate shifts either axis by half a tile.
+        // Translate the probes back into that coin's local grid.
+        int cx = contactX - at.halfX * 8 * unit, cy = contactY - at.halfY * 8 * unit;
+        unsigned local = pixel ^ (at.halfX * 8u) ^ (at.halfY * 128u);
         auto hit = [&](int x, int y) { return at.column == x && at.row == y; };
-        bool touch = hit((contactX + unit) >> 16, (p.y - height() - 1) >> 16) ||
-                     hit((contactX - 2 * unit) >> 16, (p.y - height() - 1) >> 16);
+        bool touch =
+            hit((cx + unit) >> 16, (cy - height() - 1) >> 16) || hit((cx - 2 * unit) >> 16, (cy - height() - 1) >> 16);
         // A sprite's right boundary is inclusive. At a shared seam
         // the mirrored side probe can collect the coin on its left too.
-        if (!touch && contactX - 9 * unit == (at.column + 1) * tileSize) {
-            touch = hit(at.column, (p.y - 4 * unit) >> 16) ||
-                    hit(at.column, (p.y - (form == Form::Small ? 11 : 19) * unit) >> 16);
+        if (!touch && cx - 9 * unit == (at.column + 1) * tileSize) {
+            touch = hit(at.column, (cy - 4 * unit) >> 16) ||
+                    hit(at.column, (cy - (form == Form::Small ? 11 : 19) * unit) >> 16);
         }
-        for (auto cells = contacts[pixel]; !touch && cells; cells >>= 4) {
-            touch = hit((contactX >> 16) + int(cells & 3) - 2, (p.y >> 16) - int((cells >> 2) & 3));
+        for (auto cells = contacts[local]; !touch && cells; cells >>= 4) {
+            touch = hit((cx >> 16) + int(cells & 3) - 2, (cy >> 16) - int((cells >> 2) & 3));
         }
         if (touch) {
             placedCoinMask |= at.bit;
@@ -9179,7 +9189,7 @@ void Stage::step(Controls input) {
         return;
     }
     bool gateContact = false;
-    if (roomRules.sewer) {
+    if (roomRules.chute) {
         gateContact = advanceChute(before, diving);
         diving = pound.phase == GroundPound::Phase::Dive;
     }
@@ -9674,6 +9684,12 @@ void Stage::step(Controls input) {
     }
     if (roomRules.contactEnemies) {
         const auto &box = crouched || form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (!firebars.empty()) {
+            advanceFirebars(old, box.halfWidth, box.halfHeight);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         if (!swoopers.empty() || !groundPlants.empty()) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
         }

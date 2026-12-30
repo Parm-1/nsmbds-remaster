@@ -529,6 +529,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bellows.reset();
     c.ironBalls.clear();
     c.skewers.clear();
+    c.firebars.clear();
     c.pendulum.reset();
     c.leadRamp.reset();
     c.wheels.clear();
@@ -596,7 +597,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 "Missing castle actors");
     };
     c.hangTracks.reset();
-    if (c.cliffCourse()) {
+    if (c.cliffCourse() || (c.firebarCourse() && c.viewId != 2)) {
         auto tracks = std::make_shared<Course::HangTracks>();
         readHangTracks(*tracks);
         c.hangTracks = std::move(tracks);
@@ -710,12 +711,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Coin::TryInitOnCreate and StarCoin::TryInitOnCreate use different depth fields.
         // Only placed coins with depth index one belong to the far side.
-        if ((c.sewerRoom() || c.netTower() || c.iceCave()) && word(entry, 0) == 0x39 && !word(entry, 6) &&
-            (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) {
+        // In 6-4 the aligned coins use the tile path below. Only offset
+        // coins need their own pickup state across pipe transfers.
+        if (word(entry, 0) == 0x39 && !word(entry, 6) &&
+            (((c.sewerRoom() || c.netTower() || c.iceCave()) &&
+              (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) ||
+             (c.firebarCourse() && dword(entry, 8) && !(dword(entry, 8) & ~0x1100000u)))) {
             require(placed < 32, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
             if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
-                c.placeCoin(x / 16, y / 16, 1u << placed, dword(entry, 8) == 0x100);
+                auto param = dword(entry, 8);
+                c.placeCoin(x / 16, y / 16, 1u << placed, param == 0x100, param & 0x1000000, param & 0x100000);
             }
             ++placed;
             continue;
@@ -749,6 +755,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if ((!waterLine && x < c.left - (channel ? 32 : 0)) || y < c.top - margin ||
             x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height) {
             continue;
+        }
+        if (c.firebarCourse()) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0x38 && !word(entry, 6) && !(param & ~0x111fu) && (param & 15)) {
+                // Firebar1 uses a pivot eight pixels above its origin.
+                int speed = param & 0x100 ? 0x100 : 0xc0;
+                c.firebars.push_back({x + 8, y + 8, std::int16_t(param & 0x1000 ? -speed : speed),
+                                      std::uint8_t(param & 15), bool(param & 16)});
+            } else if (kind == 0x6c && word(entry, 6) == 1 && param == 0x1000100) {
+                c.redSwitch = {x, y};
+            }
         }
         if (c.spikeTower() && kind == 0x114 && !word(entry, 6) && (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
@@ -1179,7 +1196,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Reuse the unlinked vertical lift in the Ghost House. Other
         // variants of these objects can be event-controlled.
-        bool hallLift = c.ghostHouse() && kind == 0x44 && dword(entry, 8) == 0xc03;
+        bool hallLift = kind == 0x44 && ((c.ghostHouse() && dword(entry, 8) == 0xc03) ||
+                                         (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
         if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || (c.tideCourse() && kind == 0x25) ||
              hallLift) &&
             !word(entry, 6)) {
@@ -1417,7 +1435,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.pipeForest() || !c.ropes.empty()) {
+        c.spikeTower() || c.pipeForest() || c.firebarCourse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

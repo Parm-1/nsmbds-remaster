@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-6-3-rolling-logs) clears 32 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and four in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 54 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-6-4-firebars) clears 33 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and five in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 53 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -24,7 +24,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5 and [6-3](#world-6-3-rolling-logs) at node 6. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6 and [6-4](#world-6-4-firebars) at node 7. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -179,7 +179,7 @@ All three benchmarks warm up the two paths and alternate their order for 11 runs
 
 Use `--benchmark-forest` for all 32 clears, `--benchmark-tower6` for the first 31, `--benchmark-tide` for the first 30 through 6-2, `--benchmark-cliff` for the first 29, `--benchmark-petey` to stop at World 5 Castle, `--benchmark-caps` to stop after 5-4 or `--benchmark-manor` to stop at the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
 
-The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `forest-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `firebars-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
@@ -1350,6 +1350,29 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 6-4 firebars
+
+Press Enter after the 6-3 time bonus or start in 6-4. On a narrow ledge, press Down to hang below a firebar or Up to climb back onto the ledge. Step on the red switch and double back to the two temporary blocks. Wall jump to the checkpoint, then hold Right against the pipe. Across the lifts, the high pipe leads to the third Star Coin. Below it, jump while holding Up to enter the ceiling pipe to the flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 6-4 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --headless --route firebars --frames 5572 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route firebars-run --frames 140100 --skip-unchanged
+build/linux/course/g3_course_tests --verify-firebars "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --benchmark-firebars "$rom"
+```
+
+| Replay | Form entering 6-4 | Course ticks | Total ticks | Pipe transfers | Coins at exit | Total Star Coins |
+|---|---|---:|---:|---:|---:|---:|
+| `firebars` | Small | 5,572 | 5,572 | 4 | 15 | 1 |
+| `firebars-run` | Super | 4,706 | 140,100 | 2 | 52 | 22 |
+
+The two replays exercise all four views between them. The [simulation](cloud.cpp) follows [Firebar1](../../src/ov024/firebar_1.cpp) for pivot size, segment spacing, rotation and opposite arms. The [renderer](models.cpp) resolves four texture and palette pairs at load time. It skips offscreen bars, clips individual flames and sends the visible instances to the existing Vulkan actor pass. The vertex shader spins each flame independently of the arm angle.
+
+[TileContact](../../src/itcm/tile_contact_itcm.cpp) tests one-way support separately from the ledge surface type. The native collision check also accepts narrow ledge ends. Aligned coins use the tile path. Half-tile offsets apply to both the pickup probes and the visible coin.
+
+The [tests](core_tests.cpp) check the switch timer, a missed crossing and retry, pipe order, pickups and the full input sequence through the time bonus. The first two Star Coins and exact visual and timing comparisons against the DS remain unverified.
 
 ### World 6-3 rolling logs
 

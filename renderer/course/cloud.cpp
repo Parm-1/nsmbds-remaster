@@ -24,6 +24,69 @@ bool Stage::hitHazard() {
     return true;
 }
 
+void FirebarMotion::advance(const Course::Firebar &bar, Course::ViewOrigin view) {
+    // Kind 0x38 tests a 31-by-31 tile spawn rectangle. Leave the
+    // animation at angle zero on the entry step.
+    int x = bar.x - view.x, y = bar.y - view.y;
+    if (x < -248 || x >= 256 + 248 || y < -248 || y >= 192 + 248) {
+        active = false;
+        age = 0;
+    } else if (active) {
+        ++age;
+    } else {
+        active = true;
+    }
+}
+
+bool FirebarMotion::touches(const Course::Firebar &bar, int x, int y, int halfWidth, int halfHeight) const {
+    if (!active) {
+        return false;
+    }
+    x -= bar.x * unit;
+    y -= bar.y * unit;
+    int reach = (bar.reach() + 4) * unit;
+    if (std::abs(x) >= reach + halfWidth || std::abs(y) >= reach + halfHeight) {
+        return false;
+    }
+    // Firebar1 has an eight-pixel hub and four-pixel segment colliders.
+    if (std::abs(x) < halfWidth + 8 * unit && std::abs(y) < halfHeight + 8 * unit) {
+        return true;
+    }
+    auto [dx, dy] = stride(bar);
+    halfWidth += 4 * unit;
+    halfHeight += 4 * unit;
+    for (int i = 1; i <= bar.count; ++i) {
+        if (std::abs(x - i * dx) < halfWidth && std::abs(y - i * dy) < halfHeight) {
+            return true;
+        }
+        if (bar.opposite && std::abs(x + i * dx) < halfWidth && std::abs(y + i * dy) < halfHeight) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Stage::advanceFirebars(Course::ViewOrigin view, int halfWidth, int halfHeight) {
+    int x = player.x, y = player.y - halfHeight;
+    if (ledge.below()) {
+        auto offset = hangOffset();
+        x += offset.x;
+        y = player.y + offset.y;
+    }
+    bool contact = false;
+    for (size_t i = 0; i < firebars.size(); ++i) {
+        const auto &bar = course->firebars[i];
+        auto &motion = firebars[i];
+        motion.advance(bar, view);
+        if (!star && !contact) {
+            contact = motion.touches(bar, x, y, halfWidth, halfHeight);
+        }
+    }
+    if (contact) {
+        hitHazard();
+    }
+}
+
 int PipePlant::extension() const {
     return std::clamp(std::min(cycle, 2 * rise + exposed - cycle), 0, rise);
 }

@@ -70,6 +70,9 @@ struct Course {
     bool pipeForest() const {
         return address.world == 6 && address.course == 3;
     }
+    bool firebarCourse() const {
+        return address.world == 6 && address.course == 4 && address.area == 1;
+    }
     bool spikeTower() const {
         return address.world == 6 && address.course == 9 && address.area == 1;
     }
@@ -166,7 +169,8 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               peteyRoom() || liftTower() || spikeTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               firebarCourse() || peteyRoom() || liftTower() || spikeTower() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -176,7 +180,7 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               spikeTower() || peteyRoom();
+               firebarCourse() || spikeTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -410,13 +414,21 @@ struct Course {
     struct PlacedCoin {
         std::uint16_t column;
         std::uint8_t row;
-        bool behind;
+        bool behind : 1, halfX : 1, halfY : 1;
         unsigned bit;
     };
     std::vector<PlacedCoin> placedCoins;
-    void placeCoin(unsigned column, unsigned row, unsigned bit, bool behind = false) {
-        placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, bit});
+    void placeCoin(unsigned column, unsigned row, unsigned bit, bool behind = false, bool halfX = false,
+                   bool halfY = false) {
+        placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, halfX, halfY, bit});
         pickups.include(column, row);
+        if (halfX || halfY) {
+            pickups.include(column + halfX, (row + halfY) & 255);
+            if (halfX && halfY) {
+                pickups.include(column + 1, row);
+                pickups.include(column, (row + 1) & 255);
+            }
+        }
     }
     std::optional<Spawn> cameraFence;
     struct LeftStop {
@@ -577,6 +589,20 @@ struct Course {
         }
     };
     std::vector<IronBall> ironBalls;
+    struct Firebar {
+        int x, y;
+        std::int16_t step;
+        std::uint8_t count;
+        bool opposite;
+        static constexpr int spacing = 12;
+        int reach() const {
+            return count * spacing;
+        }
+        unsigned flames() const {
+            return 1 + count * (1 + opposite);
+        }
+    };
+    std::vector<Firebar> firebars;
     struct Skewer {
         // Axis is the fixed transverse coordinate. Home and tip lie along the stroke.
         int axis, home;

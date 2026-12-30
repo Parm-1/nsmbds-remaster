@@ -1350,7 +1350,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
          ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasTilt = false,
-         hasLogs = false, hasPoison = false, hasWhomps = false;
+         hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1435,6 +1435,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasSkewers |= !room->skewers.empty();
             hasTilt |= room->tiltPlatform.has_value();
             hasLogs |= !room->rollingLogs.empty();
+            unsigned flames = 0;
+            for (auto bar : room->firebars) {
+                flames += bar.flames();
+            }
+            hasFirebars |= flames != 0;
             hasPoison |= room->poison.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
@@ -1481,7 +1486,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
                     room->dryBones.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
+                    flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
                     bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
                     room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
@@ -2170,7 +2175,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     bool hasWater = std::ranges::any_of(surfaces, [](auto pool) { return pool; });
-    if (chute || hasBats || dunes || groundPlants || hasWater || waterSwitch || sandRoom) {
+    if (chute || hasBats || dunes || groundPlants || hasWater || waterSwitch || sandRoom || redRoom) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
@@ -2620,6 +2625,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
         swingSpan = cache.swing(rope.material(0, 0x10000));
+    }
+    if (hasFirebars) {
+        auto data = unpack(cart.file(FILE_ENEMY_FIREBAR1_NSBMD).subspan(4));
+        Model model(gpu, data, 0, 0x16000, 0x6e00);
+        auto pattern = Resource{cart.file(FILE_ENEMY_FIREBAR1_NSBTP)}.at(20).item(0);
+        auto track = pattern.at(12).entry(0);
+        // This PAT0 indexes the model's texture and palette dictionaries in
+        // matching order. Resolve all four poses once, outside frame preparation.
+        if (pattern.u16(4) != 8 || track.u16(0) != firebar.size()) {
+            throw std::runtime_error("Unexpected firebar animation length");
+        }
+        for (unsigned frame = 0; frame < firebar.size(); ++frame) {
+            auto key = pattern.word(track.u16(6) + frame * 4);
+            if ((key & 0xffff) != frame * 2) {
+                throw std::runtime_error("Unexpected firebar key time");
+            }
+            Pose pose(Pose::View::Front);
+            pose.send(0x13, 0);
+            model.shape(pose, 0, 0, (key >> 16) & 255, 0, key >> 24);
+            firebar[frame] = cache.append(pose, 1.f);
+        }
     }
     if (hasLogs) {
         Model log(gpu, cart.file(FILE_ENEMY_W_MARUTA_NSBMD), 0, 0x15a00, 0x6700);
@@ -3368,6 +3394,42 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
 }
 
 void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
+    for (size_t i = 0; i < stage.firebars.size(); ++i) {
+        auto motion = stage.firebars[i];
+        if (!motion.active) {
+            continue;
+        }
+        const auto &bar = stage.room().firebars[i];
+        int x = bar.x - int(view.x), y = bar.y - int(view.y);
+        // A rotating 16-pixel square can reach nearly 12 pixels
+        // from its centre when a corner faces the viewport.
+        int edge = bar.reach() + 12;
+        if (x <= -edge || x >= 256 + edge || y <= -edge || y >= 192 + edge) {
+            continue;
+        }
+        constexpr int unit = Body::unit;
+        auto mesh = firebar[(motion.age >> 1) & 3];
+        mesh.rotateZ = true;
+        mesh.turn = fixedTurn(motion.age * 0xa3d);
+        auto flame = [&](int fx, int fy, float scale) {
+            if (fx <= -12 * unit || fx >= 268 * unit || fy <= -12 * unit || fy >= 204 * unit) {
+                return;
+            }
+            auto &draw = visible.emplace_back(mesh);
+            draw.anchor = {fx / float(unit), fy / float(unit), scale, 0.42f};
+            draw.scaleY = scale;
+        };
+        x *= unit;
+        y *= unit;
+        flame(x, y, 0.5625f);
+        auto [dx, dy] = motion.stride(bar);
+        for (int j = 1; j <= bar.count; ++j) {
+            flame(x + dx * j, y + dy * j, 1.f);
+            if (bar.opposite) {
+                flame(x - dx * j, y - dy * j, 1.f);
+            }
+        }
+    }
     if (stage.room().snow) {
         drawSnow(stage, view);
     }
@@ -4309,12 +4371,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (stage.placedCoinMask & at.bit) {
             continue;
         }
-        int y = at.row * 16 + 16;
+        int y = at.row * 16 + 16 + at.halfY * 8;
         if (y <= int(view.y) || y >= int(view.y) + 208) {
             continue;
         }
         float depth = stage.hasNets() && !at.behind ? 0.38f : 0.7f;
-        sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8) * Body::unit, y * Body::unit}, 1, depth);
+        sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8 + at.halfX * 8) * Body::unit, y * Body::unit}, 1,
+               depth);
     }
     for (const auto &a : stage.snails) {
         if (a.phase == Snailicorn::Dormant || a.phase == Snailicorn::Gone) {
@@ -4396,7 +4459,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
-        if (room.redSwitch || (room.waterSwitch && !outside(*room.waterSwitch, 24, 32))) {
+        if ((room.redSwitch && !outside(*room.redSwitch, 24, 32)) ||
+            (room.waterSwitch && !outside(*room.waterSwitch, 24, 32))) {
             unsigned state = stage.switchContacts < 3 ? 0 : stage.switchContacts < 5 ? 1 : 2;
             auto &buttons = room.redSwitch ? sewer->redButton : sewer->button;
             int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;

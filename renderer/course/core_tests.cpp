@@ -6798,6 +6798,35 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 3 && s.coins == 27);
 }
 
+static void firebarMotion() {
+    constexpr int unit = Body::unit;
+    Course::Firebar bar{128, 96, 256, 3, false};
+    FirebarMotion spin{};
+    auto hit = [&](int dx, int dy) {
+        return spin.touches(bar, (128 + dx) * unit, (96 + dy) * unit, 4 * unit, 6 * unit);
+    };
+    CHECK(!hit(0, 0));
+    spin.advance(bar, {0, 0});
+    CHECK(spin.active && !spin.age && bar.flames() == 4);
+    CHECK(hit(0, 13) && !hit(0, 14));
+    CHECK(hit(43, 0) && !hit(44, 0) && !hit(-36, 0));
+    for (unsigned t = 0; t < 64; ++t) {
+        spin.advance(bar, {0, 0});
+    }
+    CHECK(hit(0, -36) && !hit(0, 36) && !hit(36, 0));
+    bar.step = -256;
+    CHECK(!hit(0, -36) && hit(0, 36));
+    bar.opposite = true;
+    CHECK(bar.flames() == 7 && hit(0, -36));
+    spin.advance(bar, {377, 0});
+    CHECK(!spin.active && !spin.age && !hit(0, 0));
+    spin.advance(bar, {376, 0});
+    CHECK(hit(-36, 0) && !spin.age);
+    spin.age = 65535;
+    spin.advance(bar, {0, 0});
+    CHECK(!spin.age && hit(36, 0));
+}
+
 static void logMotion() {
     // WMaruta accelerates faster after crossing speed 0x80. Stepping
     // off restores the line but preserves the roll and its momentum.
@@ -8348,6 +8377,110 @@ static void conveyorContacts() {
     }
 }
 
+static Address firebarsRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{6, 4, 1});
+    if (linked) {
+        level.preloadNext(cart, 32);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned offset = linked ? Controls::forestRunTicks : 0;
+    for (unsigned t = 0; t < offset; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::forestRun(t));
+        s.dirty.clear();
+    }
+    if (linked) {
+        CHECK(s.cleared() && !s.deaths && s.room().pipeForest() && s.advance());
+        CHECK(s.coins == 34 && s.completedStars == 22 && s.form == Form::Super);
+    }
+    CHECK(s.room().firebarCourse() && s.room().redSwitch && s.room().redTiles.size() == 2);
+    CHECK(s.firebars.size() == 12 && s.room().firebars.front().flames() == 13);
+    CHECK(s.room().placedCoins.size() == 8);
+    if (!linked) {
+        auto lifts = level.destination(1, 5), bonus = level.destination(1, 11);
+        CHECK(lifts && lifts->viewId == 1 && lifts->lifts.size() == 2 && level.destination(1, 13) == lifts);
+        CHECK(lifts->lifts[0].axis == Course::Lift::Vertical && lifts->lifts[1].axis == Course::Lift::Vertical);
+        CHECK(bonus && bonus->viewId == 3 && bonus->firebars.size() == 3 && bonus->starCoins.size() == 1);
+    }
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, views = 0, skipped = 0, red = 0, hang = 0, walk = 0;
+    unsigned count = linked ? Controls::firebarsRunTicks - offset : Controls::firebarsTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::firebarsRun(t + offset) : Controls::firebars(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
+        if (room != &s.room()) {
+            room = &s.room();
+            constexpr unsigned order[]{0, 1, 3, 1, 2};
+            CHECK(views < std::size(order) && room->viewId == order[linked && views == 2 ? 4 : views]);
+            CHECK(s.firebars.size() == room->firebars.size());
+            FrameChanges::enter(changes, room->terrain);
+            ++views;
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        hang += s.ledge.below();
+        walk += s.ledge.phase == Stage::Ledge::Walk;
+        red += s.redTicks != 0;
+        if (t == 120) {
+            CHECK(s.firebars.front().active && s.firebars.front().age == 120);
+            CHECK(std::ranges::count_if(f.actors, [](const auto &a) { return a.rotateZ && a.count == 6; }) == 13);
+        }
+        if (s.redTicks == 540 || t == (linked ? 2392u : 2183u)) {
+            for (auto at : room->redTiles) {
+                CHECK(room->terrain.cells[at.row][at.column] == (s.redTicks ? Course::redPanel : at.outline));
+            }
+        }
+        auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+        mix(s.room().address.area);
+        mix(s.room().viewId);
+        for (auto &k : s.firebars) {
+            mix(k.age);
+            mix(k.active);
+        }
+        mix(s.redTicks);
+        mix(s.placedCoinMask);
+        mix(s.ledge.phase);
+        mix(s.coins);
+        mix(s.starCoinMask);
+        mix(s.transfers);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(hash == (linked ? 0xef331e5au : 0xa6af218du));
+    CHECK(hang == (linked ? 864u : 955u) && walk == (linked ? 53u : 299u) && red == 540);
+    CHECK(skipped == (linked ? 271u : 460u));
+    CHECK(views == (linked ? 3u : 5u) && s.transfers + 1 == views && s.atCheckpoint() && !s.canAdvance());
+    CHECK(s.goal.points == 400 && s.player.column() == 3880 && s.player.row() == 480);
+    CHECK(s.coins == (linked ? 52u : 15u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(s.extraLives == (linked ? 7u : 0u) && s.goal.timeBonus == (linked ? 10750 : 10250));
+    CHECK(s.starCoinMask == (linked ? 0u : 4u) && s.completedStars == (linked ? 22u : 0u) && !s.remainingFixed());
+    return s.room().address;
+}
+static void firebarsRetry(const Cartridge &cart) {
+    Level level(cart, {6, 4, 1});
+    Stage s(level);
+    // Coast to a stop underneath the outer flame of the first bar.
+    for (unsigned i = 0; i < 110; ++i) {
+        s.step(Controls::firebars(i));
+    }
+    for (unsigned i = 110; i < 219; ++i) {
+        s.step({});
+    }
+    CHECK(s.dying() && s.deaths == 1 && s.player.column() == 442);
+    for (unsigned i = 0; i < 300 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && !s.atCheckpoint() && s.player.column() == 88 && s.player.row() == 704);
+    CHECK(!s.firebars.front().active && !s.firebars.front().age && !s.redTicks);
+}
+
 static Address forestRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{6, 3, 1});
     if (linked) {
@@ -9853,6 +9986,9 @@ static void courseCoverage(const Cartridge &cart) {
     forestRoute(cart, false);
     clears.push_back(forestRoute(cart, true));
     forestRetry(cart);
+    firebarsRoute(cart, false);
+    clears.push_back(firebarsRoute(cart, true));
+    firebarsRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9878,7 +10014,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=forest-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=firebars-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -10534,11 +10670,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::cliffRunTicks,
                                 Controls::tideRunTicks,
                                 Controls::tower6RunTicks,
-                                Controls::forestRunTicks};
-constexpr std::string_view sections[]{"1-1",    "1-2",    "1-3",    "tower",  "1-4",     "1-5",   "castle", "2-1",
-                                      "2-2",    "2-3",    "2-4",    "wheels", "blocks",  "drift", "mummy",  "coast",
-                                      "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",  "frost",  "tower5",
-                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide",  "tower6", "forest"};
+                                Controls::forestRunTicks,
+                                Controls::firebarsRunTicks};
+constexpr std::string_view sections[]{
+    "1-1",    "1-2",    "1-3",   "tower", "1-4",   "1-5",    "castle", "2-1",    "2-2",    "2-3",     "2-4",
+    "wheels", "blocks", "drift", "mummy", "coast", "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",
+    "frost",  "tower5", "glide", "manor", "caps",  "petey",  "cliff",  "tide",   "tower6", "forest",  "firebars"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -10588,7 +10725,8 @@ constexpr CpuRoute cliffReplay{"cliff-run", houseSections + 9, Controls::cliffRu
 constexpr CpuRoute tideReplay{"tide-run", houseSections + 10, Controls::tideRun};
 constexpr CpuRoute tower6Replay{"tower6-run", houseSections + 11, Controls::tower6Run};
 constexpr CpuRoute forestReplay{"forest-run", houseSections + 12, Controls::forestRun};
-static_assert(forestReplay.count == std::size(sections));
+constexpr CpuRoute firebarsReplay{"firebars-run", houseSections + 13, Controls::firebarsRun};
+static_assert(firebarsReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -10661,6 +10799,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-tide", tideReplay},
     {"--benchmark-tower6", tower6Replay},
     {"--benchmark-forest", forestReplay},
+    {"--benchmark-firebars", firebarsReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -10740,7 +10879,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "forest-run") {
+    if (route.name == "firebars-run") {
+        CHECK(skipped == (prepare ? 12774u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().firebarCourse() && stage.atCheckpoint());
+        CHECK(stage.coins == 52 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 2);
+        CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 10750 &&
+              !stage.remainingFixed());
+    } else if (route.name == "forest-run") {
         CHECK(skipped == (prepare ? 12503u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().pipeForest() && stage.atCheckpoint());
         CHECK(stage.coins == 34 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 4);
@@ -11165,7 +11310,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 32);
+    CHECK(progression.size() == 33);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -11177,7 +11322,8 @@ int main(int argc, char **argv) {
     CHECK(progression[28].world == 6 && progression[28].course == 1 && progression[28].node == 2);
     CHECK(progression[29].world == 6 && progression[29].course == 2 && progression[29].node == 4);
     CHECK(progression[30].world == 6 && progression[30].course == 9 && progression[30].node == 5);
-    CHECK(progression.back().world == 6 && progression.back().course == 3 && progression.back().node == 6);
+    CHECK(progression[31].world == 6 && progression[31].course == 3 && progression[31].node == 6);
+    CHECK(progression.back().world == 6 && progression.back().course == 4 && progression.back().node == 7);
     pacing();
     actorVertexTable();
     packedTiles();
@@ -11272,6 +11418,7 @@ int main(int argc, char **argv) {
     coinContacts();
     coinProbeOrder();
     reserveItems();
+    firebarMotion();
     logMotion();
     skewerMotion();
     whompMotion();

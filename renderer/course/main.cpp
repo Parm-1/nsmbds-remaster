@@ -119,6 +119,8 @@ constexpr Route routes[] = {
     {"tower6-run", Controls::tower6Run, Controls::tower6RunTicks, "1-1", 30},
     {"forest", Controls::forest, Controls::forestTicks, "6-3"},
     {"forest-run", Controls::forestRun, Controls::forestRunTicks, "1-1", 31},
+    {"firebars", Controls::firebars, Controls::firebarsTicks, "6-4"},
+    {"firebars-run", Controls::firebarsRun, Controls::firebarsRunTicks, "1-1", 32},
     {"ice-gate", Controls::iceGate, Controls::iceGateTicks, "5-10"},
     {"shaft", Controls::shaft, Controls::shaftTicks, "5-8-2"},
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
@@ -220,7 +222,7 @@ struct Options {
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-run, caps, "
                         "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, tower6, tower6-run, forest, "
-                        "forest-run, ice-gate, "
+                        "forest-run, firebars, firebars-run, ice-gate, "
                         "shaft, "
                         "shortcut "
                         "or "
@@ -384,7 +386,7 @@ struct Options {
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
                        "tower5-run|manor|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
-                       "tower6-run|forest|forest-run|ice-"
+                       "tower6-run|forest|forest-run|firebars|firebars-run|ice-"
                        "gate|shaft|"
                        "shortcut|"
                        "shortcut-run]"

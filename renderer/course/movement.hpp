@@ -376,7 +376,7 @@ struct Controls {
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
-               tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks;
+               tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -2411,6 +2411,209 @@ struct Controls {
                                        {10, 1, true}};
         return sprint<path>(t - tower6RunTicks);
     }
+    // World 6-4. Cross the firebars, climb past the red switch
+    // and take the ceiling pipe to the flagpole.
+    static constexpr unsigned firebarsTicks = 5572, firebarsRunTicks = forestRunTicks + 4706;
+    static Controls firebars(unsigned t) {
+        static constexpr Run path[] = {{20, 1},
+                                       {100, 1, true},
+                                       {10, 0},
+                                       {50, 1, true},
+                                       {20, -1},
+                                       {10, 1, true},
+                                       {10, 1},
+                                       {80, 1, true},
+                                       {10, 1},
+                                       {10, 1, true},
+                                       {360, 1},
+                                       {392, 1, true},
+                                       {6, 1},
+                                       {30, 1, true},
+                                       {42, -1},
+                                       {42, 0, true},
+                                       {80, 1},
+                                       {8, 0, true},
+                                       {64, 1},
+                                       {16, 0},
+                                       {24, 1, true},
+                                       {36, -1},
+                                       {12, 1, true},
+                                       {28, 0, true},
+                                       {12, -1},
+                                       {28, 1, true},
+                                       {16, -1},
+                                       {94, 1, true},
+                                       {6, 1},
+                                       {6, 1, true},
+                                       {114, -1},
+                                       {48, -1, true},
+                                       {6, 1},
+                                       {35, -1, true},
+                                       {5, 0},
+                                       {15, 1, true},
+                                       {106, 1},
+                                       {7, 0, true},
+                                       {21, 1},
+                                       {56, 0},
+                                       {42, 1},
+                                       {90, 0, true},
+                                       {15, -1},
+                                       {24, 1, true},
+                                       {6, 1},
+                                       {6, 1, true},
+                                       {12, 1},
+                                       {60, 1, true},
+                                       {12, -1},
+                                       {6, 1, true},
+                                       {42, 1},
+                                       {12, -1, true},
+                                       {18, 1},
+                                       {18, -1},
+                                       {24, 1, true},
+                                       {6, 1},
+                                       {12, 1, true},
+                                       {48, 1},
+                                       {120, 1, true},
+                                       {382, 1},
+                                       {16, 1, true},
+                                       {24, 1},
+                                       {56, 1, true},
+                                       {8, 0},
+                                       {64, 1, true},
+                                       {8, -1, true},
+                                       {16, 1, false, -1},
+                                       {20, 1, true},
+                                       {12, 0},
+                                       {15, 1},
+                                       {40, 1, true},
+                                       {5, 1},
+                                       {5, 1, true},
+                                       {35, -1},
+                                       {30, 0, true},
+                                       {10, 1},
+                                       {35, -1, true},
+                                       {25, 1},
+                                       {45, 1, true},
+                                       {5, 1},
+                                       {110, 1, true},
+                                       {261, 1},
+                                       {7, 1, true},
+                                       {56, 1},
+                                       {14, 1, false, -1},
+                                       {70, 1},
+                                       {77, 1, true},
+                                       {7, 1},
+                                       {42, 1, true},
+                                       {28, 0, false, -1},
+                                       {14, -1, true},
+                                       {10, 0},
+                                       {112, -1},
+                                       {14, 0, true},
+                                       {203, -1},
+                                       {257, -1},
+                                       {5, -1, true},
+                                       {5, 1, true, -1},
+                                       {341, 1},
+                                       {45, 1, true}};
+        return sprint<path>(t);
+    }
+    static Controls firebarsRun(unsigned t) {
+        if (t < forestRunTicks) {
+            return forestRun(t);
+        }
+        static constexpr Run path[] = {{42, 1},
+                                       {84, 1, true},
+                                       {6, 0},
+                                       {36, 1, true},
+                                       {30, 0},
+                                       {42, 1, true},
+                                       {6, 1},
+                                       {10, 1, true},
+                                       {10, 1},
+                                       {10, 1, true},
+                                       {30, 1},
+                                       {35, 0, true},
+                                       {5, 1, true},
+                                       {4, -1},
+                                       {30, 1},
+                                       {10, 1, true},
+                                       {410, 1},
+                                       {390, 1, true},
+                                       {10, 1},
+                                       {12, 1, true},
+                                       {134, 0},
+                                       {64, 1},
+                                       {8, 1, true},
+                                       {88, 1},
+                                       {64, 1, true},
+                                       {32, -1},
+                                       {24, 1},
+                                       {40, 1, true},
+                                       {8, -1},
+                                       {32, 1, true},
+                                       {4, -1},
+                                       {60, 1},
+                                       {24, 1, true},
+                                       {30, -1},
+                                       {11, -1, true},
+                                       {20, 1},
+                                       {72, -1, true},
+                                       {6, 0},
+                                       {6, -1},
+                                       {24, -1, true},
+                                       {18, 1},
+                                       {24, -1, true},
+                                       {6, 0},
+                                       {6, -1},
+                                       {6, 1, true},
+                                       {66, 1},
+                                       {12, 1, true},
+                                       {18, 1},
+                                       {12, 0},
+                                       {36, -1, true},
+                                       {23, 0},
+                                       {6, -1},
+                                       {240, 1},
+                                       {72, 1, true},
+                                       {6, 1},
+                                       {18, 1, true},
+                                       {18, 1},
+                                       {24, 1, true},
+                                       {12, -1},
+                                       {40, 1, true},
+                                       {4, -1},
+                                       {44, 0, true},
+                                       {4, -1},
+                                       {40, 1, true},
+                                       {4, 1},
+                                       {8, 1, true},
+                                       {12, 1},
+                                       {12, -1, true},
+                                       {12, 0},
+                                       {44, 0, true},
+                                       {4, 1},
+                                       {8, 0, true},
+                                       {32, 1, true},
+                                       {45, -1, true},
+                                       {30, 1},
+                                       {120, 1, true},
+                                       {382, 1},
+                                       {16, 1, true},
+                                       {24, 1},
+                                       {56, 1, true},
+                                       {8, 0},
+                                       {200, 1, true},
+                                       {8, -1, false, -1},
+                                       {8, 0},
+                                       {50, 1},
+                                       {20, 1, true},
+                                       {70, 1},
+                                       {5, 1, true},
+                                       {5, 1, false, -1},
+                                       {341, 1},
+                                       {46, 1, true}};
+        return sprint<path>(t - forestRunTicks);
+    }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -3142,6 +3345,18 @@ struct RollingLog {
     bool advance(bool occupied);
 };
 
+struct FirebarMotion {
+    std::uint16_t age = 0;
+    bool active = false;
+    // One fixed12 step from the pivot to the nearest flame. The other
+    // arm, when present, uses exactly the opposite displacement.
+    std::array<int, 2> stride(const Course::Firebar &bar) const {
+        auto [cosine, sine] = fixedTurn(age * bar.step);
+        return {Course::Firebar::spacing * cosine, -Course::Firebar::spacing * sine};
+    }
+    void advance(const Course::Firebar &bar, Course::ViewOrigin view);
+    bool touches(const Course::Firebar &bar, int x, int y, int halfWidth, int halfHeight) const;
+};
 struct TiltPlatform {
     int angle = 0, speed = 0, acceleration = 0;
     int offset = 0, velocity = 0, force = 0;
@@ -3496,7 +3711,7 @@ class Stage {
         bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             spikeFloor, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors, ledges;
+            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -3642,6 +3857,7 @@ class Stage {
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceSkewers(Course::ViewOrigin view, bool contact);
+    void advanceFirebars(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void advanceWhomps(int viewX, const Body &before, bool diving);
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
@@ -3926,6 +4142,7 @@ public:
     std::vector<unsigned> activeStones;
     // Each synchronized group has its own clock. The supported rooms
     // have at most twelve live tips across both groups.
+    std::vector<FirebarMotion> firebars;
     struct SkewerWindow {
         unsigned first = 0, count = 0;
         std::array<int, 12> tips{};
