@@ -3754,9 +3754,9 @@ int main(int argc, char **argv) {
                         koopaPixels(stage, models, gpu);
                         stage.restart();
                         gpu.loadTerrain(area->terrain);
-                        // Rolling checksum over fixed12 player X and Y from frames
-                        // 4200..4649 of the USA player benchmark.
-                        std::uint32_t hash = 2166136261u;
+                        // Fixed12 player positions and whole-pixel scroll registers
+                        // from frames 4200..4649 of the USA player benchmark.
+                        std::uint32_t hash = 2166136261u, scroll = 2166136261u;
                         for (unsigned tick = 0; tick < 450; ++tick) {
                             stage.step(Controls::benchmark(tick));
                             for (int v : {stage.player.x, stage.player.y}) {
@@ -3764,14 +3764,27 @@ int main(int argc, char **argv) {
                             }
                             auto view = stage.camera();
                             auto actors = models.draw(stage, view);
-                            CHECK(!actors.empty());
-                            if (tick == 110) {
-                                CHECK(actors.size() == 2);
+                            scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
+                            // The jump from the upper brick row takes the player
+                            // above the fixed horizon before the next walker enters.
+                            bool empty = tick >= 385 && tick <= 397;
+                            CHECK(actors.empty() == empty);
+                            if (empty) {
+                                CHECK(stage.player.y < int(view.y) * Body::unit);
+                            }
+                            if (tick == 110 || (tick >= 384 && tick <= 398)) {
+                                if (tick == 110) {
+                                    CHECK(actors.size() == 2);
+                                }
                                 gpu.submitTerrain(view, true, actors);
-                                CHECK(!gpu.pixels().empty());
+                                auto pixels = gpu.pixels();
+                                constexpr unsigned row = 256 * 4;
+                                CHECK(pixels.size() == row * 192);
+                                // Sky and ground remain distinct even with no actor pass.
+                                CHECK(std::memcmp(pixels.data(), pixels.data() + 191 * row, row) != 0);
                             }
                         }
-                        CHECK(hash == 0x3a2aee75u);
+                        CHECK(scroll == 0xac457b0du && hash == 0x3a2aee75u);
                         CHECK(stage.coins == 9 && stage.deaths == 1);
                         stage.restart();
                         // Short hop, release run in air, brake and walk
