@@ -700,6 +700,9 @@ void Stage::place(const Course::Entrance *entry) {
     if (!course->skewers.empty()) {
         advanceSkewers(viewOrigin().x, false);
     }
+    whomps.assign(course->whomps.size(), {});
+    scatterCoins.clear();
+    scatterCoins.reserve(4 * whomps.size());
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
@@ -2227,19 +2230,10 @@ void Stage::spawnAngledCoins(Course::ViewOrigin view) {
     });
 }
 
-void Stage::advanceAngledCoins(Course::ViewOrigin view) {
-    int left = view.x;
+static bool touchesCoin(const Body &player, const Body &b, const TileBoundsRecord *bounds) {
     // The player tests the coin's previous bounds before its movement.
     // Use the same probes as coinContacts, translated into coin space
     // so fractional positions survive all the way to the contact test.
-    auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
-    bool emit = false;
-    advanceAndErase(angledCoins, [&](MovingCoin &coin) {
-        auto &b = coin.body;
-        if (b.x < (left - 128) * unit || b.x > (left + 384) * unit ||
-            b.y > (course->top + course->height + 64) * unit) {
-            return true;
-        }
         int dx = player.x - b.x, dy = player.y - b.y;
         if (std::abs(dx) <= 17 * unit && dy >= -tileSize && dy <= 27 * unit) {
             auto hit = [&](int x, int y) {
@@ -2251,9 +2245,25 @@ void Stage::advanceAngledCoins(Course::ViewOrigin view) {
             auto side = [&](int x) { return hit(x, bounds[2].mFirst) || hit(x, bounds[2].mSecond); };
             int reach = bounds[2].mThirdValues[0];
             if (probe(bounds[0]) || probe(bounds[1]) || side(reach) || side(-unit - reach)) {
-                addCoin();
                 return true;
             }
+        }
+        return false;
+}
+
+void Stage::advanceAngledCoins(Course::ViewOrigin view) {
+    int left = view.x;
+    auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
+    bool emit = false;
+    advanceAndErase(angledCoins, [&](MovingCoin &coin) {
+        auto &b = coin.body;
+        if (b.x < (left - 128) * unit || b.x > (left + 384) * unit ||
+            b.y > (course->top + course->height + 64) * unit) {
+            return true;
+        }
+        if (touchesCoin(player, b, bounds)) {
+            addCoin();
+            return true;
         }
         b.x += b.vx;
         b.y += b.vy;
@@ -4286,6 +4296,173 @@ void Stage::advanceSkewers(int viewX, bool contact) {
             protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
             recovery = 2;
         }
+    }
+}
+
+void Whomp::advance(int distance) {
+    static_assert(tiltSteps * whompTilt == BATTAN_TILT_ANGLE_LIMIT);
+    static_assert(riseSteps * whompRise == BATTAN_TILT_ANGLE_LIMIT);
+    switch (phase) {
+        case Waiting:
+            if (distance < whompRange) {
+                phase = Jump;
+                vy = -whompJump;
+            }
+            return;
+        case Jump:
+            if (tick == 2 * jumpFrames) {
+                phase = Tilt;
+                tick = 0;
+                return;
+            }
+            // Hold at the apex until the takeoff animation finishes.
+            if (vy <= 0 && tick <= unsigned(whompJump / whompGravity)) {
+                vy += whompGravity;
+                offset += vy;
+                vy = std::min(0, vy);
+            }
+            ++tick;
+            return;
+        case Tilt:
+            if (offset < 0) {
+                vy += whompGravity;
+                offset = std::min(0, offset + vy);
+            }
+            if (++tick == tiltSteps) {
+                phase = Down;
+                tick = 0;
+                vy = 0;
+            }
+            return;
+        case Down:
+            if (++tick > whompWait) {
+                phase = Rise;
+                tick = 0;
+            }
+            return;
+        case Rise:
+            if (++tick > 2 * riseFrames) {
+                phase = Waiting;
+                tick = 0;
+            }
+            return;
+        case Broken:
+            return;
+    }
+}
+
+bool Whomp::solid() const {
+    return phase == Down || (phase == Tilt && tick * whompTilt >= BATTAN_TILT_ANGLE_FAR_ENOUGH);
+}
+
+int Whomp::pose() const {
+    switch (phase) {
+        case Jump:
+            return 1 + std::min(tick / 2, jumpFrames - 1);
+        case Tilt:
+            return tiltBase - 1 + tick;
+        case Down:
+            if (whompWait - tick < 0x22 && (tick & 1)) {
+                return flat + ((tick & 2) ? 1 : 2);
+            }
+            return flat;
+        case Rise:
+            return riseBase +
+                   (tick < riseSteps ? tick : riseSteps + std::min(tick / 2, riseFrames - 1) - riseSteps / 2);
+        default:
+            return 0;
+    }
+}
+
+int Whomp::drawOffset() const {
+    if (phase == Rise) {
+        return -2 * std::max(0, BATTAN_TILT_ANGLE_LIMIT - tick * whompRise);
+    }
+    int angle = phase == Down ? BATTAN_TILT_ANGLE_LIMIT : phase == Tilt ? tick * whompTilt : 0;
+    return offset - angle * whompScale / unit;
+}
+
+bool ScatterCoin::visible() const {
+    int left = COIN_LIFETIME_FRAMES - age;
+    return left >= COIN_BLINK_START_FRAMES ||
+           ((COIN_BLINK_START_FRAMES - 1 - left) / (COIN_BLINK_INTERVAL_FRAMES + 1)) % 2;
+}
+
+void Stage::advanceWhomps(const Body &before, bool diving) {
+    if (!scatterCoins.empty()) {
+        auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+        advanceAndErase(scatterCoins, [&](ScatterCoin &coin) {
+            auto &b = coin.body;
+            if ((coin.landings || b.vy >= 0) && touchesCoin(player, b, bounds)) {
+                addCoin();
+                return true;
+            }
+            b.vy = std::min(8 * unit, b.vy + 0x280);
+            bool rising = b.vy < 0;
+            move<Probes::Flung>(b);
+            if (b.grounded) {
+                if (coin.landings < 3) {
+                    b.vy = -gLandingVelocityY[++coin.landings];
+                } else {
+                    b.vx = 0;
+                }
+            } else if (rising && !b.vy) {
+                b.vy = 2 * unit;
+            }
+            return ++coin.age == COIN_LIFETIME_FRAMES || b.row() > course->top + course->height + 64;
+        });
+    }
+    auto &p = player;
+    for (size_t i = 0; i < whomps.size(); ++i) {
+        auto &w = whomps[i];
+        const auto &at = course->whomps[i];
+        int dx = p.x - at.x * unit;
+        // Battan resolves contacts from the previous tilt before moving.
+        if (w.solid()) {
+            auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+            int width = 14 * whompScale + bounds.halfWidth;
+            int feet = at.y * unit + w.offset;
+            int top = feet - 9 * whompScale;
+            if (std::abs(dx) < width && p.y >= top && p.y - 2 * bounds.halfHeight < feet - whompScale) {
+                bool above = before.y <= top && p.vy >= 0;
+                if (star || (above && diving)) {
+                    w.phase = Whomp::Broken;
+                    w.tick = 0;
+                } else if (above) {
+                    p.y = top;
+                    p.vy = 0;
+                    p.grounded = true;
+                } else if (w.phase == Whomp::Tilt) {
+                    if (!protection && !exitProtection && !transform) {
+                        if (form == Form::Small) {
+                            die();
+                        } else {
+                            pound = {};
+                            changeForm(Form::Small);
+                            protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+                            recovery = 2;
+                        }
+                    }
+                } else {
+                    p.x = at.x * unit + (dx < 0 ? -width : width);
+                    p.vx = 0;
+                }
+            }
+        }
+        if (w.phase == Whomp::Broken) {
+            // Battan emits one kind-3 coin immediately and one on each
+            // of the next three ticks, towards the approaching player.
+            if (w.tick < 4) {
+                unsigned bits = underwaterRandom.advance() >> 16;
+                int speed = bits & 0xfff;
+                int vy = -gScatterVelocityYByRandom[(bits >> 4) & 7] - unit;
+                scatterCoins.push_back(
+                    {{(at.x - 24) * unit, (at.y - 4) * unit + w.offset, bits & 1 ? -speed : speed, vy}});
+                ++w.tick;
+            }
+            continue;
+        }
+        w.advance(std::abs(dx));
     }
 }
 
@@ -8049,6 +8226,9 @@ void Stage::step(Controls input) {
     }
     if (roomRules.skewers) {
         advanceSkewers(old.x, true);
+        if (!deathTicks && !transform) {
+            advanceWhomps(before, diving);
+        }
         if (deathTicks || transform) {
             return;
         }

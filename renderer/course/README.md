@@ -1270,7 +1270,7 @@ A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instr
 
 ### World 3 Castle skewers
 
-Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. This is a checkpoint playtest. The Whomps, swinging rope and boss encounter beyond the checkpoint still need work. The castle does not count toward the 20 verified clears.
+Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. The verified route ends at the raised ledge beyond the three stationary Whomps. The swinging rope, larger patrolling Whomp and boss encounter still need work. The castle does not count toward the 20 verified clears.
 
 Wait for the first ceiling skewer to retract, run across the first two pits, and brake on the narrow ledge between the third and fourth skewers. After the next stroke, jump the step, cross the Dry Bones platform and jump from the edge over the water. Turning back under the ceiling skewer after the checkpoint provides a quick respawn test.
 
@@ -1286,7 +1286,28 @@ build/linux/course/g3_course_tests --verify-skewers "$rom" --scale 4 --compact
 | `skewers` | 960 | Castle entrance | Small, 6 coins |
 | `skewers-run` | 82,007 | World 1-1 | Super, 33 coins, 18 Star Coins |
 
-Both finish at (1412, 448) with 479 seconds left. The linked replay includes the preceding 81,047 updates of `haunt-run`. Use `--verify-skewers-run` for a full redraw comparison across the entire chain. The two castle replays test the native implementation. Their inputs and collision timing still need comparison with the DS game.
+Both finish at (1412, 448) with 479 seconds left. The linked replay includes the preceding 81,047 updates of `haunt-run`. Use `--verify-skewers-run` for a full redraw comparison across the entire chain. These castle replays test the native implementation. Their inputs and collision timing still need comparison with the DS game.
+
+### World 3 Castle Whomps
+
+Keep running after the checkpoint. Use a short jump followed by two longer jumps to reach the high ledge. Slowing down gives the Whomps time to fall on you. You can stand on a fallen Whomp or ground pound its back to release four coins.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route whomps --frames 1129 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-whomps "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-whomps "$rom" --scale 4 --compact
+```
+
+| Native replay | Updates | Start | On the ledge at (1919, 384) |
+| --- | ---: | --- | --- |
+| `whomps` | 1,129 | Castle entrance | Small, 6 coins |
+| `whomps-run` | 82,176 | World 1-1 | Super, 33 coins, 18 Star Coins |
+
+Both routes extend the checkpoint inputs by 169 updates. They reach the ledge with 475 seconds remaining. Use `--verify-whomps-run` to check redraws through the linked route. These are native regression tests. Comparison with original DS timing and rendering is still pending.
+
+The [stationary Battan](../../src/ov034/battan.cpp) waits until the player is within 72 pixels horizontally, jumps, holds at the apex and tips forward. Contact begins at three quarters of the tilt. The [simulation](movement.cpp) uses fixed-point motion, handles landing, damage and recovery, and reuses the native coin probes for the [scattered coins](../../src/ov010/coin.cpp). The scatter uses a deterministic local random stream. [Model loading](models.cpp) prepares each distinct clip frame and orientation once for all three enemies. The renderer selects a resident mesh and updates its position each frame. The [tests](core_tests.cpp) exercise the full motion cycle, collision timing, both player forms, coin pickups and reset.
+
+### Castle skewer implementation
 
 The [course loader](course.cpp) reads 11 downward and five upward skewers and orders them by X at load time. The [simulation](movement.cpp) advances the active group once per update. It uses the [original medium curve and return step](../../src/ov120/i_test_kui.cpp), separate shaft and tapered tip contacts, and a shared clock that resets when the last member leaves. [Model loading](models.cpp) applies the original node scale and texture wrapping once. Both directions reuse the same 64 × 448 mesh and texture on Vulkan. The [core tests](core_tests.cpp) check the first seven hazards through the checkpoint, carried progress and the retry path.
 

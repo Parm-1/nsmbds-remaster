@@ -209,7 +209,7 @@ struct Course {
         bool winged = false;
     };
     std::vector<WalkerSpawn> walkers;
-    std::vector<Spawn> seesaws, launchers, dryBones;
+    std::vector<Spawn> seesaws, launchers, dryBones, whomps;
     struct LaunchPipe {
         int x, y; // centre of rim
         bool vertical = true;

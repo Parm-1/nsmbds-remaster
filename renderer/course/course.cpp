@@ -724,6 +724,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
             c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
         }
+        // Battan's stationary, normal-sized variant. The larger patrol
+        // uses a different facing, collider and attack sequence.
+        if (c.skewerHall() && kind == 0x40 && !word(entry, 6) && dword(entry, 8) == 0x10) {
+            c.whomps.push_back({x + 8, y + 16});
+        }
         // gKindIndexRows maps these two vertical placements to the
         // full-count ITestKui variants. Both use synchronized group 0.
         if (c.skewerHall() && (kind == 0x130 || kind == 0x133)) {

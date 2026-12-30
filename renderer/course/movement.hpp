@@ -1411,6 +1411,18 @@ struct Controls {
     static Controls skewerRun(unsigned t) {
         return t < hauntRunTicks ? hauntRun(t) : skewers(t - hauntRunTicks);
     }
+    // Carry running speed through the falling Whomps. Chain the
+    // third jump to reach the high ledge beyond the last one.
+    static constexpr unsigned whompsTicks = 1129, whompsRunTicks = hauntRunTicks + whompsTicks;
+    static Controls whomps(unsigned t) {
+        if (t < skewerTicks) {
+            return skewers(t);
+        }
+        return {1, true, t < 967 || (t >= 1001 && t < 1031) || (t >= 1069 && t < 1099)};
+    }
+    static Controls whompsRun(unsigned t) {
+        return t < hauntRunTicks ? hauntRun(t) : whomps(t - hauntRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -1649,6 +1661,13 @@ struct WaterCurrent {
     Body particle(unsigned index, unsigned ticks) const;
 };
 
+struct ScatterCoin {
+    Body body;
+    unsigned short age = 0;
+    unsigned char landings = 0;
+    bool visible() const;
+};
+
 struct MovingCoin {
     Body body;
     unsigned age = 0;
@@ -1883,6 +1902,25 @@ struct MovingStone {
 
 private:
     void travel(const Course::Stone &stone, unsigned tick);
+};
+
+// Stationary Battan uses two clamped clips played at half speed.
+// IsAtEnd is tested before advancing the counter on each update.
+struct Whomp {
+    static constexpr int jumpFrames = 14, riseFrames = 47;
+    enum Phase : unsigned char { Waiting, Jump, Tilt, Down, Rise, Broken };
+    Phase phase = Waiting;
+    unsigned short tick = 0;
+    int offset = 0, vy = 0;
+    void advance(int distance);
+    bool solid() const;
+    int pose() const;
+    int drawOffset() const;
+    static constexpr int tiltSteps = 16, riseSteps = 64;
+    static constexpr int tiltBase = 1 + jumpFrames, flat = tiltBase + tiltSteps - 1;
+    // Two extra flat poses for the yaw wobble. After the rise reaches
+    // vertical the remaining clip frames can again be shared in pairs.
+    static constexpr int riseBase = flat + 3, poseCount = riseBase + riseSteps + riseFrames - riseSteps / 2;
 };
 
 struct DryBones {
@@ -2287,6 +2325,7 @@ class Stage {
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceSkewers(int viewX, bool contact);
+    void advanceWhomps(const Body &before, bool diving);
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
@@ -2539,6 +2578,8 @@ public:
         std::array<int, 12> tips{};
         bool started = false;
     } skewers;
+    std::vector<Whomp> whomps;
+    std::vector<ScatterCoin> scatterCoins;
     std::vector<DryBones> dryBones;
     struct {
         bool driven = false, active = false, diving = false;

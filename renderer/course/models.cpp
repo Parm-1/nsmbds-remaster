@@ -1126,7 +1126,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
-    bool wormFight = false, hasSkewers = false;
+    bool wormFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1195,6 +1195,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
             balls |= !room->ironBalls.empty();
+            hasWhomps |= !room->whomps.empty();
             hasSkewers |= !room->skewers.empty();
             batteries |= !room->batteries.empty();
             pendulum |= room->pendulum.has_value();
@@ -1229,7 +1230,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
                     3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + room->ironBalls.size() + 5 * room->wheels.size() +
+                    room->skewers.size() + 5 * room->whomps.size() + room->ironBalls.size() + 5 * room->wheels.size() +
                     room->jumpBoard.has_value() + room->squares.size() + room->netKoopas.size() +
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
                     7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
@@ -2539,6 +2540,47 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
+    if (hasWhomps) {
+        // One immutable mesh per distinct joint frame and orientation.
+        // Neither the hold nor the repeated half-speed frames need copies.
+        whomp = std::make_unique<WhompPoses>();
+        Model model(gpu, cart.file(FILE_ENEMY_BATTAN_NSBMD), 0, 0x52000, 0xc600);
+        auto clips = Resource{cart.file(FILE_ENEMY_BATTAN_NSBCA)}.at(20);
+        auto bake = [&](int index, unsigned track, unsigned frame, int pitch = 0, int yaw = 0) {
+            Pose pose(Pose::View::Front);
+            if (yaw) {
+                auto [c, s] = fixedTurn(yaw);
+                for (int v : {int(c), 0, -int(s), 0, 4096, 0, int(s), 0, int(c)}) {
+                    pose.send(0x1a, v);
+                }
+            }
+            if (pitch) {
+                auto [c, s] = fixedTurn(pitch);
+                for (int v : {4096, 0, 0, 0, int(c), int(s), 0, -int(s), int(c)}) {
+                    pose.send(0x1a, v);
+                }
+            }
+            constexpr unsigned parents[] = {0, 0, 0, 0, 0};
+            pose.animate(clips.item(track), frame, parents, true);
+            model.shape(pose, 0, 0, 0, 0x50000);
+            (*whomp)[index] = cache.append(pose, 1.625f);
+        };
+        bake(0, 0, 0);
+        for (int i = 0; i < Whomp::jumpFrames; ++i) {
+            bake(1 + i, 1, i);
+        }
+        for (int i = 0; i < Whomp::tiltSteps; ++i) {
+            bake(Whomp::tiltBase + i, 1, Whomp::jumpFrames - 1, (i + 1) * 0x400);
+        }
+        bake(Whomp::flat + 1, 1, Whomp::jumpFrames - 1, 0x4000, 0x200);
+        bake(Whomp::flat + 2, 1, Whomp::jumpFrames - 1, 0x4000, -0x200);
+        for (int i = 0; i < Whomp::riseSteps; ++i) {
+            bake(Whomp::riseBase + i, 2, i / 2, 0x4000 - i * 0x100);
+        }
+        for (int i = Whomp::riseSteps / 2; i < Whomp::riseFrames; ++i) {
+            bake(Whomp::riseBase + Whomp::riseSteps / 2 + i, 2, i);
+        }
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
 g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
@@ -2685,6 +2727,16 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 }
             }
         }
+    }
+    for (size_t i = 0; i < stage.whomps.size(); ++i) {
+        const auto &w = stage.whomps[i];
+        const auto &at = stage.room().whomps[i];
+        int x = at.x - int(view.x);
+        if (w.phase == Whomp::Broken || x <= -40 || x >= 296) {
+            continue;
+        }
+        auto &draw = visible.emplace_back((*whomp)[w.pose()]);
+        draw.anchor = {float(x), at.y - float(view.y) + w.drawOffset() / float(Body::unit), 1, 0.62f};
     }
     // DrawObject anchors the same 448-pixel mesh at its midpoint.
     // A half turn swaps the ceiling and floor variants.
@@ -3362,6 +3414,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     auto sprite = [&](const g3::Actor &draw, const Body &body, int direction, float depth) {
         add(draw, body, direction, depth, 20, shift);
     };
+    for (const auto &c : stage.scatterCoins) {
+        if (c.visible()) {
+            sprite(coin[((c.age + 7) >> 3) & 3], c.body, 1, 0.7f);
+        }
+    }
     for (const auto &ghost : stage.boos) {
         if (ghost.state != Boo::Active) {
             continue;

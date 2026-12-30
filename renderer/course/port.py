@@ -224,6 +224,26 @@ for name in ('gKaronVelocityXByFacing', 'gKaronRotateYawPerCallByFacing'):
     parts.append('constexpr ' + select(karon, rf'^const (s\d+ {name}\[2\] = .*?;)'))
 parts.append('constexpr int boneHold = ' + select(karon, r'else \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
 parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact\(collider, (0x\w+), 1, 0\)') + ';')
+coin = (root / 'src/ov010/coin.cpp').read_text()
+for name in ('gScatterVelocityYByRandom', 'gLandingVelocityY'):
+    parts.append('constexpr ' + select(coin, rf'^const (s32 {name}\[\d+\] = .*?;)'))
+for name in ('LIFETIME', 'BLINK_START', 'BLINK_INTERVAL'):
+    count = select(coin, rf'^#define COIN_{name}_FRAMES (\w+)')
+    parts.append(f'constexpr int COIN_{name}_FRAMES = {count};')
+battan = (root / 'src/ov034/battan.cpp').read_text()
+angles = (root / 'include/ov034/battan.h').read_text()
+still = battan[battan.index('BOOL Battan::AdvanceUntilPlayerNear()'):battan.index('BOOL Battan::AdvanceCreateCoinsThenRequestEnd()')]
+for name, pattern in [('Range', r'IsPlayerWithinDistance\((0x\w+)\)'),
+                      ('Jump', r'mVelocity.y = (0x\w+);'),
+                      ('Gravity', r'mVerticalAcceleration = -(0x\w+);'),
+                      ('Tilt', r'mAngleX = mRotation.mAngleX \+ (0x\w+);'),
+                      ('Rise', r'mAngleX = mRotation.mAngleX - (0x\w+);'),
+                      ('Wait', r'mUnk_506 = (0x\w+);')]:
+    parts.append(f'constexpr int whomp{name} = {select(still, pattern)};')
+for name in ['FAR_ENOUGH', 'LIMIT']:
+    angle = select(angles, rf'^#define BATTAN_TILT_ANGLE_{name} (0x\w+)')
+    parts.append(f'constexpr int BATTAN_TILT_ANGLE_{name} = {angle};')
+parts.append('constexpr int whompScale = ' + select(battan, r'mScale.y = (0x1a00);') + ';')
 skewer = (root / 'src/ov120/i_test_kui.cpp').read_text()
 parts.append('constexpr ' + select(skewer, r'^const (s16 gMediumEaseTable\[48\] = .*?;)'))
 retract = select(skewer, r'fallingCurves\[3\] = \{\s*\{(0x\w+), &ITestKui::ComputeLinearDecrease\}')

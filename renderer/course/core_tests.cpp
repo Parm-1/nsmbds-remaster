@@ -6760,6 +6760,88 @@ static void skewerMotion() {
     }
 }
 
+static void whompMotion() {
+    Whomp w;
+    w.advance(72 * Body::unit);
+    CHECK(w.phase == Whomp::Waiting && !w.solid());
+    std::array<bool, Whomp::poseCount> seen{};
+    for (int t = 0; t <= 398; ++t) {
+        w.advance(t ? 100 * Body::unit : 72 * Body::unit - 1);
+        CHECK(w.pose() >= 0 && w.pose() < Whomp::poseCount);
+        seen[w.pose()] = true;
+        CHECK(w.solid() == (t >= 41 && t < 302));
+        if (t == 28) {
+            CHECK(w.phase == Whomp::Jump && w.vy == 0 && w.offset == -0x16500);
+        } else if (t == 45) {
+            CHECK(w.phase == Whomp::Down && !w.offset && w.drawOffset() == -0x6800);
+        } else if (t == 302) {
+            CHECK(w.phase == Whomp::Rise && !w.tick);
+        }
+    }
+    CHECK(std::ranges::all_of(seen, [](bool visited) { return visited; }));
+    CHECK(w.phase == Whomp::Waiting && !w.drawOffset());
+}
+
+static void whompPass(Stage s, Models &models, const Resources &gpu, bool linked) {
+    constexpr int u = Body::unit;
+    CHECK(s.whomps.size() == 3 && s.room().whomps[0].x == 1528 && s.room().whomps[2].y == 480);
+    auto contact = s;
+    contact.player = {1528 * u, 464 * u, 0, 0, true};
+    for (int t = 0; t < 42; ++t) {
+        contact.step({});
+        CHECK(!contact.dying() && !contact.transform);
+    }
+    contact.step({});
+    CHECK(contact.dying() == !linked && contact.form == Form::Small);
+    CHECK(!linked || (contact.transform && contact.protection));
+
+    // A flat back supports ordinary landings. A dive destroys the
+    // enemy and emits four individually simulated coins.
+    auto landing = s;
+    landing.whomps[0].phase = Whomp::Down;
+    landing.player = {1528 * u, 448 * u, 0, 2 * u};
+    landing.step({});
+    CHECK(landing.player.grounded && landing.player.y == 464 * u - 9 * 0x1a00);
+    landing.player = {1528 * u, 425 * u};
+    landing.step({});
+    for (int i = 0; i < 100; ++i) {
+        landing.step({0, false, false, 1});
+        if (i >= 25 && i <= 28) {
+            CHECK(landing.whomps[0].phase == Whomp::Broken && landing.scatterCoins.size() == unsigned(i - 24));
+        }
+        for (const auto &actor : models.draw(landing, landing.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(landing.coins > s.coins && landing.scatterCoins.size() + landing.coins == s.coins + 4);
+    landing.restart();
+    CHECK(landing.scatterCoins.empty() && landing.whomps[0].phase == Whomp::Waiting);
+
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
+    for (unsigned t = Controls::skewerTicks; t < Controls::whompsTicks; ++t) {
+        s.step(Controls::whomps(t));
+        CHECK(!s.dying() && !s.transform && s.atCheckpoint());
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        for (auto &w : s.whomps) {
+            mix(w.pose());
+            mix(w.drawOffset());
+            mix(w.solid());
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x1f8b4c7du && !s.cleared() && s.seconds() == 475);
+    CHECK(s.player.column() == 1919 && s.player.row() == 384 && s.player.grounded);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
+}
+
 static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
     auto deaths = s.deaths;
     const auto &room = s.room();
@@ -6790,6 +6872,7 @@ static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool link
     CHECK(!s.cleared() && s.player.x == 5787471 && s.player.row() == 448 && s.seconds() == 479);
     CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
     CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask);
+    whompPass(s, models, gpu, linked);
 }
 
 static void skewerRetry(const Cartridge &cart) {
@@ -9209,6 +9292,7 @@ int main(int argc, char **argv) {
     coinProbeOrder();
     reserveItems();
     skewerMotion();
+    whompMotion();
     musicClock();
     coinBrickTimers();
     contactSeams();
