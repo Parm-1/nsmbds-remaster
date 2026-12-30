@@ -375,7 +375,8 @@ struct Controls {
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
-               tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks;
+               tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
+               tick == cliffRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1916,6 +1917,64 @@ struct Controls {
             {30, 0, true}, {6, -1},       {30, 1, true},  {6, 1},         {84, 1, true},  {72, 1},       {18, 1, true},
             {42, 1},       {6, -1, true}, {6, 1, true},   {18, 1},        {108, 1, true}, {6, 1},        {12, 1, true}};
         return t < peteyRunTicks ? peteyRun(t) : sprint<path>(t - peteyRunTicks);
+    }
+    // World 6-2. The two approaches to the angled launcher differ
+    // because the linked run arrives in Super form.
+    static constexpr unsigned tideTicks = 4641, tideRunTicks = cliffRunTicks + 4667;
+    static Controls tide(unsigned t) {
+        static constexpr Run path[] = {
+            {88, 1},        {8, 1, true},   {24, 1},          {16, 1, true}, {40, 1},       {64, 1, true},
+            {8, -1},        {56, 1, true},  {8, 1},           {64, 1, true}, {8, 1},        {8, 1, true},
+            {288, 1},       {40, 1, true},  {10, 1},          {80, 1, true}, {10, 1},       {140, 1, true},
+            {30, 0},        {10, 1, true},  {10, 1},          {90, 1, true}, {30, 0},       {10, 1, true},
+            {10, 1},        {50, 1, true},  {20, 1},          {30, 1, true}, {10, 0, true}, {10, 1},
+            {40, 1, true},  {10, 1},        {66, 1, true},    {6, 1},        {60, 1, true}, {42, -1},
+            {12, 0, true},  {6, 1},         {18, 1, true},    {12, 0, true}, {18, 1},       {12, 1, true},
+            {24, 1},        {6, 1, true},   {6, 1},           {6, 1, true},  {6, 1},        {6, 1, true},
+            {6, 1},         {12, 1, true},  {6, 1},           {18, 1, true}, {6, 1},        {42, 1, true},
+            {24, -1},       {6, 1, true},   {6, 1},           {12, 1, true}, {6, 0},        {24, 1},
+            {6, 1, true},   {18, 1},        {6, 1, false, 1}, {216, 1},      {8, -1},       {8, 0},
+            {32, 1},        {8, 1, true},   {24, 1},          {8, 1, true},  {48, 1},       {8, 1, true},
+            {8, 1},         {32, 1, true},  {5, -1},          {30, 1, true}, {15, -1},      {10, 1, true},
+            {10, 1},        {15, -1, true}, {10, 1},          {10, -1},      {5, 1, true},  {15, 1},
+            {15, -1, true}, {5, 1},         {5, 0, true},     {5, -1},       {10, 1, true}, {4, 1},
+            {4, 1, true},   {12, -1},       {8, 0},           {4, -1},       {28, 1, true}, {16, -1},
+            {80, 1},        {16, 1, true},  {8, 1},           {16, 1, true}, {8, 1},        {24, 1, true},
+            {8, 1},         {16, 1, true},  {8, 1},           {16, 1, true}, {8, 1},        {8, 1, true},
+            {8, 1},         {48, 1, true},  {8, 1},           {8, 0, true},  {32, 1},       {144, 1, true},
+            {8, 1},         {40, 1, true},  {8, 1},           {8, 1, true},  {8, 1},        {8, -1},
+            {16, 1, true},  {40, 1},        {208, 1, true},   {48, -1},      {64, 1},       {88, 1, true},
+            {8, 1},         {8, 1, true},   {8, 1},           {56, 1, true}, {8, 1},        {64, 1, true},
+            {8, 0},         {40, 1, true},  {8, 1},           {56, 1, true}, {313, 1},      {16, 1, true},
+            {24, 1},        {8, 1, true},   {56, 1},          {40, 1, true}};
+        return sprint<path>(t);
+    }
+    static Controls tideRun(unsigned t) {
+        static constexpr Run path[] = {
+            {96, 1},          {88, 1, true},  {8, 1},        {24, 1, true},  {40, 1},        {64, 1, true},
+            {8, 0},           {72, 1, true},  {8, 1},        {16, 1, true},  {326, 1},       {100, 1, true},
+            {10, 1},          {120, 1, true}, {10, 1},       {70, 1, true},  {10, 0},        {10, 1, true},
+            {10, -1},         {10, 1, true},  {10, 1},       {30, 1, true},  {10, 1},        {60, 1, true},
+            {10, 1},          {60, 1, true},  {10, 1},       {80, 1, true},  {16, -1},       {8, 0},
+            {64, 1, true},    {24, -1},       {8, 1, true},  {8, -1},        {16, -1, true}, {8, 1},
+            {16, -1, true},   {32, 0},        {8, -1, true}, {48, 0},        {8, -1, true},  {8, 1},
+            {8, 1, true},     {8, 1},         {8, 1, true},  {8, -1},        {8, 0, true},   {8, 0},
+            {8, 0, true},     {8, 1},         {48, 1, true}, {8, 1},         {8, 1, true},   {16, 1},
+            {8, 1, false, 1}, {216, 1},       {8, -1},       {8, 0},         {32, 1},        {8, 1, true},
+            {24, 1},          {8, 1, true},   {40, 1},       {16, 1, true},  {8, 1},         {32, 1, true},
+            {5, 1},           {25, 1, true},  {5, -1},       {15, 1, true},  {10, 1},        {15, -1, true},
+            {10, 1},          {10, -1},       {10, 1, true}, {4, 1},         {4, 1, true},   {16, -1, true},
+            {8, 0},           {20, 1, true},  {8, 1},        {16, -1, true}, {24, 0},        {40, 1},
+            {16, 1, true},    {8, 1},         {8, 1, true},  {8, 1},         {16, 1, true},  {8, 1},
+            {16, 1, true},    {8, 1},         {40, 1, true}, {8, 1},         {8, 1, true},   {32, 1},
+            {56, 1, true},    {6, -1, true},  {6, 0, true},  {54, -1},       {6, 1},         {24, 0},
+            {8, 0, true},     {88, 1},        {24, 1, true}, {16, -1, true}, {32, 0, true},  {8, 1},
+            {24, 1, true},    {8, 1},         {8, 1, true},  {16, 0, true},  {8, -1},        {64, 1, true},
+            {8, 1},           {196, 1, true}, {60, -1},      {72, 1},        {88, 1, true},  {8, 1},
+            {8, -1, true},    {8, 1},         {24, 1, true}, {8, 1},         {8, 1, true},   {24, 1},
+            {64, 1, true},    {8, 0},         {48, 1, true}, {8, 1},         {56, 1, true},  {289, 1},
+            {16, 0, true},    {24, 1},        {72, 1, true}, {8, 1},         {48, 1, true}};
+        return t < cliffRunTicks ? cliffRun(t) : sprint<path>(t - cliffRunTicks);
     }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
@@ -3532,6 +3591,13 @@ public:
     bool stroking() const {
         return swimming && held;
     }
+    struct Tide {
+        enum Phase : unsigned char { Cycle, Move, Damp, Hold } phase = Cycle;
+        bool falling = false;
+        unsigned short index = 191;
+        int speed = 0, offset = 0, amplitude = 0, delay = 0;
+    } tide;
+    void advanceTide(const Course::Water &water);
     int waterRise = 0;
     int waterLevel() const {
         return course->water->level - (waterRise >> 12);
@@ -3567,6 +3633,7 @@ public:
     struct Cannon {
         enum Phase { Free, Align, Sink, Carry, Launch } phase = Free;
         const Course::LaunchPipe *pipe = nullptr;
+        int bend() const;
         unsigned frame = 0;
     } cannon;
     std::array<std::int16_t, 2> slideTurn() const;

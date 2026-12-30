@@ -10,6 +10,8 @@ namespace native {
 // a single RGBA8 word. Texture addresses use the DS eight-byte units.
 struct WaveTexture {
     static constexpr unsigned base = 0x70000, waterBase = 0x76000, coastBase = 0x7e000;
+    // Opaque water occupies the free range between the player and enemies.
+    static constexpr unsigned tideBase = 0x9000;
     // The sand and rotating hub textures sit on either side of this bank.
     static constexpr unsigned towerBase = 0x7a000;
     static constexpr unsigned coastShift = (coastBase - waterBase) / 8;

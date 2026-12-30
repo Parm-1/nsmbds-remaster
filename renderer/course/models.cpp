@@ -659,7 +659,7 @@ struct Cache {
         }
     }
 
-    g3::Actor pipe(const TextureBank &bank) {
+    g3::Actor pipe(const TextureBank &bank, int height = 48) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         // IDokan shares a single palette. Repeat each half of the
@@ -667,7 +667,43 @@ struct Cache {
         for (int side : {0, 1}) {
             int l = side * 16 - 16;
             rectangle(base, bank.material(19 + 2 * side, 0, 0), l, 0, l + 16, 16);
-            rectangle(base, bank.material(18 + 2 * side, 0x20000, 0), l, 16, l + 16, 48);
+            rectangle(base, bank.material(18 + 2 * side, 0x20000, 0), l, 16, l + 16, height);
+        }
+        return finish(a, base);
+    }
+
+    // Bake each reachable bend once. Four eight-pixel segments share
+    // their edge positions so no cracks open between them. Reflect the
+    // finished actor about its base for left-facing launchers.
+    g3::Actor bentPipe(const TextureBank &bank, int bend) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        // DrawSegmentChain adds a 16-pixel rim beyond the 48 pixels
+        // of shaft. The last shaft section and rim share a direction.
+        float x = 0, y = -64, nx = 1, ny = 0;
+        for (int i = 0; i < 6; ++i) {
+            auto [dx, dy] = fixedTurn(0x4000 - bend * 64 * std::min(i, 4));
+            int length = i < 4 ? 8 : 16;
+            float nextX = x + float(length * dx) / Body::unit;
+            float nextY = y + float(length * dy) / Body::unit;
+            // Both faces meet on the angle bisector.
+            auto normal = fixedTurn(bend * 32 * std::min(2 * i + 1, 8));
+            float nextNX = float(normal[0]) / Body::unit, nextNY = -float(normal[1]) / Body::unit;
+            for (int side : {0, 1}) {
+                int l = side * 16 - 16;
+                auto tex = bank.material(18 + (i == 5) + 2 * side, 0, 0);
+                rectangle(base, tex, l, 0, l + 16, length, i >= 4 ? 0 : 8 - (i & 1) * 8);
+                for (unsigned k = 0; k < 4; ++k) {
+                    auto &p = vertices[vertices.size() - 4 + k].position;
+                    float u = p[0];
+                    p[0] = k & 1 ? x + u * nx : nextX + u * nextNX;
+                    p[1] = k & 1 ? y + u * ny : nextY + u * nextNY;
+                }
+            }
+            x = nextX;
+            y = nextY;
+            nx = nextNX;
+            ny = nextNY;
         }
         return finish(a, base);
     }
@@ -716,10 +752,10 @@ struct Cache {
     // One immutable strip spans the viewport plus a 16px alignment
     // margin. Each pair of vertices carries its two angular offsets.
     using Tints = std::array<std::optional<Word>, 2>;
-    g3::Actor wave(const WaveParameters &params, Tints colors = {}) {
+    g3::Actor wave(const WaveParameters &params, Tints colors = {}, unsigned waterBase = WaveTexture::waterBase) {
         bool water = params.scale == 0x1000;
         int band = !water ? 32 : colors[0] || colors[1] ? waterBand : waterDepth;
-        Material m{(water ? WaveTexture::waterBase : WaveTexture::base) / 8, WaveTexture::material};
+        Material m{(water ? waterBase : WaveTexture::base) / 8, WaveTexture::material};
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         a.effect = water ? g3::Actor::Effect::Water : g3::Actor::Effect::Lava;
@@ -757,11 +793,26 @@ struct Cache {
         // validate them once, then bake the alpha for each resident bank.
         auto data = unpack(bytes.subspan(4));
         auto frames = waveFrames(data, true);
+        Surfaces ranges{};
+        // The opaque bank lives below waterBase and has its own bottom
+        // tint. Keep the shared two-tint strip for the translucent banks.
+        constexpr unsigned opaque = Course::Water::opaque;
+        static_assert(opaque == std::size(shifts));
+        if (pools[opaque]) {
+            auto color = uploadWave(gpu, frames, pools[opaque]->alpha, WaveTexture::tideBase);
+            if (color) {
+                submergedViews[opaque] = submerged(*color);
+            }
+            ranges[opaque] = wave(waterWave, Tints{color, {}}, WaveTexture::tideBase);
+            if (std::none_of(pools.begin(), pools.begin() + opaque, [](auto p) { return p; })) {
+                return ranges;
+            }
+        }
         Tints colors{};
         std::array<g3::Actor, 2> tints{};
         bool flat = true;
         std::array<unsigned, Course::Water::banks> tintIndex{};
-        for (unsigned i = 0; i < pools.size(); ++i) {
+        for (unsigned i = 0; i < opaque; ++i) {
             if (!pools[i]) {
                 continue;
             }
@@ -787,8 +838,7 @@ struct Cache {
         // [tint A][animated strip][tint B]. Each draw uses only its
         // six tint indices. A non-flat bank needs the full-height strip.
         auto pose = wave(waterWave, flat ? colors : Tints{});
-        Surfaces ranges{};
-        for (unsigned i = 0; i < pools.size(); ++i) {
+        for (unsigned i = 0; i < opaque; ++i) {
             ranges[i] = pose;
             ranges[i].paletteShift = shifts[i];
             if (flat && colors[1]) {
@@ -1296,6 +1346,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false;
     bool rollingShots = false;
+    int maxBend = 0;
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
          ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
@@ -1318,6 +1369,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
             cannons |= !room->cannons.empty();
+            for (const auto &pipe : room->cannons) {
+                maxBend = std::max(maxBend, std::abs(pipe.bend()));
+            }
             nets |= room->netTower();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
@@ -1815,7 +1869,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (cannons || hasBellows) {
         Resource root{cart.file(0x6f9)};
         TextureBank bank(gpu, root.at(root.word(16)), 0x4d000, 0xc000);
-        cannon = cache.pipe(bank);
+        if (hasBellows) {
+            cannon = cache.pipe(bank);
+        }
+        if (cannons) {
+            bentPipes.reserve(maxBend + 1);
+            bentPipes.push_back(cache.pipe(bank, 64));
+            for (int i = 1; i <= maxBend; ++i) {
+                bentPipes.push_back(cache.bentPipe(bank, i));
+            }
+        }
     }
     if (hasBellows) {
         // Reuse the spring vertex path. The end plates translate while
@@ -3791,11 +3854,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.scaleY = float(b.height) / Body::unit - 32.f;
         }
     }
-    for (auto rim : stage.room().cannons) {
+    for (const auto &rim : stage.room().cannons) {
         int x = rim.x - int(view.x), y = rim.y - int(view.y);
-        if (x > -16 && x < 272 && y > -48 && y < 192) {
-            auto draw = cannon;
-            draw.anchor = {float(x), float(y), 1.f, 0.4f};
+        int bend = stage.cannon.pipe == &rim ? stage.cannon.bend() : 0;
+        if (bend || (x > -16 && x < 272 && y > -64 && y < 192)) {
+            auto draw = bentPipes[std::abs(bend)];
+            draw.anchor = {float(x), float(y), bend < 0 ? -1.f : 1.f, 0.4f};
             visible.push_back(draw);
         }
     }

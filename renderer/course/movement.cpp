@@ -414,7 +414,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.secondTower = course->secondTower();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
-    roomRules.launchCamera = roomRules.cloud || roomRules.nets;
+    roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->tideCourse();
     roomRules.opening = course->openingCourse();
     cueClock.start(course->music);
     musicCue = false;
@@ -557,6 +557,11 @@ void Stage::place(const Course::Entrance *entry) {
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
     waterRise = 0;
+    if (course->water && course->water->holds) {
+        tide = {};
+        tide.speed = course->water->speed;
+        advanceTide(*course->water); // Surface::TryInitWater advances on creation.
+    }
     skidding = false;
     landing = -1;
     fireDelay = horizontalFrames = 0;
@@ -1076,8 +1081,8 @@ int Stage::touchCannon(int oldX, int oldY, Controls input) {
             p.grounded = true;
             // The pipe tests the feet after this tick's horizontal
             // motion, including the final step of a running approach.
-            if (rim.vertical && input.vertical > 0 && pound.phase == GroundPound::Phase::None &&
-                p.x - 5 * unit > x - tileSize && p.x + 4 * unit < x + tileSize) {
+            if (input.vertical > 0 && pound.phase == GroundPound::Phase::None && p.x - 5 * unit > x - tileSize &&
+                p.x + 4 * unit < x + tileSize) {
                 cannon = {Cannon::Align, &rim};
                 carryTarget = oldY;
                 p.vx = p.vy = 0;
@@ -1093,6 +1098,25 @@ int Stage::touchCannon(int oldX, int oldY, Controls input) {
         }
     }
     return 0;
+}
+
+int Course::LaunchPipe::bend() const {
+    return (0x4000 - launchPipes[variant].angle) / 0x100;
+}
+
+// SegmentChain::AdvanceAngleToTarget moves one step per tick. Hold
+// through the zoom and squash, then straighten after the eight-tick recoil.
+int Stage::Cannon::bend() const {
+    int target = pipe->bend();
+    int amount = std::abs(target);
+    if (phase == Carry) {
+        amount = std::clamp(int(frame) - 16, 0, amount);
+    } else if (phase == Launch) {
+        amount = std::max(0, amount - std::max(0, int(frame) - 8));
+    } else {
+        return 0;
+    }
+    return target < 0 ? -amount : amount;
 }
 
 void Stage::advanceCannon() {
@@ -1112,24 +1136,39 @@ void Stage::advanceCannon() {
             }
             p.y = -motion.mPos.y;
             break;
-        case Cannon::Carry:
-            // 16 steps to hold, one to settle the angle, 30 for the
-            // camera and eight for the squash before the shot.
+        case Cannon::Carry: {
+            const auto &shot = launchPipes[cannon.pipe->variant];
+            unsigned settle = std::max(1, std::abs(cannon.pipe->bend()));
             ++cannon.frame;
-            p.x = x + (cannon.frame <= 47 ? 8 * unit : 0);
+            // Four eight-pixel shaft segments and half the rim, measured
+            // up from the base. The vertical variant recentres on squash.
+            int tilt = cannon.bend();
+            p.x = x + (tilt || cannon.frame <= 46 + settle ? 8 * unit : 0);
             p.y = top + 26 * unit;
-            if (cannon.frame == 55) {
+            if (tilt) {
+                for (int i = 1; i <= 4; ++i) {
+                    auto [dx, dy] = turnAt(0x4000 - tilt * 64 * i);
+                    p.x += 8 * dx;
+                    p.y += 8 * (unit - dy);
+                }
+            }
+            // 16 to hold, at least one to settle, 30 for zoom, 8 to squash.
+            if (cannon.frame == 54 + settle) {
                 cannon.phase = Cannon::Launch;
                 cannon.frame = 0;
-                facing = 1;
-                p.vy = -launchSpeed;
+                facing = shot.facing < 0 ? -1 : 1;
+                auto [dx, dy] = turnAt(shot.angle);
+                p.vx = scaled(shot.speed, dx);
+                p.vy = -scaled(shot.speed, dy);
             }
             break;
+        }
         case Cannon::Launch:
-            if (++cannon.frame >= launchHold) {
+            if (++cannon.frame >= unsigned(launchPipes[cannon.pipe->variant].hold)) {
                 p.vy -= gVerticalAccelerationTables[0][2];
             }
-            if (p.vy >= 0) {
+            // Only quarter-turn launches release at the apex.
+            if (cannon.pipe->bend() ? p.grounded || (!p.vx && cannon.frame >= 4) : p.vy >= 0) {
                 cannon = {};
             }
             break;
@@ -4528,7 +4567,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                 handFrame = 0;
                 jumping = false;
             }
-            if (controlled && cannon.phase == Cannon::Launch) {
+            if (controlled && cannon.phase == Cannon::Launch && !cannon.pipe->bend()) {
                 // The cannon stops on the last pixel inside the head sensor.
                 // Allow Up to enter an overhead pipe on the next tick.
                 y -= unit;

@@ -8291,6 +8291,80 @@ static void conveyorContacts() {
 }
 
 // This is a gate replay, never a course clear. The boss is in area 2.
+static Address tideRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{6, 2, 1});
+    if (linked) {
+        level.preloadNext(cart, 29);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned offset = linked ? Controls::cliffRunTicks : 0;
+    for (unsigned t = 0; t < offset; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::tideRun(t));
+        s.dirty.clear();
+    }
+    if (linked) {
+        CHECK(s.cleared() && !s.deaths && s.room().cliffCourse() && s.advance());
+        CHECK(s.coins == 74 && s.completedStars == 22 && s.form == Form::Super);
+    }
+    CHECK(s.room().tideCourse() && s.room().spiked.size() == 4 && !s.room().viewId);
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, swimming = 0, pipe = 0, views = 0, launches = 0;
+    unsigned count = linked ? Controls::tideRunTicks - offset : Controls::tideTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::tideRun(t + offset) : Controls::tide(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
+        if (room != &s.room()) {
+            room = &s.room();
+            CHECK(room->viewId == views && room->water && room->water->alpha == 31);
+            FrameChanges::enter(changes, room->terrain);
+            if (views == 1) {
+                CHECK(room->cannons.size() == 4 && room->spiked.size() == 18 && room->ring &&
+                      room->starCoins.size() == 3);
+                CHECK(room->cannons[0].bend() == 0 && room->cannons[1].bend() == 26);
+                CHECK(room->cannons[2].bend() == -8 && room->cannons[3].bend() == 8);
+            }
+            if (!linked) {
+                // Includes the creation step and multiple reversals.
+                // Reference from ov054 Surface::AdvanceWave for each view.
+                constexpr unsigned expected[] = {0x8631f47eu, 0x3c916145u, 0x18851d0eu};
+                Stage probe(s.room());
+                unsigned heights = 2166136261u;
+                for (unsigned i = 0; i < 8192; ++i) {
+                    heights = (heights ^ probe.waterRise) * 16777619u;
+                    probe.advanceTide(*room->water);
+                }
+                CHECK(views < std::size(expected) && heights == expected[views]);
+            }
+            ++views;
+        }
+        if (s.cannon.phase == Stage::Cannon::Launch && !s.cannon.frame) {
+            CHECK(s.cannon.bend() == 26 && s.player.vx == 20283 && s.player.vy == -27348);
+            ++launches;
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        for (int x : {int(room->viewId), s.waterRise, int(s.swimming), int(s.pipe()), s.player.x, s.player.y,
+                      int(f.actors.size())}) {
+            hash = (hash ^ x) * 16777619u;
+        }
+        swimming += s.swimming;
+        pipe += s.pipe() != Pipe::None;
+    }
+    CHECK(hash == (linked ? 0x096c03fau : 0xfb7cd6ecu));
+    CHECK(swimming == (linked ? 889u : 902u) && pipe == (linked ? 434u : 437u));
+    CHECK(views == 3 && s.transfers == 2 && launches == 1 && s.atCheckpoint() && !s.canAdvance());
+    CHECK(s.player.column() == 2536 && s.player.row() == 208 && s.goal.timeBonus == (linked ? 20750 : 20800));
+    CHECK(s.coins == (linked ? 90u : 28u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(!s.starCoinMask && s.completedStars == (linked ? 22u : 0u) && !s.remainingFixed());
+    return s.room().address;
+}
+
 static Address cliffRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{6, 1, 1});
     if (linked) {
@@ -9477,6 +9551,8 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(peteyRoute(cart, true));
     cliffRoute(cart, false);
     clears.push_back(cliffRoute(cart, true));
+    tideRoute(cart, false);
+    clears.push_back(tideRoute(cart, true));
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9502,7 +9578,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=cliff-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=tide-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -10155,11 +10231,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::manorRunTicks,
                                 Controls::capsRunTicks,
                                 Controls::peteyRunTicks,
-                                Controls::cliffRunTicks};
+                                Controls::cliffRunTicks,
+                                Controls::tideRunTicks};
 constexpr std::string_view sections[]{"1-1",    "1-2",    "1-3",    "tower",  "1-4",     "1-5",   "castle", "2-1",
                                       "2-2",    "2-3",    "2-4",    "wheels", "blocks",  "drift", "mummy",  "coast",
                                       "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",  "frost",  "tower5",
-                                      "glide",  "manor",  "caps",   "petey",  "cliff"};
+                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -10206,7 +10283,8 @@ constexpr CpuRoute manorReplay{"manor-run", houseSections + 6, Controls::manorRu
 constexpr CpuRoute capsReplay{"caps-run", houseSections + 7, Controls::capsRun};
 constexpr CpuRoute peteyReplay{"petey-run", houseSections + 8, Controls::peteyRun};
 constexpr CpuRoute cliffReplay{"cliff-run", houseSections + 9, Controls::cliffRun};
-static_assert(cliffReplay.count == std::size(sections));
+constexpr CpuRoute tideReplay{"tide-run", houseSections + 10, Controls::tideRun};
+static_assert(tideReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -10276,6 +10354,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-caps", capsReplay},
     {"--benchmark-petey", peteyReplay},
     {"--benchmark-cliff", cliffReplay},
+    {"--benchmark-tide", tideReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -10355,7 +10434,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "cliff-run") {
+    if (route.name == "tide-run") {
+        CHECK(skipped == (prepare ? 11495u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tideCourse() && stage.atCheckpoint());
+        CHECK(stage.coins == 90 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 2);
+        CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 20750 &&
+              !stage.remainingFixed());
+    } else if (route.name == "cliff-run") {
         CHECK(skipped == (prepare ? 11171u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().cliffCourse() && stage.atCheckpoint());
         CHECK(stage.coins == 74 && stage.completedStars == 22 && !stage.starCoinMask && stage.stomps == 3);
@@ -10762,7 +10847,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 29);
+    CHECK(progression.size() == 30);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -10771,7 +10856,8 @@ int main(int argc, char **argv) {
     CHECK(std::ranges::equal(progression.subspan(21, std::size(world5)), world5, [](MapCourse a, MapCourse b) {
         return a.world == b.world && a.course == b.course && a.node == b.node;
     }));
-    CHECK(progression.back().world == 6 && progression.back().course == 1 && progression.back().node == 2);
+    CHECK(progression[28].world == 6 && progression[28].course == 1 && progression[28].node == 2);
+    CHECK(progression.back().world == 6 && progression.back().course == 2 && progression.back().node == 4);
     pacing();
     actorVertexTable();
     packedTiles();

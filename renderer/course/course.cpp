@@ -1087,10 +1087,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 && (c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() || c.skipperRoom() ||
-                             (c.beachCourse() && address.area == 1))) {
+        if (kind == 0xe7 && (c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
+                             c.skipperRoom() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
-            c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
+            c.water = {y,
+                       int((param >> 8) & 255) * 16,
+                       int(param & 127) << 8,
+                       word(entry, 6),
+                       (param >> 16) & 31,
+                       c.tideCourse() ? param >> 24 : 0u};
         }
         if ((c.sewerRoom() || c.iceCave()) && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
@@ -1149,7 +1154,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // Reuse the unlinked vertical lift in the Ghost House. Other
         // variants of these objects can be event-controlled.
         bool hallLift = c.ghostHouse() && kind == 0x44 && dword(entry, 8) == 0xc03;
-        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || hallLift) && !word(entry, 6)) {
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || (c.tideCourse() && kind == 0x25) ||
+             hallLift) &&
+            !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
             if (kind == 0x113 && c.blockCourse() && !(param & ~0x30fu) && (param & 15) <= 4) {
@@ -1219,8 +1226,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
-            if (variant == 4 || (c.netTower() && (variant == 0 || variant == 3))) {
-                c.cannons.push_back({x + 16, y - 48, variant == 4});
+            if (variant == 4 || (c.tideCourse() && variant < 4) || (c.netTower() && (variant == 0 || variant == 3))) {
+                c.cannons.push_back({x + 16, y - 48, variant});
             }
         }
         if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
@@ -1375,7 +1382,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

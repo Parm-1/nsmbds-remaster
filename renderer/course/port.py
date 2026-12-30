@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 1)):
+for world, slot, node in normal_course_order(last=(6, 2)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -428,7 +428,10 @@ parts.append(select(player_header, r'^#define SLOT_PLAYER_SPEED_LIMIT_FRAMES \w+
 parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_FRAMES \w+$'))
 chain = (root / 'src/ov010/slot_shakes.cpp').read_text()
 speed, hold = re.search(r'gDefaultChainParams\[2\] = \{\{(\w+), 0x4000, 0x4000, (\w+),', chain).groups()
-parts.append(f'constexpr int launchSpeed = {speed}, launchHold = {hold};')
+angled = (root / 'src/ov010/carrying_segment_chain.cpp').read_text()
+params = select(angled, r'^const ChainParams gChainParams\[4\] = \{(.*?)\};')
+parts.append('constexpr struct { int speed, angle, facing, hold, unused; } launchPipes[] = {' +
+             params + f', {{{speed}, 0x4000, 0x4000, {hold}, 0}}}};')
 for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntranceSide', 'ProbeDoorEntrance']:
     method = select(contact, rf'^u32 TileContact::{name}\(.*?^\}}')
     method = method.replace('((u32(*)(u16, u16)) GetTileValueAt)', 'GetTileValueAt')

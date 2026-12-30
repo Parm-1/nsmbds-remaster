@@ -277,14 +277,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'cliff-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'tide-run')
 except ValueError:
     pass
 else:
@@ -489,6 +489,10 @@ cliff = route('cliff')
 cliff_run = route('cliff-run')
 assert len(cliff) == 2302 and len(cliff_run) == 122545
 assert cliff_run[:120259] == petey_run
+tide = route('tide')
+tide_run = route('tide-run')
+assert len(tide) == 4641 and len(tide_run) == 127212
+assert tide_run[:122545] == cliff_run
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
 assert manor_run[len(glide_run) + 1780:] == manor[1780:-1]
@@ -612,6 +616,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('caps', '5-4', 8848, caps),
                                     ('petey', '5-10', 5890, petey),
                                     ('cliff', '6-1', 2302, cliff),
+                                    ('tide', '6-2', 4641, tide),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -693,6 +698,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (caps, 0xd10fcdf5), (caps_run, 0x5a64d7ab), (ice_gate, 0xdd4e7d45),
                        (petey, 0xbf67e489), (petey_run, 0x6c66fd8d),
                        (cliff, 0x55cba55a), (cliff_run, 0xb05338e2),
+                       (tide, 0x1db531c4), (tide_run, 0x1c41c7c8),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

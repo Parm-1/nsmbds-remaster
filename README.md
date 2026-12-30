@@ -24,7 +24,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**29 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5 and one in World 6. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 57 courses remain unverified.
+**30 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5 and two in World 6. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 56 courses remain unverified.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
@@ -32,7 +32,9 @@ Press Enter after the normal exit or start [World 5-4](renderer/course/README.md
 
 Press Enter after 5-4 or start [World 5 Castle](renderer/course/README.md#world-5-castle-petey-piranha) with `--play --course 5-10`. Duck under the springboard, cross the checkpoint and press Up at the boss door. Dodge Petey Piranha’s dive and stomp him when he flips over. Collect the key to finish. The `ice-gate` replay stops at the door. Use `--route petey --frames 5890` to see the whole castle or `--route petey-run --frames 120259` to replay the first 28 clears.
 
-Press Enter after the castle to reach [World 6-1](renderer/course/README.md#world-6-1-cliff-ledges), or start with `--play --course 6-1`. Press Up to climb from a hanging ledge and Down to lower yourself. Use `--route cliff --frames 2302` for this level or `--route cliff-run --frames 122545` for all 29 clears.
+Press Enter after the castle to reach [World 6-1](renderer/course/README.md#world-6-1-cliff-ledges), or start with `--play --course 6-1`. Press Up to climb from a hanging ledge and Down to lower yourself. Use `--route cliff --frames 2302` for this level or `--route cliff-run --frames 122545` for the first 29 clears.
+
+[World 6-2](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) follows the cliff. Start with `--play --course 6-2` or press Enter after the 6-1 time bonus. Swim through the flooded passages and press Down on the second launcher to cross the high wall. Use `--route tide --frames 4641` for this course or `--route tide-run --frames 127212` for all 30 clears.
 
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to replay through the 5-3 flag.
 
@@ -199,6 +201,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`petey-run`](renderer/course/README.md#world-5-castle-petey-piranha) | World 1-1 through 28 native clears | 120,259 |
 | [`cliff`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 through the rotating cannons to the flag | 2,302 |
 | [`cliff-run`](renderer/course/README.md#world-6-1-cliff-ledges) | World 1-1 through 29 native clears | 122,545 |
+| [`tide`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 6-2 through the flooded passages and angled launcher | 4,641 |
+| [`tide-run`](renderer/course/README.md#world-6-2-tides-and-pipe-launchers) | World 1-1 through 30 native clears | 127,212 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |

@@ -200,9 +200,70 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
     }
 }
 
+// Surface::AdvanceWave. Keep the base offset separate from the visible
+// oscillation. Both swimming and the surface mesh use the same fixed12 rise.
+void Stage::advanceTide(const Course::Water &water) {
+    auto &w = tide;
+    if (w.phase == Tide::Cycle) {
+        // Six segments on creation, then only the last two on each reversal.
+        static constexpr struct {
+            int speed, offset;
+        } signs[] = {{1, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}, {-1, -1}};
+        unsigned segment = w.index >> 5;
+        w.speed += (water.speed >> 5) * signs[segment].speed;
+        int delta = w.speed * signs[segment].offset;
+        if (w.falling) {
+            delta = -delta;
+        }
+        w.offset += segment ? delta >> 1 : delta;
+        waterRise = w.offset;
+        if (!--w.index) {
+            w.phase = Tide::Move;
+        }
+        return;
+    }
+    if (w.phase == Tide::Move) {
+        int limit = water.rise * unit;
+        w.offset += w.falling ? -water.speed : water.speed;
+        // The home test is strict. Reaching exactly zero costs one more tick.
+        if (w.falling ? w.offset < 0 : w.offset >= limit) {
+            w.offset = w.falling ? 0 : limit;
+            w.delay = 60 * int(w.falling ? water.holds & 15 : water.holds >> 4);
+            w.falling = !w.falling;
+            w.amplitude = 0x8000;
+            w.phase = Tide::Damp;
+        }
+        waterRise = w.offset;
+        return;
+    }
+    if (w.phase == Tide::Hold) {
+        if (w.delay) {
+            --w.delay;
+        } else if (!w.index) {
+            // The restart tick retains the previous sample.
+            w.speed = water.speed;
+            w.index = 63;
+            w.phase = Tide::Cycle;
+            return;
+        }
+    }
+    waterRise = w.offset + ((w.amplitude * fixedTurn(w.index << 9)[1] + 0x800) >> 12);
+    w.index = (w.index + (w.offset ? 1 : -1)) & 127;
+    if (w.phase == Tide::Damp) {
+        w.amplitude -= 0x80;
+        if (w.amplitude <= 0x3000) {
+            w.phase = Tide::Hold;
+        }
+    }
+}
+
 void Stage::advanceWater(const Body &before) {
     ++waterTicks;
     const auto &water = *course->water;
+    if (water.holds) {
+        advanceTide(water);
+        return;
+    }
     if (!course->waterSwitch || course->waterSwitch->event != water.event) {
         return;
     }

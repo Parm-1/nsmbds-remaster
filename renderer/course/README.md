@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-6-1-cliff-ledges) clears 29 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and one in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 57 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-6-2-tides-and-pipe-launchers) clears 30 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and two in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 56 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -24,7 +24,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges). The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -177,9 +177,9 @@ The ROM test also runs each benchmark’s scene preparation once. With the scene
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
-Use `--benchmark-cliff` to time all 29 courses through 6-1, `--benchmark-petey` to stop at World 5 Castle, `--benchmark-caps` to stop after 5-4 or `--benchmark-manor` to stop at the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
+Use `--benchmark-tide` to time all 30 courses through 6-2, `--benchmark-cliff` for the first 29, `--benchmark-petey` to stop at World 5 Castle, `--benchmark-caps` to stop after 5-4 or `--benchmark-manor` to stop at the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
 
-The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `cliff-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `tide-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
@@ -1350,6 +1350,29 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 6-2 tides and pipe launchers
+
+Press Enter after the 6-1 time bonus or load 6-2 directly. Hold Right while standing beside each horizontal pipe. In the middle view, tap Jump to swim, surface by the green launchers and press Down on the second rim. The shot carries you through the opening above the wall. Swim under the low passages to reach the exit pipe.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 6-2 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --headless --route tide --frames 4641 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route tide-run --frames 127212 --skip-unchanged
+build/linux/course/g3_course_tests --verify-tide "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --benchmark-tide "$rom"
+```
+
+| Replay | Form entering 6-2 | Course ticks | Total ticks | Coins at exit | Time bonus |
+|---|---|---:|---:|---:|---:|
+| `tide` | Small | 4,641 | 4,641 | 28 | 20,800 |
+| `tide-run` | Super | 4,667 | 127,212 | 90 | 20,750 |
+
+Both routes pass the checkpoint, use two side pipes and clear the normal flag without a death. The linked run retains six extra lives and 22 Star Coins. Neither route collects a Star Coin in 6-2.
+
+The [water simulation](sewer.cpp) follows [Surface::AdvanceWave](../../src/ov054/surface.cpp). Each view starts its own cycle. The middle view moves the surface by eight tiles. Swimming and rendering share the fixed-point height, with a two-pixel offset for the visible crest. The [loader](port.py) reads the launch parameters from [CarryingSegmentChain](../../src/ov010/carrying_segment_chain.cpp). The [renderer](models.cpp) prepares the bend angles once and reflects the same meshes for leftward shots.
+
+The tests cover the normal path. The optional upper room, flying blocks, map-dependent encounters, other launcher trajectories, collectible routes and frame-by-frame DS comparisons still need work.
 
 ### World 6-1 cliff ledges
 

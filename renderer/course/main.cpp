@@ -113,6 +113,8 @@ constexpr Route routes[] = {
     {"petey-run", Controls::peteyRun, Controls::peteyRunTicks, "1-1", 27},
     {"cliff", Controls::cliff, Controls::cliffTicks, "6-1"},
     {"cliff-run", Controls::cliffRun, Controls::cliffRunTicks, "1-1", 28},
+    {"tide", Controls::tide, Controls::tideTicks, "6-2"},
+    {"tide-run", Controls::tideRun, Controls::tideRunTicks, "1-1", 29},
     {"ice-gate", Controls::iceGate, Controls::iceGateTicks, "5-10"},
     {"shaft", Controls::shaft, Controls::shaftTicks, "5-8-2"},
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
@@ -213,7 +215,7 @@ struct Options {
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-run, caps, "
-                        "caps-run, petey, petey-run, cliff, cliff-run, ice-gate, shaft, "
+                        "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, ice-gate, shaft, "
                         "shortcut "
                         "or "
                         "shortcut-run");
@@ -375,7 +377,8 @@ struct Options {
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
-                       "tower5-run|manor|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|ice-gate|shaft|"
+                       "tower5-run|manor|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|ice-"
+                       "gate|shaft|"
                        "shortcut|"
                        "shortcut-run]"
                        "\n"

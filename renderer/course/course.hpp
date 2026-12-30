@@ -64,6 +64,9 @@ struct Course {
     bool cliffCourse() const {
         return address.world == 6 && address.course == 1 && address.area == 1;
     }
+    bool tideCourse() const {
+        return address.world == 6 && address.course == 2 && address.area == 1;
+    }
     bool peteyRoom() const {
         return address.world == 5 && address.course == 10 && address.area == 2;
     }
@@ -156,8 +159,8 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || peteyRoom() || liftTower() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || peteyRoom() ||
+               liftTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -166,7 +169,7 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse() || cliffCourse() || peteyRoom();
+               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -309,7 +312,8 @@ struct Course {
     std::vector<BoneSpawn> dryBones;
     struct LaunchPipe {
         int x, y; // centre of rim
-        bool vertical = true;
+        unsigned variant = 4;
+        int bend() const; // signed steps of 1/256 turn, positive to the right
     };
     std::vector<LaunchPipe> cannons;
     struct Spark {
@@ -409,9 +413,10 @@ struct Course {
     struct Water {
         int level, rise, speed;
         unsigned event, alpha;
-        static constexpr unsigned banks = 3;
+        unsigned holds = 0; // Home and peak hold times in seconds, low nibble first.
+        static constexpr unsigned opaque = 3, banks = opaque + 1;
         unsigned bank() const {
-            return alpha == 18 ? 2 : unsigned(alpha == 21);
+            return alpha == 31 ? opaque : alpha == 18 ? 2 : unsigned(alpha == 21);
         }
     };
     std::optional<Water> water;
