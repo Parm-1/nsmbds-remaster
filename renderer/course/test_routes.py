@@ -237,6 +237,10 @@ gallery_chain = foyer_chain[:-1] + [('gallery', 4300)]
 gallery_report = ''.join(f'route=gallery-run section={name} ticks={n} {timings}\n' for name, n in gallery_chain)
 gallery_report += f'route=gallery-run ticks=77921 {timings}\n'
 assert parse_replay(gallery_report, 'gallery-run')['gallery']['ticks'] == 4300
+stairwell_chain = foyer_chain[:-1] + [('stairwell', 5900)]
+stairwell_report = ''.join(f'route=stairwell-run section={name} ticks={n} {timings}\n' for name, n in stairwell_chain)
+stairwell_report += f'route=stairwell-run ticks=79521 {timings}\n'
+assert parse_replay(stairwell_report, 'stairwell-run')['stairwell']['ticks'] == 5900
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -405,6 +409,8 @@ pumpkin = route('pumpkin')
 pumpkin_run = route('pumpkin-run')
 gallery = route('gallery')
 gallery_run = route('gallery-run')
+stairwell = route('stairwell')
+stairwell_run = route('stairwell-run')
 skyway = route('skyway')
 skyway_run = route('skyway-run')
 treetops = route('treetops')
@@ -438,6 +444,8 @@ assert pumpkin[:2080] == parlor and len(pumpkin) == 3300
 assert pumpkin_run == lagoon_run + pumpkin and len(pumpkin_run) == 76921
 assert gallery[:3300] == pumpkin and len(gallery) == 4300
 assert gallery_run == lagoon_run + gallery and len(gallery_run) == 77921
+assert stairwell[:4300] == gallery and len(stairwell) == 5900
+assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert skyway[:len(treetops)] == treetops and skyway_run == coast_run + skyway and len(skyway_run) == 64897
 treetops_run = route('treetops-run')
 assert treetops_run == coast_run + treetops and len(treetops_run) == 62738
@@ -489,6 +497,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('parlor', '3-7', 2080, parlor),
                                     ('pumpkin', '3-7', 3300, pumpkin),
                                     ('gallery', '3-7', 4300, gallery),
+                                    ('stairwell', '3-7', 5900, stairwell),
                                     ('skyway', '3-2', 2899, skyway),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
@@ -549,7 +558,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (stairs, 0x02375861), (stairs_run, 0x58c0a070),
                        (parlor, 0xecc8979b), (parlor_run, 0xb93edf6c),
                        (pumpkin, 0x3f2e32b1), (pumpkin_run, 0xcc3870be),
-                       (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c)):
+                       (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
+                       (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

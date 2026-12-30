@@ -270,6 +270,9 @@ void Stage::restart() {
 }
 
 void Stage::respawn(Form initial) {
+    if (timedDoors) {
+        setTimedDoors(false);
+    }
     if (redTicks) {
         setRedTiles(false);
     }
@@ -325,9 +328,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
-    roomRules.pushRight = course->ironHall() || roomRules.battery;
+    roomRules.pushRight = course->ironHall() || roomRules.battery || course->ghostHouse();
     roomRules.secondTower = course->secondTower();
-    roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery;
+    roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->ghostHouse();
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets;
     roomRules.lead = course->usesCameraLead();
@@ -441,7 +444,7 @@ void Stage::place(const Course::Entrance *entry) {
     sandButtons.assign(course->sandSwitches.size(), {});
     stairs = {};
     if (!course->stairs.cells.empty()) {
-        dirty.reserve(course->stairs.cells.size() + 8);
+        dirty.reserve(course->stairs.cells.size() + 12 + 8);
     }
     currentPause = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
@@ -815,6 +818,14 @@ bool Stage::enterPassage(Controls input) {
     transit.targetX = target.x;
     transit.targetY = -target.y;
     if (contact.door) {
+        // A timed door is a switch actor. Its trigger runs after the
+        // final grounded step, before the walk to the door's center.
+        if (source.timed && player.vx) {
+            int old = player.x;
+            int step = accelerate(player.vx, input, true, flat);
+            player.x += step;
+            followHall(player.x, old, step);
+        }
         door.entering = true;
         door.house = course->ghostHouse() || course->ghostSideRoom();
         door.drop = roomRules.battery && destination->mummyRoom();
@@ -970,6 +981,25 @@ int Stage::Dune::line(int localX, int *angle, bool carried) const {
     return 0;
 }
 
+// Install the same 2x3 tile pattern as the permanent house doors.
+// Collision and Vulkan see the same change. A door needs no actor
+// submission while it stays open.
+void Stage::setTimedDoors(bool visible) {
+    timedDoors = visible;
+    for (auto index : course->passages) {
+        const auto &entry = course->entrances[index];
+        if (!entry.timed) {
+            continue;
+        }
+        for (unsigned i = 0; i < 6; ++i) {
+            unsigned col = entry.x / 16 + i % 2;
+            unsigned row = entry.y / 16 - 2 + i / 2;
+            course->terrain.cells[row][col] = std::uint16_t(visible ? 0x3a + i : 0);
+            dirty.push_back({std::uint16_t(col), std::uint16_t(row)});
+        }
+    }
+}
+
 void Stage::setStairs(bool raised, unsigned step) {
     stairs = {step, 0, raised};
     for (auto cell : course->stairs.cells) {
@@ -1010,8 +1040,8 @@ void Stage::advanceSand(const Body &before, bool lowering) {
             state.contacts = 0;
             // The returning cap launches a rider from its lowered height.
             // Motion starts next update, after gravity has been applied.
-            if (!at.inverted && !at.hidden && !at.retracts && overlap && before.grounded &&
-                before.y == (at.y + 13) * unit && p.vy >= 0) {
+            if (!at.inverted && !at.retracts && (!at.hidden || course->ghostHouse()) && overlap && before.grounded &&
+                before.y == (at.y + 12 + !at.hidden) * unit && p.vy >= 0) {
                 p.y = before.y;
                 p.vy = -6 * unit;
                 p.grounded = false;
@@ -1086,8 +1116,15 @@ void Stage::advanceSand(const Body &before, bool lowering) {
             }
         }
     }
-    if (course->stairs.event && (!lowering || events[course->stairs.event])) {
-        advanceStairs(events[course->stairs.event]);
+    if (course->stairs.event) {
+        bool open = events[course->stairs.doorEvent];
+        if (timedDoors != open) {
+            setTimedDoors(open);
+        }
+        bool raised = events[course->stairs.event] || open;
+        if (!lowering || raised) {
+            advanceStairs(raised);
+        }
     }
     for (size_t i = 0; i < dunes.size(); ++i) {
         auto &dune = dunes[i];
@@ -1507,12 +1544,15 @@ void Stage::advanceDoor() {
         cameraX = player.column() - 128;
         if (door.drop) {
             player.vy = 1;
-        } else if (door.bridge || door.passage) {
+        } else if (door.bridge || door.passage || course->ghostStairwell()) {
             player.grounded = true;
             player.vy = 2 * unit;
         }
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
-        if (paired || roomRules.nets) {
+        if (course->ghostStairwell()) {
+            // This arrival has no second opening animation.
+            door.exitWait = Door::reveal + 40;
+        } else if (paired || roomRules.nets) {
             door.exitWait = door.netReveal();
             // A Ghost House door resets the player to face right. Carrying
             // the entry direction across the door can freeze a pursuing Boo.
@@ -1656,6 +1696,9 @@ void Stage::transfer() {
         if (redTicks) {
             setRedTiles(false);
         }
+        if (timedDoors) {
+            setTimedDoors(false);
+        }
         if (stairs.raised || stairs.step != 3) {
             setStairs(false, 3);
         }
@@ -1696,9 +1739,10 @@ g3::Camera Stage::camera(bool collision) const {
     }
     if ((door.arena || door.passage || door.house) && door.entering && door.age >= door.closeAt + 43) {
         // Some exits latch the camera one tick before transferring
-        // the player. Only the second Ghost House side room does this.
+        // the player, including the stairwell and the pumpkin room.
         if (door.age + 1 == door.transferAt &&
             (door.passage || transit.destination->secondTower() || roomRules.nets ||
+             transit.destination->ghostStairwell() ||
              (transit.destination->ghostSideRoom() && transit.destination->viewId == 2))) {
             auto at = transit.exit->position();
             view = transit.destination->camera(at.x - 128, at.y - 128, ticks, collision);
@@ -3748,6 +3792,9 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
             b.vx = 0;
         }
         if (wall || b.vy < 0) {
+            if (wall && !b.grounded && b.vy > 0 && groundTimer && course->ghostHouse()) {
+                startFall = true;
+            }
             groundTimer = 0;
         } else if (b.grounded) {
             groundTimer = b.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
@@ -7113,14 +7160,10 @@ void Stage::step(Controls input) {
             p.vx += facing * 0x400;
             --turned;
         } else if (slideFall && !p.grounded && !pressed && std::abs(p.vx) >= stats.mRunSpeed && course->ghostHouse()) {
-            // AdvanceSlip carries a fast slide across the gap until
-            // another jump restores air control. Set the speed once,
-            // with one extra brake step for opposing input.
+            // The first air step clamps a fast slide to run speed,
+            // then adds one step of acceleration in the travel direction.
             if (groundTimer == SLOT_PLAYER_GROUND_CONTACT_FRAMES - 1) {
-                int limit = stats.mRunSpeed;
-                if (input.direction * p.vx < 0) {
-                    limit += gAccelerationTable.mInAirBrakeAcceleration;
-                }
+                int limit = stats.mRunSpeed + flatAcceleration(p.vx, input, false);
                 p.vx = std::clamp(p.vx, -limit, limit);
             }
         } else if (ropeJump && p.vy >= 0) {
@@ -7295,9 +7338,13 @@ void Stage::step(Controls input) {
         // probe. Slide speed stays active briefly when steering away.
         // In the last two tiles of a fall the sensor alone is not
         // enough. Brake only if the wall stopped the horizontal step.
+        // A launch off the returning switch can hit the ceiling
+        // while leaning into the wall. The slide starts only after
+        // the top of the player has cleared the underside.
         if (towardWall && !atFloor &&
             (p.vy >= -gVerticalTargetTables[0][2] ||
-             (roomRules.insetProbes && before.vx * input.direction > 0 && !p.vx))) {
+             (roomRules.insetProbes && before.vx * input.direction > 0 && !p.vx)) &&
+            !(course->ghostHouse() && (flags(p.x, p.y - height()) & solid))) {
             int probe = p.x + (input.direction < 0 ? -9 : 8) * unit;
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact =
@@ -7346,6 +7393,15 @@ void Stage::step(Controls input) {
         }
         if (!course->lifts.empty()) {
             advanceLifts(old.x, before.y);
+            if (riding && slideFall && course->ghostHouse()) {
+                // Lift contacts arrive after the tile landing checks.
+                // Coasting preserves the slide. Opposing input starts
+                // a grounded reversal on the moving surface.
+                slideFall = false;
+                slipping = !input.direction;
+                skidding = input.direction * p.vx < 0;
+                p.vy = 0;
+            }
             if (riding && (!course->scrollPath.empty() || course->ghostHouse())) {
                 groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
             }

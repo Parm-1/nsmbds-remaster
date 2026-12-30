@@ -59,6 +59,9 @@ struct Course {
     bool ghostHouse() const {
         return address.world == 3 && address.course == 7 && address.area == 1 && viewId == 0;
     }
+    bool ghostStairwell() const {
+        return address.world == 3 && address.course == 7 && address.area == 2 && viewId == 0;
+    }
     bool ghostSideRoom() const {
         return address.world == 3 && address.course == 7 && address.area == 2 && (viewId == 1 || viewId == 2);
     }
@@ -92,7 +95,7 @@ struct Course {
     bool usesCameraLead() const {
         return firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() || skyLiftCourse() ||
                wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() || beachCourse() ||
-               treetopsCourse() || ghostHouse() || ghostSideRoom() || netTower() || netArena() ||
+               treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() || netTower() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -100,7 +103,8 @@ struct Course {
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || netTower();
+               mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
+               ghostStairwell() || netTower();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -123,6 +127,7 @@ struct Course {
         int x, y;
         unsigned id, view, type, flags, targetArea, targetId;
         Spawn cameraOrigin{};
+        bool timed = false;
         Pipe pipe() const;
         bool slideEntry() const {
             return type == 9;
@@ -347,7 +352,7 @@ struct Course {
             std::uint16_t column, row, original, index;
         };
         std::vector<Cell> cells;
-        unsigned event = 0;
+        unsigned event = 0, doorEvent = 0;
         std::array<unsigned, 4> duration{};
         static constexpr unsigned panel(bool raised, unsigned step, unsigned index) {
             return first + ((raised ? 0 : 4) + step) * count + index;

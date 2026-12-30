@@ -1340,6 +1340,42 @@ struct Controls {
     static Controls galleryRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : gallery(tick - lagoonRunTicks);
     }
+    static constexpr unsigned stairwellTicks = 5900, stairwellRunTicks = lagoonRunTicks + stairwellTicks;
+    static Controls stairwell(unsigned tick) {
+        if (tick < galleryTicks) {
+            return gallery(tick);
+        }
+        unsigned t = tick - galleryTicks;
+        if (t < 416) {
+            return {1, true, t < 26 || (t >= 48 && t < 79) || (t >= 97 && t < 121) || (t >= 196 && t < 230)};
+        }
+        if (t < 545) {
+            return {-1, true, t >= 492 && t < 497};
+        }
+        if (t < 620) {
+            return {0, false, t < 560};
+        }
+        if (t < 654) {
+            return {1, true, t >= 634 && t < 640};
+        }
+        if (t < 746) {
+            return {-1, true, t >= 671 && t < 705};
+        }
+        if (t < 858) {
+            return {1, true};
+        }
+        if (t < 1194) {
+            bool climb = t >= 919 && t < 1164 && (t - 919) % 49 < 26;
+            return {-1, true, (t >= 870 && t < 905) || climb};
+        }
+        if (t < 1237) {
+            return {1, true};
+        }
+        return {0, false, false, t < 1296 ? -1 : 0};
+    }
+    static Controls stairwellRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : stairwell(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }
@@ -2131,6 +2167,7 @@ class Stage {
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     void setStairs(bool raised, unsigned step);
+    void setTimedDoors(bool visible);
     void advanceStairs(bool raised);
     bool advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight);
     size_t firstCurrent = 0, lastCurrent = 0;
@@ -2450,6 +2487,7 @@ public:
         unsigned step = 3, age = 0;
         bool raised = false;
     } stairs;
+    bool timedDoors = false;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     static constexpr unsigned currentPauseTicks = 0x36 * 10;
     unsigned currentPause = 0;

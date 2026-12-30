@@ -601,12 +601,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
-        if ((c.ghostHouse() || c.ghostSideRoom()) && kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell()) && kind == 0x11c && !word(entry, 6) &&
+            !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.
-        if ((c.ghostHouse() || c.ghostSideRoom()) && kind == 0x26 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell()) && kind == 0x26 && !word(entry, 6) &&
+            !dword(entry, 8)) {
             c.boos.push_back({x + 8, y + 16});
         }
         // Single, initially visible Gesso. Flag-triggered groups and
@@ -746,16 +748,28 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
-            // The event relay maps the floor switches to flag 14.
-            if (c.ghostHouse() && kind == 0xa7 && (event & 255) == 14 && settings == 0x36100010 && (event >> 8) == 2) {
-                c.stairs.event = event >> 8;
+            // Both relays drive the same stairs. Only the switch hidden
+            // in the upper hall's brick also opens the timed doors.
+            if (c.ghostHouse() && kind == 0xa7 && (event & 255) == 14 && settings == 0x36100010) {
+                if ((event >> 8) == 2) {
+                    c.stairs.event = event >> 8;
+                } else if ((event >> 8) == 1) {
+                    c.stairs.doorEvent = event >> 8;
+                }
+            }
+            if (c.ghostHouse() && kind == 0x124 && event == 1 && (settings == 0x200 || settings == 0x301)) {
+                // These destinations are in actor settings, not the
+                // entrance table. Keep their IDs outside the byte range.
+                auto index = unsigned(c.entrances.size());
+                c.entrances.push_back({x, y, 256 + index, c.viewId, 2, 0, settings >> 8, settings & 255, {}, true});
+                c.passages.push_back(index);
             }
             if (kind == 0x8d && settings == (c.batteryHall() ? 0x11000000u : 0x10000000u) && event && event < 256) {
                 c.dunes.push_back({x, y, event});
             } else if (kind == 0x6b && event && event < 256 &&
                        ((settings & ~1u) == 0x100 || (c.batteryHall() && settings == 0x100000))) {
                 c.sandSwitches.push_back({{x, y, event}, bool(settings & 1), false, settings == 0x100000});
-            } else if (kind == 0x123 && !c.ghostHouse() && settings == 0x10000100 && event && event < 256) {
+            } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
         }
@@ -1267,6 +1281,20 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     if (c.stairs.event) {
         require(set == 0x17, "Unknown stair tileset");
+        // The two timed openings occupy empty cells. The six panels
+        // of a regular house door are already in the resident atlas.
+        for (auto index : c.passages) {
+            const auto &entry = c.entrances[index];
+            if (!entry.timed) {
+                continue;
+            }
+            require(c.stairs.doorEvent && entry.x >= c.left && entry.x + 32 <= c.left + c.width &&
+                        entry.y >= c.top + 32 && entry.y + 16 <= c.top + c.height,
+                    "Invalid timed door");
+            for (int i = 0; i < 6; ++i) {
+                require(!t.cells[entry.y / 16 - 2 + i / 2][entry.x / 16 + i % 2], "Occupied timed door");
+            }
+        }
         std::array<u8, 0x3400> images{};
         image(lookup(gTileImageFileIds, set), images.data(), images.size());
         bakeStairs(c, images, writer.used);
@@ -1388,13 +1416,14 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 e.door() && ((room.ironHall() && e.targetArea == 2) || (room.batteryHall() && e.targetArea == 3));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
-            bool house =
-                e.door() && ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1));
-            bool door = e.door() && (arena || passage || house || e.targetArea == room.address.area);
+            bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;
+            bool house = e.door() && !e.timed &&
+                         ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1));
+            bool door = e.door() && (arena || passage || house || stairwell || e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
                 continue;
             }
-            if (door && !arena && !passage && !house) {
+            if (door && !arena && !passage && !house && !stairwell) {
                 auto exit = room.find(e.targetId);
                 if (!exit || (exit->type != 0 && !(room.netTower() && exit->door()))) {
                     continue;
@@ -1405,6 +1434,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             auto exit = target->find(e.targetId);
             if (exit && exit->view == target->viewId && exit->acceptsPassage(door) &&
                 (!arena || target->towerBoss || target->bridge) &&
+                (!stairwell || (target->ghostStairwell() && !exit->type)) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&
                             (target->ghostHouse() || target->ghostSideRoom())))) {
                 rooms.push_back(std::move(target));
