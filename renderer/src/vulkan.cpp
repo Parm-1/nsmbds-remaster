@@ -336,19 +336,28 @@ struct ActorClear {
             return fixed;
         }
         bool compact = region.right - region.left <= 64;
-        auto extra = [&](int delta) {
-            // A jump beyond a whole 16x16 cell often means a new
-            // actor joined the bounds. Do not extrapolate that edge.
-            if (delta <= 0 || delta > 16) {
-                return delta == 0 && scale < 4 ? 2 : 0;
+        auto extra = [&](int delta, bool vertical) {
+            // At 1x a small retreat can reverse before this slot is
+            // reused. Keep the stationary margin for up to half a tile.
+            if (delta <= 0) {
+                return scale < 4 && delta >= (scale == 1 ? -4 : 0) ? 2 : 0;
+            }
+            // A jump beyond a whole cell often means a new actor joined.
+            if (delta > 16) {
+                return 0;
+            }
+            // A slow vertical step near a jump's apex needs less room
+            // than sustained horizontal motion across the course.
+            if (scale == 1 && vertical && delta == 1) {
+                return 16;
             }
             return compact ? std::min(delta * step(), 32) : step();
         };
         auto box = region;
-        box.left -= extra(previous.left - region.left);
-        box.top -= extra(previous.top - region.top);
-        box.right += extra(region.right - previous.right);
-        box.bottom += extra(region.bottom - previous.bottom);
+        box.left -= extra(previous.left - region.left, false);
+        box.top -= extra(previous.top - region.top, true);
+        box.right += extra(region.right - previous.right, false);
+        box.bottom += extra(region.bottom - previous.bottom, true);
         auto area = renderArea(box, scale, 8);
         return pixelsIn(area) <= limit ? area : required;
     }

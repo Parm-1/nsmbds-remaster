@@ -323,6 +323,43 @@ static void changes() {
     CHECK(stable.sceneryDamage().tiles[2] == 0x18 && stable.sceneryDamage().tiles[3] == 0x18);
 }
 
+static void actorClearMotion() {
+    g3::Vulkan gpu(1, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
+                   g3::ColorBuffering::Shared, g3::ActorBatching::Auto);
+    auto terrain = std::make_unique<g3::Terrain>();
+    gpu.loadTerrain(*terrain);
+    g3::Vertex vertices[] = {{{0, 0, 0, 1}, 0, 0, 0xffffffff, 0, 0},
+                             {{8, 0, 0, 1}, 0, 0, 0xffffffff, 0, 0},
+                             {{0, -8, 0, 1}, 0, 0, 0xffffffff, 0, 0}};
+    g3::Index indices[] = {0, 1, 2};
+    auto move = [&](int y) {
+        g3::Actor actor{0, 3, {100, float(y), 1, .5f}};
+        auto before = gpu.terrainStats().actorPixels;
+        gpu.submitTerrain({}, true, std::span(&actor, 1), g3::TerrainDamage::full());
+        auto image = gpu.pixels();
+        auto red = [&](int row) { return unsigned(image[4 * (row * 256 + 100)]); };
+        CHECK(red(y) != 0 && red(y - 1) == 0 && red(y + 8) == 0);
+        return gpu.terrainStats().actorPixels - before;
+    };
+    // The actor spans two tile columns. Moving down one pixel reserves
+    // 16 below it and retains the tile above for a possible reversal.
+    gpu.loadActors(vertices, indices);
+    move(95);
+    CHECK(move(96) == 16 * 32);
+    CHECK(move(95) == 16 * 40);
+    move(94);
+    auto hits = gpu.terrainStats().reusedCommands;
+    CHECK(move(93) == 16 * 32);
+    CHECK(gpu.terrainStats().reusedCommands == hits + 1);
+
+    // Four pixels of retreat keep the upper tile. Five release it.
+    for (int delta : {4, 5}) {
+        gpu.loadActors(vertices, indices);
+        move(96 - delta);
+        CHECK(move(96) == 16u * (delta == 4 ? 48u : 40u));
+    }
+}
+
 static void compactActorPixels() {
     g3::Vulkan gpu(2, false, nullptr, g3::DevicePreference::Performance, g3::WindowTileMode::Auto,
                    g3::ColorBuffering::Shared, g3::ActorBatching::Auto, g3::TerrainThreads::Auto,
@@ -3592,6 +3629,7 @@ int main(int argc, char **argv) {
     projectionPixels(4);
     coveredPixels(1);
     coveredPixels(4);
+    actorClearMotion();
     compactActorPixels();
     sharedActorPixels(g3::ActorBatching::Auto);
     sharedActorPixels(g3::ActorBatching::Instanced);

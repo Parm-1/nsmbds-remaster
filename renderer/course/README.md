@@ -2769,7 +2769,7 @@ With `--actor-clears bounds`, automatic and instanced modes round the visible bo
 | 2× and 3× | 8,192 | 16 | 2 |
 | 4× and higher | 4,096 | 8 | 0 |
 
-The first match within half the budget wins. For a larger match the search normally continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer adds no padding on that edge or on a receding edge. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+The first match within half the budget wins. For a larger match the search normally continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer leaves that edge unpadded. Receding edges normally get no padding. The [1× motion rules](#predicting-actor-movement-at-native-scale) adjust these margins for small movements. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
 
 After a complete search, the slot remembers the rectangle for which its most recent recording was the smallest fit. If the next request covers that rectangle and the same recording still qualifies, a smaller match would also have passed the earlier search. The host can stop after checking the first entry. It still checks the pass flags, pixel budget, bounds and scissors. Promoting a different entry on an early match discards that result.
 
@@ -2802,6 +2802,31 @@ The 16,553-tick headless `ridge` replay submits every tick. The table compares [
 | --- | ---: | ---: | ---: | ---: |
 | 1× | 3,938 | 2,613 | 343,467,008 | 342,379,520 |
 | 4× | 6,298 | 5,093 | 4,281,412,608 | 4,205,812,736 |
+
+#### Predicting actor movement at native scale
+
+At 1× the renderer leaves 16 pixels of room when the top or bottom edge moves outward by one pixel. For example, near the top of a jump this can avoid clearing two extra tile rows. An edge that moves inward by up to four pixels keeps the two-pixel stationary margin. The same command can then cover a small reversal across a tile boundary. [The motion test](tests.cpp) checks the cleared pixels, command reuse and the four-pixel cutoff.
+
+These rules apply when recording a new pass with automatic or instanced batching and `--actor-clears bounds`. They leave the required area, the maximum extra area, the cache size and all scales above 1× unchanged. The viewport and actor geometry stay the same.
+
+The comparison below uses [d5dc85c](https://github.com/Parm-1/nsmbds-remaster/commit/d5dc85c6186d2bf7f865699c0b60f97a4b6f2b17) as the baseline on Linux x86-64 with Mesa llvmpipe. Both players use the same inputs, one shared actor image and 1× rendering. Each row is a separate run. The longer replay includes parts of the shorter ones.
+
+| Replay | Inputs | Fresh recordings before → after | Actor pixels cleared before → after |
+| --- | ---: | ---: | ---: |
+| `haunt-run` | 81,047 | 7,283 → 7,192 | 1,642,867,456 → 1,638,716,800 |
+| `haunt` | 7,426 | 672 → 660 | 71,384,320 → 70,979,520 |
+| `shortcut` | 6,512 | 589 → 564 | 65,796,864 → 66,047,680 |
+| `lagoon` | 4,767 | 511 → 527 | 112,701,440 → 111,413,888 |
+
+On `haunt-run` the CPU recorded 91 fewer scene commands (1.25%) and the actor render areas covered 4,150,656 fewer pixels (0.25%). Both runs submitted 73,267 frames, drew 67,869 actor passes and dispatched 23,207,030 terrain workgroups. The shorter routes show the tradeoff. The secret exit reused more commands with a slightly larger clear area. World 3-3 used more recordings to clear a smaller area. These counters measure work submitted to Vulkan. Measure CPU time, GPU time and power separately on each target.
+
+To repeat the comparison, set `old` to the baseline executable and `rom` to your cartridge dump. The benchmark checks the final pixels and gameplay state before reporting the counters.
+
+```sh
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --previous "$old" \
+  --rom "$rom" --route haunt-run --scale 1 --actor-vertices compact --actor-clears bounds \
+  --terrain-threads 32 --near-mask on --skip-unchanged --runs 1
+```
 
 ### Command reuse through the castle
 
