@@ -4194,21 +4194,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.hasMushroomPlatforms()) {
         drawMushrooms(stage, view);
     }
-    for (auto &coin : stage.starCoins) {
-        static constexpr std::array<std::int16_t, 2> turns[] = {
+    // The inclusive X window spans at most four 128-pixel bands.
+    // Rotate to wrap the two edges exactly as Stage::pickupBand does.
+    if (std::rotr(stage.starCoinBands, int((view.x - 20u) >> 7)) & 15u) {
+        for (auto &coin : stage.starCoins) {
+            static constexpr std::array<std::int16_t, 2> turns[] = {
 #include "spin.inc"
-        };
-        static_assert(std::size(turns) == 64);
-        // The coin moves only along Y. Test its fixed X before copying a pose.
-        int x = coin.spawn.x - int(view.x);
-        if (x < -20 || x > 276) {
-            continue;
-        }
-        float y = float(coin.y) / Body::unit - view.y;
-        if (y >= -16 && y <= 240) {
-            auto &draw = visible.emplace_back(starCoin);
-            draw.anchor = {float(x), y, 1, coin.spawn.behind ? 0.7f : 0.55f};
-            draw.turn = turns[coin.phase == StarCoin::Phase::Spin ? stage.spinningTurn : coin.turn];
+            };
+            static_assert(std::size(turns) == 64);
+            // The coin moves only along Y. Test its fixed X before copying a pose.
+            int x = coin.spawn.x - int(view.x);
+            if (x < -20 || x > 276) {
+                continue;
+            }
+            float y = float(coin.y) / Body::unit - view.y;
+            if (y >= -16 && y <= 240) {
+                auto &draw = visible.emplace_back(starCoin);
+                draw.anchor = {float(x), y, 1, coin.spawn.behind ? 0.7f : 0.55f};
+                draw.turn = turns[coin.phase == StarCoin::Phase::Spin ? stage.spinningTurn : coin.turn];
+            }
         }
     }
     // Select the preloaded bank in the same instance word as the

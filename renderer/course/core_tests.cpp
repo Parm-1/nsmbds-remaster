@@ -4701,10 +4701,14 @@ static void starCoinVisibility(Stage &stage, Models &models) {
     g3::Camera view{512, 256};
     std::vector<StarCoin> saved;
     stage.starCoins.swap(saved);
+    auto savedBands = stage.starCoinBands;
+    stage.starCoinBands = 0;
+    auto leftBase = models.draw(stage, {0, 256}).size();
     auto base = models.draw(stage, view).size();
     auto &coin = stage.starCoins.emplace_back();
     auto check = [&](int x, int y, bool visible) {
         coin.spawn.x = int(view.x) + x;
+        stage.starCoinBands = Stage::pickupBand(coin.spawn.x);
         coin.y = int(view.y) * unit + y;
         auto actors = models.draw(stage, view);
         CHECK(actors.size() == base + unsigned(visible));
@@ -4722,7 +4726,14 @@ static void starCoinVisibility(Stage &stage, Models &models) {
     check(128, -16 * unit, true);
     check(128, 240 * unit, true);
     check(128, 240 * unit + 1, false);
+    // A left margin below zero wraps through band 63. The far
+    // right edge of the same view still reaches band two.
+    view.x = 0;
+    base = leftBase;
+    check(0, 0, true);
+    check(276, 0, true);
     stage.starCoins.swap(saved);
+    stage.starCoinBands = savedBands;
 }
 
 static void plantAndLiftVisibility() {
