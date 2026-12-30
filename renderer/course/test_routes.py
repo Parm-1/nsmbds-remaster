@@ -437,6 +437,8 @@ haunt = route('haunt')
 haunt_run = route('haunt-run')
 snow = route('snow')
 snow_run = route('snow-run')
+tower5 = route('tower5')
+tower5_run = route('tower5-run')
 glide = route('glide')
 glide_run = route('glide-run')
 frost = route('frost')
@@ -489,6 +491,7 @@ assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
 assert snow_run == skipper_run + snow and len(snow_run) == 88509
+assert tower5_run == glide_run + tower5 and len(tower5_run) == 100560
 assert len(glide) == 2312 and len(glide_run) == 93933
 assert glide_run[:len(frost_run)] == frost_run
 assert glide_run[len(frost_run):len(frost_run) + 1407] == glide[:1407]
@@ -552,6 +555,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('gallery', '3-7', 4300, gallery),
                                     ('stairwell', '3-7', 5900, stairwell),
                                     ('snow', '5-1', 2073, snow),
+                                    ('tower5', '5-9', 6627, tower5),
                                     ('glide', '5-3', 2312, glide),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -625,6 +629,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
+                       (tower5, 0xe5aecece), (tower5_run, 0x658b0990),
                        (glide, 0x369db47d), (glide_run, 0xea511e7f),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),

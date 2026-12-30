@@ -694,6 +694,14 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead -= unit / 2;
         entranceStep = false;
     }
+    if (course->liftTower() && !course->scrollPath.empty()) {
+        const auto &start = course->scrollPath.front();
+        cameraX = start.x - 128;
+        cameraY = start.y - 96;
+        scroll.x.pos = cameraX * unit;
+        scroll.y.pos = cameraY * unit;
+        scroll.select(course->scrollPath);
+    }
     if (roomRules.launchCamera) {
         cameraY = course->top + course->height - 192;
         upperFollow = course->walking.upper * unit;
@@ -702,8 +710,10 @@ void Stage::place(const Course::Entrance *entry) {
     if (course->ironHall() || (course->beachCourse() && entranceStep)) {
         cameraY = course->top + course->height - 192;
     }
-    if (course->ironHall()) {
+    if (!course->ironBalls.empty()) {
         ironBalls.reserve(course->ironBalls.size());
+    }
+    if (course->ironHall()) {
         advanceIronBalls(viewOrigin().x);
     }
     for (size_t i = 0; i < batteries.size(); ++i) {
@@ -717,7 +727,7 @@ void Stage::place(const Course::Entrance *entry) {
             w.active = w.hub.x <= cameraX + 448 && w.hub.y >= cameraY - 192;
         }
     }
-    if (course->bridge || course->netArena()) {
+    if (course->bridge || course->netArena() || course->liftArena()) {
         cameraX = course->left;
         cameraLead = 0;
         leadLimited = true;
@@ -3461,6 +3471,14 @@ void Stage::advanceIronBalls(int viewX) {
         }
         if (hit & Stopped) {
             p.y &= -tileSize;
+        } else if (!hit && course->liftTower() && !lifts.empty()) {
+            const auto &lift = lifts.front();
+            int x = p.x - lift.left();
+            if (lift.active && x >= 0 && x <= lift.origin.width * unit && p.y - p.vy <= lift.previousTop + unit &&
+                p.y >= lift.top()) {
+                p.y = lift.top();
+                return true;
+            }
         }
         return hit != 0;
     };
@@ -3534,12 +3552,17 @@ void Stage::advanceIronBalls(int viewX) {
             return;
         }
     }
+    bool rising = course->liftTower();
     std::erase_if(ironBalls, [&](const IronBall &ball) {
+        if (rising && ball.body.row() > cameraY + 304) {
+            return true;
+        }
         // IsBoundsOutsideViewPadded adds 80 pixels to the half-width.
         int pad = 80 + (ball.large ? 144 : 128);
         return ball.body.x < (viewX - pad) * unit || ball.body.x > (viewX + 256 + pad) * unit;
     });
-    while (nextBall < course->ironBalls.size() && course->ironBalls[nextBall].activationX() <= viewX) {
+    while (nextBall < course->ironBalls.size() && (rising ? course->ironBalls[nextBall].y + 64 >= cameraY
+                                                          : course->ironBalls[nextBall].activationX() <= viewX)) {
         const auto &spawn = course->ironBalls[nextBall++];
         int speed = (spawn.large ? gBigIronBallVelocityXByRow : gVelocityXByIndexAndSide)[spawn.speed][!spawn.right];
         auto &ball = ironBalls.emplace_back(IronBall{{spawn.x * unit, spawn.y * unit, speed}, speed, spawn.large});
@@ -4646,6 +4669,9 @@ void Stage::advanceBones(int viewY, bool diving) {
         b.vx = k.turn || k.down ? 0 : gKaronVelocityXByFacing[k.direction < 0];
         b.vy = std::min(4 * unit, b.vy + 0x300);
         move<Probes::CenterFoot>(b);
+        if (!b.grounded && course->liftTower()) {
+            landOnLift(b, old.y, false);
+        }
         // Karon has a single floor sensor and turns in place when
         // the next step would take it off the supporting line.
         if (!b.grounded) {
@@ -4908,6 +4934,11 @@ void PathScroll::select(std::span<const Course::ScrollPoint> points) {
     // FX_Atan2Idx uses seven fractional bits for the slope, unlike
     // the more precise angle lookup used by the player and enemies.
     int dx = b.x - a.x, dy = b.y - a.y;
+    if (!dx && dy < 0) {
+        y.target = -a.speed;
+        y.step = a.acceleration;
+        return;
+    }
     int index = std::min(dx, dy) * 128 / std::max(dx, dy);
     int angle = gAngleByRatioTable[index * 8];
     auto [c, s] = turnAt(dx < dy ? 0x4000 - angle : angle);
@@ -4927,20 +4958,30 @@ void PathScroll::Axis::advance(int limit) {
 }
 
 void PathScroll::advance(const Course &room) {
-    // The supported path travels right and down. Keep subpixel
-    // positions through all scroll steps, including the final descent.
+    // Keep subpixel positions through every bend.
     auto &path = room.scrollPath;
     if (segment + 1 == path.size()) {
         return;
     }
-    x.advance((room.left + room.width - 256) * unit);
-    y.advance((room.top + room.height - 192) * unit);
     auto point = path[segment + 1];
-    if (x.pos >= (point.x - 128) * unit && y.pos >= (point.y - 96) * unit) {
-        ++segment;
-        if (segment + 1 < path.size()) {
-            select(path);
+    if (room.liftTower()) {
+        // The tower's nine path points drive the camera independently
+        // of the lift, which only moves after its first rider lands.
+        y.velocity += std::clamp(y.target - y.velocity, -y.step, y.step);
+        y.pos = std::max(y.pos + y.velocity, room.top * unit);
+        if (y.pos > (point.y - 96) * unit) {
+            return;
         }
+    } else {
+        x.advance((room.left + room.width - 256) * unit);
+        y.advance((room.top + room.height - 192) * unit);
+        if (x.pos < (point.x - 128) * unit || y.pos < (point.y - 96) * unit) {
+            return;
+        }
+    }
+    ++segment;
+    if (segment + 1 < path.size()) {
+        select(path);
     }
 }
 
@@ -8292,6 +8333,12 @@ void Stage::step(Controls input) {
         }
         if (!course->lifts.empty()) {
             advanceLifts(old.x, before.y);
+            // Apply the same ceiling trap as a rising stone. Test the
+            // carried position, after the old floor has been sampled.
+            if (riding && course->liftTower() && p.y < before.y && (flags(p.x, p.y - height()) & solid)) {
+                die();
+                return;
+            }
             if (riding && slideFall && course->stairs.event) {
                 // Lift contacts arrive after the tile landing checks.
                 // Coasting preserves the slide. Opposing input starts

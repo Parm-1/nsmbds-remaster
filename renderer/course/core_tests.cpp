@@ -1671,6 +1671,28 @@ static void skyLiftMechanics() {
     }
     CHECK(scroll.segment == 2 && scroll.x.pos == 32 * u && scroll.y.pos == 16 * u);
 
+    // The rider controls the lift start. The camera uses its own
+    // rate and stops at the top even with a fractional step left.
+    MovingLift climbing{{L::Climb, 48, 112, 160, 9, -1, u / 2}};
+    CHECK(!climbing.advance() && climbing.top() == 112 * u);
+    climbing.started = true;
+    CHECK(!climbing.advance() && climbing.top() == 112 * u - u / 2);
+    for (int i = 0; i < 20; ++i) {
+        climbing.advance();
+    }
+    CHECK(climbing.top() == 103 * u && climbing.left() == 48 * u);
+    room->address = {5, 9, 1};
+    room->scrollPath = {{128, 112, u, u / 4}, {128, 104, u / 2, u / 8}, {128, 96, 0, 0}};
+    scroll = {};
+    scroll.y.pos = 16 * u;
+    scroll.select(room->scrollPath);
+    scroll.advance(*room);
+    CHECK(scroll.y.pos == 16 * u - u / 4 && scroll.y.velocity == -u / 4 && !scroll.x.pos);
+    for (int i = 0; i < 42; ++i) {
+        scroll.advance(*room);
+    }
+    CHECK(scroll.segment == 2 && !scroll.x.pos && !scroll.y.pos);
+
     // A sustained landing generates only one pulse. A second
     // compression requires release and recovery of the bellows.
     Bellows pump;
@@ -8592,6 +8614,82 @@ static void glideRetry(const Cartridge &cart) {
     CHECK(!s.starCoinMask && !s.atCheckpoint() && s.deaths == 1);
 }
 
+static Address tower5Route(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1,1,1} : Address{5,9,1});
+    if(linked)level.preloadNext(cart,24);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::glideRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::glideRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.canAdvance() && s.advance());
+    }
+    CHECK(s.room().liftTower() && s.room().ironBalls.size() == 8 && s.dryBones.size() == 7);
+    CHECK(s.room().scrollPath.size() == 9 && s.room().lifts.size() == 1);
+    unsigned hash = 2166136261u, riding = 0, balls = 0, large = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::tower5Ticks; ++t) {
+        s.step(Controls::tower5(t));
+        auto view = s.camera();
+        CHECK(!s.dying() && !s.deaths && !s.transform);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        if (s.room().liftTower() && t < 5300) {
+            auto feet = s.player.row() - int(view.y);
+            CHECK(feet >= 32 && feet <= 192);
+        }
+        riding += s.onBoard();
+        if (!s.lifts.empty()) {
+            mix(s.lifts.front().top());
+        }
+        for (const auto &a : s.ironBalls) {
+            ++balls;
+            large += a.large;
+            mix(a.body.x);
+            mix(a.body.y);
+            mix(a.angle);
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0x0136d690u : 0x0bf10ec8u));
+    CHECK(riding == 3780 && balls == 9920 && large == 1759);
+    CHECK(s.cleared() && !s.atCheckpoint() && s.doors == 1 && !s.transfers && !s.canAdvance());
+    CHECK(s.room().liftArena() && s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 84u : 12u));
+    CHECK(s.completedStars == (linked ? 19u : 0u) && s.starCoinMask == 2 && s.stomps == 3);
+    CHECK(!s.seconds() && s.goal.timeBonus == 18600 && s.player.column() == 353 && s.player.row() == 464);
+    return s.room().address;
+}
+
+static void tower5Retry(const Cartridge &cart) {
+    Level level(cart, {5, 9, 1});
+    Stage s(level);
+    // The first ball emerges from the channel beyond the right edge.
+    // Standing still on the rising line must take a hit.
+    for (unsigned t = 0; t <= 438; ++t) {
+        s.step({});
+        CHECK(s.dying() == (t == 438));
+    }
+    for (int i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.deaths == 1 && !s.atCheckpoint() && s.ironBalls.empty());
+    CHECK(s.camera().y == 2624 && s.player.row() == 2752 && s.lifts.empty());
+    s.step({});
+    CHECK(s.lifts.size() == 1 && s.lifts.front().started && s.onBoard() && s.camera().y == 2623);
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8609,8 +8707,11 @@ static void courseCoverage(const Cartridge &cart) {
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
     glideRetry(cart);
-    glideRoute(cart,false);
-    clears.push_back(glideRoute(cart,true));
+    glideRoute(cart, false);
+    clears.push_back(glideRoute(cart, true));
+    tower5Retry(cart);
+    tower5Route(cart, false);
+    clears.push_back(tower5Route(cart, true));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -8632,7 +8733,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=glide-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=tower5-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 

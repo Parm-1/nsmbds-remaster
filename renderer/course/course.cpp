@@ -725,7 +725,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The castle water controller sits two tiles left of its
         // viewport. Its height describes the entire hall.
         bool waterLine = kind == 0xe7 && c.skewerHall();
-        if ((!waterLine && x < c.left) || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
+        // The shaft has launch channels outside both view edges. Only
+        // iron balls start there, on ledges up to two tiles away.
+        bool channel = c.liftTower() && (kind == 0x66 || kind == 0x73);
+        if ((!waterLine && x < c.left - (channel ? 32 : 0)) || y < c.top - margin ||
+            x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height) {
             continue;
         }
         if (c.snow && !word(entry, 6)) {
@@ -839,7 +843,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.pendulum = Course::Pendulum{x, y, 4 + std::min(4, int(settings & 15))};
             }
         }
-        if ((c.ironHall() || c.batteryHall()) && (kind == 0x66 || kind == 0x73)) {
+        if ((c.ironHall() || c.batteryHall() || c.liftTower()) && (kind == 0x66 || kind == 0x73)) {
             auto event = word(entry, 6);
             auto settings = dword(entry, 8);
             bool large = kind == 0x73;
@@ -936,7 +940,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             Course::Spawn pump{base.x + (dx + (dx < 0 ? -2 : 3)) * 16, base.y - dy * 16};
             c.bellows = {base, pump, (settings >> 20) & 15, settings & 15};
         }
-        if (c.skyLiftCourse() && kind == 0xda && !word(entry, 6) && dword(entry, 8) == 0x20101) {
+        if (c.liftTower() && kind == 0x4e && !word(entry, 6) && dword(entry, 8) == 0x110000d) {
+            // RiderStartedQuad bit 20 stops the origin at y=296.
+            // The collision line sits eight pixels above the origin.
+            unsigned param = dword(entry, 8);
+            int width = ((param & 15) + 1) * 16;
+            c.lifts.push_back({Course::Lift::Climb, x - width / 2, y, width, y - 288, -1, 0x1000 >> (param >> 24)});
+        }
+        if (kind == 0xda && !word(entry, 6) &&
+            ((c.skyLiftCourse() && dword(entry, 8) == 0x20101) || (c.liftTower() && dword(entry, 8) == 0x20000))) {
             // StartPathScroll selects a path by ID. Block 9 contains
             // progress markers, while blocks 10 and 12 drive the camera.
             auto paths = block(10);
@@ -948,10 +960,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 for (size_t k = 0; k < points.size(); k += 16) {
                     Course::ScrollPoint node{word(points, k), word(points, k + 2), int(dword(points, k + 4)),
                                              int(dword(points, k + 8))};
-                    require((!k || (node.x > c.scrollPath.back().x && node.y >= c.scrollPath.back().y)) &&
-                                node.speed >= 0 && node.speed <= 0x10000 && node.acceleration >= 0 &&
-                                node.acceleration <= 0x10000,
-                            "Unsupported camera path segment");
+                    require(
+                        (!k || (c.liftTower() ? node.x == c.scrollPath.back().x && node.y < c.scrollPath.back().y
+                                              : node.x > c.scrollPath.back().x && node.y >= c.scrollPath.back().y)) &&
+                            node.speed >= 0 && node.speed <= 0x10000 && node.acceleration >= 0 &&
+                            node.acceleration <= 0x10000,
+                        "Unsupported camera path segment");
                     c.scrollPath.push_back(node);
                 }
                 break;
@@ -1139,7 +1153,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // so a masked boss never falls back to the unmasked AI.
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            bool fast = settings == 0x211 && c.netArena();
+            bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
             if (fast || (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
                 c.towerBoss = Course::TowerSpawn{x + 8, y + 16, fast};
@@ -1268,7 +1282,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     std::ranges::sort(c.beetles, {}, &Course::BeetleSpawn::x);
     std::ranges::sort(c.skewers, {}, &Course::Skewer::x);
-    std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
+    if (c.liftTower()) {
+        std::ranges::stable_sort(c.ironBalls, std::greater{}, &Course::IronBall::y);
+    } else {
+        std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
+    }
     if (!c.groundPlants.empty()) {
         readPlantHeads(c);
     }
@@ -1556,6 +1574,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().iceHills()) {
+            following = std::make_unique<Level>(cart, Address{5, 9, 1});
         } else if (start().frostCourse()) {
             following = std::make_unique<Level>(cart, Address{5, 3, 1});
         } else if (start().snowCourse()) {
@@ -1637,7 +1657,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             bool arena = e.door() && room.address.area == 1 &&
                          ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
-                          (room.secondTower() && e.targetArea == 3) || (room.netTower() && e.targetArea == 2));
+                          (room.secondTower() && e.targetArea == 3) ||
+                          ((room.netTower() || room.liftTower()) && e.targetArea == 2));
             bool passage = e.door() && (((room.ironHall() || room.skewerHall()) && e.targetArea == 2) ||
                                         (room.batteryHall() && e.targetArea == 3));
             // The side rooms share an area but use separate views. Match

@@ -29,7 +29,7 @@ int MovingLift::top(int index) const {
     if (origin.axis == L::Stream) {
         return origin.y * unit + origin.direction * (offset + (index * origin.range - 16) * unit);
     }
-    return origin.y * unit + (origin.axis == L::Vertical ? origin.direction * offset : 0);
+    return origin.y * unit + ((origin.axis == L::Vertical || origin.axis == L::Climb) ? origin.direction * offset : 0);
 }
 
 // The moving quads accelerate away from either end, with a minimum
@@ -43,6 +43,12 @@ int MovingLift::advance() {
         return origin.speed;
     }
     int distance = origin.range * unit;
+    if (origin.axis == L::Climb) {
+        if (started) {
+            offset = std::min(offset + origin.speed, distance);
+        }
+        return 0;
+    }
     if (origin.axis == L::Stream) {
         offset += origin.speed;
         if (offset >= distance) {
@@ -327,6 +333,9 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
     }
     if (!support) {
         return false;
+    }
+    if (controlled && support->origin.axis == L::Climb) {
+        support->started = true;
     }
     if (controlled && support->origin.axis == L::Rider) {
         if (!liftSpeed && support->carry && b.vx > 0) {

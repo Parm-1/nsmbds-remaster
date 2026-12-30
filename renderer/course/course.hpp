@@ -52,6 +52,12 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool liftTower() const {
+        return address.world == 5 && address.course == 9 && address.area == 1;
+    }
+    bool liftArena() const {
+        return address.world == 5 && address.course == 9 && address.area == 2;
+    }
     bool iceHills() const {
         return address.world == 5 && address.course == 3 && address.area == 1;
     }
@@ -129,7 +135,7 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || liftTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -461,7 +467,7 @@ struct Course {
     };
     std::vector<ScrollLimit> scrollLimits;
     struct Lift {
-        enum Axis { Vertical, Horizontal, Stream, Rider } axis;
+        enum Axis { Vertical, Horizontal, Stream, Rider, Climb } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
         int direction, speed; // course-space sign and fixed12 speed
         int margin() const {

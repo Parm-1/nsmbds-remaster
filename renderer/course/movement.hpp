@@ -374,7 +374,7 @@ struct Controls {
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
-               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks;
+               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == glideRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1515,6 +1515,88 @@ struct Controls {
     }
     static Controls glideRun(unsigned t) {
         return t < frostRunTicks ? frostRun(t) : iceHills(t - frostRunTicks, true);
+    }
+    static constexpr unsigned tower5Ticks = 6627, tower5RunTicks = glideRunTicks + tower5Ticks;
+    static Controls tower5(unsigned tick) {
+        static constexpr Run inputs[] = {
+            // Ride the central lift, jumping across incoming iron balls.
+            {427, 0},
+            {9, 1, true},
+            {3, 1},
+            {324, 0},
+            {25, 1, true},
+            {24, 1},
+            {293, 0},
+            {25, 0, true},
+            {387, 0},
+            {36, 0, true},
+            {187, 0},
+            {25, 1, true},
+            {9, 1},
+            {221, 0},
+            {25, 1, true},
+            {24, 1},
+            {132, 0},
+            // Cross for the middle Star Coin as the lift passes it.
+            {9, -1, true},
+            {40, -1},
+            {95, 0},
+            {9, 1, true},
+            {40, 1},
+            {296, 0},
+            {16, -1, true},
+            {14, 0},
+            {19, -1},
+            {16, 0},
+            {12, 1, true},
+            {13, 0, true},
+            {97, 0},
+            {58, -1},
+            // Use the narrow left platforms to get above the large ball.
+            {130, 0},
+            {25, 1, true},
+            {75, 0},
+            {27, -1, true},
+            {5, 0},
+            {16, 0, true},
+            {359, 0},
+            {25, 0, true},
+            {55, 0},
+            {25, -1, true},
+            {14, -1},
+            // Cross under the divider before the lift reaches it.
+            {184, 0},
+            {8, 1, true},
+            {24, 1},
+            {16, 1, true},
+            {24, 0},
+            {8, 1, true},
+            {16, -1, true},
+            {8, 1, true},
+            {659, 0},
+            {25, -1, true},
+            {24, -1},
+            {118, 0},
+            {25, 1, true},
+            {14, 1},
+            // Wait for the top stop and jump back toward the arena door.
+            {341, 0},
+            {33, -1, true},
+            {67, 0},
+            {26, 0, true},
+            {124, 0, false, -1},
+            // Stomp the first approach and pound the second.
+            {376, 0},
+            {15, 0, true},
+            {194, 0},
+            {18, 0, true},
+            {6, 0, false, 1},
+            {608, 0},
+        };
+        return sprint<inputs>(tick);
+    }
+    static Controls tower5Run(unsigned tick) {
+        return tick < glideRunTicks ? glideRun(tick) : tower5(tick - glideRunTicks);
     }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
