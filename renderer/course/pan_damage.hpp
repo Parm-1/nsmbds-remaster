@@ -31,9 +31,20 @@ class PanDamage {
     // Repeat the first 24 rows so a whole LCD view fits across the seam.
     struct Map {
         using Edges = std::array<std::uint64_t, 64 + 24>;
+        // Start a 64-column row at column 0 or 32. Select a half
+        // once per band so each scan of the masks needs only a shift.
+        struct Masks {
+            Edges rows, wrapped;
+            void prepare() {
+                std::copy_n(rows.begin(), 24, rows.begin() + 64);
+                for (unsigned r = 0; r < rows.size(); ++r) {
+                    wrapped[r] = std::rotr(rows[r], 32);
+                }
+            }
+        };
         // One horizontal mask per starting column within a character.
-        std::array<Edges, 8> across;
-        Edges down;
+        std::array<Masks, 8> across;
+        Masks down;
         std::array<std::uint16_t, 512> run;
     } maps[2];
 
@@ -64,19 +75,19 @@ class PanDamage {
     using Background = Footprints<Map::Edges, true>;
     // Mixed characters belong to neither set.
     Background opaque, blank;
-    // A 128x64 camera region needs a 32x17-cell window. Each 16x16
+    // The foreground window holds 32x17 cells. Each 16x16
     // cell supplies four independent bits, one per 8x8 character.
     // The low two bits of each byte are a pair of characters. Pack
     // four cells together to get one byte each of upper and lower
     // occupancy, two for the common solid colour and two for strips
     // that repeat across a row but may vary between scanlines.
     std::array<std::uint64_t, std::extent_v<decltype(g3::Terrain::panels)>> ink;
-    unsigned cached = ~0u;
+    unsigned originX = 0, originY = 0;
+    bool haveWindow = false;
     bool hasFill = false;
     bool haveForeground = false;
-    // The foreground window changes only when the camera crosses a
-    // 128x64 boundary or a cell is edited. Reduce neighbouring characters
-    // once per window so a pan needs only one shift per row and view.
+    // Reduce neighbouring characters once per window so a pan needs
+    // only one shift per row and view. A cell edit retires the window.
     using Window = std::array<std::uint64_t, 34>;
     Footprints<Window, false> occupancy;
     Footprints<Window, true> fillTiles;
@@ -149,9 +160,9 @@ class PanDamage {
             if (uniform(row) && uniform(next)) {
                 const auto &tile = profile(row[0]);
                 for (auto &edge : m.across) {
-                    edge[y] = tile.width[0] == 8 ? 0 : ~std::uint64_t{};
+                    edge.rows[y] = tile.width[0] == 8 ? 0 : ~std::uint64_t{};
                 }
-                m.down[y] = changesDown(row[0], next[0], tile) ? ~std::uint64_t{} : 0;
+                m.down.rows[y] = changesDown(row[0], next[0], tile) ? ~std::uint64_t{} : 0;
                 if constexpr (layerIndex == 1) {
                     opaque.single[y] = tile.opaque ? ~std::uint64_t{} : 0;
                     blank.single[y] = tile.blank ? ~std::uint64_t{} : 0;
@@ -223,10 +234,10 @@ class PanDamage {
             std::uint64_t mask = ~std::uint64_t{};
             for (unsigned k = 0; k < 8; k++) {
                 mask ^= toggle[k] * copies;
-                m.across[k][y] = mask;
+                m.across[k].rows[y] = mask;
             }
 
-            m.down[y] = down * copies;
+            m.down.rows[y] = down * copies;
             if constexpr (layerIndex == 1) {
                 opaque.single[y] = solid * copies;
                 blank.single[y] = empty * copies;
@@ -234,9 +245,9 @@ class PanDamage {
         }
 
         for (auto &a : m.across) {
-            std::copy_n(a.begin(), 24, a.begin() + 64);
+            a.prepare();
         }
-        std::copy_n(m.down.begin(), 24, m.down.begin() + 64);
+        m.down.prepare();
         // Join matching rates across the map seam. The scanlines on
         // either side can form one complete tile row, even on a layer
         // with a different rate elsewhere.
@@ -279,20 +290,21 @@ class PanDamage {
         return step;
     }
 
-    // Vertical damage can include a 33rd column. Keep it through the
-    // rotation, and read a second row only when the sample crosses one.
+    // A vertical step at a fractional tile position can touch column 33.
+    // Even at the maximum shift of 31, the selected half has 33 bits
+    // left. X may cross 512 on the last sample of a horizontal step.
     struct Sample {
         const std::uint64_t *row;
         unsigned shift;
         bool extraY;
-        Sample(const Map::Edges &edges, unsigned x, unsigned y, bool extra)
-            : row(edges.data() + y / 8), shift(x / 8), extraY(extra) {}
+        Sample(const Map::Masks &edges, unsigned x, unsigned y, bool extra)
+            : row(((x & 256u) ? edges.wrapped : edges.rows).data() + y / 8), shift((x / 8) & 31), extraY(extra) {}
         std::uint64_t operator()(unsigned r) const {
             auto bits = row[r];
             if (extraY) {
                 bits |= row[r + 1];
             }
-            return std::rotr(bits, shift);
+            return bits >> shift;
         }
     };
 
@@ -663,7 +675,7 @@ class PanDamage {
             const auto &cells = terrain->cells[(row + y) & 255];
             std::uint64_t upper = 0, lower = 0, topFill = 0, bottomFill = 0;
             std::uint64_t topStrip = 0, bottomStrip = 0;
-            // The cache starts on an eight-cell boundary, so a group
+            // The cache starts on a four-cell boundary, so a group
             // of four cannot straddle the right edge of the cell map.
             for (unsigned x = 0; x < 32; x += 4) {
                 const auto *p = cells + ((column + x) & 511);
@@ -895,7 +907,7 @@ public:
     }
 
     void invalidate() {
-        cached = ~0u;
+        haveWindow = false;
         haveForeground = false;
     }
 
@@ -920,16 +932,18 @@ public:
             panBands(before, after, dx, dy, changed, scroll);
         }
 
-        unsigned x = (left & 8191) >> 7, y = (top & 4095) >> 6;
-        unsigned key = x | (y << 6);
-        if (key != cached) {
-            fill(x * 8, y * 4);
-            cached = key;
+        // A 512x272 window leaves 256x80 pixels beyond one LCD. Keep it
+        // while both views fit. Unsigned offsets also cover a window
+        // starting just before map coordinate zero, where fill wraps.
+        if (!haveWindow || left - originX > 256 - dx || top - originY > 80 - dy) {
+            // Align the trailing edge to four cells. Leave most space in
+            // the direction of travel and some vertical slack for jumps.
+            originX = after.x < before.x ? ((before.x + 63u) & ~63u) - 256u : left & ~63u;
+            originY = (top - (after.y < before.y ? 48u : 16u)) & ~15u;
+            fill(originX / 16, originY / 16);
+            haveWindow = true;
         }
-        // A diagonal step can skip corners of the bounding rectangle.
-        // Sample the two views separately. Each stays within the first
-        // 49 columns of the window, so no horizontal wrap is needed.
-        unsigned originX = left & ~127u, originY = top & ~63u;
+        // Sample the two footprints separately on a diagonal step.
         unsigned x0 = before.x - originX, y0 = before.y - originY;
         unsigned x1 = after.x - originX, y1 = after.y - originY;
         // On consecutive pans, empty still describes the previous

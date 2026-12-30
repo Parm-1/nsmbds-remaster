@@ -3221,6 +3221,94 @@ static void nearCoverage() {
     CHECK(update(257, 321) == expected);
 }
 
+static void wrappedPanColumns() {
+    // At a seven-pixel offset the right edge samples a 33rd character.
+    // Exercise both halves of the mask and both directions across X=512.
+    for (unsigned x : {255u, 511u}) {
+        auto t = std::make_unique<g3::Terrain>();
+        auto &layer = t->layers[0];
+        layer.verticalRate = 4096;
+        for (auto &rate : layer.rows) {
+            rate.horizontalRate = 4096;
+        }
+        std::fill_n(t->characters + 32768 + 64, 64, 1);
+        t->distant[((x + 255) / 8) & 63] = 1;
+        FrameChanges tracker(*t);
+        auto step = [&](unsigned left, unsigned top) {
+            CHECK(tracker.updateScene({left, top}, {}, false));
+            return tracker.sceneryDamage().tiles[0];
+        };
+        step(x, 0);
+        CHECK(step(x, 1) == 0x80000000u);
+        CHECK(step(x, 0) == 0x80000000u);
+        CHECK(step(x + 8, 0) == 0xc0000000u);
+        CHECK(step(x, 0) == 0xc0000000u);
+    }
+}
+
+static void foregroundPanWindow() {
+    auto t = std::make_unique<g3::Terrain>();
+    t->characters[20 * 64] = 1;
+    for (unsigned id = 0; id < 16; ++id) {
+        for (unsigned q = 0; q < 4; ++q) {
+            t->panels[id][q] = (id >> q & 1) ? 20 : 0;
+        }
+    }
+    for (unsigned r = 0; r < 256; ++r) {
+        for (unsigned c = 0; c < 512; ++c) {
+            t->cells[r][c] = (r * 7 + c * 3 + (c >> 2)) & 15;
+        }
+    }
+    // Inspect the four corners in map coordinates, independently of
+    // window placement. With no background, only old and new ink matter.
+    auto ink = [&](unsigned left, unsigned top) {
+        g3::TerrainDamage result;
+        for (unsigned r = 0; r < 24; ++r) {
+            for (unsigned c = 0; c < 32; ++c) {
+                for (unsigned y : {top + 8 * r, top + 8 * r + 7}) {
+                    for (unsigned x : {left + 8 * c, left + 8 * c + 7}) {
+                        auto id = t->cells[(y / 16) & 255][(x / 16) & 511];
+                        if (t->panels[id][(y / 8 & 1) * 2 + (x / 8 & 1)]) {
+                            result.tiles[r] |= 1u << c;
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    };
+    for (unsigned start : {0u, 4032u}) {
+        FrameChanges tracker(*t);
+        unsigned x = 2 * start, y = start;
+        tracker.updateScene({x, y}, {}, false);
+        auto old = ink(x, y);
+        auto step = [&](int dx, int dy) {
+            x += dx;
+            y += dy;
+            CHECK(tracker.updateScene({x, y}, {}, false));
+            auto now = ink(x, y);
+            for (unsigned r = 0; r < 24; ++r) {
+                CHECK(tracker.emptyForeground().tiles[r] == ~now.tiles[r]);
+                CHECK(tracker.sceneryDamage().tiles[r] == (old.tiles[r] | now.tiles[r]));
+            }
+            old = now;
+        };
+        // Reach the last in-window column and row, cross each boundary
+        // by one pixel and return through the map seams.
+        for (unsigned i = 0; i < 31; ++i) {
+            step(8, 2);
+        }
+        step(7, 1);
+        step(1, 1);
+        step(1, 0);
+        step(0, 1);
+        for (unsigned i = 0; i < 32; ++i) {
+            step(-8, -2);
+        }
+        step(-1, -1);
+    }
+}
+
 static void repeatedBackgroundRows() {
     for (unsigned layer : {0u, 1u}) {
         auto t = std::make_unique<g3::Terrain>();
@@ -8745,6 +8833,8 @@ int main(int argc, char **argv) {
     parallaxOffsets();
     scrollOffsets();
     nearCoverage();
+    wrappedPanColumns();
+    foregroundPanWindow();
     repeatedBackgroundRows();
     consecutivePans();
     verticalPanCoverage();
