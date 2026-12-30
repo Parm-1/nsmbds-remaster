@@ -1268,6 +1268,28 @@ Opening and closing a door touch the same tiles between adjacent phases. The tra
 
 A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instructions before caching and 303,601,956 after, a 3.0% reduction. The measured loop included simulation, camera updates, model selection and scenery tracking over 79,521 updates. It excluded loading and Vulkan submission. The tracker grew by 2,696 bytes on this build. Treat this as a CPU instruction count. Frame time and energy use depend on the device.
 
+### World 3 Castle skewers
+
+Press Enter after the normal Ghost House exit, or start directly with `--play --course 3-9`. The secret exit stays separate. This is a checkpoint playtest. The Whomps, swinging rope and boss encounter beyond the checkpoint still need work. The castle does not count toward the 20 verified clears.
+
+Wait for the first ceiling skewer to retract, run across the first two pits, and brake on the narrow ledge between the third and fourth skewers. After the next stroke, jump the step, cross the Dry Bones platform and jump from the edge over the water. Turning back under the ceiling skewer after the checkpoint provides a quick respawn test.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-9 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route skewers --frames 960 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-skewers "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-skewers "$rom" --scale 4 --compact
+```
+
+| Native replay | Updates | Start | At the checkpoint |
+| --- | ---: | --- | --- |
+| `skewers` | 960 | Castle entrance | Small, 6 coins |
+| `skewers-run` | 82,007 | World 1-1 | Super, 33 coins, 18 Star Coins |
+
+Both finish at (1412, 448) with 479 seconds left. The linked replay includes the preceding 81,047 updates of `haunt-run`. Use `--verify-skewers-run` for a full redraw comparison across the entire chain. The two castle replays test the native implementation. Their inputs and collision timing still need comparison with the DS game.
+
+The [course loader](course.cpp) reads 11 downward and five upward skewers and orders them by X at load time. The [simulation](movement.cpp) advances the active group once per update. It uses the [original medium curve and return step](../../src/ov120/i_test_kui.cpp), separate shaft and tapered tip contacts, and a shared clock that resets when the last member leaves. [Model loading](models.cpp) applies the original node scale and texture wrapping once. Both directions reuse the same 64 × 448 mesh and texture on Vulkan. The [core tests](core_tests.cpp) check the first seven hazards through the checkpoint, carried progress and the retry path.
+
 ### World 3 Ghost House
 
 The normal exit from World 3-3 leads to the Ghost House, course `3-7` in the cartridge tables. Run along the lower passage and jump on the orange switch. Double back to the ledge and jump right up the steps. When the switch expires, the far staircase turns into a steep slide. Jump the pit at the bottom to reach the first interior door.

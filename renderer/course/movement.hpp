@@ -373,7 +373,7 @@ struct Controls {
                tick == ridgeTicks || tick == skyTicks || tick == castleClearTicks || tick == dunesTicks ||
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
-               tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks;
+               tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1396,6 +1396,21 @@ struct Controls {
     static Controls hauntRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : haunt(tick - lagoonRunTicks);
     }
+    // World 3-Castle. Wait for the opening stroke, brake on the
+    // ledge between the third and fourth skewers, then clear the pool.
+    static constexpr unsigned skewerTicks = 960, skewerRunTicks = hauntRunTicks + skewerTicks;
+    static Controls skewers(unsigned t) {
+        if (t < 188) {
+            return {};
+        }
+        int direction = t < 423 || t >= 671 ? 1 : t < 452 ? -1 : 0;
+        bool jump = (t >= 215 && t < 223) || (t >= 298 && t < 313) || (t >= 417 && t < 437) || (t >= 695 && t < 719) ||
+                    (t >= 787 && t < 794) || (t >= 880 && t < 910);
+        return {direction, true, jump};
+    }
+    static Controls skewerRun(unsigned t) {
+        return t < hauntRunTicks ? hauntRun(t) : skewers(t - hauntRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -2156,7 +2171,7 @@ class Stage {
         bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop;
+            timedTerrain, rightStop, skewers;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterTimedDoor(const Body &before);
@@ -2271,6 +2286,7 @@ class Stage {
     bool advanceStones(Course::ViewOrigin view, const Body &before, int wallDirection = 0, bool entrancePass = false);
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
+    void advanceSkewers(int viewX, bool contact);
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
@@ -2516,6 +2532,13 @@ public:
     std::vector<LavaBubble> bubbles;
     std::vector<MovingStone> stones;
     std::vector<unsigned> activeStones;
+    // ITestKuiGroup allows twelve live members. The sorted corridor
+    // window holds only active tips, in fixed-point course coordinates.
+    struct SkewerGroup {
+        unsigned first = 0, count = 0, age = 0;
+        std::array<int, 12> tips{};
+        bool started = false;
+    } skewers;
     std::vector<DryBones> dryBones;
     struct {
         bool driven = false, active = false, diving = false;

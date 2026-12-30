@@ -6737,6 +6737,85 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
 
 // Continue the stairwell replay to the normal Ghost House exit. The
 // reference is the USA cartridge after the preceding 19 normal clears.
+static void skewerMotion() {
+    constexpr int u = Body::unit;
+    Course::Skewer spike{128, 352, 128, 128, false, false};
+    CHECK(spike.extension(0) == u && spike.extension(47) == 256 * u);
+    CHECK(spike.extension(176) == 256 * u && spike.extension(177) == 256 * u - 9532);
+    CHECK(spike.extension(285) == 256 * u - 109 * 9532);
+    CHECK(!spike.extension(286) && !spike.extension(413) && spike.extension(414) == u);
+    spike.startRetracted = true;
+    CHECK(!spike.extension(127) && spike.extension(128) == u);
+    for (bool up : {false, true}) {
+        spike.upward = up;
+        auto hit = [&](int dx, int depth) {
+            int tip = 416 * u;
+            int feet = tip + (up ? depth : 12 - depth) * u;
+            return spike.touches(tip, (128 + dx) * u, feet, 4 * u, 12 * u);
+        };
+        CHECK(!hit(0, 0) && hit(0, 1));
+        CHECK(hit(12, 8) && !hit(13, 8) && !hit(-13, 8));
+        CHECK(hit(32, 17) && !hit(33, 17));
+        CHECK(hit(0, 443) && !hit(0, 444));
+    }
+}
+
+static void skewerPass(Stage &s, Models &models, const Resources &gpu, bool linked) {
+    auto deaths = s.deaths;
+    const auto &room = s.room();
+    CHECK(room.skewerHall() && room.skewers.size() == 16 && room.dryBones.size() == 1);
+    CHECK(std::ranges::count(room.skewers, true, &Course::Skewer::upward) == 5);
+    CHECK(room.water && room.water->level == 496 && room.checkpoint && room.checkpoint->line == 1376);
+    CHECK(s.skewers.count == 1 && !s.skewers.age && s.skewers.tips[0] == 352 * Body::unit);
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
+    for (unsigned t = 0; t < Controls::skewerTicks; ++t) {
+        s.step(Controls::skewers(t));
+        CHECK(!s.dying() && s.deaths == deaths && s.atCheckpoint() == (t >= 947));
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(s.skewers.count);
+        for (unsigned j = 0; j < s.skewers.count; ++j) {
+            mix(s.skewers.tips[j]);
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0x2145d15cu : 0x6031eb72u));
+    CHECK(!s.cleared() && s.player.x == 5787471 && s.player.row() == 448 && s.seconds() == 479);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 33u : 6u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask);
+}
+
+static void skewerRetry(const Cartridge &cart) {
+    Level level(cart, {3, 9, 1});
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    skewerPass(s, models, gpu, false);
+    // Turn back under the last ceiling skewer before the checkpoint.
+    for (unsigned t = 0; t <= 110; ++t) {
+        s.step({-1, true, t >= 43 && t < 58});
+        CHECK(s.dying() == (t == 110));
+    }
+    for (int i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.deaths == 1 && s.atCheckpoint() && s.player.column() == 1352 && s.coins == 6);
+    CHECK(!s.skewers.age && s.skewers.first == 5 && s.skewers.count == 2);
+    s.restart();
+    CHECK(!s.skewers.first && !s.skewers.age && !s.atCheckpoint() && !s.coins);
+    for (unsigned t = 0; t <= 84; ++t) {
+        s.step({1, true, t >= 27 && t < 35});
+        CHECK(s.dying() == (t == 84));
+    }
+}
+
 static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
     const auto &room = s.room();
     CHECK(room.ghostStairwell() && room.walking.upper == 104 && room.walking.lower == 128);
@@ -6931,8 +7010,12 @@ static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Reso
     std::cout << "stairwell_run_frames=" << Controls::stairwellRunTicks << " doors=" << run.doors
               << " coins=" << run.coins << '\n';
     auto normal = hauntClear(run, models, gpu);
+    Stage corridor = run;
+    CHECK(corridor.canAdvance() && corridor.advance());
+    skewerPass(corridor, models, gpu, true);
     runningDoors(run);
     shortcutClear(run, models, gpu);
+    CHECK(!run.canAdvance() && !run.advance());
     return {exit, normal};
 }
 
@@ -7514,7 +7597,7 @@ static std::array<Address, 3> skywayClear(Stage &s, Models &models, const Resour
 
 static std::array<Address, 6> hauntRun(const Cartridge &cart) {
     Level level(cart, {1, 1, 1});
-    level.preloadNext(cart, 19);
+    level.preloadNext(cart, 20);
     struct SandResources final : Resources {
         std::array<g3::Word, 3> tints{};
         void writeTexture(unsigned offset, std::span<const std::byte> bytes) override {
@@ -7843,6 +7926,7 @@ static std::array<Address, 6> hauntRun(const Cartridge &cart) {
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
+    skewerRetry(cart);
     reserveRoute(cart);
     coinBrickRoute(cart);
     auto clears = driftRun(cart);
@@ -9124,6 +9208,7 @@ int main(int argc, char **argv) {
     coinContacts();
     coinProbeOrder();
     reserveItems();
+    skewerMotion();
     musicClock();
     coinBrickTimers();
     contactSeams();

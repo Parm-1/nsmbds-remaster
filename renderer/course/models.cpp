@@ -1126,7 +1126,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
     bool hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
-    bool wormFight = false;
+    bool wormFight = false, hasSkewers = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1195,6 +1195,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
             balls |= !room->ironBalls.empty();
+            hasSkewers |= !room->skewers.empty();
             batteries |= !room->batteries.empty();
             pendulum |= room->pendulum.has_value();
             wheels |= !room->wheels.empty();
@@ -1228,13 +1229,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->launchers.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
                     3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() +
-                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->skewers.size() + room->ironBalls.size() + 5 * room->wheels.size() +
+                    room->jumpBoard.has_value() + room->squares.size() + room->netKoopas.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -2238,6 +2240,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
         swingSpan = cache.swing(rope.material(0, 0x10000));
     }
+    if (hasSkewers) {
+        Model model(gpu, cart.file(FILE_ENEMY_I_TEST_KUI_NSBMD), 0, 0x15000, 0x17500);
+        Pose pose(Pose::View::Front);
+        // Bake the root's nonuniform scale and mirrored S wrapping
+        // into one resident pose for both orientations.
+        auto node = model.mdl.at(64).item(0, 0);
+        for (unsigned offset : {4, 8, 12}) {
+            pose.send(0x1b, node.word(offset));
+        }
+        pose.send(0x13, 0);
+        model.shape(pose, 0, 0, 0, 0x70000);
+        skewer = cache.append(pose, 1.f);
+    }
     if (balls) {
         // The two models have identical TEX0 blocks on the USA cartridge.
         // Use one resident texture, selector and palette bank. The spikes
@@ -2669,6 +2684,23 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                     draw.turn = fixedTurn(shot.fall * 0x200);
                 }
             }
+        }
+    }
+    // DrawObject anchors the same 448-pixel mesh at its midpoint.
+    // A half turn swaps the ceiling and floor variants.
+    const auto &group = stage.skewers;
+    for (unsigned i = 0; i < group.count; ++i) {
+        const auto &spawn = stage.room().skewers[group.first + i];
+        int x = spawn.x - int(view.x);
+        int y = group.tips[i] - int(view.y) * Body::unit;
+        if (x <= -32 || x >= 288 || (spawn.upward ? y >= 192 * Body::unit : y <= 0)) {
+            continue;
+        }
+        auto &draw = visible.emplace_back(skewer);
+        draw.anchor = {float(x), y / float(Body::unit) + (spawn.upward ? 224 : -224), 1, 0.62f};
+        if (spawn.upward) {
+            draw.rotateZ = true;
+            draw.turn = {-4096, 0};
         }
     }
     for (const auto &ball : stage.ironBalls) {

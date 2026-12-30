@@ -22,6 +22,7 @@ add_custom_command(OUTPUT worm.inc matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov090/rocking_mushroom.cpp"
         "${root}/src/ov010/rotating_platform.cpp" "${root}/src/ov090/spring_mushroom.cpp"
         "${root}/src/ov020/damaging_edge_mover.cpp" "${root}/src/ov024/karon.cpp"
+        "${root}/src/ov120/i_test_kui.cpp"
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
         "${root}/src/autoload_2/arctangent_table.cpp" "${root}/src/ov097/suna_surface.cpp" "${root}/src/ov088/a_jiku.cpp"

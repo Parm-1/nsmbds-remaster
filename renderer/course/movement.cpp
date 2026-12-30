@@ -632,8 +632,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.sewerActors = roomRules.sewer || course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
-    roomRules.mechanisms = course->jumpBoard || !squares.empty() || course->pendulum || !batteries.empty() ||
-                           !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
+    roomRules.skewers = !course->skewers.empty();
+    roomRules.mechanisms = roomRules.skewers || course->jumpBoard || !squares.empty() || course->pendulum ||
+                           !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
                            !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
                                !swoopers.empty() || !groundPlants.empty();
@@ -695,6 +696,10 @@ void Stage::place(const Course::Entrance *entry) {
     activeStones.clear();
     activeStones.reserve(stones.size());
     stoneWindow = {};
+    skewers = {};
+    if (!course->skewers.empty()) {
+        advanceSkewers(viewOrigin().x, false);
+    }
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
@@ -4195,6 +4200,93 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
         wallGrace = 1;
     }
     return lifted;
+}
+
+// Group zero uses the medium curve and the linear return. The DS
+// truncates the step before multiplying by the return frame.
+int Course::Skewer::extension(unsigned age) const {
+    constexpr unsigned rise = std::size(gMediumEaseTable);
+    constexpr int full = 256 * unit;
+    unsigned phase = (age + (startRetracted ? 0 : delay)) % (delay + rise + hold + skewerReturnFrames);
+    if (phase < delay) {
+        return 0;
+    }
+    phase -= delay;
+    if (phase < rise) {
+        return gMediumEaseTable[phase] * unit;
+    }
+    phase -= rise;
+    if (phase < hold) {
+        return full;
+    }
+    return full - int(phase - hold) * (full / int(skewerReturnFrames));
+}
+
+bool Course::Skewer::touches(int tip, int playerX, int feet, int halfWidth, int height) const {
+    constexpr auto shaft = gITestKuiCase0FirstColliderParams;
+    constexpr auto point = gITestKuiCase0SecondColliderParams;
+    int dx = std::abs(playerX - x * unit) - halfWidth;
+    if (dx >= shaft.halfWidth) {
+        return false;
+    }
+    // Mirror both vertical variants into distance behind the point.
+    int depth = upward ? feet - tip : tip - (feet - height);
+    if (depth <= 0 || depth - height >= shaft.y + shaft.halfHeight) {
+        return false;
+    }
+    if (depth > shaft.y - shaft.halfHeight) {
+        return true;
+    }
+    // InitColliders sets the Y-slope edges to +/-1 at the tip and
+    // +/-16 at its base. Compare the cross products in fixed point.
+    return dx < point.halfWidth && (dx - unit) * 16 < depth * 15;
+}
+
+void Stage::advanceSkewers(int viewX, bool contact) {
+    auto &group = skewers;
+    const auto &spawns = course->skewers;
+    constexpr int margin = 32 + viewPaddingX / unit;
+    while (group.first && spawns[group.first - 1].x >= viewX - margin) {
+        --group.first;
+    }
+    while (group.first < spawns.size() && spawns[group.first].x < viewX - margin) {
+        ++group.first;
+    }
+    group.count = 0;
+    bool running = group.started;
+    group.age += running;
+    bool hit = false;
+    auto &body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (size_t i = group.first; i < spawns.size() && group.count < group.tips.size(); ++i) {
+        const auto &spawn = spawns[i];
+        if (spawn.x > viewX + 256 + margin) {
+            break;
+        }
+        if (spawn.x + 32 >= viewX && spawn.x - 32 <= viewX + 256) {
+            group.started = true;
+        }
+        int offset = running ? spawn.extension(group.age) : 0;
+        int tip = spawn.home * unit + (spawn.upward ? -offset : offset);
+        group.tips[group.count++] = tip;
+        if (contact && !hit) {
+            hit = spawn.touches(tip, player.x, player.y, body.halfWidth, 2 * body.halfHeight);
+        }
+    }
+    // ITestKuiGroup forgets its start stamp when its last member leaves.
+    if (!group.count) {
+        group.age = 0;
+        group.started = false;
+    }
+    if (hit && !protection && !exitProtection && !transform && !star) {
+        if (form == Form::Small) {
+            die();
+        } else {
+            pound = {};
+            changeForm(Form::Small);
+            protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+            recovery = 2;
+        }
+    }
 }
 
 void Stage::advanceBones(int viewY, bool diving) {
@@ -7954,6 +8046,12 @@ void Stage::step(Controls input) {
         ++deaths;
         respawn();
         return;
+    }
+    if (roomRules.skewers) {
+        advanceSkewers(old.x, true);
+        if (deathTicks || transform) {
+            return;
+        }
     }
     if (!dryBones.empty()) {
         advanceBones(old.y, diving);

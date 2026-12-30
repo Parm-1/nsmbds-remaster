@@ -105,6 +105,8 @@ constexpr Route routes[] = {
     {"surge-run", Controls::surgeRun, Controls::surgeRunTicks, "1-1", 18},
     {"lagoon", Controls::lagoon, Controls::lagoonTicks, "3-3"},
     {"lagoon-run", Controls::lagoonRun, Controls::lagoonRunTicks, "1-1", 18},
+    {"skewers", Controls::skewers, Controls::skewerTicks, "3-9"},
+    {"skewers-run", Controls::skewerRun, Controls::skewerRunTicks, "1-1", 20},
     {"haunt", Controls::haunt, Controls::hauntTicks, "3-7"},
     {"haunt-run", Controls::hauntRun, Controls::hauntRunTicks, "1-1", 19},
     {"shortcut", Controls::shortcut, Controls::shortcutTicks, "3-7"},
@@ -184,7 +186,8 @@ struct Options {
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
                         "lagoon, lagoon-run, foyer, foyer-run, stairs, stairs-run, parlor, parlor-run, pumpkin, "
-                        "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, shortcut or "
+                        "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
+                        "skewers-run, shortcut or "
                         "shortcut-run");
                 }
             } else if (key == "--print-inputs") {
@@ -342,7 +345,7 @@ struct Options {
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
-                       "run|stairwell|stairwell-run|haunt|haunt-run|shortcut|shortcut-run]"
+                       "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|shortcut|shortcut-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "
                        "[--dump "
@@ -459,7 +462,7 @@ int main(int argc, char **argv) try {
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
     native::Level level(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play) {
-        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 19);
+        level.preloadNext(*cart, opt.route ? opt.route->exits : opt.headless ? 0 : 20);
     }
     auto *course = &level.start();
     std::unique_ptr<g3::SDLWindow> window;

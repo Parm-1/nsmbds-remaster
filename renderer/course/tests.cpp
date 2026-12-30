@@ -2835,8 +2835,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
+    bool skewers = mode == "--verify-skewers" || mode == "--verify-skewers-run";
     bool shortcut = mode == "--verify-shortcut" || mode == "--verify-shortcut-run";
-    bool haunt = shortcut || mode == "--verify-haunt" || mode == "--verify-haunt-run";
+    bool haunt = skewers || shortcut || mode == "--verify-haunt" || mode == "--verify-haunt-run";
     bool stairwell = haunt || mode == "--verify-stairwell" || mode == "--verify-stairwell-run";
     bool gallery = stairwell || mode == "--verify-gallery" || mode == "--verify-gallery-run";
     bool bounds = gallery || mode == "--verify-bounds" || mode == "--verify-bounds-run";
@@ -2856,7 +2857,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun = mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
+    bool fenceRun = mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
                     mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
                     mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
                     mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
@@ -2925,7 +2926,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     Level level(cart, {shore || (treetops && !treetopsRun)                                        ? 3u
                        : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                   : 1u,
-                       foyer && !fenceRun                       ? 7u
+                       skewers && !fenceRun                     ? 9u
+                       : foyer && !fenceRun                     ? 7u
                        : reef && !fenceRun                      ? 3u
                        : iron                                   ? 9u
                        : hall || wheels || (fence && !fenceRun) ? 8u
@@ -2938,7 +2940,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                                 : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, foyer         ? 19
+        level.preloadNext(cart, skewers       ? 20
+                                : foyer       ? 19
                                 : reef        ? 18
                                 : fenceRun    ? 17
                                 : treetopsRun ? 16
@@ -2987,7 +2990,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = shortcut    ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
+    auto ticks = skewers     ? (fenceRun ? Controls::skewerRunTicks : Controls::skewerTicks)
+                 : shortcut  ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
                  : haunt     ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
                  : stairwell ? (fenceRun ? Controls::stairwellRunTicks : Controls::stairwellTicks)
                  : gallery   ? (fenceRun ? Controls::galleryRunTicks : Controls::galleryTicks)
@@ -3054,7 +3058,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = shortcut    ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
+    auto controls = skewers     ? (fenceRun ? Controls::skewerRun : Controls::skewers)
+                    : shortcut  ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
                     : haunt     ? (fenceRun ? Controls::hauntRun : Controls::haunt)
                     : stairwell ? (fenceRun ? Controls::stairwellRun : Controls::stairwell)
                     : gallery   ? (fenceRun ? Controls::galleryRun : Controls::gallery)
@@ -3129,12 +3134,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                       i == Controls::driftRunTicks || i == Controls::blocksRunTicks || i == Controls::wheelsRunTicks ||
                       i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
                          ? 0u
-                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks)       ? 1u
-                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks) ? 2u
-                     : i == Controls::skyTicks                                            ? 3u
-                     : i == Controls::ridgeTicks                                          ? 0u
-                     : i == Controls::relayTicks                                          ? 1u
-                                                                                          : 7u));
+                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
+                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
+                        i == Controls::hauntRunTicks)
+                         ? 2u
+                     : i == Controls::skyTicks   ? 3u
+                     : i == Controls::ridgeTicks ? 0u
+                     : i == Controls::relayTicks ? 1u
+                                                 : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -3187,13 +3194,19 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(full.terrainStats().atlasGroups == full.terrainStats().atlasBuilds * 3584);
     CHECK(stats.atlasGroups <= full.terrainStats().atlasGroups);
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
-    // The direct hall and short treetops routes have no unchanged frames.
-    CHECK(((hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun)) ? skipped == 0
-                                                                                           : skipped > 0);
+    // Every tick changes the view or a visible actor on these short routes.
+    CHECK(((skewers && !fenceRun) || (hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun))
+              ? skipped == 0
+              : skipped > 0);
     if (reserve) {
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (skewers) {
+        CHECK(stage.room().skewerHall() && stage.atCheckpoint() && !stage.cleared());
+        CHECK(stage.player.column() == 1412 && stage.player.row() == 448 && stage.player.grounded);
+        CHECK(stage.form == (fenceRun ? Form::Super : Form::Small));
+        CHECK(stage.coins == (fenceRun ? 33u : 6u) && stage.completedStars == (fenceRun ? 18u : 0u));
     } else if (shortcut) {
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
         CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
@@ -3621,6 +3634,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-gallery-run",
     "--verify-stairwell",
     "--verify-stairwell-run",
+    "--verify-skewers",
+    "--verify-skewers-run",
     "--verify-haunt",
     "--verify-haunt-run",
     "--verify-shortcut",

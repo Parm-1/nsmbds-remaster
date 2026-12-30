@@ -63,6 +63,7 @@ class Models {
     std::array<g3::Actor, 2> toggle{};
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{};
     std::array<g3::Actor, 2> ironBalls{};
+    g3::Actor skewer{};
     g3::Actor swingSpan{};
     struct BatterySet {
         // Each of the two castle heights has an idle and recoil pose.

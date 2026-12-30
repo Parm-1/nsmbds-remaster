@@ -224,7 +224,12 @@ for name in ('gKaronVelocityXByFacing', 'gKaronRotateYawPerCallByFacing'):
     parts.append('constexpr ' + select(karon, rf'^const (s\d+ {name}\[2\] = .*?;)'))
 parts.append('constexpr int boneHold = ' + select(karon, r'else \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
 parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact\(collider, (0x\w+), 1, 0\)') + ';')
-for source, names in [(goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
+skewer = (root / 'src/ov120/i_test_kui.cpp').read_text()
+parts.append('constexpr ' + select(skewer, r'^const (s16 gMediumEaseTable\[48\] = .*?;)'))
+retract = select(skewer, r'fallingCurves\[3\] = \{\s*\{(0x\w+), &ITestKui::ComputeLinearDecrease\}')
+parts.append(f'constexpr unsigned skewerReturnFrames = {retract};')
+for source, names in [(skewer, ['gITestKuiCase0FirstColliderParams', 'gITestKuiCase0SecondColliderParams']),
+                      (goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
                       (karon, ['gKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
                       (pumpkin, ['gKabochanColliderParams']),

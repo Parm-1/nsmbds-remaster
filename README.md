@@ -26,6 +26,8 @@ Both options share the goal of keeping every part of the original image visible 
 
 **20 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2 and five in World 3. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), then finishes the [Ghost House](renderer/course/README.md#ghost-house-exits). Both exits count toward the same slot. The other 66 courses remain unverified.
 
+The [World 3 Castle checkpoint](renderer/course/README.md#world-3-castle-skewers) is playable from the normal Ghost House exit or with `--play --course 3-9`. Try `--route skewers --frames 960` to see the opening corridor, or `--route skewers-run --frames 82007` to carry progress from World 1-1. The rest of the castle is unfinished.
+
 To play the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house), start with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
 
 In the second side room, hold Jump as you land on a pumpkin to reach the [first Star Coin](renderer/course/README.md#pumpkin-rebounds). The `pumpkin` replay crosses the room in both directions, breaks two pumpkins and brings the Star Coin back into the hall.

@@ -523,6 +523,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.scrollPath.clear();
     c.bellows.reset();
     c.ironBalls.clear();
+    c.skewers.clear();
     c.pendulum.reset();
     c.leadRamp.reset();
     c.wheels.clear();
@@ -672,7 +673,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         unsigned kind = word(entry, 0);
         // Sky plants can start above the view and drop onto a lift.
         int margin = c.skyLiftCourse() && (kind == 0x78 || kind == 0x7b) ? 48 : 0;
-        if (x < c.left || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
+        // The castle water controller sits two tiles left of its
+        // viewport. Its height describes the entire hall.
+        bool waterLine = kind == 0xe7 && c.skewerHall();
+        if ((!waterLine && x < c.left) || y < c.top - margin || x >= c.left + c.width || y >= c.top + c.height) {
             continue;
         }
         // Unscaled Yajirusi, pointing right without a pivot offset.
@@ -719,6 +723,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
             c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
+        }
+        // gKindIndexRows maps these two vertical placements to the
+        // full-count ITestKui variants. Both use synchronized group 0.
+        if (c.skewerHall() && (kind == 0x130 || kind == 0x133)) {
+            auto param = dword(entry, 8);
+            require(!word(entry, 6) && !(param & 0xf7000000), "Unsupported skewer group");
+            bool up = kind == 0x133;
+            c.skewers.push_back(
+                {x + 32, y + (up ? 0 : 16), (param >> 12) & 4095, param & 4095, up, bool(param & 0x8000000)});
         }
         if (c.ironHall() && kind == 0x118 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
@@ -897,8 +910,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 &&
-            (c.sewerRoom() || c.duneCourse() || c.netArena() || (c.beachCourse() && address.area == 1))) {
+        if (kind == 0xe7 && (c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
+                             (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
@@ -1151,6 +1164,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
     }
+    std::ranges::sort(c.skewers, {}, &Course::Skewer::x);
     std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
     if (!c.groundPlants.empty()) {
         readPlantHeads(c);
@@ -1439,6 +1453,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().ghostHouse()) {
+            following = std::make_unique<Level>(cart, Address{3, 9, 1});
         } else if (start().reefCourse()) {
             following = std::make_unique<Level>(cart, Address{3, 7, 1});
         } else if (start().netTower()) {

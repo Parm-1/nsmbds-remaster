@@ -52,6 +52,9 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool skewerHall() const {
+        return address.world == 3 && address.course == 9 && address.area == 1;
+    }
     bool ironHall() const {
         return address.world == 2 && address.course == 9 && address.area == 1;
     }
@@ -110,7 +113,7 @@ struct Course {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
-               ghostExit() || netTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               ghostExit() || netTower() || skewerHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -118,7 +121,7 @@ struct Course {
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
-               ghostStairwell() || ghostExit() || netTower();
+               ghostStairwell() || ghostExit() || netTower() || skewerHall();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -430,6 +433,14 @@ struct Course {
         }
     };
     std::vector<IronBall> ironBalls;
+    struct Skewer {
+        int x, home;
+        unsigned delay, hold;
+        bool upward, startRetracted;
+        int extension(unsigned age) const;
+        bool touches(int tip, int playerX, int feet, int halfWidth, int height) const;
+    };
+    std::vector<Skewer> skewers;
     struct Pendulum {
         int x, y, units;
     };
