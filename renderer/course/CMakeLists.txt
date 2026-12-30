@@ -28,6 +28,7 @@ add_custom_command(OUTPUT snow.inc skipper.inc worm.inc matching.inc movement.in
         "${root}/src/ov120/i_test_kui.cpp"
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
         "${root}/src/ov116/sinking_surface.cpp" "${root}/src/ov082/gabon.cpp"
+        "${root}/src/ov111/growing_block.cpp" "${root}/src/ov054/flying_block.cpp"
         "${root}/src/ov018/bosspuku.cpp" "${root}/src/ov050/surface_jumper.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
         "${root}/src/autoload_2/arctangent_table.cpp" "${root}/src/ov097/suna_surface.cpp" "${root}/src/ov088/a_jiku.cpp"

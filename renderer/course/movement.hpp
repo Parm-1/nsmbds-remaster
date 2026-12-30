@@ -1460,14 +1460,14 @@ struct Controls {
         return t < hauntRunTicks ? hauntRun(t) : skipper(t - hauntRunTicks);
     }
 
-    // Cross the drifts, avoid falling snow and clear the pole in 5-1.
-    static constexpr unsigned snowTicks = 2005, snowRunTicks = skipperRunTicks + snowTicks;
+    // Cross the drifts and jump from the growing block to the ledge in 5-1.
+    static constexpr unsigned snowTicks = 2073, snowRunTicks = skipperRunTicks + snowTicks;
     static Controls snow(unsigned t) {
         auto hold = [t](unsigned start, unsigned end) { return t >= start && t < end; };
         bool jump = hold(54, 70) || hold(145, 172) || hold(340, 355) || hold(408, 417) || hold(438, 444) ||
                     hold(516, 540) || hold(634, 661) || hold(771, 777) || hold(790, 814) || hold(895, 919) ||
-                    hold(999, 1026) || hold(1060, 1081) || hold(1170, 1195) || hold(1196, 1211) || hold(1317, 1323) ||
-                    hold(1378, 1396) || hold(1409, 1445) || hold(1489, 1510);
+                    hold(997, 1018) || hold(1064, 1088) || hold(1160, 1182) || hold(1217, 1235) || hold(1354, 1360) ||
+                    hold(1413, 1431) || hold(1487, 1508) || hold(1551, 1578);
         return {1, true, jump};
     }
     static Controls snowRun(unsigned t) {
@@ -2204,6 +2204,24 @@ struct Snowfield {
         unsigned age = 0;
         bool gone = false;
     };
+    struct FlyingCoin {
+        enum Phase { Waiting, Flight, Bump, Used };
+        Phase phase = Waiting;
+        Body body;
+        int base = 0;
+        unsigned wave = 0, hold = 0, animation = 0;
+        bool rider = false;
+        void advance();
+        void strike(bool fromAbove);
+    } flying;
+    struct Growing {
+        int height = 0, velocity = 0, offset = 0, scale = Body::unit;
+        unsigned hold = 0, level = 0;
+        bool rider = false;
+        void advance();
+        void strike();
+    } growing;
+    Course::Spawn hammerStart{};
     std::vector<Drift> drifts;
     std::vector<Branch> branches;
     std::vector<Spike> spikes;
@@ -2214,7 +2232,7 @@ struct Snowfield {
     int rider = -1;
     unsigned buried = 0;
     Controls last{};
-    void reset(const Course::Snowfield &);
+    void reset(const Course::Snowfield &, bool checkpoint);
     void control(Controls &, bool grounded);
 };
 
@@ -2400,9 +2418,10 @@ class Stage {
     void wormSequence();
     void skipperSequence();
     void advanceSnow(const Body &, int view, bool diving);
+    void advanceSnowBlocks(const Course::Snowfield &, const Body &, int view, bool diving);
     void advanceBranches(const Course::Snowfield &, int view);
     void advanceSpikes(const Course::Snowfield &, int view, const Body &, bool diving);
-    void advanceBrothers(const Course::Snowfield &, int view, const Body &, bool diving);
+    void advanceBrothers(int view, const Body &, bool diving);
     void advanceSkipper(const Body &, bool diving);
     void castleVictory(const Body &key, unsigned t, int left, Course::Spawn marker);
     static void dropKey(Body &key, unsigned frame, int floor);

@@ -484,7 +484,7 @@ assert stairwell[:4300] == gallery and len(stairwell) == 5900
 assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
-assert snow_run == skipper_run + snow and len(snow_run) == 88441
+assert snow_run == skipper_run + snow and len(snow_run) == 88509
 assert skipper[:2085] == castle_gate and skipper_run == haunt_run + skipper and len(skipper_run) == 86436
 assert castle_gate[:1129] == whomps and castle_gate_run == haunt_run + castle_gate and len(castle_gate_run) == 83132
 assert whomps[:960] == skewers and whomps_run == haunt_run + whomps and len(whomps_run) == 82176
@@ -543,7 +543,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('pumpkin', '3-7', 3300, pumpkin),
                                     ('gallery', '3-7', 4300, gallery),
                                     ('stairwell', '3-7', 5900, stairwell),
-                                    ('snow', '5-1', 2005, snow),
+                                    ('snow', '5-1', 2073, snow),
                                     ('skipper', '3-9', 5389, skipper),
                                     ('castle-gate', '3-9', 2085, castle_gate),
                                     ('whomps', '3-9', 1129, whomps),
@@ -614,7 +614,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pumpkin, 0x3f2e32b1), (pumpkin_run, 0xcc3870be),
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
-                       (snow, 0x96c9fa69), (snow_run, 0xfcd669ee),
+                       (snow, 0x368a26ed), (snow_run, 0xe4084a72),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),
                        (whomps, 0x53831b53), (whomps_run, 0xa85e6c9f),

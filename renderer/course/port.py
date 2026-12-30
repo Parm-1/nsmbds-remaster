@@ -47,8 +47,11 @@ Path(sys.argv[1]).with_name('skipper.inc').write_text('\n'.join(tracks) + '\n')
 # Surface collision and drawing deliberately use different profiles.
 snow = (root / 'src/ov116/sinking_surface.cpp').read_text()
 gabon = (root / 'src/ov082/gabon.cpp').read_text()
+growing = (root / 'src/ov111/growing_block.cpp').read_text()
+flying = (root / 'src/ov054/flying_block.cpp').read_text()
 tracks = []
-for source, names in ((snow, ('SurfaceTargetsPower0', 'SurfaceTargetsPowerOther',
+for source, names in ((growing, ('HeightLimits',)), (flying, ('WaveHoldTimerStartValues',)),
+                      (snow, ('SurfaceTargetsPower0', 'SurfaceTargetsPowerOther',
                               'DrawTargetsPower0', 'DrawTargetsPowerOther')),
                       (gabon, ('GabonYawByFacing', 'GabonFlightVelocityXByFacing', 'GabonThrowVelocityXByFacing'))):
     for name in names:

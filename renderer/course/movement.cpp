@@ -386,7 +386,7 @@ void Stage::place(const Course::Entrance *entry) {
     boss = {};
     castle = {};
     if (course->snow) {
-        snow.reset(*course->snow);
+        snow.reset(*course->snow, retryRoom != nullptr);
     } else if (!snow.drifts.empty()) {
         snow = {};
     }

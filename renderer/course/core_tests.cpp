@@ -8218,6 +8218,114 @@ static void snowMechanics() {
     CHECK(!snow.buried);
 }
 
+// Exercise the same timing without requiring live terrain or Vulkan.
+static void blockCycles() {
+    constexpr int unit = Body::unit;
+    Snowfield::Growing stack;
+    for (int i = 1; i <= 4; ++i) {
+        stack.strike();
+        stack.advance();
+        CHECK(stack.offset == 0x2400 && stack.scale == (i <= 3 ? 0x10e0 : unit));
+        for (int j = 1; j < 20; ++j) {
+            stack.advance();
+        }
+        CHECK(stack.height == std::min(i, 3) * 16 * unit && stack.hold == 256);
+        CHECK(!stack.velocity && !stack.offset && stack.scale == unit);
+    }
+    for (int i = 0; i < 256; ++i) {
+        stack.advance();
+    }
+    CHECK(stack.height == 48 * unit);
+    stack.advance();
+    CHECK(stack.height == 46 * unit);
+    for (int i = 0; i < 23; ++i) {
+        stack.advance();
+    }
+    CHECK(!stack.height && !stack.hold);
+    using Flying = Snowfield::FlyingCoin;
+    Flying f;
+    f.phase = Flying::Flight;
+    f.body.vx = -0xa00;
+    f.hold = 409;
+    for (int i = 1; i <= 408; ++i) {
+        f.advance();
+        CHECK(f.body.x == -0xa00 * i);
+        if (i == 33) {
+            CHECK(f.body.y == -16 * unit);
+        }
+        if (i == 97) {
+            CHECK(f.body.y == 16 * unit);
+        }
+    }
+    f.advance();
+    CHECK(f.hold == 409 && f.body.vx == 0xa00 && f.body.x == -407 * 0xa00);
+    auto dive = f;
+    dive.strike(true);
+    CHECK(dive.phase == Flying::Used && !dive.body.vy && !dive.body.vx);
+    int y = f.body.y;
+    f.strike(false);
+    for (int i = 0; i < 13; ++i) {
+        f.advance();
+        CHECK(f.body.y < y && f.phase == Flying::Bump);
+    }
+    f.advance();
+    CHECK(f.body.y == y && f.phase == Flying::Used);
+}
+
+// Take two short detours from the standard 5-1 input stream. Replay
+// from the entrance each time so terrain edits do not leak across runs.
+static void snowBlockContacts(const Cartridge &cart) {
+    Level level(cart, {5, 1, 1});
+    Stage s(level);
+    using Flying = Snowfield::FlyingCoin;
+    for (unsigned t = 0; t <= 1070; ++t) {
+        s.step(t < 956 ? Controls::snow(t) : Controls{1, true, (t >= 1003 && t < 1017) || (t >= 1039 && t < 1042)});
+        CHECK(!s.dying() && !s.deaths);
+        if (t == 1041) {
+            CHECK(s.snow.flying.phase == Flying::Bump && s.coins == 8);
+        }
+        if (t == 1069) {
+            CHECK(s.coins == 8);
+        }
+    }
+    CHECK(s.snow.flying.phase == Flying::Used && s.coins == 9);
+    s.restart();
+    CHECK(s.snow.flying.phase == Flying::Waiting && !s.coins);
+    for (unsigned t = 0; t < 1260; ++t) {
+        s.step(t < 1159 ? Controls::snow(t) : Controls{1, true, t >= 1217 && t < 1226});
+        if (t == 1236) {
+            CHECK(s.snow.growing.offset > 0);
+        }
+    }
+    CHECK(!s.deaths && !s.dying() && s.snow.growing.height == 16 * Body::unit && !s.snow.growing.offset);
+
+    // A Hammer Bro. on this node uses the alternate row only after
+    // death. Crossing the checkpoint itself must not move the actor.
+    level.start().snow->hammerHere = true;
+    s.restart();
+    Resources gpu;
+    Models models(cart, gpu, level);
+    CHECK(!s.snow.growing.height && s.snow.brothers.size() == 1 && s.snow.hammerStart.x == 568);
+    bool thrown = false;
+    for (unsigned t = 0; t < 960; ++t) {
+        s.step(Controls::snow(t));
+        thrown |= !s.snow.hammers.empty();
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(thrown && s.atCheckpoint() && s.snow.hammerStart.x == 568);
+    s.player.y = 623 * Body::unit;
+    s.step({});
+    CHECK(s.dying() || s.deaths == 1);
+    for (unsigned i = 0; i < 256 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.deaths == 1 && s.atCheckpoint() && s.snow.brothers.size() == 1 &&
+          s.snow.hammerStart.x == 2776);
+}
+
 static Address snowRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{5, 1, 1});
     if (linked) {
@@ -8238,8 +8346,9 @@ static Address snowRoute(const Cartridge &cart, bool linked) {
     }
     CHECK(s.room().snowCourse() && s.room().snow);
     const auto &field = *s.room().snow;
-    CHECK(field.drifts.size() == 5 && field.branches.size() == 13 && field.spikes.size() == 7 &&
-          field.brothers.size() == 2);
+    CHECK(field.drifts.size() == 5 && field.branches.size() == 13 && field.spikes.size() == 7 && field.flyingCoin &&
+          field.growing && field.hammerStarts[0] && field.hammerStarts[1]);
+    CHECK(!field.hammerHere && s.snow.brothers.empty());
     unsigned hash = 2166136261u, actions = 0;
     auto mix = [&](unsigned value) { hash = (hash ^ value) * 16777619u; };
     for (unsigned t = 0; t < Controls::snowTicks; ++t) {
@@ -8252,6 +8361,21 @@ static Address snowRoute(const Cartridge &cart, bool linked) {
         mix(view.x);
         mix(view.y);
         mix(k.rider);
+        const auto &f = k.flying;
+        const auto &g = k.growing;
+        mix(f.phase);
+        mix(f.body.x);
+        mix(f.body.y);
+        mix(f.rider);
+        mix(g.height);
+        mix(g.offset);
+        mix(g.rider);
+        if (f.phase == Snowfield::FlyingCoin::Flight) {
+            actions |= 256;
+        }
+        if (g.rider) {
+            actions |= 512;
+        }
         if (k.rider >= 0) {
             actions |= 1u << k.rider;
         }
@@ -8280,34 +8404,24 @@ static Address snowRoute(const Cartridge &cart, bool linked) {
                 actions |= 64;
             }
         }
-        for (auto &e : k.brothers) {
-            mix(e.phase);
-            mix(e.body.y);
-            mix(e.remaining);
-        }
         for (auto &e : k.balls) {
             mix(e.body.x);
             mix(e.body.y);
             mix(e.size);
             actions |= 128;
         }
-        for (auto &e : k.hammers) {
-            mix(e.x);
-            mix(e.y);
-            actions |= 256;
-        }
         for (const auto &actor : models.draw(s, view)) {
             CHECK(gpu.coverage.valid(actor));
         }
         s.dirty.clear();
     }
-    // Four drifts ridden, the last cleared in the air. Also exercise
-    // carrying, falling snow, rolling snowballs and thrown hammers.
-    CHECK(actions == 0x1ef && hash == (linked ? 0xd3c27a31u : 0x3f0d6a8cu));
+    // Three drifts ridden. Exercise carrying, falling snow, rolling
+    // snowballs, flying block motion and the jump off the growing block.
+    CHECK(actions == 0x3eb && hash == (linked ? 0xe83d9c9eu : 0x206230d0u));
     CHECK(s.cleared() && s.atCheckpoint() && !s.canAdvance());
-    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 54u : 13u));
-    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask && s.stomps == 11);
-    CHECK(s.goal.timeBonus == 18300 && !s.seconds() && s.player.column() == 4792 && s.player.row() == 480);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 53u : 10u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask && s.stomps == 8);
+    CHECK(s.goal.timeBonus == 18200 && !s.seconds() && s.player.column() == 4792 && s.player.row() == 480);
     return s.room().address;
 }
 
@@ -8321,6 +8435,7 @@ static void courseCoverage(const Cartridge &cart) {
     for (auto exit : hauntRun(cart)) {
         clears.push_back(exit);
     }
+    snowBlockContacts(cart);
     snowRoute(cart, false);
     clears.push_back(snowRoute(cart, true));
     auto room = std::make_unique<Course>();
@@ -9525,6 +9640,7 @@ int main(int argc, char **argv) {
     boardCoverage();
     curvedCoverage();
     snowMechanics();
+    blockCycles();
     mushrooms();
     travelingCaps();
     risingStomps();

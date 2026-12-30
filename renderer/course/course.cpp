@@ -742,7 +742,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     field.drifts.push_back({x, y + 16, 2 * ((param & 15) + 1)});
                     break;
                 case 0x16:
-                    field.brothers.push_back({x + 8, y + 16});
+                    // main/course_table.cpp selects the row with bit 4
+                    // set only for a remembered (checkpoint) start.
+                    field.hammerStarts[(param >> 4) & 1] = {x + 8, y + 16};
+                    break;
+                case 0x121:
+                    if (!param) {
+                        field.growing = {x + 8, y + 16};
+                    }
+                    break;
+                case 0x122:
+                    // FlyingBlock with a coin and hold selector 2.
+                    // 0x75 is a map-dependent FlyingRandomBlock instead.
+                    if (param == 0x200000) {
+                        field.flyingCoin = {x + 8, y + 16};
+                    }
                     break;
             }
         }

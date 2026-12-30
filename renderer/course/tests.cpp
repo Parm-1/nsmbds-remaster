@@ -3222,7 +3222,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (snow) {
         CHECK(stage.room().snowCourse() && stage.cleared() && stage.atCheckpoint());
         CHECK(stage.player.column() == 4792 && stage.player.row() == 480 && !stage.seconds());
-        CHECK(stage.form == (fenceRun ? Form::Super : Form::Small) && stage.coins == (fenceRun ? 54u : 13u));
+        CHECK(stage.form == (fenceRun ? Form::Super : Form::Small) && stage.coins == (fenceRun ? 53u : 10u));
         CHECK(stage.completedStars == (fenceRun ? 18u : 0u));
     } else if (skipper) {
         CHECK(stage.room().skipperRoom() && stage.cleared() && stage.skipper.damage == 90);

@@ -36,7 +36,7 @@ ROUTE_TICKS = {
     'gallery': 4300, 'gallery-run': 77921,
     'stairwell': 5900, 'stairwell-run': 79521,
     'haunt': 7426, 'haunt-run': 81047,
-    'snow': 2005, 'snow-run': 88441,
+    'snow': 2073, 'snow-run': 88509,
     'skipper': 5389, 'skipper-run': 86436,
     'castle-gate': 2085, 'castle-gate-run': 83132,
     'whomps': 1129, 'whomps-run': 82176,
@@ -492,8 +492,8 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'pumpkin-run': ('1920,1264', '27', '4', '0', 'super', '4', '0', '3-7', '1', '0', '17', '1', '0', '0'),
             'gallery-run': ('1608,960', '27', '4', '0', 'super', '4', '0', '3-7', '1', '0', '18', '3', '0', '0'),
             'stairwell-run': ('216,960', '27', '4', '0', 'super', '4', '0', '3-7', '2', '0', '18', '3', '0', '0'),
-            'snow': ('4792,480', '13', '11', '0', 'small', '0', '1', '5-1', '1', '0', '0', '0', '100', '0'),
-            'snow-run': ('4792,480', '54', '11', '0', 'super', '5', '1', '5-1', '1', '0', '18', '0', '100', '0'),
+            'snow': ('4792,480', '10', '8', '0', 'small', '0', '1', '5-1', '1', '0', '0', '0', '100', '0'),
+            'snow-run': ('4792,480', '53', '8', '0', 'super', '5', '1', '5-1', '1', '0', '18', '0', '100', '0'),
             'skipper': ('1029,336', '13', '3', '0', 'small', '0', '1', '3-9', '2', '0', '0', '0', '0', '0'),
             'skipper-run': ('1029,336', '41', '3', '0', 'super', '5', '1', '3-9', '2', '0', '18', '0', '0', '0'),
             'castle-gate': ('3608,480', '13', '0', '0', 'small', '0', '0', '3-9', '1', '0', '0', '0', '0', '0'),
@@ -563,7 +563,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('1', '0', '18300', '0', '0', '0') if route.startswith('snow') else
+        target = (('1', '0', '18200', '0', '0', '0') if route.startswith('snow') else
                   ('1', '0', '20500', '1', '0', '0') if route.startswith('skipper') else
                   ('1', '454', '0', '0', '0', '0') if route.startswith('castle-gate') else
                   ('1', '475', '0', '0', '0', '0') if route.startswith('whomps') else

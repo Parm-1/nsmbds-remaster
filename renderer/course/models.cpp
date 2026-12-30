@@ -1215,7 +1215,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool winterRoom = false, hasThrower = false, hasBellows = false, shootingPlants = false;
+    bool winterRoom = false, hasHammer = false, hasThrower = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -1284,6 +1284,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             desertActors |= !room->spiked.empty();
             hasThrower |= room->boomerangBro.has_value();
             winterRoom |= room->snow.has_value();
+            hasHammer |= room->snow && room->snow->hammerHere;
             for (auto &hopper : room->hoppers) {
                 stackHeights |= 1u << hopper.heads;
             }
@@ -2112,7 +2113,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             frames[i] = cache.append(p, 1.f);
         }
     };
-    if (hasThrower || winterRoom) {
+    if (hasThrower || hasHammer) {
         winterBro.emplace(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
         auto &bro = *winterBro;
         if (hasThrower) {
@@ -2697,7 +2698,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     if (winterRoom) {
-        bakeBro(*winterBro, winter->brothers);
+        if (hasHammer) {
+            bakeBro(*winterBro, winter->brothers);
+        }
         Model model(gpu, cart.file(FILE_ENEMY_GABON_NSBMD), 0, 0x2000, 0x800);
         auto clips = Resource{cart.file(FILE_ENEMY_GABON_NSBCA)}.at(20);
         for (unsigned i = 0; i < winter->spikes.size(); ++i) {
@@ -2720,12 +2723,31 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             draw.rotateZ = true;
             return draw;
         };
-        winter->hammer = item(FILE_ENEMY_M_HAMMER_NSBMD, 0x2400, 0xa00, 0x70000);
+        if (hasHammer) {
+            winter->hammer = item(FILE_ENEMY_M_HAMMER_NSBMD, 0x2400, 0xa00, 0x70000);
+        }
         winter->ball = item(FILE_ENEMY_I_YUKIDAMA_NSBMD, 0x2500, 0xa80);
         winter->branches[0] = item(FILE_ENEMY_I_MOMINOKI_EDA_NSBMD, 0x2600, 0xaa0);
         winter->branches[1] = item(FILE_ENEMY_I_MOMINOKI_EDA2_NSBMD, 0x2800, 0xac0);
         winter->patch = item(FILE_ENEMY_I_MOMINOKI_YUKI2_NSBMD, 0x2a00, 0xae0);
         winter->landed = item(FILE_ENEMY_I_MOMINOKI_YUKI3_NSBMD, 0x2b00, 0xb00);
+        // Pata block uses one model with two wing joints. Bake each
+        // authored pose once. Flight and wave timing remain independent.
+        Model wing(gpu, cart.file(FILE_ENEMY_PATA_BLOCK_NSBMD), 0, 0x3400, 0xb40);
+        auto clip = Resource{cart.file(FILE_ENEMY_PATA_BLOCK_NSBCA)}.at(20).item(0);
+        constexpr unsigned parents[] = {0, 0, 0};
+        winter->flight.resize(clip.u16(4));
+        bakeClip(winter->flight, clip, Pose::View::Front, parents, true, [&](Pose &p) {
+            wing.shape(p, 0, 0, 0);
+            wing.shape(p, 1, 1, 2);
+            wing.shape(p, 2, 2, 2);
+            return cache.append(p, 1.f);
+        });
+        // Slot 9, table 5 entries 19 and 20 (tile offsets 0x32 and 0x34).
+        for (unsigned i = 0; i < 2; ++i) {
+            winter->growing[i] = cache.quad(cache.sprite(gpu, blocks, (25 + i) * 256), 0);
+        }
+        winter->used = cache.quad(cache.sprite(gpu, blocks, 4 * 256), 0);
         Resource data{cart.file(FILE_ENEMY_I_YUKI_YUKA_NSBTX)};
         TextureBank bank(gpu, data.at(data.word(16)), 0x3000, 0xb20);
         auto strip = bank.material(0, 0x10000);
@@ -2843,6 +2865,24 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
         float scale = ball.size / 16384.f;
         add(art.ball, ball.body, ball.body.vx > 0 ? -int(ball.age * 0x406) : int(ball.age * 0x406), 0.37f, scale,
             scale);
+    }
+    const auto &f = s.flying;
+    using Flying = Snowfield::FlyingCoin;
+    if (f.phase == Flying::Flight) {
+        add(art.flight[(f.animation / 2) % art.flight.size()], f.body, 0, 0.42f);
+    } else if (f.phase != Flying::Waiting) {
+        add(f.phase == Flying::Bump ? question[0] : art.used, f.body, 0, 0.42f);
+    }
+    if (field.growing) {
+        auto at = *field.growing;
+        const auto &g = s.growing;
+        Body bottom{at.x * unit, at.y * unit - g.offset};
+        for (int height = g.height; height > 0; height -= 16 * unit) {
+            add(art.growing[0], {bottom.x, bottom.y - height}, 0, 0.43f);
+        }
+        float scale = float(g.scale) / unit;
+        bottom.y += 8 * (g.scale - unit);
+        add(art.growing[g.offset || g.velocity], bottom, 0, 0.42f, scale, scale);
     }
     for (auto &e : s.brothers) {
         if (e.age && !e.gone) {

@@ -68,16 +68,24 @@ int Snowfield::Drift::height(unsigned segment, int dx) const {
     return floor[segment] + int((std::int64_t(floor[segment + 1] - floor[segment]) * dx) >> 15);
 }
 
-void Snowfield::reset(const Course::Snowfield &at) {
+void Snowfield::reset(const Course::Snowfield &at, bool checkpoint) {
     drifts.assign(at.drifts.size(), {});
     branches.assign(at.branches.size(), {});
     spikes.assign(at.spikes.size(), {});
-    brothers.assign(at.brothers.size(), {});
+    flying = {};
+    growing = {};
+    brothers.clear();
+    if (at.hammerHere && at.hammerStarts[checkpoint]) {
+        hammerStart = *at.hammerStarts[checkpoint];
+        brothers.emplace_back();
+    }
     balls.clear();
     balls.reserve(at.spikes.size());
     random = {};
     hammers.clear();
-    hammers.reserve(6);
+    if (!brothers.empty()) {
+        hammers.reserve(3);
+    }
     rider = -1;
     buried = 0;
     last = {};
@@ -100,6 +108,140 @@ void Snowfield::control(Controls &input, bool grounded) {
         buried -= step;
     } else if (grounded) {
         buried = 0;
+    }
+}
+
+// FlyingBlock::AdvanceWavePosition stores an unmodulated position. The
+// animation counter is half speed, independent of the 128-tick sine.
+void Snowfield::FlyingCoin::advance() {
+    if (phase == Flight) {
+        if (!--hold) {
+            body.vx = -body.vx;
+            hold = WaveHoldTimerStartValues[2];
+        }
+        body.x += body.vx;
+        body.y = base - 16 * fixedTurn(wave)[1];
+        wave = (wave + 0x200) & 0xffff;
+        ++animation;
+    } else if (phase == Bump) {
+        body.vy = std::min(0x2000, body.vy + 0x480);
+        body.y += body.vy;
+        if (body.y >= base) {
+            body.y = base;
+            body.vy = 0;
+            phase = Used;
+        }
+    }
+}
+
+void Snowfield::FlyingCoin::strike(bool fromAbove) {
+    base = body.y;
+    body.vx = 0;
+    body.vy = fromAbove ? 0 : -0x2000;
+    phase = fromAbove ? Used : Bump;
+}
+
+// GrowingBlock::AdvanceBumpUp. The collision height grows from the
+// bottom, while a separate impulse lifts the whole stack temporarily.
+void Snowfield::Growing::strike() {
+    if (!velocity && !offset) {
+        level = std::min(3u, unsigned(height >> 16) + 1);
+        velocity = 0x2800;
+        hold = 0x100;
+    }
+}
+
+void Snowfield::Growing::advance() {
+    if (velocity || offset) {
+        velocity = std::max(-0x2000, velocity - 0x400);
+        offset += velocity;
+        if (height != HeightLimits[3] || scale != unit) {
+            scale = std::clamp(scale + (velocity > 0 ? 0xe0 : -0xe0), unit, 0x1480);
+        }
+        height = std::min(HeightLimits[level], height + 0x2000);
+        if (offset <= 0) {
+            velocity = offset = 0;
+            scale = unit;
+        }
+    } else if (hold) {
+        --hold;
+    } else if (height) {
+        height -= 0x2000;
+    }
+}
+
+void Stage::advanceSnowBlocks(const Course::Snowfield &field, const Body &before, int view, bool diving) {
+    auto &p = player;
+    // Resolve crossings against the previous bounds. A rider follows
+    // the moving top until jumping or walking off the edge.
+    auto contact = [&](int x, int oldX, int top, int oldTop, int bottom, int oldBottom, bool &rider, bool flying) {
+        bool wasRiding = rider;
+        rider = false;
+        int left = x - 14 * unit, right = x + (flying ? 12 : 14) * unit;
+        if (wasRiding && p.vy >= 0) {
+            p.x += x - oldX;
+        }
+        if (p.x <= left || p.x >= right) {
+            return false;
+        }
+        if (!riding && p.vy >= 0 && (wasRiding || (before.y <= oldTop && p.y >= top))) {
+            p.y = top;
+            p.grounded = riding = rider = true;
+            p.vy = 2 * unit;
+            groundTimer = 0;
+            return flying && diving;
+        }
+        if (p.vy < 0 && before.y - height() >= oldBottom && p.y - height() <= bottom) {
+            p.y = bottom + height();
+            p.vy = 0;
+            return true;
+        }
+        if (p.y > top + 2 * unit && p.y - height() < bottom) {
+            int prior = before.x + x - oldX;
+            if (prior <= left || prior >= right) {
+                p.x = prior <= left ? left : right;
+                p.vx = 0;
+            }
+        }
+        return false;
+    };
+    if (field.flyingCoin) {
+        using Flying = Snowfield::FlyingCoin;
+        auto &f = snow.flying;
+        auto &b = f.body;
+        auto at = *field.flyingCoin;
+        if (f.phase == Flying::Waiting && at.x >= view - 24 && at.x <= view + 280) {
+            b = {at.x * unit, at.y * unit, -0xa00, 0};
+            f.base = b.y;
+            f.hold = WaveHoldTimerStartValues[2];
+            f.phase = Flying::Flight;
+        }
+        // FlyingBlock has a 256-pixel horizontal end margin. Release
+        // an unhit block once both it and its spawn have left the view.
+        if (f.phase == Flying::Flight && b.column() < view - 256 && at.x < view - 24) {
+            f = {};
+        } else if (f.phase != Flying::Waiting) {
+            int x = b.x, y = b.y;
+            f.advance();
+            if (contact(b.x, x, b.y - 15 * unit, y - 15 * unit, b.y, y, f.rider, true) && f.phase == Flying::Flight) {
+                f.strike(f.rider);
+                items.push_back({{b.x, b.y - (f.rider ? 0 : 3 * unit), 0, -0x3000}, Reward::Coin, 0});
+            }
+        }
+    }
+    if (field.growing) {
+        auto &g = snow.growing;
+        auto at = *field.growing;
+        if (!g.height && !g.velocity && !g.rider && std::abs(p.column() - at.x) > 16) {
+            return;
+        }
+        int bottom = at.y * unit - g.offset;
+        int top = bottom - 16 * unit - g.height;
+        g.advance();
+        int next = at.y * unit - g.offset;
+        if (contact(at.x * unit, at.x * unit, next - 16 * unit - g.height, top, next, bottom, g.rider, false)) {
+            g.strike();
+        }
     }
 }
 
@@ -131,10 +273,11 @@ void Stage::advanceSnow(const Body &before, int view, bool diving) {
             p.y = at.y * unit - d.height(segment, x & 0x7fff);
         }
     }
+    advanceSnowBlocks(field, before, view, diving);
     advanceBranches(field, view);
     advanceSpikes(field, view, before, diving);
-    if (!deathTicks && !transform) {
-        advanceBrothers(field, view, before, diving);
+    if (!snow.brothers.empty() && !deathTicks && !transform) {
+        advanceBrothers(view, before, diving);
     }
 }
 
@@ -329,11 +472,10 @@ void Stage::advanceSpikes(const Course::Snowfield &field, int view, const Body &
     });
 }
 
-void Stage::advanceBrothers(const Course::Snowfield &field, int view, const Body &before, bool diving) {
+void Stage::advanceBrothers(int view, const Body &before, bool diving) {
     auto &p = player;
-    for (unsigned i = 0; i < snow.brothers.size(); ++i) {
-        auto &e = snow.brothers[i];
-        auto at = field.brothers[i];
+    for (auto &e : snow.brothers) {
+        auto at = snow.hammerStart;
         if (e.gone) {
             continue;
         }

@@ -1332,22 +1332,24 @@ Press Enter after the World 3 Castle key and time bonus or start at 5-1. The nor
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-1
-build/linux/course/g3_course --rom "$rom" --play --route snow --frames 2005 --skip-unchanged
-build/linux/course/g3_course --rom "$rom" --play --headless --route snow-run --frames 88441 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --route snow --frames 2073 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route snow-run --frames 88509 --skip-unchanged
 build/linux/course/g3_course_tests --verify-snow "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-snow "$rom" --scale 4 --compact
 ```
 
 | Replay | Ticks | Start | At the flag after scoring |
 | --- | ---: | --- | --- |
-| `snow` | 2,005 | World 5-1 | Small, 13 coins |
-| `snow-run` | 88,441 | World 1-1 | Super, 54 coins, 18 Star Coins |
+| `snow` | 2,073 | World 5-1 | Small, 10 coins |
+| `snow-run` | 88,509 | World 1-1 | Super, 53 coins, 18 Star Coins |
 
-Both replays cross the checkpoint, stomp 11 enemies and reach the flag with zero deaths and an 18,300-point time bonus. In manual play, watch the branches sway before the snow falls. If buried, tap jump or alternate directions to escape faster. Super Mario sinks deeper into soft snow.
+Both replays cross the checkpoint, stomp eight enemies and reach the flag with zero deaths and an 18,200-point time bonus. In manual play, watch the branches sway before the snow falls. If buried, tap jump or alternate directions to escape faster. Super Mario sinks deeper into soft snow.
 
-[Snow physics](snow.cpp) tracks separate collision and visible heights from [SinkingSurface](../../src/ov116/sinking_surface.cpp). One bit per displaced column keeps the update loop local while the trail recovers. The [model cache](models.cpp) combines flat sections into strips. The [Vulkan vertex shader](../shaders/actor.vert) evaluates four subdivisions per bent span from three fixed-point heights. Collision stays independent of rendering. Snow Spikes use joint tracks sampled at load time to position their snowballs. Hammer Bros. use a course-local random stream for jumps and volleys.
+[Snow physics](snow.cpp) tracks separate collision and visible heights from [SinkingSurface](../../src/ov116/sinking_surface.cpp). One bit per displaced column keeps the update loop local while the trail recovers. The [model cache](models.cpp) combines flat sections into strips. The [Vulkan vertex shader](../shaders/actor.vert) evaluates four subdivisions per bent span from three fixed-point heights. Collision stays independent of rendering. Snow Spikes use joint tracks sampled at load time to position their snowballs.
 
-The replays exercise four of the five drifts and jump over the last. Flying and growing item blocks, every projectile interaction, bonus paths and exact DS animation and random timing remain unverified. The renderer tests compare incremental and full native redraws. They cannot establish pixel identity with DS hardware.
+Hit the [winged question block](../../src/ov054/flying_block.cpp) from below to release a coin. Hit the bottom of the [growing block](../../src/ov111/growing_block.cpp) to extend it by one tile. It can grow three times and shrinks after a 256-update hold. The replays cross three drifts and jump from the growing block to the next ledge. Separate controller tests exercise both blocks from underneath.
+
+The native route starts from the [initial World 5 map](../../src/ov008/world_map_scene.cpp). The Hammer Bro. and random flying block start at nodes 10 and 5, away from 5-1 at node 1. The two Hammer Bro. rows in the [course table](../../src/main/course_table.cpp) are alternatives for the entrance and checkpoint. A test places the visitor at this node and checks both starts. Moving map visitors between levels, random block rewards, some projectile interactions and exact DS timing remain open. The renderer tests compare incremental and full native redraws. They cannot establish pixel identity with DS hardware.
 
 ### World 3 Castle Cheepskipper
 

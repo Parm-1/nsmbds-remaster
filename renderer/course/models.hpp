@@ -49,6 +49,9 @@ class Models {
         std::array<std::vector<g3::Actor>, 4> spikes;
         std::array<g3::Actor, 2> branches, caps;
         std::array<g3::Actor, 8> brothers;
+        std::vector<g3::Actor> flight;
+        std::array<g3::Actor, 2> growing;
+        g3::Actor used;
         g3::Actor patch, landed, ball, hammer;
         std::array<g3::Actor, 33> strips;
         g3::Actor bend;

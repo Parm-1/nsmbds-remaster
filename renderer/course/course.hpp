@@ -231,7 +231,12 @@ struct Course {
         };
         std::vector<Drift> drifts;
         std::vector<Branch> branches;
-        std::vector<Spawn> spikes, brothers;
+        std::vector<Spawn> spikes;
+        // The two rows in 5-1 are alternate starting points for one
+        // roaming visitor. The initial World 5 map puts it at node 10.
+        bool hammerHere = false;
+        std::array<std::optional<Spawn>, 2> hammerStarts;
+        std::optional<Spawn> flyingCoin, growing;
         // Pre-sampled Gabon hand and mouth positions in fixed12.
         struct Joint {
             int x, y;
