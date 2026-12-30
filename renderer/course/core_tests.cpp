@@ -8209,6 +8209,125 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
 
 // No cartridge or graphics driver needed. This empty shaft includes
 // the full stop, which the secret exit replay leaves before reaching.
+static void conveyorContacts() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->address = {5, 10, 1};
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 112;
+    room->spawnY = 144;
+    room->startTime = 400;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    // No stick input. Floor drift must not accumulate in running
+    // speed. On takeoff, it transfers to the player exactly once.
+    for (auto [panel, drift] : {std::pair{0x14000, -u / 2}, {0x14001, -u}, {0x15000, u / 2}, {0x15001, u}}) {
+        room->terrain.flags[1] = panel;
+        Stage s(*room);
+        for (int i = 1; i <= 5; ++i) {
+            s.step({});
+            CHECK(s.player.x == 120 * u + drift * i && !s.player.vx && s.player.grounded);
+        }
+        s.step({0, true, true});
+        CHECK(s.player.x == 120 * u + 6 * drift && s.player.vx == drift && !s.player.grounded);
+    }
+    room->terrain.flags[1] = 0x10000;
+    for (bool large : {false, true}) {
+        for (bool pound : {false, true}) {
+            room->dryBones = {{192, 160, large}};
+            Stage s(*room);
+            s.step({0, true, true});
+            s.step({});
+            // Approach from one pixel above the corresponding head.
+            s.player = {192 * u, (large ? 131 : 143) * u, 0, 2 * u, false};
+            if (pound) {
+                s.pound.phase = GroundPound::Phase::Dive;
+            }
+            s.step({});
+            CHECK(s.stomps == 1 && !s.dying());
+            auto &k = s.dryBones.front();
+            if (!large || pound) {
+                CHECK(k.down == (large || !pound ? 368u : 432u) && !k.shaking());
+                continue;
+            }
+            CHECK(!k.down && k.shaking() && s.player.vy < 0);
+            int x = k.body.x;
+            s.player = {120 * u, 160 * u, 0, 0, true};
+            for (int t = 1; t <= 54; ++t) {
+                s.step({});
+                CHECK(k.body.x == x && k.shakePose() < DryBones::shakePoses);
+                if (t == 2 || t == 6) {
+                    CHECK(k.mNodeAngle == (t == 2 ? -0x1000 : 0x1000));
+                }
+            }
+            CHECK(!k.shaking() && !k.mNodeAngle);
+            s.step({});
+            CHECK(k.body.x == x - u / 2);
+        }
+    }
+}
+
+// This is a gate replay, never a course clear. The boss is in area 2.
+static void iceGateRoute(const Cartridge &cart) {
+    Level level(cart, {5, 10, 1});
+    Stage s(level);
+    const auto &room = s.room();
+    CHECK(room.iceCastleHall() && room.dryBones.size() == 16);
+    CHECK(std::ranges::count_if(room.dryBones, &Course::BoneSpawn::large) == 2);
+    CHECK(room.groundPlants.size() == 10 && room.jumpBoard && room.checkpoint && room.starCoins.size() == 3);
+    auto door = room.find(1);
+    CHECK(door && door->door() && door->targetArea == 2);
+    const auto capacity = s.plantShots.capacity();
+    unsigned hash = 2166136261u, shaking = 0, projectiles = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::iceGateTicks; ++t) {
+        s.step(Controls::iceGate(t));
+        CHECK(!s.dying() && !s.deaths && !s.transform && s.plantShots.capacity() == capacity);
+        CHECK(s.atCheckpoint() == (t >= 1111));
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(s.starCoinMask);
+        mix(s.coins);
+        mix(s.camera().x);
+        for (auto &k : s.dryBones) {
+            mix(k.body.x);
+            mix(k.body.y);
+            mix(k.down);
+            mix(k.mNodeAngle);
+            shaking += k.shaking();
+        }
+        for (auto &k : s.groundPlants) {
+            mix(k.base.x);
+            mix(k.base.y);
+            mix(k.defeated);
+        }
+        for (auto &k : s.plantShots) {
+            mix(k.x);
+            mix(k.y);
+            ++projectiles;
+        }
+        if (t == 1025) {
+            // The player and the plant share the belt under the ice wall.
+            CHECK(s.player.column() == 2919 && s.player.row() == 480);
+            CHECK(s.groundPlants[5].base.column() == 2967);
+        }
+        s.dirty.clear();
+    }
+    CHECK(hash == 0x0f30f1f8u && shaking == 50 && projectiles == 5);
+    CHECK(s.stomps == 10 && s.coins == 21 && s.starCoinMask == 1);
+    CHECK(!s.cleared() && !s.canAdvance() && s.player.grounded && !s.doors);
+    CHECK(s.player.column() == door->position().x && s.player.row() == door->position().y);
+    s.player.y = (room.top + room.height + 44) * Body::unit;
+    for (unsigned t = 0; t < 150 && !s.deaths; ++t) {
+        s.step({});
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.player.column() == 3128 && s.player.row() == 480 && s.plantShots.empty());
+    CHECK(s.groundPlants[5].base.column() == 2928);
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && s.player.column() == 40 && s.player.row() == 464);
+}
+
 static void bulletGenerators() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -9161,6 +9280,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(glideRoute(cart, true));
     manorRoute(cart, false);
     clears.push_back(manorRoute(cart, true));
+    iceGateRoute(cart);
     capsRetry(cart);
     capsRoute(cart, false);
     clears.push_back(capsRoute(cart, true));
@@ -10453,6 +10573,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    conveyorContacts();
     bulletGenerators();
     heightMotion();
     broozerMotion();

@@ -1350,6 +1350,22 @@ Both replays stop with 454 seconds remaining and zero deaths. The player holds t
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
 
+### World 5 Castle conveyors
+
+Start the castle separately with `--play --course 5-10`. Jump between the moving Piranha Plants. Under the springboard, follow the plant on the lower conveyor and jump as the passage opens. The checkpoint is just ahead on the ice. A normal stomp on a large Dry Bones briefly stops it and makes its head shake. Ground-pound it to make it collapse.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-10 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route ice-gate --frames 1750
+build/linux/course/g3_course_tests --verify-ice-gate "$rom" --scale 4 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" \
+    --route ice-gate --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --runs 3
+```
+
+The standalone replay reaches the checkpoint at tick 1,112 and the door at tick 1,750 with 21 coins, the first Star Coin, ten stomps and no damage. All 1,750 ticks change the image. The door leads to an unimplemented boss encounter in area 2. This room therefore adds no verified clear and the linked replay still ends at 5-4. The roulette block, remaining Star Coins and exact DS timing need further work.
+
+The build extracts both belt speeds in each direction from [TileContact](../../src/ov000/tile_contact.cpp) and the landing speed adjustment from [SlotPlayer](../../src/ov010/slot_player.cpp). Movement is relative to the belt while grounded. Takeoff carries its velocity into the jump. The player, Dry Bones and plants share the same terrain lookup. [Karon](../../src/ov024/karon.cpp) supplies the two collider sizes and the head motion. The renderer reuses the walking and collapse poses for both sizes, scales each instance in the vertex shader and prepares the reachable rotations of joint 3 when loading the room.
+
 ### World 5-4 moving mushrooms
 
 The camera accelerates to 7/16 of a pixel per tick. Step onto a yellow cap and it starts sinking. Jump before it drops too far. Leave a cap and it returns to its original height. The checkpoint restarts the camera at the second path point.

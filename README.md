@@ -30,6 +30,8 @@ Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) w
 
 Press Enter after the normal exit or start [World 5-4](renderer/course/README.md#world-5-4-moving-mushrooms) with `--play --course 5-4`. The camera moves continuously. Jump before the yellow caps sink and ride the rising caps to reach higher platforms. Bullet Bills aim at your height when they fire. Jump over them or land on top. Use `--route caps --frames 8848` to watch the crossing or `--route caps-run --frames 114351` to replay all 27 clears from World 1-1.
 
+Try the first room of [World 5 Castle](renderer/course/README.md#world-5-castle-conveyors) with `--play --course 5-10`. The `ice-gate` replay takes the lower passage under the springboard and crosses the checkpoint to the boss door. The door and Petey Piranha fight are still pending, so the linked replay ends at 5-4.
+
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to replay through the 5-3 flag.
 
 Play [World 5-1](renderer/course/README.md#world-5-1-snow) with `--play --course 5-1` or press Enter after the World 3 Castle clear. Use `--route snow --frames 2073` to replay the snowfields or `--route snow-run --frames 88509` for the linked route through 5-1.

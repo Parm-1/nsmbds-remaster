@@ -897,7 +897,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.jumpBoard = {x + 16, y + 16};
             }
         }
-        if (c.wheelRoom() && kind == 0x21 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.wheelRoom() || c.iceCastleHall()) && kind == 0x21 && !word(entry, 6) && !dword(entry, 8)) {
             c.jumpBoard = {x + 8, y + 16};
         }
         if (c.wheelRoom() && kind == 0x7f && !word(entry, 6)) {
@@ -1023,9 +1023,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
         }
-        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave()) && !word(entry, 6) &&
-            !dword(entry, 8)) {
-            if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && c.skyLiftCourse())) {
+        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() || c.iceCastleHall()) &&
+            !word(entry, 6) && !dword(entry, 8)) {
+            if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && (c.skyLiftCourse() || c.iceCastleHall()))) {
                 bool giant = kind == 0x7a;
                 c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant, kind == 0x7b});
             } else if (!c.sewerRoom() && kind >= 0x17 && kind <= 0x1a) {
@@ -1277,8 +1277,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             static_assert(gTileFlagsBelow100[0x22] == 0x20000);
             c.storeTile(x / 16, y / 16, 0x22);
         }
-        if (word(entry, 0) == 0x35 && !word(entry, 6) && !dword(entry, 8)) {
-            c.dryBones.push_back({x + 8, y + 16});
+        if ((kind == 0x35 || (kind == 0xc1 && c.iceCastleHall())) && !word(entry, 6) && !dword(entry, 8)) {
+            // Both Karon entries use the same origin in gKindIndexRows.
+            c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.

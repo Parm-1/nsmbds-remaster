@@ -158,6 +158,7 @@ class Models {
     std::array<std::vector<g3::Actor>, 4> broozer;
     std::array<g3::Actor, 6> boneWalk{};
     std::array<g3::Actor, 4> boneFall{};
+    std::vector<g3::Actor> boneShake;
     std::array<g3::Actor, 23> koopa{};
     std::unique_ptr<std::array<g3::Actor, 12>> wings;
     std::unique_ptr<std::array<g3::Actor, 16>> flyingWalk;

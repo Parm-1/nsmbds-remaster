@@ -124,6 +124,21 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
                 plant.defeated = bellows.flight > 40;
                 continue;
             }
+        } else if (roomRules.conveyors && plant.age >= 0) {
+            // Pakkun has one floor probe and no wall or ledge sensors.
+            // A belt can take it off the end, opening a low passage.
+            b.x += beltSpeed(b);
+            b.vy = std::min(b.vy + 0x300, 4 * unit);
+            b.y += b.vy;
+            int floor = b.y & -(16 * unit);
+            b.grounded = oldY <= floor && (flags(b.x, b.y) & 0x190000);
+            if (b.grounded) {
+                b.y = floor;
+                b.vy = 0;
+            } else if (b.row() > course->top + course->height + reach) {
+                plant.defeated = true;
+                continue;
+            }
         } else if (plant.age >= 0 && !course->scrollPath.empty()) {
             // Pakkun can transfer between the rising platforms and a
             // passing rider platform. Gravity precedes the line test.

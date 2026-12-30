@@ -61,6 +61,9 @@ struct Course {
     bool mushroomRun() const {
         return address.world == 5 && address.course == 4 && address.area == 1;
     }
+    bool iceCastleHall() const {
+        return address.world == 5 && address.course == 10 && address.area == 1;
+    }
     bool winterHouse() const {
         return address.world == 5 && address.course == 8;
     }
@@ -147,7 +150,8 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || liftTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || winterHouse() || iceCastleHall() || liftTower() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -280,7 +284,12 @@ struct Course {
         bool winged = false;
     };
     std::vector<WalkerSpawn> walkers;
-    std::vector<Spawn> seesaws, launchers, dryBones, whomps;
+    std::vector<Spawn> seesaws, launchers, whomps;
+    struct BoneSpawn {
+        int x, y;
+        bool large;
+    };
+    std::vector<BoneSpawn> dryBones;
     struct LaunchPipe {
         int x, y; // centre of rim
         bool vertical = true;

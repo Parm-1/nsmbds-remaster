@@ -463,6 +463,8 @@ haunt = route('haunt')
 haunt_run = route('haunt-run')
 snow = route('snow')
 snow_run = route('snow-run')
+ice_gate = route('ice-gate')
+assert len(ice_gate) == 1750 and route('ice-gate', '--course', '5-10') == ice_gate
 shaft = route('shaft')
 assert len(shaft) == 2786 and route('shaft', '--course', '5-8-2') == shaft
 for start in ('5-8', '5-8-3'):
@@ -599,6 +601,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('glide', '5-3', 2312, glide),
                                     ('manor', '5-8', 4945, manor),
                                     ('caps', '5-4', 8848, caps),
+                                    ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
                                     ('castle-gate', '3-9', 2085, castle_gate),
@@ -676,7 +679,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x369db47d), (glide_run, 0xc1cbe392),
                        (manor, 0x7d31d55f), (manor_run, 0x76e5264c),
-                       (caps, 0xd10fcdf5), (caps_run, 0x5a64d7ab),
+                       (caps, 0xd10fcdf5), (caps_run, 0x5a64d7ab), (ice_gate, 0xdd4e7d45),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

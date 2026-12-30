@@ -335,10 +335,26 @@ oam = (root / 'src/ov011/file_table_slot_oam_entries.cpp').read_text()
 reverse = select(oam, r'^EntryTableRow gKoopaEntryTables5Rows\[4\] = \{(.*?)\};')
 turn_ticks = sum(int(t) for t in re.findall(r'Entry\d+, (\d+), 0', reverse))
 parts.append(f'constexpr unsigned wingTurnTicks = {turn_ticks};')
+for side in ('Left', 'Right'):
+    drift = select(contact, rf'^void TileContact::Apply{side}Drift\(\) \{{(.*?)^\}}')
+    fast, slow = re.findall(r'mSurfaceVelocity.x = (-?0x\w+);', drift)
+    parts.append(f'constexpr int belt{side}[2] = {{{slow}, {fast}}};')
+reduce_speed = select((root / 'src/ov010/slot_player.cpp').read_text(),
+                      r'^void SlotPlayer::ReduceMoveSpeedBySurfaceSpeed\(\) (\{.*?^\})')
+parts.append('void landOnBelt(int &mMoveSpeed, int mSurfaceSpeed) ' + reduce_speed)
 karon = (root / 'src/ov024/karon.cpp').read_text()
 for name in ('gKaronVelocityXByFacing', 'gKaronRotateYawPerCallByFacing'):
     parts.append('constexpr ' + select(karon, rf'^const (s\d+ {name}\[2\] = .*?;)'))
+for name in ('gKaronNodeAngleStepsPerCall', 'gKaronNodeAngleLimits'):
+    parts.append('constexpr ' + select(karon, rf'^const (s16 {name}\[\d+\] = \{{[^}}]+\}};)'))
+# Leave dispatch and floor contact to Stage. Keep the original node
+# angle, limits and phase transitions, including restomps mid-cycle.
+shake = select(karon, r'Karon::AdvanceNodeAngleOscillation\(\).*?(mNodeAngle = mNodeAngle \+.*?mNodeAngleIndex = mNodeAngleIndex \+ 1;)')
+parts.append('template <class Bone> void shakeKaron(Bone &bone) {\n'
+             '    auto &mNodeAngle = bone.mNodeAngle;\n'
+             '    auto &mNodeAngleIndex = bone.mNodeAngleIndex;\n' + shake + '\n    }\n}')
 parts.append('constexpr int boneHold = ' + select(karon, r'else \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
+parts.append('constexpr int bonePoundHold = ' + select(karon, r'if \(mHoldTimerSelector != 0\) \{\s*mDetachedHoldTimer = (0x\w+);') + ';')
 parts.append('constexpr int boneBounce = ' + select(karon, r'ResolveStompContact\(collider, (0x\w+), 1, 0\)') + ';')
 coin = (root / 'src/ov010/coin.cpp').read_text()
 for name in ('gScatterVelocityYByRandom', 'gLandingVelocityY'):
@@ -374,7 +390,7 @@ retract = select(skewer, r'fallingCurves\[3\] = \{\s*\{(0x\w+), &ITestKui::Compu
 parts.append(f'constexpr unsigned skewerReturnFrames = {retract};')
 for source, names in [(skewer, ['gITestKuiCase0FirstColliderParams', 'gITestKuiCase0SecondColliderParams']),
                       (goal, ['gGoalFlagColliderParams', 'gGoalFlagTopColliderParams', 'gGoalFlagBlockerColliderParams']),
-                      (karon, ['gKaronColliderParams']),
+                      (karon, ['gKaronColliderParams', 'gLargeKaronColliderParams']),
                       (goomba, ['gGoombaColliderParams']),
                       (crasher, ['gCrasherColliderParams']),
                       (pumpkin, ['gKabochanColliderParams']),

@@ -1886,6 +1886,55 @@ struct Controls {
     static Controls capsRun(unsigned t) {
         return t < manorRunTicks ? manorRun(t) : caps(t - manorRunTicks);
     }
+    // World 5 Castle, first room only. Stop at the door before the boss fight.
+    static constexpr unsigned iceGateTicks = 1750;
+    static Controls iceGate(unsigned t) {
+        static constexpr Run hall[]{
+            // Jump between the moving plants on the belts.
+            {40, 1},
+            {50, 1, true},
+            {10, 1},
+            {70, 1, true},
+            {130, 1},
+            {20, 1, true},
+            {90, 1},
+            {30, -1, true},
+            {10, 1},
+            {130, 1, true},
+            {10, 1},
+            {60, 1, true},
+            {50, 1},
+            {150, 1, true},
+            {10, 1},
+            {40, 1, true},
+            // Drop to the lower belt and run beneath the jump board.
+            {10, -1},
+            {10, 1, true},
+            {80, 1},
+            {20, 1, true},
+            {10, 1},
+            // Cross the checkpoint and enter the ice passage.
+            {70, 1, true},
+            {10, 1},
+            {10, 1, true},
+            {40, 1},
+            {20, 1, true},
+            {90, 1},
+            {40, 0, true},
+            {10, 1},
+            {140, 1, true},
+            // Clear the large plant and land by the boss door.
+            {10, 1},
+            {110, 1, true},
+            {10, 1},
+            {50, 1, true},
+            {10, -1},
+            {50, 1, true},
+            {30, 1},
+            {20, -1},
+        };
+        return sprint<hall>(t);
+    }
     // World 5 Ghost House, from the alternate shaft's standing
     // entrance. Ride the drop, then jump left to the secret door.
     static constexpr unsigned shaftTicks = 2786;
@@ -2406,7 +2455,20 @@ struct DryBones {
     Body body;
     int direction = 0;
     unsigned turn = 0, age = 0, down = 0;
+    // Large Karon shakes its head on a normal stomp. The last
+    // oscillation restores the interrupted walk or turn.
+    std::int16_t mNodeAngle = 0;
+    std::uint8_t mNodeAngleIndex = 12;
     bool removed = false;
+    bool shaking() const {
+        return mNodeAngleIndex < 12;
+    }
+    static constexpr int increment = 0x80, limit = 0x1000;
+    static constexpr unsigned shakePoses = 2 * limit / increment + 1;
+    unsigned shakePose() const {
+        return (mNodeAngle + limit) / increment;
+    }
+    void advanceShake();
 };
 
 // Fixed12, with upward heights measured from a stationary stem base.
@@ -2838,7 +2900,7 @@ class Stage {
         bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources;
+            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -3042,6 +3104,7 @@ class Stage {
     void followTower(int previous, bool guided);
     unsigned floorShape; // last grounded player contact
     unsigned flags(int x, int y) const;
+    int beltSpeed(const Body &body) const;
     // True when the descending foot caught a corner at the side probe.
     enum class Probes { Player, BothFeet, CenterFoot, Flung };
     template <Probes kind, typename Actor> bool move(Actor &b);

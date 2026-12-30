@@ -403,7 +403,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
-    roomRules.icy = course->iceCave() || course->iceHills();
+    roomRules.conveyors = course->iceCastleHall();
+    roomRules.icy = course->iceCave() || course->iceHills() || course->iceCastleHall();
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
@@ -3577,6 +3578,21 @@ static unsigned cellFlags(const Course &room, int column, int row, unsigned id) 
     }
     return id < 0x600 ? room.terrain.flags[id] : 0;
 }
+int Stage::beltSpeed(const Body &body) const {
+    if (!body.grounded) {
+        return 0;
+    }
+    auto floor = flags(body.x, body.y);
+    switch (floor & 0xf000) {
+        case 0x4000:
+            return beltLeft[floor & 1];
+        case 0x5000:
+            return beltRight[floor & 1];
+        default:
+            return 0;
+    }
+}
+
 int Stage::height() const {
     if (crouched) {
         return (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[1].mThirdValues[0];
@@ -5061,6 +5077,13 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
     }
 }
 
+void DryBones::advanceShake() {
+    shakeKaron(*this);
+    if (!shaking()) {
+        mNodeAngle = 0;
+    }
+}
+
 void Stage::advanceBones(int viewY, bool diving) {
     auto &p = player;
     const int right = cameraX + 256 + (ropes.empty() ? 64 : 48);
@@ -5091,7 +5114,12 @@ void Stage::advanceBones(int viewY, bool diving) {
         if (k.down && !--k.down) {
             k.age = 0;
         }
-        b.vx = k.turn || k.down ? 0 : gKaronVelocityXByFacing[k.direction < 0];
+        int drift = roomRules.conveyors ? beltSpeed(b) : 0;
+        bool waiting = k.turn || k.down || k.shaking();
+        // Karon retains the belt velocity on leaving a moving edge.
+        int walk = roomRules.conveyors && !b.grounded && k.age > 1 ? b.vx : gKaronVelocityXByFacing[k.direction < 0];
+        b.vx = drift + (waiting ? 0 : walk);
+        int step = b.vx;
         b.vy = std::min(4 * unit, b.vy + 0x300);
         move<Probes::CenterFoot>(b);
         if (!b.grounded && course->liftTower()) {
@@ -5114,14 +5142,18 @@ void Stage::advanceBones(int viewY, bool diving) {
                 break;
             }
         }
-        if (k.turn) {
+        if (k.shaking()) {
+            k.advanceShake();
+        } else if (k.turn) {
             --k.turn;
-        } else if (!k.down && ((old.grounded && !b.grounded) || b.vx * k.direction < 0)) {
+        } else if (old.grounded && !b.grounded && drift) {
+            b.vx = drift;
+        } else if (!k.down && ((old.grounded && !b.grounded) || b.vx != step)) {
             b = old;
             k.direction = -k.direction;
             k.turn = 0x2000 / gKaronRotateYawPerCallByFacing[0];
         }
-        constexpr auto box = gKaronColliderParams;
+        const auto &box = spawn.large ? gLargeKaronColliderParams : gKaronColliderParams;
         int top = b.y - box.y - box.halfHeight;
         if (k.down || !ticks || std::abs(b.x - p.x) >= 6 * unit + box.halfWidth || p.y <= top ||
             p.y - b.y >= height() - unit) {
@@ -5131,9 +5163,18 @@ void Stage::advanceBones(int viewY, bool diving) {
             k.removed = true;
         } else if (diving || (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0])) {
             ++stomps;
-            k.turn = k.age = 0;
-            // Collapse and reassembly clips run at half speed.
-            k.down = 2 * 50 + boneHold + 2 * 70;
+            if (spawn.large && !diving) {
+                // A second stomp restarts the sequence at its current angle.
+                k.mNodeAngleIndex = 0;
+                b.vx = b.vy = 0;
+            } else {
+                k.turn = k.age = 0;
+                k.mNodeAngleIndex = 12;
+                k.mNodeAngle = 0;
+                // Collapse and reassembly clips run at half speed.
+                int hold = diving && !spawn.large ? bonePoundHold : boneHold;
+                k.down = 2 * 50 + hold + 2 * 70;
+            }
             if (!diving) {
                 startFall = jumping = false;
                 groundTimer = 0;
@@ -8726,9 +8767,20 @@ void Stage::step(Controls input) {
     bool diving = pound.phase == GroundPound::Phase::Dive;
     int pipeSide = 0;
     if (!guided || (cannon.phase == Cannon::Launch && cannon.frame)) {
+        // Movement speed is relative to the belt. Carry it into the
+        // jump once and keep the same wall probes as normal walking.
+        int belt = roomRules.conveyors ? beltSpeed(p) : 0;
+        p.vx += belt;
         if (move<Probes::Player>(p)) {
             // Resolving a fractional side overlap doesn't start a hard landing.
             falling = false;
+        }
+        if (roomRules.conveyors) {
+            if (belt && before.vy >= 0 && p.vx == before.vx + belt) {
+                p.vx = before.vx;
+            } else if (!belt && p.grounded) {
+                landOnBelt(p.vx, beltSpeed(p));
+            }
         }
         if (climbing) {
             resolveNet();

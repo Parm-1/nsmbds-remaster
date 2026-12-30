@@ -243,8 +243,12 @@ struct Pose {
 
     // Sample integral keyframes once. All chosen clips have the same
     // parent and matrix-stack numbering as the corresponding model.
+    struct JointRoll {
+        unsigned index;
+        int angle;
+    };
     void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false,
-                 unsigned *step = nullptr) {
+                 unsigned *step = nullptr, std::optional<JointRoll> roll = {}) {
         if (frame >= clip.u16(4) || parent.size() != clip.u16(6)) {
             throw std::runtime_error("Invalid pose");
         }
@@ -252,6 +256,10 @@ struct Pose {
         for (unsigned i = animateRoot ? 0 : 1; i < parent.size(); ++i) {
             send(0x14, parent[i]);
             auto key = sampleJoint(clip, frame, i, step);
+            if (roll && i == roll->index) {
+                auto [cosine, sine] = fixedTurn(roll->angle);
+                key.rotation = {{cosine, sine, 0, -sine, cosine, 0, 0, 0, 4096}};
+            }
             if (key.translation) {
                 for (int v : *key.translation) {
                     send(0x1c, v);
@@ -1231,7 +1239,8 @@ void Cartridge::readWipe() {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
+    bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
+         fight = false;
     bool rollingShots = false;
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, missiles = false,
          nets = false;
@@ -1307,6 +1316,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBroozers |= !room->broozers.empty();
             hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
+            largeBones |= std::ranges::any_of(room->dryBones, &Course::BoneSpawn::large);
             winged |= std::ranges::any_of(room->koopas, &Course::KoopaSpawn::winged);
             paragoombas |= std::ranges::any_of(room->walkers, &Course::WalkerSpawn::winged);
             pulleys |= !room->pulleys.empty();
@@ -1603,10 +1613,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (bones) {
         Model skeleton(gpu, cart.file(FILE_ENEMY_KARON_BODY_NSBMD), 0, 0x46000, 0x7800);
         auto animation = Resource{cart.file(FILE_ENEMY_KARON_NSBCA)}.at(20);
-        auto pose = [&](unsigned clip, unsigned frame) {
+        auto pose = [&](unsigned clip, unsigned frame, std::optional<Pose::JointRoll> roll = {}) {
             Pose p(Pose::View::Walker);
             constexpr unsigned parent[] = {0, 0, 0, 0, 3, 0, 5, 0, 7};
-            p.animate(animation.item(clip), frame, parent, true);
+            p.animate(animation.item(clip), frame, parent, true, nullptr, roll);
             skeleton.shape(p, 4, 1, 0);
             skeleton.shape(p, 4, 0, 0);
             return cache.append(p, 0x1e00 / 4096.f);
@@ -1616,6 +1626,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
         for (unsigned i = 0; i < boneFall.size(); ++i) {
             boneFall[i] = pose(0, 6 + 14 * i);
+        }
+        if (largeBones) {
+            // WriteKaronNodeRotationZ replaces only joint 3. Walk and
+            // collapse reuse the regular ranges with instance scaling.
+            boneShake.resize(DryBones::shakePoses);
+            // Only bake reachable angles. A restomp starts the first
+            // downswing at the current angle. Once it reaches its limit
+            // it rejoins the normal sequence, even on repeated stomps.
+            DryBones cycle;
+            cycle.mNodeAngleIndex = 0;
+            while (cycle.shaking()) {
+                auto restart = cycle;
+                restart.mNodeAngleIndex = 0;
+                do {
+                    auto &mesh = boneShake.at(restart.shakePose());
+                    if (!mesh.count) {
+                        mesh = pose(2, 0, Pose::JointRoll{3, restart.mNodeAngle});
+                    }
+                    restart.advanceShake();
+                } while (!restart.mNodeAngleIndex);
+                cycle.advanceShake();
+            }
         }
     }
     auto wave = Resource{cart.file(FILE_ENEMY_OBJ_GOAL_FLAG_NSBCA)}.at(20).item(0);
@@ -4361,14 +4393,28 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             e.winged ? (*flyingWalk)[(e.wait ? 8 : 0) + e.animation / 4] : walk[stage.ticks / 5 % walk.size()];
         add(pose, e, e.vx < 0 ? -1 : 1, 0.75f);
     }
-    for (auto &k : stage.dryBones) {
-        if (k.direction && !k.removed) {
-            auto draw = boneWalk[(k.age / 10) % boneWalk.size()];
-            if (k.down) {
-                draw = boneFall[std::min({3u, k.age / 18, k.down / 18})];
-            }
-            add(draw, k.body, k.direction, 0.55f);
+    for (size_t i = 0; i < stage.dryBones.size(); ++i) {
+        auto &k = stage.dryBones[i];
+        if (!k.direction || k.removed) {
+            continue;
         }
+        bool large = stage.room().dryBones[i].large;
+        float reach = large ? 32 : 20;
+        float x = k.body.x / float(Body::unit) - view.x;
+        if (x < -reach || x > 256 + reach) {
+            continue;
+        }
+        float y = k.body.y / float(Body::unit) - view.y;
+        if (y < -16 || y > (large ? 256 : 240)) {
+            continue;
+        }
+        const auto &pose = k.shaking() ? boneShake[k.shakePose()]
+                           : k.down    ? boneFall[std::min({3u, k.age / 18, k.down / 18})]
+                                       : boneWalk[(k.age / 10) % boneWalk.size()];
+        auto &draw = visible.emplace_back(pose);
+        float scale = large ? 0x3000 / float(0x1e00) : 1.f;
+        draw.anchor = {x, y, k.direction * scale, 0.55f};
+        draw.scaleY = scale;
     }
     for (auto &k : stage.koopas) {
         using Phase = Koopa::Phase;
