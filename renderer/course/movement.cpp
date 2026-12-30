@@ -3666,10 +3666,10 @@ unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
-    // Tile 0 is empty in the common table for every area. Air probes
-    // need neither the flag table nor the goal and quadrant overrides.
+    // The cartridge uses tile zero for empty space. Check its flags
+    // before bypassing the goal and quadrant rules for custom tilesets.
     auto id = course->terrain.cells[y >> 16][x >> 16];
-    if (!id) {
+    if (!id && !course->terrain.flags[0]) {
         return 0;
     }
     auto info = cellFlags(*course, x >> 16, y >> 16, id);
