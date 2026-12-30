@@ -4342,32 +4342,44 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     for (auto &k : stage.koopas) {
         using Phase = Koopa::Phase;
+        // Walking, flying and flipped Koopas share the same sprite
+        // bounds. Reject offscreen actors before looking up their pose.
+        float x = k.body.x / float(Body::unit) - view.x;
+        if (x < -20 || x > 276) {
+            continue;
+        }
+        bool flipped = k.phase == Phase::Flipped;
+        int feet = k.body.y;
+        if (flipped) {
+            feet -= int(koopaFrames[koopaSpin[0]].height) * Body::unit;
+        }
+        float y = feet / float(Body::unit) - view.y;
+        if (y < -16 || y > 240) {
+            continue;
+        }
         // The current entry is displayed before the walking timer advances.
         unsigned age = k.age ? k.age - 1 : 0;
-        g3::Actor draw;
+        const g3::Actor *mesh;
         if (k.winged()) {
             if (!wings) {
                 throw std::logic_error("Missing winged Koopa poses for this course");
             }
             auto frame = k.phase == Phase::Reverse ? koopaReverse[k.age % std::size(koopaReverse)]
                                                    : koopaHop[age % std::size(koopaHop)];
-            draw = (*wings)[frame];
+            mesh = &(*wings)[frame];
         } else {
             auto frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]
                          : k.phase == Phase::Turn  ? koopaTurn[k.age % std::size(koopaTurn)]
                          : k.phase == Phase::Slide ? koopaSpin[(2 * k.age) % std::size(koopaSpin)]
                                                    : koopaSpin[0];
-            draw = koopa[frame];
+            mesh = &koopa[frame];
         }
-        draw.paletteShift = k.red ? 64 : 0;
-        if (k.phase == Phase::Flipped) {
+        auto &draw = visible.emplace_back(*mesh);
+        draw.anchor = {x, y, float(k.direction), 0.75f};
+        draw.paletteShift = shift + (k.red ? 64 : 0);
+        if (flipped) {
             draw.rotateZ = true;
             draw.turn = fixedTurn(0x8000);
-            auto top = k.body;
-            top.y -= int(koopaFrames[koopaSpin[0]].height) * Body::unit;
-            sprite(draw, top, k.direction, 0.75f);
-        } else {
-            sprite(draw, k.body, k.direction, 0.75f);
         }
     }
     // Blend last so the surface covers the player and submerged sprites.
