@@ -42,6 +42,8 @@ if(BUILD_TESTING)
     add_executable(g3_course_core_tests core_tests.cpp)
     target_link_libraries(g3_course_core_tests PRIVATE g3_course_data)
     add_test(NAME course_portable COMMAND g3_course_core_tests)
+    add_test(NAME course_cpu_help COMMAND g3_course_core_tests --help)
+    set_tests_properties(course_cpu_help PROPERTIES PASS_REGULAR_EXPRESSION "--benchmark-shortcut  shortcut-run")
 endif()
 
 if(G3_VULKAN)
@@ -54,6 +56,8 @@ if(G3_VULKAN)
         add_executable(g3_course_tests tests.cpp)
         target_link_libraries(g3_course_tests PRIVATE g3_course_data g3_vulkan)
         add_test(NAME course_native COMMAND g3_course_tests)
+        add_test(NAME course_vulkan_help COMMAND g3_course_tests --help)
+        set_tests_properties(course_vulkan_help PROPERTIES PASS_REGULAR_EXPRESSION "--verify-shortcut-run")
         # CTest can launch a cross-built test directly. Here the host
         # Python interpreter is the test and launches the player itself.
         if(CMAKE_CROSSCOMPILING)

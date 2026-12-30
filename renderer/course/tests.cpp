@@ -11,6 +11,7 @@
 #include <iostream>
 #include <memory>
 #include <limits>
+#include <string_view>
 
 using namespace native;
 
@@ -3417,9 +3418,116 @@ static void verifyAtlas(const char *path) {
               << " full_atlas_groups=" << reference.atlasGroups << '\n';
 }
 
+// The same list drives option validation and help without opening a
+// cartridge or creating a Vulkan device.
+static constexpr std::string_view verificationModes[]{
+    "--verify-tiles",
+    "--verify-canopy",
+    "--verify-summit",
+    "--verify-tower",
+    "--verify-ascent",
+    "--verify-vault",
+    "--verify-spire",
+    "--verify-walls",
+    "--verify-duel",
+    "--verify-ridge",
+    "--verify-sky",
+    "--verify-castle",
+    "--verify-retained",
+    "--verify-hall",
+    "--verify-castle-stars",
+    "--verify-castle-clear",
+    "--verify-bridge",
+    "--verify-desert",
+    "--verify-dunes",
+    "--verify-cloud",
+    "--verify-cloud-run",
+    "--verify-chute",
+    "--verify-chute-run",
+    "--verify-sewer",
+    "--verify-sewer-run",
+    "--verify-flood",
+    "--verify-flood-run",
+    "--verify-drain",
+    "--verify-drain-run",
+    "--verify-oasis",
+    "--verify-oasis-run",
+    "--verify-wheels",
+    "--verify-wheels-run",
+    "--verify-blocks",
+    "--verify-blocks-run",
+    "--verify-drift",
+    "--verify-drift-run",
+    "--verify-iron",
+    "--verify-iron-run",
+    "--verify-barrage",
+    "--verify-barrage-run",
+    "--verify-tomb",
+    "--verify-tomb-run",
+    "--verify-mummy",
+    "--verify-mummy-run",
+    "--verify-shore",
+    "--verify-shore-run",
+    "--verify-shoal",
+    "--verify-shoal-run",
+    "--verify-jets",
+    "--verify-jets-run",
+    "--verify-coast",
+    "--verify-coast-run",
+    "--verify-treetops",
+    "--verify-treetops-run",
+    "--verify-skyway",
+    "--verify-skyway-run",
+    "--verify-fence",
+    "--verify-fence-run",
+    "--verify-dodge",
+    "--verify-dodge-run",
+    "--verify-doorway",
+    "--verify-doorway-run",
+    "--verify-loft",
+    "--verify-loft-run",
+    "--verify-tower3",
+    "--verify-tower3-run",
+    "--verify-reef",
+    "--verify-reef-run",
+    "--verify-coral",
+    "--verify-coral-run",
+    "--verify-surge",
+    "--verify-surge-run",
+    "--verify-lagoon",
+    "--verify-lagoon-run",
+    "--verify-foyer",
+    "--verify-foyer-run",
+    "--verify-stairs",
+    "--verify-stairs-run",
+    "--verify-parlor",
+    "--verify-parlor-run",
+    "--verify-pumpkin",
+    "--verify-pumpkin-run",
+    "--verify-gallery",
+    "--verify-gallery-run",
+    "--verify-stairwell",
+    "--verify-stairwell-run",
+    "--verify-haunt",
+    "--verify-haunt-run",
+    "--verify-shortcut",
+    "--verify-shortcut-run",
+    "--verify-swim-hit",
+    "--verify-chomp",
+    "--verify-bounds",
+    "--verify-bounds-run",
+    "--verify-rectangles",
+    "--verify-rectangles-run",
+    "--verify-retained-rectangles",
+    "--verify-retained-rectangles-run",
+};
+
 int main(int argc, char **argv) {
     std::string_view mode = argc > 1 ? argv[1] : "";
-    if (argc == 3 && mode == "--verify-atlas") {
+    std::string_view path = argc >= 3 ? argv[2] : "";
+    bool haveRom = !path.empty() && !path.starts_with("--") && path != "-h";
+    bool help = argc == 2 && (mode == "--help" || mode == "-h");
+    if (argc == 3 && haveRom && mode == "--verify-atlas") {
         verifyAtlas(argv[2]);
         return 0;
     }
@@ -3427,41 +3535,8 @@ int main(int argc, char **argv) {
     if (compact) {
         --argc;
     }
-    if ((argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--scale")) &&
-        (mode == "--verify-tiles" || mode == "--verify-canopy" || mode == "--verify-summit" ||
-         mode == "--verify-tower" || mode == "--verify-ascent" || mode == "--verify-vault" ||
-         mode == "--verify-spire" || mode == "--verify-duel" || mode == "--verify-ridge" || mode == "--verify-sky" ||
-         mode == "--verify-castle" || mode == "--verify-retained" || mode == "--verify-hall" ||
-         mode == "--verify-walls" || mode == "--verify-castle-clear" || mode == "--verify-bridge" ||
-         mode == "--verify-desert" || mode == "--verify-dunes" || mode == "--verify-cloud" ||
-         mode == "--verify-cloud-run" || mode == "--verify-chute" || mode == "--verify-chute-run" ||
-         mode == "--verify-sewer" || mode == "--verify-sewer-run" || mode == "--verify-flood" ||
-         mode == "--verify-flood-run" || mode == "--verify-drain" || mode == "--verify-drain-run" ||
-         mode == "--verify-oasis" || mode == "--verify-oasis-run" || mode == "--verify-wheels" ||
-         mode == "--verify-wheels-run" || mode == "--verify-blocks" || mode == "--verify-blocks-run" ||
-         mode == "--verify-drift" || mode == "--verify-drift-run" || mode == "--verify-iron" ||
-         mode == "--verify-iron-run" || mode == "--verify-barrage" || mode == "--verify-barrage-run" ||
-         mode == "--verify-tomb" || mode == "--verify-tomb-run" || mode == "--verify-mummy" ||
-         mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
-         mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
-         mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-dodge" ||
-         mode == "--verify-haunt" || mode == "--verify-haunt-run" || mode == "--verify-shortcut" ||
-         mode == "--verify-shortcut-run" || mode == "--verify-stairwell" || mode == "--verify-stairwell-run" ||
-         mode == "--verify-gallery" || mode == "--verify-gallery-run" || mode == "--verify-pumpkin" ||
-         mode == "--verify-pumpkin-run" || mode == "--verify-parlor" || mode == "--verify-parlor-run" ||
-         mode == "--verify-stairs" || mode == "--verify-stairs-run" || mode == "--verify-foyer" ||
-         mode == "--verify-foyer-run" || mode == "--verify-lagoon" || mode == "--verify-lagoon-run" ||
-         mode == "--verify-surge" || mode == "--verify-surge-run" || mode == "--verify-coral" ||
-         mode == "--verify-coral-run" || mode == "--verify-dodge-run" || mode == "--verify-reef" ||
-         mode == "--verify-reef-run" || mode == "--verify-tower3" || mode == "--verify-tower3-run" ||
-         mode == "--verify-loft" || mode == "--verify-loft-run" || mode == "--verify-doorway" ||
-         mode == "--verify-doorway-run" || mode == "--verify-treetops-run" || mode == "--verify-skyway" ||
-         mode == "--verify-skyway-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
-         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
-         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-bounds" ||
-         mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
-         mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
-         mode == "--verify-castle-stars")) {
+    if (haveRom && (argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--scale")) &&
+        std::ranges::find(verificationModes, mode) != std::end(verificationModes)) {
         unsigned scale = 1;
         if (argc == 5) {
             std::string_view n = argv[4];
@@ -3474,21 +3549,16 @@ int main(int argc, char **argv) {
         verifyTiles(argv[2], mode, scale, compact);
         return 0;
     }
-    if (argc > 2) {
-        throw std::invalid_argument("Expected [ROM], --verify-atlas ROM or "
-                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
-                                    "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
-                                    "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
-                                    "dodge,dodge-run,doorway,doorway-run,loft,loft-run,tower3,tower3-run,reef,reef-run,"
-                                    "coral,coral-run,surge,surge-run,lagoon,lagoon-run,foyer,foyer-run,stairs,stairs-"
-                                    "run,parlor,parlor-run,pumpkin,pumpkin-run,gallery,gallery-run,stairwell,stairwell-"
-                                    "run,haunt,haunt-run,shortcut,shortcut-run,"
-                                    "swim-hit,chomp,bounds,bounds-run,"
-                                    "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
-                                    "[--scale N] [--compact]");
+    if (help || argc > 2 || mode.starts_with("--")) {
+        auto &out = help ? std::cout : std::cerr;
+        out << "g3_course_tests [ROM]\n"
+               "g3_course_tests --verify-atlas ROM\n"
+               "g3_course_tests OPTION ROM [--scale N] [--compact]\n\n"
+               "Vulkan comparison options (scale 1 to 12)\n";
+        for (auto name : verificationModes) {
+            out << "  " << name << '\n';
+        }
+        return help ? 0 : 2;
     }
     parser();
     movement();

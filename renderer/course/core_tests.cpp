@@ -8117,6 +8117,46 @@ constexpr CpuRoute tombReplay{"tomb-run", 15, Controls::tombRun, Controls::tombR
 constexpr CpuRoute barrageReplay{"barrage-run", 15, Controls::barrageRun, Controls::barrageRunTicks, "barrage"};
 constexpr CpuRoute ironReplay{"iron-run", 15, Controls::ironRun, Controls::ironRunTicks, "iron"};
 
+// Use one table for help and dispatch as new replay endpoints are added.
+struct CpuBenchmark {
+    std::string_view option;
+    const CpuRoute &route;
+};
+constexpr CpuBenchmark cpuBenchmarks[]{
+    {"--benchmark", duelReplay},
+    {"--benchmark-castle", castleReplay},
+    {"--benchmark-wheels", wheelsReplay},
+    {"--benchmark-blocks", blocksReplay},
+    {"--benchmark-drift", driftReplay},
+    {"--benchmark-iron", ironReplay},
+    {"--benchmark-barrage", barrageReplay},
+    {"--benchmark-tomb", tombReplay},
+    {"--benchmark-mummy", mummyReplay},
+    {"--benchmark-shore", shoreReplay},
+    {"--benchmark-shoal", shoalReplay},
+    {"--benchmark-jets", jetsReplay},
+    {"--benchmark-coast", coastReplay},
+    {"--benchmark-treetops", treetopsReplay},
+    {"--benchmark-skyway", skywayReplay},
+    {"--benchmark-fence", fenceReplay},
+    {"--benchmark-dodge", dodgeReplay},
+    {"--benchmark-doorway", doorwayReplay},
+    {"--benchmark-loft", loftReplay},
+    {"--benchmark-tower3", tower3Replay},
+    {"--benchmark-reef", reefReplay},
+    {"--benchmark-coral", coralReplay},
+    {"--benchmark-surge", surgeReplay},
+    {"--benchmark-lagoon", lagoonReplay},
+    {"--benchmark-foyer", foyerReplay},
+    {"--benchmark-stairs", stairsReplay},
+    {"--benchmark-parlor", parlorReplay},
+    {"--benchmark-pumpkin", pumpkinReplay},
+    {"--benchmark-gallery", galleryReplay},
+    {"--benchmark-stairwell", stairwellReplay},
+    {"--benchmark-haunt", hauntReplay},
+    {"--benchmark-shortcut", shortcutReplay},
+};
+
 // Time portable work up to the point where a backend receives its actor
 // tables. Exclude cartridge and level loading, driver work and teardown.
 static void benchmarkModels(const Cartridge &cart) {
@@ -8504,77 +8544,40 @@ static void benchmarkHistory() {
 
 int main(int argc, char **argv) {
     std::string_view option = argc > 1 ? argv[1] : "";
-    if (argc == 3 && option == "--coverage") {
-        courseCoverage(Cartridge(argv[2]));
-        return 0;
-    }
-    if (argc == 3 && option == "--benchmark-models") {
-        benchmarkModels(Cartridge(argv[2]));
-        return 0;
-    }
+    std::string_view path = argc >= 3 ? argv[2] : "";
+    bool haveRom = !path.empty() && !path.starts_with("--") && path != "-h";
     if (argc == 2 && option == "--benchmark-history") {
         benchmarkHistory();
         return 0;
     }
-    bool benchmark =
-        option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
-        option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-        option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
-        option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
-        option == "--benchmark-coast" || option == "--benchmark-treetops" || option == "--benchmark-skyway" ||
-        option == "--benchmark-fence" || option == "--benchmark-dodge" || option == "--benchmark-doorway" ||
-        option == "--benchmark-loft" || option == "--benchmark-tower3" || option == "--benchmark-reef" ||
-        option == "--benchmark-coral" || option == "--benchmark-surge" || option == "--benchmark-lagoon" ||
-        option == "--benchmark-foyer" || option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
-        option == "--benchmark-shortcut" || option == "--benchmark-haunt" || option == "--benchmark-stairwell" ||
-        option == "--benchmark-gallery" || option == "--benchmark-pumpkin";
-    if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-shortcut"    ? shortcutReplay
-                         : option == "--benchmark-haunt"     ? hauntReplay
-                         : option == "--benchmark-stairwell" ? stairwellReplay
-                         : option == "--benchmark-gallery"   ? galleryReplay
-                         : option == "--benchmark-pumpkin"   ? pumpkinReplay
-                         : option == "--benchmark-parlor"    ? parlorReplay
-                         : option == "--benchmark-stairs"    ? stairsReplay
-                         : option == "--benchmark-foyer"     ? foyerReplay
-                         : option == "--benchmark-lagoon"    ? lagoonReplay
-                         : option == "--benchmark-surge"     ? surgeReplay
-                         : option == "--benchmark-coral"     ? coralReplay
-                         : option == "--benchmark-reef"      ? reefReplay
-                         : option == "--benchmark-tower3"    ? tower3Replay
-                         : option == "--benchmark-loft"      ? loftReplay
-                         : option == "--benchmark-doorway"   ? doorwayReplay
-                         : option == "--benchmark-dodge"     ? dodgeReplay
-                         : option == "--benchmark-fence"     ? fenceReplay
-                         : option == "--benchmark-skyway"    ? skywayReplay
-                         : option == "--benchmark-treetops"  ? treetopsReplay
-                         : option == "--benchmark-coast"     ? coastReplay
-                         : option == "--benchmark-jets"      ? jetsReplay
-                         : option == "--benchmark-shoal"     ? shoalReplay
-                         : option == "--benchmark-shore"     ? shoreReplay
-                         : option == "--benchmark-mummy"     ? mummyReplay
-                         : option == "--benchmark-tomb"      ? tombReplay
-                         : option == "--benchmark-barrage"   ? barrageReplay
-                         : option == "--benchmark-iron"      ? ironReplay
-                         : option == "--benchmark-drift"     ? driftReplay
-                         : option == "--benchmark-blocks"    ? blocksReplay
-                         : option == "--benchmark-wheels"    ? wheelsReplay
-                         : option == "--benchmark-castle"    ? castleReplay
-                                                             : duelReplay;
-        benchmarkCore(Cartridge(argv[2]), route);
-        return 0;
+    if (argc == 3 && haveRom) {
+        if (option == "--coverage") {
+            courseCoverage(Cartridge(argv[2]));
+            return 0;
+        }
+        if (option == "--benchmark-models") {
+            benchmarkModels(Cartridge(argv[2]));
+            return 0;
+        }
+        auto it = std::ranges::find(cpuBenchmarks, option, &CpuBenchmark::option);
+        if (it != std::end(cpuBenchmarks)) {
+            benchmarkCore(Cartridge(argv[2]), it->route);
+            return 0;
+        }
     }
-    if (argc > 2 || benchmark || option == "--coverage" || option == "--benchmark-models") {
-        std::cerr << "Usage: g3_course_core_tests [--coverage ROM | --benchmark-models ROM | --benchmark-history | "
-                     "[--benchmark|--benchmark-castle|--benchmark-wheels|--benchmark-blocks|--benchmark-drift|--"
-                     "benchmark-iron|--benchmark-barrage|--benchmark-tomb|--benchmark-mummy|--benchmark-shore|--"
-                     "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
-                     "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
-                     "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs|"
-                     "benchmark-parlor|benchmark-pumpkin|benchmark-gallery|benchmark-stairwell|benchmark-haunt|"
-                     "benchmark-shortcut]"
-                     " ROM]\n";
-        return 2;
+    bool help = argc == 2 && (option == "--help" || option == "-h");
+    if (help || argc > 2 || option.starts_with("--")) {
+        auto &out = help ? std::cout : std::cerr;
+        out << "g3_course_core_tests [ROM]\n"
+               "g3_course_core_tests --coverage ROM\n"
+               "g3_course_core_tests --benchmark-models ROM\n"
+               "g3_course_core_tests --benchmark-history\n"
+               "g3_course_core_tests OPTION ROM\n\n"
+               "CPU replay options and the routes they measure\n";
+        for (const auto &entry : cpuBenchmarks) {
+            out << "  " << entry.option << "  " << entry.route.name << '\n';
+        }
+        return help ? 0 : 2;
     }
     pacing();
     actorVertexTable();
