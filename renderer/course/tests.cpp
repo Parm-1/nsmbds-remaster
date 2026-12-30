@@ -3711,7 +3711,7 @@ int main(int argc, char **argv) {
         pipeRoute(rom);
         mushroomPixels(rom);
         wingPixels(rom);
-        unsigned entrances = 0, links = 0, slides = 0, special = 0;
+        unsigned entrances = 0, timedDoors = 0, links = 0, slides = 0, special = 0;
         auto area = std::make_unique<Course>();
         for (unsigned w = 1, index = 0; w <= 8; w++) {
             for (unsigned c = 1; auto count = Address::areaCount(w, c); ++c) {
@@ -3719,8 +3719,15 @@ int main(int argc, char **argv) {
                     Address at{w, c, a};
                     CHECK(at.index() == index);
                     rom.load(at, *area);
-                    entrances += area->entrances.size();
                     for (const auto &e : area->entrances) {
+                        // Entrance records have byte IDs. The two timed Ghost House
+                        // doors are built from actor settings and use separate IDs.
+                        if (e.id >= 256) {
+                            CHECK(area->ghostHouse() && e.door() && e.timed);
+                            ++timedDoors;
+                            continue;
+                        }
+                        ++entrances;
                         if (e.pipe() == Pipe::None || !e.targetArea) {
                             continue;
                         }
@@ -3837,7 +3844,7 @@ int main(int argc, char **argv) {
                 CHECK(index == 176);
             }
         }
-        CHECK(entrances == 698 && links == 182 && slides == 1 && special == 2);
+        CHECK(entrances == 698 && timedDoors == 2 && links == 182 && slides == 1 && special == 2);
         std::cout
             << "Loaded 176 main-world areas, resolved 182 pipe links and one slide entry, and cleared World 1-1\n";
     }
