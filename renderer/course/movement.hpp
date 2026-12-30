@@ -3512,7 +3512,6 @@ public:
     };
     std::vector<NetKoopa> netKoopas;
     Body sparkPosition(const Course::Spark &spark) const;
-    // Ceiling hand-over-hand travel, in half animation frames.
     // Wall-walk ledges use the same origin while standing and hanging.
     // The jump from the ledge retains its own speed limits until landing.
     struct Ledge {
@@ -3525,6 +3524,7 @@ public:
             return attached() && phase != Walk;
         }
     } ledge;
+    // Ceiling hand-over-hand travel, in half animation frames.
     bool hanging = false;
     unsigned handFrame = 0;
     bool swimming = false;
@@ -3587,6 +3587,13 @@ public:
     explicit Stage(Course &room);
     explicit Stage(const Level &rooms);
     unsigned completedStars = 0;
+    // Each bit represents 128 horizontal pixels, covering the 512-cell
+    // room. Column indices wrap conservatively at either boundary.
+    static constexpr std::uint64_t pickupBand(int pixel) {
+        return std::uint64_t{1} << ((unsigned(pixel) >> 7) & 63);
+    }
+    std::uint64_t starCoinBands = 0;
+    unsigned spinningTurn = 0, movingCoins = 0;
     bool canAdvance() const;
     bool advance();
     bool onBoard() const {

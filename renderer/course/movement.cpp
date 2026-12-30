@@ -726,10 +726,19 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
                                course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
+    starCoinBands = 0;
+    spinningTurn = movingCoins = 0;
     ring = {};
     for (auto coin : course->starCoins) {
         if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
             starCoins.push_back({coin, coin.y * unit});
+            // Cover the inclusive reach of either form. This interval
+            // spans at most two bands, even at a fractional player X.
+            constexpr int reach = gStarCoinColliderParams.halfWidth +
+                                  std::max(gPowerBoundsRectRow0.halfWidth, gPowerBoundsRectRows1256.halfWidth);
+            static_assert(!gStarCoinColliderParams.x && !gPowerBoundsRectRow0.x && !gPowerBoundsRectRows1256.x);
+            static_assert(2 * reach < 128 * unit && reach % unit == 0);
+            starCoinBands |= pickupBand(coin.x - reach / unit) | pickupBand(coin.x + reach / unit);
         }
     }
     transit = {};
@@ -7546,7 +7555,6 @@ void Stage::updateStarCoins() {
     advanceAndErase(starCoins, [&](StarCoin &coin) {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
-            coin.turn = ticks & 63;
             if (s.behind != net.behind) {
                 return false;
             }
@@ -7564,6 +7572,8 @@ void Stage::updateStarCoins() {
                 return false;
             }
             starCoinMask |= gStarCoinBitByIndex[s.index];
+            ++movingCoins;
+            coin.turn = spinningTurn;
             coin.phase = Phase::Rise;
             coin.vy = -0x3800;
             return false;
@@ -7585,7 +7595,10 @@ void Stage::updateStarCoins() {
         } else {
             coin.vy = std::min(0x8000, coin.vy + 0x700);
             coin.y += coin.vy;
-            return (coin.y >> 12) > viewOrigin().y + 192 + 128;
+            if ((coin.y >> 12) > viewOrigin().y + 192 + 128) {
+                --movingCoins;
+                return true;
+            }
         }
         return false;
     });
@@ -8514,7 +8527,10 @@ void Stage::step(Controls input) {
     }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.
     // Use the position before this tick's movement, even on pipe entry.
-    if (!starCoins.empty()) {
+    // Uncollected coins share one turn value. Latch it here so pauses
+    // freeze their poses even when ticks advances for another handler.
+    spinningTurn = ticks & 63;
+    if (movingCoins || (starCoinBands & pickupBand(player.column()))) {
         updateStarCoins();
     }
     if (roomRules.passages && cannon.phase == Cannon::Free && pound.phase == GroundPound::Phase::None &&

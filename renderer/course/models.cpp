@@ -4144,7 +4144,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (y >= -16 && y <= 240) {
             auto &draw = visible.emplace_back(starCoin);
             draw.anchor = {float(x), y, 1, coin.spawn.behind ? 0.7f : 0.55f};
-            draw.turn = turns[coin.turn];
+            draw.turn = turns[coin.phase == StarCoin::Phase::Spin ? stage.spinningTurn : coin.turn];
         }
     }
     // Select the preloaded bank in the same instance word as the

@@ -2482,6 +2482,29 @@ static void starContacts() {
     CHECK(!touch(40, 127));
     CHECK(!touch(57, 125));
     CHECK(touch(55, 125) == 1);
+
+    // The broad phase spans the band boundary at x=128. Check the
+    // inclusive edge of Small Mario's collider and a one-subpixel miss.
+    constexpr int u = Body::unit;
+    for (int side : {-1, 1}) {
+        room->starCoins[0].x = 128 - side * 8;
+        Stage edge(*room);
+        int x = (128 + side * 8) * u;
+        edge.player = {x + side, 96 * u};
+        edge.step({});
+        CHECK(!edge.starCoinMask);
+        edge.player = {x, 96 * u};
+        edge.step({});
+        CHECK(edge.starCoinMask == 1 && edge.starCoins[0].phase == StarCoin::Phase::Rise);
+        CHECK(edge.starCoins[0].turn == edge.spinningTurn);
+        // A collected coin must finish rising, holding and falling even
+        // if the player leaves every pickup band on the next update.
+        for (int i = 0; i < 160 && !edge.starCoins.empty(); ++i) {
+            edge.player = {400 * u, 96 * u};
+            edge.step({});
+        }
+        CHECK(edge.starCoins.empty() && !edge.movingCoins && !edge.dying());
+    }
 }
 
 static void groundPound() {
