@@ -374,7 +374,7 @@ struct Controls {
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
-               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == glideRunTicks;
+               tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1500,7 +1500,8 @@ struct Controls {
     // and duck under the ice before the Snailicorns. The standing
     // probes hit the tunnel roof earlier in Super form. Adjust the
     // final jumps for the speed carried out of the tunnel.
-    static constexpr unsigned glideTicks = 2312, glideRunTicks = frostRunTicks + 2329;
+    static constexpr unsigned tower5Ticks = 6627, tower5RunTicks = frostRunTicks + tower5Ticks;
+    static constexpr unsigned glideTicks = 2312, glideRunTicks = tower5RunTicks + 2329;
     static Controls iceHills(unsigned t, bool powered) {
         auto hold = [t](unsigned first, unsigned end) { return t >= first && t < end; };
         bool jump = hold(503, 528) || hold(620, 645) || hold(715, 775) || hold(776, 821) || hold(872, 882) ||
@@ -1514,9 +1515,8 @@ struct Controls {
         return iceHills(t, false);
     }
     static Controls glideRun(unsigned t) {
-        return t < frostRunTicks ? frostRun(t) : iceHills(t - frostRunTicks, true);
+        return t < tower5RunTicks ? tower5Run(t) : iceHills(t - tower5RunTicks, true);
     }
-    static constexpr unsigned tower5Ticks = 6627, tower5RunTicks = glideRunTicks + tower5Ticks;
     static Controls tower5(unsigned tick) {
         static constexpr Run inputs[] = {
             // Ride the central lift, jumping across incoming iron balls.
@@ -1596,7 +1596,7 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static Controls tower5Run(unsigned tick) {
-        return tick < glideRunTicks ? glideRun(tick) : tower5(tick - glideRunTicks);
+        return tick < frostRunTicks ? frostRun(tick) : tower5(tick - frostRunTicks);
     }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.

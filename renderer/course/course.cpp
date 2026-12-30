@@ -1564,50 +1564,29 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
 }
 
+std::span<const MapCourse> normalCourseOrder() {
+    return gNormalCourseOrder;
+}
+
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
-    auto address = start().address;
-    // Towers and castles have separate slots in the cartridge's course table.
-    constexpr unsigned exits[]{0, 2, 3, 7, 5, 8, 0, 4, 1};
     if (!count) {
         return;
     }
-    if (!following) {
-        if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
-            following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
-        } else if (start().iceHills()) {
-            following = std::make_unique<Level>(cart, Address{5, 9, 1});
-        } else if (start().frostCourse()) {
-            following = std::make_unique<Level>(cart, Address{5, 3, 1});
-        } else if (start().snowCourse()) {
-            following = std::make_unique<Level>(cart, Address{5, 2, 1});
-        } else if (start().skewerHall()) {
-            // ComputeNextWorldIndex(2) leads to world index 4.
-            following = std::make_unique<Level>(cart, Address{5, 1, 1});
-        } else if (start().ghostHouse()) {
-            following = std::make_unique<Level>(cart, Address{3, 9, 1});
-        } else if (start().reefCourse()) {
-            following = std::make_unique<Level>(cart, Address{3, 7, 1});
-        } else if (start().netTower()) {
-            following = std::make_unique<Level>(cart, Address{3, 3, 1});
-        } else if (start().treetopsCourse()) {
-            following = std::make_unique<Level>(cart, Address{3, 8, 1});
-        } else if (start().coastCourse()) {
-            following = std::make_unique<Level>(cart, Address{3, 2, 1});
-        } else if (start().ironHall()) {
-            following = std::make_unique<Level>(cart, Address{3, 1, 1});
-        } else if (start().skyLiftCourse()) {
-            following = std::make_unique<Level>(cart, Address{2, 9, 1});
-        } else if (start().duneCourse()) {
-            following = std::make_unique<Level>(cart, Address{2, 8, 1});
-        } else if (start().secondTower()) {
-            following = std::make_unique<Level>(cart, Address{2, 5, 1});
-        } else if (address.world == 1 && address.course < std::size(exits) && exits[address.course]) {
-            following = std::make_unique<Level>(cart, Address{address.course == 8 ? 2u : 1u, exits[address.course], 1});
-        } else {
-            return;
-        }
+    const auto address = start().address;
+    auto order = normalCourseOrder();
+    auto it = std::ranges::find_if(
+        order, [&](MapCourse stop) { return stop.world == address.world && stop.course == address.course; });
+    if (it == order.end()) {
+        return;
     }
-    following->preloadNext(cart, count - 1);
+    Level *level = this;
+    while (count && ++it != order.end()) {
+        if (!level->following) {
+            level->following = std::make_unique<Level>(cart, Address{it->world, it->course, 1});
+        }
+        level = level->following.get();
+        --count;
+    }
 }
 
 Course *Level::destination(unsigned area, unsigned id, bool door) const {

@@ -37,8 +37,8 @@ ROUTE_TICKS = {
     'stairwell': 5900, 'stairwell-run': 79521,
     'haunt': 7426, 'haunt-run': 81047,
     'snow': 2073, 'snow-run': 88509,
-    'tower5': 6627, 'tower5-run': 100560,
-    'glide': 2312, 'glide-run': 93933,
+    'tower5': 6627, 'tower5-run': 98231,
+    'glide': 2312, 'glide-run': 100560,
     'frost': 3095, 'frost-run': 91604,
     'skipper': 5389, 'skipper-run': 86436,
     'castle-gate': 2085, 'castle-gate-run': 83132,
@@ -496,9 +496,9 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             'gallery-run': ('1608,960', '27', '4', '0', 'super', '4', '0', '3-7', '1', '0', '18', '3', '0', '0'),
             'stairwell-run': ('216,960', '27', '4', '0', 'super', '4', '0', '3-7', '2', '0', '18', '3', '0', '0'),
             'tower5': ('353,464', '12', '3', '0', 'small', '0', '1', '5-9', '2', '0', '1', '2', '0', '0'),
-            'tower5-run': ('353,464', '84', '3', '0', 'super', '5', '1', '5-9', '2', '0', '20', '2', '0', '0'),
+            'tower5-run': ('353,464', '71', '3', '0', 'super', '5', '1', '5-9', '2', '0', '19', '2', '0', '0'),
             'glide': ('4584,1008', '7', '8', '0', 'small', '0', '1', '5-3', '1', '0', '1', '1', '100', '0'),
-            'glide-run': ('4584,1008', '69', '8', '0', 'super', '5', '1', '5-3', '1', '0', '19', '1', '100', '0'),
+            'glide-run': ('4584,1008', '84', '8', '0', 'super', '5', '1', '5-3', '1', '0', '20', '1', '100', '0'),
             'frost': ('632,944', '2', '2', '0', 'small', '0', '1', '5-2', '1', '2', '0', '0', '100', '0'),
             'frost-run': ('632,944', '56', '2', '0', 'super', '5', '1', '5-2', '1', '2', '18', '0', '100', '0'),
             'snow': ('4792,480', '10', '8', '0', 'small', '0', '1', '5-1', '1', '0', '0', '0', '100', '0'),
@@ -663,10 +663,29 @@ def paired_times(first, second):
     return statistics.median(changes), sum(b < a for a, b in zip(first, second))
 
 
+def check_replay_inputs(route, previous, current):
+    """Validate controller streams before spending GPU time on a paired comparison."""
+    expected = ROUTE_TICKS[route]
+    before, after = previous.count(b'\n'), current.count(b'\n')
+    if before != expected or after != expected:
+        raise SystemExit(f'{route} needs {expected} ticks. Previous player produced {before}, '
+                         f'current player produced {after}. Choose a route shared by both revisions.')
+    if previous != current:
+        raise SystemExit(f'Controller inputs differ for {route}. Choose a route shared by both revisions.')
+
+
 def compare(args, route):
     targets = {'current': args.player.resolve()}
     if args.previous:
         targets = {'previous': args.previous.resolve(), **targets}
+        streams = []
+        for name, executable in targets.items():
+            result = subprocess.run([executable, '--print-inputs', '--route', route], capture_output=True)
+            if result.returncode:
+                raise SystemExit(f'The {name} player could not export {route} inputs. '
+                                 'Check --print-inputs support and choose a shared route.')
+            streams.append(result.stdout)
+        check_replay_inputs(route, *streams)
     elif args.compare_submissions:
         targets = {'every': args.player.resolve(), 'changed': args.player.resolve()}
     elif args.compare_redraw:

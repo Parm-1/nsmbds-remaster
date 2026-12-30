@@ -6,7 +6,22 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-5-tower) clears 25 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and four in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 61 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-5-3-ice-hills) clears 25 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and four in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 61 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+
+### Normal course order
+
+Run `build/linux/course/g3_course_core_tests --course-order` to list the supported course slots and map nodes without a ROM or graphics device. Cartridge slots start at one and nodes start at zero.
+
+The [build script](port.py) follows the first forward exit at each junction in the [world map tables](../../src/ov008/world_map_scene.cpp), skips junctions without a course and uses the normal castle exit from `ComputeNextWorldIndex`. It resolves each course’s first area against the [cartridge tables](../../src/main/course_table.cpp). The native player uses this list during level loading. It does no map traversal during gameplay.
+
+| World 5 node | Cartridge slot | Course | Linked replay | Total ticks |
+|---:|---|---|---|---:|
+| 1 | 5-1 | Snowfields | `snow-run` | 88,509 |
+| 3 | 5-2 | Ice cave | `frost-run` | 91,604 |
+| 5 | 5-9 | Tower | `tower5-run` | 98,231 |
+| 7 | 5-3 | Ice hills | `glide-run` | 100,560 |
+
+Press Enter after the time bonus to continue. This sequence stops at 5-3. The World 5 Ghost House, interactive map, Mini Mario branches and optional paths are outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -727,6 +742,8 @@ The broader [portable core benchmark](#portable-core) on `duel` showed a smaller
 
 Here the same CPUs run gameplay and execute the Vulkan shaders. The measured reduction in terrain work did not translate to lower overall CPU time in either test. See [actor instancing](#actor-instancing-on-the-six-course-replay) for the subsequent renderer comparison. The effect on frame time and energy with a physical GPU is still unknown.
 
+With `--previous`, the benchmark checks both players’ controller inputs and route lengths before timing. The linked `glide-run` and `tower5-run` inputs changed when the Tower moved before 5-3. Use `frost-run` or either standalone course to compare against an earlier build.
+
 To compare release builds on one device, set `previous` to the path of the earlier `g3_course` executable and run
 
 ```sh
@@ -1328,12 +1345,12 @@ The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignor
 
 ### World 5 Tower
 
-The cartridge course number is **5-9**. Start there or press Enter after 5-3. The linked replay uses a fixed sequence of courses. World map navigation and alternate branches are separate work.
+The cartridge course number is **5-9**. Start there or press Enter after 5-2. Defeat Bowser Jr. to continue to 5-3.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-9
 build/linux/course/g3_course --rom "$rom" --play --route tower5 --frames 6627 --skip-unchanged
-build/linux/course/g3_course --rom "$rom" --play --headless --route tower5-run --frames 100560 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route tower5-run --frames 98231 --skip-unchanged
 build/linux/course/g3_course_tests --verify-tower5 "$rom" --scale 4 --compact
 ```
 
@@ -1342,7 +1359,7 @@ Ride the central lift, using the side ledges to clear the iron balls. Cross to t
 | Replay | Input ticks | Start | After the fight |
 |---|---:|---|---|
 | `tower5` | 6,627 | World 5 Tower | Small, 12 coins, 1 Star Coin |
-| `tower5-run` | 100,560 | World 1-1 | Super, 84 coins, 20 Star Coins |
+| `tower5-run` | 98,231 | World 1-1 | Super, 71 coins, 19 Star Coins |
 
 The [lift](../../src/ov088/rider_started_quad.cpp) starts when a rider lands and climbs half a pixel per update. Its collision line stops at y = 288. The [camera](../../src/ov010/path_scroll_marker.cpp) follows nine course points at changing rates. The simulation keeps both positions in fixed point and uses the same line for player, Dry Bones and iron ball contacts. The course reader includes eight iron balls in the launch channels beyond the view edges. It sorts them by height once, then activates them as the camera ascends. The Vulkan actor pass reuses the existing models.
 
@@ -1350,21 +1367,21 @@ Both benchmark replays collect the middle Star Coin. The [coverage tests](core_t
 
 ### World 5-3 ice hills
 
-Start in 5-3 or press Enter after the 5-2 flag and time bonus. Hold Down on the first slope to slide through enemies. Release Down before the climb. Keep enough speed to crouch and coast through the low tunnel past the checkpoint. Stomping a Snailicorn sends it skidding. A side hit costs a power-up or a life.
+Start in 5-3 or press Enter after beating Bowser Jr. in the Tower. Hold Down on the first slope to slide through enemies. Release Down before the climb. Keep enough speed to crouch and coast through the low tunnel past the checkpoint. Stomping a Snailicorn sends it skidding. A side hit costs a power-up or a life.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-3
 build/linux/course/g3_course --rom "$rom" --play --route glide --frames 2312 --skip-unchanged
-build/linux/course/g3_course --rom "$rom" --play --headless --route glide-run --frames 93933 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route glide-run --frames 100560 --skip-unchanged
 build/linux/course/g3_course_tests --verify-glide "$rom" --scale 4 --compact
 ```
 
 | Replay | Input ticks | Start | Finish |
 |---|---:|---|---|
 | `glide` | 2,312 | World 5-3 | Small, 7 coins, 1 Star Coin |
-| `glide-run` | 93,933 | World 1-1 | Super, 69 coins, 19 Star Coins |
+| `glide-run` | 100,560 | World 1-1 | Super, 84 coins, 20 Star Coins |
 
-The linked route retains Super Mario from 5-2. His taller collision box changes the timing of the last four jumps, so the two replays use different inputs after the tunnel. Both follow the lower passage to the normal flag.
+The linked route retains Super Mario from the Tower. His taller collision box changes the timing of the last four jumps, so the two replays use different inputs after the tunnel. Both follow the lower passage to the normal flag.
 
 [Snailicorn movement](snail.cpp) uses the [Donketu](../../src/ov036/donketu.cpp) facing, acceleration and contact tables. The CPU advances nearby enemies in fixed point. The renderer builds the three animation clips once from the cartridge and supplies the current pose and yaw to the existing Vulkan actor pass.
 

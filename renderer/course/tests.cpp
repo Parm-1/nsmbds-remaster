@@ -2954,8 +2954,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                                 : 1u,
                        1});
     if (!isolated) {
-        level.preloadNext(cart, tower5        ? 24
-                                : glide       ? 23
+        level.preloadNext(cart, tower5        ? 23
+                                : glide       ? 24
                                 : frost       ? 22
                                 : snow        ? 21
                                 : skewers     ? 20
@@ -3167,12 +3167,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                       i == Controls::driftRunTicks || i == Controls::blocksRunTicks || i == Controls::wheelsRunTicks ||
                       i == Controls::oasisRunTicks || i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
                          ? 0u
-                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks)       ? 1u
-                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks) ? 2u
-                     : (i == Controls::skyTicks || i == Controls::hauntRunTicks)          ? 3u
-                     : i == Controls::ridgeTicks                                          ? 0u
-                     : (i == Controls::glideRunTicks || i == Controls::relayTicks)        ? 1u
-                                                                                          : 7u));
+                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
+                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
+                        i == Controls::tower5RunTicks)
+                         ? 2u
+                     : (i == Controls::skyTicks || i == Controls::hauntRunTicks) ? 3u
+                     : i == Controls::ridgeTicks                                 ? 0u
+                     : (i == Controls::relayTicks)                               ? 1u
+                                                                                 : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
@@ -3238,10 +3240,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().liftArena() && stage.room().towerBoss && stage.boss.damage == 0x90);
         CHECK(stage.cleared() && !stage.deaths && !stage.seconds());
         CHECK(stage.doors == 1 && stage.form == (fenceRun ? Form::Super : Form::Small));
+        CHECK(stage.coins == (fenceRun ? 71u : 12u) && stage.completedStars == (fenceRun ? 18u : 0u));
+        CHECK(stage.starCoinMask == 2);
     } else if (glide) {
         CHECK(stage.room().iceHills() && stage.room().viewId == 0 && stage.room().address.area == 1);
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.seconds());
         CHECK(stage.transfers == 0 && stage.form == (fenceRun ? Form::Super : Form::Small));
+        CHECK(stage.coins == (fenceRun ? 84u : 7u) && stage.completedStars == (fenceRun ? 19u : 0u));
+        CHECK(stage.starCoinMask == 1);
     } else if (frost) {
         CHECK(stage.room().frostCourse() && stage.room().viewId == 0 && stage.room().address.area == 1);
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.seconds());

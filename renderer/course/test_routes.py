@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
-                       check_overlay_upload, check_submissions, check_terrain_dispatches, check_terrain_view,
+                       check_overlay_upload, check_replay_inputs, check_submissions, check_terrain_dispatches, check_terrain_view,
                        check_window_snapshot, paired_times)
 from benchmark_cpu import parse_replay
 
@@ -17,6 +17,17 @@ assert paired_times([4, 2], [4, 1]) == (-0.25, 1)
 assert paired_times([0, 1], [1, 2]) is None
 assert paired_times([1, 2], [float('nan'), 2]) is None
 assert paired_times([1, 2], [1]) is None
+
+# Comparing older linked runs can be misleading even at identical lengths.
+idle_mask = b'4095\n' * ROUTE_TICKS['idle']
+check_replay_inputs('idle', idle_mask, idle_mask)
+for changed, reason in ((idle_mask[:-5], 'ticks'), (b'4094\n' + idle_mask[5:], 'inputs differ')):
+    try:
+        check_replay_inputs('idle', changed, idle_mask)
+    except SystemExit as error:
+        assert reason in str(error)
+    else:
+        raise AssertionError('accepted different controller inputs')
 
 # A shared upload saves space and leaves the local index stream intact.
 direct = dict(actor_vertices='3', actor_table_bytes='0', actor_index_bytes='12', actor_mesh_bytes='120')
@@ -491,10 +502,10 @@ assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
 assert snow_run == skipper_run + snow and len(snow_run) == 88509
-assert tower5_run == glide_run + tower5 and len(tower5_run) == 100560
-assert len(glide) == 2312 and len(glide_run) == 93933
-assert glide_run[:len(frost_run)] == frost_run
-assert glide_run[len(frost_run):len(frost_run) + 1407] == glide[:1407]
+assert tower5_run == frost_run + tower5 and len(tower5_run) == 98231
+assert len(glide) == 2312 and len(glide_run) == 100560
+assert glide_run[:len(tower5_run)] == tower5_run
+assert glide_run[len(tower5_run):len(tower5_run) + 1407] == glide[:1407]
 assert frost_run == snow_run + frost and len(frost_run) == 91604
 assert skipper[:2085] == castle_gate and skipper_run == haunt_run + skipper and len(skipper_run) == 86436
 assert castle_gate[:1129] == whomps and castle_gate_run == haunt_run + castle_gate and len(castle_gate_run) == 83132
@@ -629,8 +640,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
-                       (tower5, 0xe5aecece), (tower5_run, 0x658b0990),
-                       (glide, 0x369db47d), (glide_run, 0xea511e7f),
+                       (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
+                       (glide, 0x369db47d), (glide_run, 0xc1cbe392),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

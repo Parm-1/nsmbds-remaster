@@ -8538,25 +8538,30 @@ static void frostRetry(const Cartridge &cart) {
 static Address glideRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{5, 3, 1});
     if (linked) {
-        level.preloadNext(cart, 23);
+        level.preloadNext(cart, 24);
     }
     Stage s(level);
     Resources gpu;
     Models models(cart, gpu, level);
     if (linked) {
-        for (unsigned t = 0; t < Controls::frostRunTicks; ++t) {
+        for (unsigned t = 0; t < Controls::tower5RunTicks; ++t) {
             if (s.cleared() && Controls::startsNextCourse(t)) {
                 CHECK(s.advance());
             }
-            s.step(Controls::frostRun(t));
+            s.step(Controls::tower5Run(t));
             s.dirty.clear();
         }
-        CHECK(s.cleared() && s.canAdvance() && s.advance());
+        CHECK(s.room().liftArena() && s.cleared() && s.canAdvance());
+        CHECK(s.coins == 71 && s.completedStars == 18 && s.starCoinMask == 2);
+        CHECK(s.advance());
+        CHECK(s.form == Form::Super && s.coins == 71 && s.completedStars == 19 && !s.starCoinMask);
+        CHECK(!s.doors && !s.atCheckpoint());
     }
     CHECK(s.room().iceHills() && s.snails.size() == 5);
     unsigned hash = 2166136261u, phases = 0, slip = 0, duck = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
-    for (unsigned t = 0; t < (linked ? Controls::glideRunTicks - Controls::frostRunTicks : Controls::glideTicks); ++t) {
+    for (unsigned t = 0; t < (linked ? Controls::glideRunTicks - Controls::tower5RunTicks : Controls::glideTicks);
+         ++t) {
         s.step(Controls::iceHills(t, linked));
         auto view = s.camera();
         CHECK(!s.dying() && !s.deaths && !s.transform);
@@ -8587,8 +8592,8 @@ static Address glideRoute(const Cartridge &cart, bool linked) {
         CHECK(phases & (1u << phase));
     }
     CHECK(s.cleared() && s.atCheckpoint() && !s.transfers && !s.doors && !s.canAdvance());
-    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 69u : 7u));
-    CHECK(s.completedStars == (linked ? 18u : 0u) && s.starCoinMask == 1);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 84u : 7u));
+    CHECK(s.completedStars == (linked ? 19u : 0u) && s.starCoinMask == 1);
     CHECK(!s.seconds() && s.goal.timeBonus == (linked ? 12900u : 12950u));
     CHECK(s.player.column() == 4584 && s.player.row() == 1008);
     return s.room().address;
@@ -8631,20 +8636,24 @@ static Controls tower5Stars(unsigned t) {
 static Address tower5Route(const Cartridge &cart, bool linked, bool allStars = false) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{5, 9, 1});
     if (linked) {
-        level.preloadNext(cart, 24);
+        level.preloadNext(cart, 23);
     }
     Stage s(level);
     Resources gpu;
     Models models(cart, gpu, level);
     if (linked) {
-        for (unsigned t = 0; t < Controls::glideRunTicks; ++t) {
+        for (unsigned t = 0; t < Controls::frostRunTicks; ++t) {
             if (s.cleared() && Controls::startsNextCourse(t)) {
                 CHECK(s.advance());
             }
-            s.step(Controls::glideRun(t));
+            s.step(Controls::frostRun(t));
             s.dirty.clear();
         }
-        CHECK(s.cleared() && s.canAdvance() && s.advance());
+        CHECK(s.room().frostCourse() && s.cleared() && s.canAdvance());
+        CHECK(s.coins == 56 && s.completedStars == 18 && !s.starCoinMask);
+        CHECK(s.advance());
+        CHECK(s.form == Form::Super && s.coins == 56 && s.completedStars == 18 && !s.starCoinMask);
+        CHECK(!s.transfers && !s.atCheckpoint());
     }
     CHECK(s.room().liftTower() && s.room().ironBalls.size() == 8 && s.dryBones.size() == 7);
     CHECK(s.room().scrollPath.size() == 9 && s.room().lifts.size() == 1);
@@ -8692,14 +8701,21 @@ static Address tower5Route(const Cartridge &cart, bool linked, bool allStars = f
     CHECK(riding == (allStars ? 3888u : 3780u) && balls == 9920 && large == 1759);
     CHECK(s.cleared() && !s.atCheckpoint() && s.doors == 1 && !s.transfers && !s.canAdvance());
     CHECK(s.room().liftArena() && s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90);
-    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 84u : 12u) + (allStars ? 3u : 0u));
-    CHECK(s.completedStars == (linked ? 19u : 0u) && s.starCoinMask == (allStars ? 7u : 2u) && s.stomps == 3);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 71u : 12u) + (allStars ? 3u : 0u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && s.starCoinMask == (allStars ? 7u : 2u) && s.stomps == 3);
     CHECK(!s.seconds() && s.goal.timeBonus == 18600 && s.player.column() == 353 && s.player.row() == 464);
     return s.room().address;
 }
 
 static void tower5Retry(const Cartridge &cart) {
     Level level(cart, {5, 9, 1});
+    level.preloadNext(cart, 0);
+    CHECK(!level.nextCourse());
+    level.preloadNext(cart);
+    const Level *hills = level.nextCourse();
+    CHECK(hills && hills->start().iceHills());
+    level.preloadNext(cart, 2);
+    CHECK(level.nextCourse() == hills && !hills->nextCourse());
     Stage s(level);
     // The first ball emerges from the channel beyond the right edge.
     // Standing still on the rising line must take a hit.
@@ -8732,15 +8748,19 @@ static void courseCoverage(const Cartridge &cart) {
     frostRetry(cart);
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
-    glideRetry(cart);
-    glideRoute(cart, false);
-    clears.push_back(glideRoute(cart, true));
     tower5Retry(cart);
     tower5Route(cart, false);
     clears.push_back(tower5Route(cart, true));
     // Collecting all three Star Coins still counts as one course.
     tower5Route(cart, false, true);
     tower5Route(cart, true, true);
+    glideRetry(cart);
+    glideRoute(cart, false);
+    clears.push_back(glideRoute(cart, true));
+    // The boss room may be in a different area of the same map slot.
+    CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
+        return actual.world == expected.world && actual.course == expected.course;
+    }));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -8762,7 +8782,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=tower5-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=glide-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -9896,6 +9916,13 @@ int main(int argc, char **argv) {
     std::string_view option = argc > 1 ? argv[1] : "";
     std::string_view path = argc >= 3 ? argv[2] : "";
     bool haveRom = !path.empty() && !path.starts_with("--") && path != "-h";
+    if (argc == 2 && option == "--course-order") {
+        for (auto stop : normalCourseOrder()) {
+            std::cout << "course=" << unsigned(stop.world) << '-' << unsigned(stop.course)
+                      << " node=" << unsigned(stop.node) << '\n';
+        }
+        return std::cout ? 0 : 1;
+    }
     if (argc == 2 && option == "--benchmark-history") {
         benchmarkHistory();
         return 0;
@@ -9919,6 +9946,7 @@ int main(int argc, char **argv) {
     if (help || argc > 2 || option.starts_with("--")) {
         auto &out = help ? std::cout : std::cerr;
         out << "g3_course_core_tests [ROM]\n"
+               "g3_course_core_tests --course-order\n"
                "g3_course_core_tests --coverage ROM\n"
                "g3_course_core_tests --benchmark-models ROM\n"
                "g3_course_core_tests --benchmark-history\n"
@@ -9929,6 +9957,16 @@ int main(int argc, char **argv) {
         }
         return help ? 0 : 2;
     }
+    const auto progression = normalCourseOrder();
+    CHECK(progression.size() == 25);
+    for (auto stop : progression) {
+        CHECK(Address::areaCount(stop.world, stop.course));
+    }
+    // Map nodes 2, 4 and 6 are junctions. Slot 9 is the Tower.
+    constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}};
+    CHECK(std::ranges::equal(progression.last(std::size(world5)), world5, [](MapCourse a, MapCourse b) {
+        return a.world == b.world && a.course == b.course && a.node == b.node;
+    }));
     pacing();
     actorVertexTable();
     packedTiles();

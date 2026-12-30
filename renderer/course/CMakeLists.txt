@@ -6,7 +6,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
 add_custom_command(OUTPUT snail.inc snow.inc skipper.inc worm.inc matching.inc movement.inc spin.inc koopa.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
-    DEPENDS port.py "${root}/src/main/view_bounds_checks.cpp"
+    DEPENDS port.py "${root}/src/ov008/world_map_scene.cpp" "${root}/include/ov008/common.h"
+        "${root}/src/main/view_bounds_checks.cpp"
         "${root}/src/ov010/quad_grid.cpp" "${root}/src/ov010/frame_cycles.cpp" "${root}/src/main/course_table.cpp" "${root}/src/main/course_entries.cpp" "${root}/src/ov000/tile_map_view_ov000.cpp"
         "${root}/src/ov000/tile_map_view_display_layers.cpp" "${root}/include/ov000/tile_map_view_ov000.h"
         "${root}/src/ov011/slot_player_facing_power_acceleration.cpp" "${root}/src/ov010/slot_player.cpp" "${root}/include/ov010/slot_player.h"

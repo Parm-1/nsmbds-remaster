@@ -16,6 +16,12 @@ struct Address {
     static unsigned areaCount(unsigned world, unsigned course);
     unsigned index() const;
 };
+// A one-based cartridge slot and the corresponding zero-based map node.
+struct MapCourse {
+    std::uint8_t world, course, node;
+};
+std::span<const MapCourse> normalCourseOrder();
+
 enum class Pipe { None, Up, Down, Left, Right };
 // Only the cue track of the surface music is needed here. The DS
 // sequence player advances in audio ticks, independent of the game clock.

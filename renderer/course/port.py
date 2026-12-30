@@ -23,6 +23,80 @@ def tables(source, names):
         parts.append('constexpr ' + select(source, rf'^u\d+ {name}\[\d+\] = \{{[^}}]+\}};'))
 
 
+def normal_course_order(last):
+    """Follow the first forward exit at each junction, stopping at the last supported course."""
+    scene = (root / 'src/ov008/world_map_scene.cpp').read_text()
+    common = (root / 'include/ov008/common.h').read_text()
+
+    def flag(name):
+        return int(select(common, rf'^#define WORLD_MAP_{name} (\w+)$'), 0)
+
+    def counts(name):
+        row = select(course, rf'^u8 {name}\[\d+\] = \{{([^}}]+)\}};')
+        return [int(x, 0) for x in row.split(',') if x.strip()]
+
+    def records(name):
+        length, body = select(scene, rf'^WorldMapNode(?:Exit)? {name}\[(\d+)\] = (.*?);')
+        rows = re.findall(r'\{([^{}]+)\}', body)
+        if len(rows) != int(length):
+            raise SystemExit(f'Incomplete world map table {name}')
+        return [[x.strip() for x in row.split(',')] for row in rows]
+
+    # A node names the first area by flat index. Tower and castle slot
+    # numbers vary by world and cannot be inferred from the node kind.
+    starts = {}
+    areas = iter(counts('gItemCounts'))
+    flat = 0
+    for world, slots in enumerate(counts('gSubgroupCounts')[:8], 1):
+        for slot in range(1, slots + 1):
+            starts[flat] = (world, slot)
+            flat += next(areas)
+
+    has_course = flag('NODE_BIT_HAS_COURSE_BITS')
+    travel = flag('NODE_BIT_NEXT_WORLD_TRAVEL')
+    reverse = flag('EXIT_BIT_CURSOR_REVERSED')
+    end = flag('NODE_EXIT_LIST_END')
+    transitions = select(scene, r'^s32 ComputeNextWorldIndex\(s32 worldIndex\) \{(.*?)^\}')
+    world = 1
+    seen = set()
+    while True:
+        nodes = records(f'gWorld{world}Nodes')
+        node = 0
+        while True:
+            if (world, node) in seen or node >= len(nodes):
+                raise SystemExit(f'Invalid forward route at world {world}, node {node}')
+            seen.add((world, node))
+            row = nodes[node]
+            bits = int(row[4], 0) if len(row) > 4 else 0
+            if bits & has_course:
+                w, slot = starts[int(row[1], 0)]
+                if w != world:
+                    raise SystemExit(f'Course outside world {world} at node {node}')
+                yield world, slot, node
+                if (world, slot) == last:
+                    return
+            if bits & travel:
+                # ComputeNextWorldIndex uses zero-based worlds. Take the
+                # ordinary castle clear, leaving the Mini exit separate.
+                target = select(transitions, rf'case {world - 1}:\s*(?:if \(powerIndex != 4\) \{{\s*)?'
+                                             r'nextWorldIndex = (\d+);')
+                world = int(target) + 1
+                break
+            for edge in records(row[0]):
+                destination = int(edge[0], 0)
+                if destination == end:
+                    raise SystemExit(f'No forward path at world {world}, node {node}')
+                if len(edge) < 3 or not int(edge[2], 0) & reverse:
+                    node = destination
+                    break
+
+
+parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
+for world, slot, node in normal_course_order(last=(5, 3)):
+    parts.append(f'    {{{world}, {slot}, {node}}},')
+parts.append('};')
+
+
 # Keep the attack order and hold times in sync with the DS overlay.
 worm = (root / 'src/ov016/sand_worm.cpp').read_text()
 tracks = []
