@@ -157,6 +157,11 @@ struct TerrainDamage {
                 runs += 8;
             } else if (bits) {
                 auto base = table.rows[rows].tile;
+                // Add the four packed entries to accumulate both the
+                // tile count and the run mask. The run bits are disjoint
+                // and each ID byte sums to at most 7 + 15 + 23 + 31,
+                // so no carry can reach either field. Add row tags only
+                // to the IDs written to scratch.
                 std::uint64_t combined = 0;
                 for (unsigned x = 0; x < 4; ++x) {
                     auto ids = table.partial[x][(bits >> (8 * x)) & 255u];
@@ -164,10 +169,10 @@ struct TerrainDamage {
                     // The last store can extend two bytes into the run
                     // area only if there are no previous runs. Every
                     // earlier run frees three bytes in the single list.
-                    std::memcpy(out.data() + count, &tagged, sizeof(tagged));
-                    count += ids >> 56;
-                    combined |= ids;
+                    std::memcpy(out.data() + count + (combined >> 56), &tagged, sizeof(tagged));
+                    combined += ids;
                 }
+                count += combined >> 56;
                 auto mask = std::uint8_t(combined >> 48);
                 auto ids = table.runs[mask] | table.rows[rows].run;
                 std::memcpy(out.data() + runOffset + runs, &ids, sizeof(ids));

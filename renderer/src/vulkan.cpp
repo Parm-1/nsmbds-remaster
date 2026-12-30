@@ -1678,20 +1678,29 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     } else if (!prefix) {
         return false;
     }
-    // A pan often changes only the floor or the ceiling. Compare each
-    // half of the two 24-row visibility masks separately. Offsets and
-    // origins still fit in a single block. Keep the comparison on the
-    // CPU, never reading back the mapped upload buffer.
+    // One uvec4 covers four tile rows in each visibility mask. Keep
+    // the other blocks resident when only the floor or ceiling moves.
+    // Always compare against the CPU copy, never the mapped buffer.
+    auto *mapped = slot.upload.mapped + vramSize;
+    const bool valid = slot.projectionValid;
     auto update = [&](unsigned offset, auto &saved, const auto &next) {
-        constexpr size_t bytes = sizeof(next) == sizeof(TerrainScroll::emptyNear) ? sizeof(next) / 2 : sizeof(next);
+        constexpr size_t bytes = sizeof(next) == sizeof(TerrainScroll::emptyNear) ? 16 : sizeof(next);
+        static_assert(sizeof(next) % bytes == 0);
         auto old = std::as_writable_bytes(std::span(&saved, 1));
         auto src = std::as_bytes(std::span(&next, 1));
+        // Geometry can overwrite the whole slot between terrain draws.
+        if (!valid) {
+            std::memcpy(mapped + offset, src.data(), sizeof(next));
+            std::memcpy(old.data(), src.data(), sizeof(next));
+            stats.terrainProjectionBytes += sizeof(next);
+            return;
+        }
         for (size_t i = 0; i < sizeof(next); i += bytes) {
-            if (slot.projectionValid && std::memcmp(old.data() + i, src.data() + i, bytes) == 0) {
+            if (std::memcmp(old.data() + i, src.data() + i, bytes) == 0) {
                 stats.reusedProjectionBytes += bytes;
                 continue;
             }
-            std::memcpy(slot.upload.mapped + vramSize + offset + i, src.data() + i, bytes);
+            std::memcpy(mapped + offset + i, src.data() + i, bytes);
             std::memcpy(old.data() + i, src.data() + i, bytes);
             stats.terrainProjectionBytes += bytes;
         }
@@ -1702,7 +1711,7 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
         update(topOffset + i * sizeof(origin), slot.origins[i], origin);
         // Initialize each slot after geometry. Uniform pans can then
         // leave its last mixed table intact until the layer needs it.
-        if (!slot.projectionValid || !(origin & TerrainScroll::uniformOrigin)) {
+        if (!valid || !(origin & TerrainScroll::uniformOrigin)) {
             update(scrollOffset + i * sizeof(scroll.rows[i]), slot.offsets[i], scroll.rows[i]);
         }
     }

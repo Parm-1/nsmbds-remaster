@@ -339,6 +339,8 @@ During a climb the tracker tests vertical movement at the old horizontal positio
 
 During a one-pixel horizontal pan, an eight-pixel output row samples nine source pixels across the two frames. If those nine pixels all have the same color, the row can stay on screen. The next row can have a different color. For example, a vertical sky gradient can scroll horizontally without changing any pixels. Even a cloud at the far end of a source tile can stay outside the sampled strip.
 
+A vertical step can also cross a boundary between two different map entries without changing the image. When every row of a character is identical, a vertical flip preserves those rows. A horizontal flip or palette change can still affect the image. Two fully transparent characters always match, even across different character IDs and palette banks. [The wrap test](core_tests.cpp#L2905) checks both directions on each background layer.
+
 The tracker classifies each 8 × 8 background character the first time either layer uses it. Moving one column to the right reuses the profile of the tile shared by the two pairs. If both the current row and the row below repeat every 16 or 32 columns, the tracker analyzes one copy and repeats its bits across the 64-column mask. Checking both rows keeps vertical pans correct at pattern changes and at the wrap from row 63 to row zero.
 
 For each character the tracker measures the width of its constant left and right strips and records their edge colors. It accounts for mirroring and requires matching palettes for visible pixels. From those strips it builds eight 64-bit masks per map row, one per possible horizontal starting offset. Each bit covers all eight scanlines of a tile. For a step of two to eight pixels, checking the first and last one-pixel steps covers the entire sampled strip. The first scanline of the screen can scroll separately, so its check excludes the following tile row.
@@ -1361,19 +1363,30 @@ Tracking the full batch of 98 cells accounts for the lower workgroup count. Comb
 
 #### Visibility mask uploads
 
-Each Vulkan frame slot holds two 96-byte masks. One marks tiles with no foreground and the other marks transparent near scenery. [Vulkan::Impl::prepareTiles](../src/vulkan.cpp) compares the top and bottom 12 rows independently against the slot's CPU copy. A change confined to one half requires a 48-byte write. The first dispatch after a geometry upload still initializes both halves. The shader layout and tile selection stay the same.
+Each Vulkan frame slot holds two 96-byte visibility masks. One marks tiles with no foreground and the other marks transparent near scenery. Each `uvec4` in [terrain.comp](../shaders/terrain.comp) covers four rows of 32 tiles. [The upload code](../src/vulkan.cpp) compares those 16-byte blocks with a CPU copy. When just one block changes, it writes 16 bytes to mapped memory. The first terrain submission after geometry initializes the entire active mask because geometry can overwrite that memory.
 
-These earlier headless Linux x86-64 measurements predate the staircase animation. They used Mesa lavapipe at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The two builds differed only in the projection update. The byte counts include visibility masks, origins and row offsets written to the mapped Vulkan buffer.
+[The CPU tile list](../include/g3/terrain.hpp) packs runs of four adjacent tiles separately from individual tiles. While combining the four parts of a row, the same addition now accumulates the tile counts and the run bits. The order and size of the GPU inputs stay the same.
 
-| Route | Whole-mask bytes | Split-mask bytes | Reduction | Terrain workgroups in each run |
+The following headless Linux x86-64 runs compare [the previous build](https://github.com/Parm-1/nsmbds-remaster/commit/d7e4beb60224685605195a64fb866b628c81fffe) with four-row updates and the vertical scrolling change. Both used Mesa lavapipe at 1× with compact vertices, 32-thread groups, near masking and unchanged-frame skipping. The previous build updated visibility in 12-row blocks.
+
+| Route | Rendered frames | Projection bytes before → after | Fewer bytes | Terrain workgroups before → after |
 | --- | ---: | ---: | ---: | ---: |
-| `lagoon` | 458,888 | 406,424 | 11.4% | 1,896,944 |
-| `foyer` | 40,588 | 39,964 | 1.5% | 170,625 |
+| `lagoon` | 4,486 | 406,424 → 309,800 | 23.8% | 1,883,384 → 1,867,252 |
+| `gallery-run` | 70,678 | 5,864,424 → 4,578,872 | 21.9% | 22,229,056 → 22,212,492 |
 
-To repeat the measurement, compare `projection_bytes` and `reused_projection_bytes` with the same inputs and flags in both builds. These counters measure host writes. Device bandwidth, energy and frame time require separate hardware tests.
+Skipping a tile can break a four-tile run into separate IDs. The list can grow even when fewer tiles need work. The combined total adds `terrain_id_bytes` and `terrain_dispatch_bytes` to `projection_bytes`.
+
+| Route | Tile list bytes | Indirect dispatch bytes | Combined bytes | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| `lagoon` | 640,703 → 642,524 | 16,864 → 16,868 | 1,063,991 → 969,192 | 8.9% |
+| `gallery-run` | 7,366,665 → 7,368,457 | 263,204 → 263,208 | 13,494,293 → 12,210,537 | 9.5% |
+
+The vertical scrolling change reduces `terrain_groups`. Smaller visibility updates reduce `projection_bytes`, which counts CPU writes of masks, origins and row offsets. Neither counter measures power, frame time or physical memory traffic. To reproduce the comparison, run the following in both builds with the same USA cartridge.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --headless --route lagoon --frames 4767 \
+  --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
+build/linux/course/g3_course --rom "$rom" --play --headless --route gallery-run --frames 77921 \
   --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --timestamps
 ```
 

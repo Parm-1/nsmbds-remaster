@@ -1710,19 +1710,22 @@ static void projectionPixels(unsigned scale) {
     submit(0, 0, 0);
     constexpr auto word = 3 * sizeof(scroll.top[0]);
     constexpr auto table = 3 * sizeof(scroll.rows[0]);
-    // Column zero is transparent on both layers. Straddle the two
-    // halves in opposite directions, then clear both on all three slots.
-    constexpr auto halfMask = 3 * sizeof(empty.tiles) / 2;
-    empty.tiles[11] = scroll.emptyNear[12] = 1;
-    CHECK(submit(0, 0, 0) == 2 * halfMask);
+    // Column zero is transparent on both layers. Touch both ends of
+    // a block, then cross the boundary on each side in all three slots.
+    constexpr auto block = 3 * 4 * sizeof(empty.tiles[0]);
+    empty.tiles[8] = empty.tiles[11] = scroll.emptyNear[12] = scroll.emptyNear[15] = 1;
+    CHECK(submit(0, 0, 0) == 2 * block);
     empty.tiles[12] = 1;
-    CHECK(submit(0, 0, 0) == halfMask);
+    CHECK(submit(0, 0, 0) == block);
     scroll.emptyNear[11] = 1;
-    CHECK(submit(0, 0, 0) == halfMask);
+    CHECK(submit(0, 0, 0) == block);
     CHECK(submit(0, 0, 0) == 0);
+    // Disjoint changes within the old 12-row regions stay independent.
+    empty.tiles[0] = empty.tiles[7] = scroll.emptyNear[16] = scroll.emptyNear[23] = 1;
+    CHECK(submit(0, 0, 0) == 4 * block);
     empty = {};
     scroll.emptyNear = {};
-    CHECK(submit(0, 0, 0) == 4 * halfMask);
+    CHECK(submit(0, 0, 0) == 8 * block);
     CHECK(submit(0, 1, 1) == 2 * word);
     CHECK(submit(1, 2, 1) == word);
     CHECK(submit(1, 0, 1) == word);
