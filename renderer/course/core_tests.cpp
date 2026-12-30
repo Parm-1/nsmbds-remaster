@@ -8783,6 +8783,15 @@ static void winterHouseRooms(const Cartridge &cart) {
     CHECK(main.size() == 3 && s.room().winterHouse() && s.room().shaftLift);
     CHECK(s.room().shaftLift->x == 304 && s.room().shaftLift->y == 1760 && s.room().boos.size() == 2);
     CHECK(!main.destination(2, 1, true));
+    {
+        // Exercise the lift alongside every resident course without
+        // changing progression or adding a synthetic course clear.
+        Level bank(cart, {1, 1, 1});
+        bank.preloadNext(cart, normalCourseOrder().size());
+        bank.start().shaftLift = s.room().shaftLift;
+        Resources gpu;
+        Models assets(cart, gpu, bank);
+    }
     auto enter = [&](int x, int y) {
         s.player = {x * Body::unit, y * Body::unit, 0, 2 * Body::unit, true};
         for (int t = 0; t < 320; ++t) {

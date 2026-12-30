@@ -2382,7 +2382,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     if (hasShaft) {
-        Model lift(gpu, cart.file(FILE_ENEMY_SAVAGE_LIFT_NSBMD), 0, 0x5f800, 0x16180);
+        // The 0x130-byte palette fits in the free 0x14d00..0x14fff span.
+        // The underwater chase already occupies 0x16100..0x1632f.
+        Model lift(gpu, cart.file(FILE_ENEMY_SAVAGE_LIFT_NSBMD), 0, 0x5f800, 0x14d00);
         Pose pose(Pose::View::Front);
         pose.send(0x13, 0);
         for (unsigned part = 0; part < 3; ++part) {
