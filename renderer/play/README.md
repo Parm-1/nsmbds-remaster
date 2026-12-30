@@ -2,7 +2,7 @@
 
 `g3_play` boots an uncompressed local Nintendo DS cartridge dump. The Linux x86-64 frontend uses SDL2 and the project's Vulkan renderer. The melonDS 1.1 core runs the ARM programs through its JIT and handles DS timing, cartridge access, geometry processing and audio. The game's main loop still runs as DS code. The player builds independently of the matching decompilation and the graphics trace tool.
 
-Use this player for the original menus, campaign, sound and saves. It also previews the project's native dual-screen and full-screen remaster layouts. The [standalone Linux port](../course/README.md) runs selected courses directly in C++. The [paired benchmark](#world-2-castle-boss-corridor) compares both implementations through the World 2 castle corridor. Full campaign compatibility remains unverified.
+Use this player for the original menus, campaign, sound and saves. It also previews the project's native dual-screen and full-screen remaster layouts. The [standalone Linux port](../course/README.md) runs selected courses directly in C++. The [paired benchmark](#world-3-ghost-house) compares both implementations through either World 3 Ghost House exit. Full campaign compatibility remains unverified.
 
 ## Build
 
@@ -380,6 +380,10 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route stairwell --runs 2
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
   --native-course build/linux/course/g3_course --native-route stairwell-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route haunt-run --runs 2
+python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
+  --native-course build/linux/course/g3_course --native-route shortcut-run --runs 2
 ```
 
 After the 3-3 flag, the recording spends 952 untimed frames crossing the map and entering the house. The first playable input is at DS frame 100,327, counting from zero. The two [`pumpkin` routes](../course/README.md#pumpkin-rebounds) generate the same 103,627-frame recording. They time either the last 3,300 inputs or all 25 gameplay intervals. The final interval includes both side rooms, four stomps and the first Ghost House Star Coin.
@@ -387,6 +391,8 @@ After the 3-3 flag, the recording spends 952 untimed frames crossing the map and
 The [`gallery` routes](../course/README.md#second-star-coin) extend this recording to 104,627 frames. The direct benchmark times the 4,300 inputs from frame 100,327 through 104,626. The linked benchmark measures 77,921 gameplay inputs across 25 intervals. Both finish on the upper landing at (1608, 960) after four door transitions and two Ghost House Star Coins. Neither route clears the house.
 
 The [`stairwell` routes](../course/README.md#timed-door) continue the same recording to 106,227 frames. The standalone benchmark measures 5,900 updates from DS frame 100,327 through 106,226. The linked run measures 79,521 inputs over 25 intervals. Both end at (216, 960) in area 2, view 0 with five doors, two Ghost House Star Coins, 301 seconds remaining and no deaths. The fifth door leads to another room in the same course.
+
+Use [`haunt` or `shortcut`](../course/README.md#ghost-house-exits) to time just the final course. Both recordings begin the house at DS frame 100,327. The normal exit runs through frame 107,752 and ends in area 3, view 0 with six doors, a 1-Up and 14,200 bonus points. The secret exit runs through frame 106,838 and ends in area 3, view 1 with five doors, 200 flagpole points and 14,950 bonus points. Both finish with two Ghost House Star Coins and no deaths. The benchmark checks the final view and rewards so a run to the other flagpole fails validation.
 
 The two `parlor` routes generate the same 102,407-frame recording. Their final interval contains 2,080 inputs, including both door transitions. The `stairs` pair uses the first 1,047 of these. The shorter `foyer` pair uses the first 408 of those inputs and stops at the ledge below the stairs.
 
@@ -404,8 +410,12 @@ The two `parlor` routes generate the same 102,407-frame recording. Their final i
 | `gallery-run` | 77,921 | 25 | 27 | 18 | 4 |
 | `stairwell` | 5,900 | 1 | 18 | 2 | 0 |
 | `stairwell-run` | 79,521 | 25 | 27 | 18 | 4 |
+| `haunt` | 7,426 | 1 | 18 | 2 | 1 |
+| `haunt-run` | 81,047 | 25 | 27 | 18 | 5 |
+| `shortcut` | 6,512 | 1 | 18 | 2 | 0 |
+| `shortcut-run` | 80,133 | 25 | 27 | 18 | 4 |
 
-A direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked benchmark keeps all 24 intervals from `lagoon-run` and adds one for the Ghost House. Both `stairs` variants end at (1425, 1200) in area 1, view 0 with 377 seconds remaining and no deaths. The final ten coins come from the slide and the pit jump. Both `parlor` variants end as Super Mario at (1814, 1264) in the same hall after two door transfers, with 368 seconds remaining, no deaths and no course clear. The `pumpkin` routes return to (1920, 1264) with 354 seconds remaining, four door transfers and no deaths. The Star Coin adds one to each total. The house remains uncleared.
+A direct native run uses a fresh inventory. The DS reaches the house by playing through the earlier courses. The linked benchmark keeps all 24 intervals from `lagoon-run` and adds one for the Ghost House. Both `stairs` variants end at (1425, 1200) in area 1, view 0 with 377 seconds remaining and no deaths. The final ten coins come from the slide and the pit jump. Both `parlor` variants end as Super Mario at (1814, 1264) in the same hall after two door transfers, with 368 seconds remaining, no deaths and no course clear. The `pumpkin` routes return to (1920, 1264) with 354 seconds remaining, four door transfers and no deaths. The first Star Coin adds one to each total. Only the `haunt` and `shortcut` pairs clear the house.
 
 #### World 3-3 underwater entrance
 

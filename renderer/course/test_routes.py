@@ -259,6 +259,10 @@ haunt_chain = foyer_chain[:-1] + [('haunt', 7426)]
 haunt_report = ''.join(f'route=haunt-run section={name} ticks={n} {timings}\n' for name, n in haunt_chain)
 haunt_report += f'route=haunt-run ticks=81047 {timings}\n'
 assert parse_replay(haunt_report, 'haunt-run')['haunt']['ticks'] == 7426
+shortcut_chain = foyer_chain[:-1] + [('shortcut', 6512)]
+shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings}\n' for name, n in shortcut_chain)
+shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
+assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 for invalid in (block_report, drift_report.replace('8756', '8754'), drift_report.replace('51902', '51898')):
     try:
         parse_replay(invalid, 'drift-run')
@@ -431,6 +435,8 @@ stairwell = route('stairwell')
 stairwell_run = route('stairwell-run')
 haunt = route('haunt')
 haunt_run = route('haunt-run')
+shortcut = route('shortcut')
+shortcut_run = route('shortcut-run')
 skyway = route('skyway')
 skyway_run = route('skyway-run')
 treetops = route('treetops')
@@ -468,6 +474,8 @@ assert stairwell[:4300] == gallery and len(stairwell) == 5900
 assert stairwell_run == lagoon_run + stairwell and len(stairwell_run) == 79521
 assert haunt[:5900] == stairwell and len(haunt) == 7426
 assert haunt_run == lagoon_run + haunt and len(haunt_run) == 81047
+assert shortcut[:5119] == stairwell[:5119] and len(shortcut) == 6512
+assert shortcut_run == lagoon_run + shortcut and len(shortcut_run) == 80133
 assert skyway[:len(treetops)] == treetops and skyway_run == coast_run + skyway and len(skyway_run) == 64897
 treetops_run = route('treetops-run')
 assert treetops_run == coast_run + treetops and len(treetops_run) == 62738
@@ -521,6 +529,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('gallery', '3-7', 4300, gallery),
                                     ('stairwell', '3-7', 5900, stairwell),
                                     ('haunt', '3-7', 7426, haunt),
+                                    ('shortcut', '3-7', 6512, shortcut),
                                     ('skyway', '3-2', 2899, skyway),
                                     ('walls', '1-7', 4540, spire[len(summit):])):
     assert len(suffix) == ticks and route(name) == suffix
@@ -583,7 +592,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (pumpkin, 0x3f2e32b1), (pumpkin_run, 0xcc3870be),
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
-                       (haunt, 0x67ea282a), (haunt_run, 0x6b587f21)):
+                       (haunt, 0x67ea282a), (haunt_run, 0x6b587f21),
+                       (shortcut, 0xecbdb8cb), (shortcut_run, 0x8e19b41c)):
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff

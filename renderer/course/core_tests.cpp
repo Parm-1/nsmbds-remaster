@@ -6374,6 +6374,41 @@ static Address hauntClear(Stage &s, Models &models, const Resources &gpu) {
     return s.room().address;
 }
 
+// Play the other exit from the same course entrance. Both flagpoles
+// clear the same course slot and share an area but use different views.
+static void shortcutClear(Stage &stage, Models &models, const Resources &gpu) {
+    auto deaths = stage.deaths;
+    stage.restart();
+    stage.dirty.clear();
+    std::uint32_t motion = 2166136261u, scroll = motion;
+    for (unsigned t = 0; t < Controls::shortcutTicks; ++t) {
+        stage.step(Controls::shortcut(t));
+        auto view = stage.camera();
+        if (t >= Controls::galleryTicks + 746) {
+            motion = reefHash(towerSample(motion, stage), stage.ticks);
+            // Skip only the reference victory zoom, as at the normal exit.
+            if (t < 6255 || t >= 6439) {
+                scroll = reefHash(reefHash(scroll, view.x), view.y);
+            }
+        }
+        CHECK(stage.cleared() == (t + 1 == Controls::shortcutTicks));
+        for (const auto &draw : models.draw(stage, view)) {
+            CHECK(gpu.coverage.valid(draw));
+        }
+        stage.dirty.clear();
+    }
+    CHECK(motion == 0x425d1423u && scroll == 0xaddfc4beu);
+    CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
+    CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
+    CHECK(stage.goal.points == 200 && !stage.goal.oneUp && stage.goal.timeBonus == 14950);
+    CHECK(stage.player.x == 744 * Body::unit && stage.player.y == 224 * Body::unit);
+    CHECK(stage.form == Form::Super && stage.ticks == 4950 && !stage.remainingFixed());
+    CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.starCoinMask == 3);
+    CHECK(stage.stomps == 4 && stage.extraLives == 4 && stage.deaths == deaths && !stage.atCheckpoint());
+    std::cout << "shortcut_frames=" << Controls::shortcutTicks << " doors=" << stage.doors
+              << " time_bonus=" << stage.goal.timeBonus << '\n';
+}
+
 static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
     auto deaths = run.deaths;
     std::uint32_t motion = 2166136261u, scroll = motion;
@@ -6440,7 +6475,9 @@ static std::array<Address, 2> lagoonClear(Stage &run, Models &models, const Reso
     visitStairwell(run, models, gpu);
     std::cout << "stairwell_run_frames=" << Controls::stairwellRunTicks << " doors=" << run.doors
               << " coins=" << run.coins << '\n';
-    return {exit, hauntClear(run, models, gpu)};
+    auto normal = hauntClear(run, models, gpu);
+    shortcutClear(run, models, gpu);
+    return {exit, normal};
 }
 
 // Continue from the clear without disturbing the alternate Tower inputs.
@@ -8044,6 +8081,8 @@ constexpr CpuRoute wheelsReplay{"wheels-run", 12, Controls::wheelsRun};
 constexpr CpuRoute blocksReplay{"blocks-run", 13, Controls::blocksRun};
 constexpr CpuRoute driftReplay{"drift-run", 14, Controls::driftRun};
 constexpr unsigned reefSections = std::size(sections) - 1, towerSections = reefSections - 1;
+constexpr CpuRoute shortcutReplay{"shortcut-run", std::size(sections), Controls::shortcutRun,
+                                  Controls::shortcutRunTicks, "shortcut"};
 constexpr CpuRoute hauntReplay{"haunt-run", std::size(sections), Controls::hauntRun, Controls::hauntRunTicks, "haunt"};
 constexpr CpuRoute stairwellReplay{"stairwell-run", std::size(sections), Controls::stairwellRun,
                                    Controls::stairwellRunTicks, "stairwell"};
@@ -8155,7 +8194,14 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "haunt-run") {
+    if (route.name == "shortcut-run") {
+        CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
+        CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
+        CHECK(stage.goal.points == 200 && !stage.goal.oneUp && stage.goal.timeBonus == 14950);
+        CHECK(stage.player.x == 744 * Body::unit && stage.player.y == 224 * Body::unit);
+        CHECK(stage.form == Form::Super && stage.ticks == 4950 && !stage.remainingFixed());
+        CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 4 && stage.starCoinMask == 3);
+    } else if (route.name == "haunt-run") {
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 6);
         CHECK(stage.ticks == 5642 && !stage.remainingFixed() && stage.stomps == 4);
         CHECK(stage.coins == 27 && stage.completedStars == 16 && stage.extraLives == 5 && stage.starCoinMask == 3);
@@ -8470,20 +8516,21 @@ int main(int argc, char **argv) {
         benchmarkHistory();
         return 0;
     }
-    bool benchmark = option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
-                     option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
-                     option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
-                     option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
-                     option == "--benchmark-coast" || option == "--benchmark-treetops" ||
-                     option == "--benchmark-skyway" || option == "--benchmark-fence" || option == "--benchmark-dodge" ||
-                     option == "--benchmark-doorway" || option == "--benchmark-loft" ||
-                     option == "--benchmark-tower3" || option == "--benchmark-reef" || option == "--benchmark-coral" ||
-                     option == "--benchmark-surge" || option == "--benchmark-lagoon" || option == "--benchmark-foyer" ||
-                     option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
-                     option == "--benchmark-haunt" || option == "--benchmark-stairwell" ||
-                     option == "--benchmark-gallery" || option == "--benchmark-pumpkin";
+    bool benchmark =
+        option == "--benchmark" || option == "--benchmark-castle" || option == "--benchmark-wheels" ||
+        option == "--benchmark-blocks" || option == "--benchmark-drift" || option == "--benchmark-iron" ||
+        option == "--benchmark-barrage" || option == "--benchmark-tomb" || option == "--benchmark-mummy" ||
+        option == "--benchmark-shore" || option == "--benchmark-shoal" || option == "--benchmark-jets" ||
+        option == "--benchmark-coast" || option == "--benchmark-treetops" || option == "--benchmark-skyway" ||
+        option == "--benchmark-fence" || option == "--benchmark-dodge" || option == "--benchmark-doorway" ||
+        option == "--benchmark-loft" || option == "--benchmark-tower3" || option == "--benchmark-reef" ||
+        option == "--benchmark-coral" || option == "--benchmark-surge" || option == "--benchmark-lagoon" ||
+        option == "--benchmark-foyer" || option == "--benchmark-stairs" || option == "--benchmark-parlor" ||
+        option == "--benchmark-shortcut" || option == "--benchmark-haunt" || option == "--benchmark-stairwell" ||
+        option == "--benchmark-gallery" || option == "--benchmark-pumpkin";
     if (argc == 3 && benchmark) {
-        CpuRoute route = option == "--benchmark-haunt"       ? hauntReplay
+        CpuRoute route = option == "--benchmark-shortcut"    ? shortcutReplay
+                         : option == "--benchmark-haunt"     ? hauntReplay
                          : option == "--benchmark-stairwell" ? stairwellReplay
                          : option == "--benchmark-gallery"   ? galleryReplay
                          : option == "--benchmark-pumpkin"   ? pumpkinReplay
@@ -8524,7 +8571,8 @@ int main(int argc, char **argv) {
                      "benchmark-shoal|--benchmark-jets|--benchmark-coast|--benchmark-treetops|--benchmark-skyway|--"
                      "benchmark-fence|--benchmark-dodge|--benchmark-doorway|--benchmark-loft|--benchmark-tower3|--"
                      "benchmark-reef|benchmark-coral|benchmark-surge|benchmark-lagoon|benchmark-foyer|benchmark-stairs|"
-                     "benchmark-parlor|benchmark-pumpkin|benchmark-gallery|benchmark-stairwell|benchmark-haunt]"
+                     "benchmark-parlor|benchmark-pumpkin|benchmark-gallery|benchmark-stairwell|benchmark-haunt|"
+                     "benchmark-shortcut]"
                      " ROM]\n";
         return 2;
     }

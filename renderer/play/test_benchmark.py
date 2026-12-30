@@ -67,6 +67,7 @@ class CourseBenchmark(unittest.TestCase):
             'gallery': 4300,
             'stairwell': 5900,
             'haunt': 7426,
+            'shortcut': 6512,
             'coral-run': 70614,
             'surge-run': 71158,
             'lagoon-run': 73621,
@@ -77,6 +78,7 @@ class CourseBenchmark(unittest.TestCase):
             'gallery-run': 77921,
             'stairwell-run': 79521,
             'haunt-run': 81047,
+            'shortcut-run': 80133,
             'skyway': 2899,
             'skyway-run': 64897,
             'treetops': 740,
@@ -151,6 +153,7 @@ class CourseBenchmark(unittest.TestCase):
             'gallery': (331, 2, 0, 4),
             'stairwell': (301, 2, 0, 5),
             'haunt': (0, 2, 1, 6),
+            'shortcut': (0, 2, 0, 5),
             'coral-run': (466, 16, 3, 0),
             'surge-run': (454, 16, 4, 0),
             'lagoon-run': (0, 16, 4, 0),
@@ -161,6 +164,7 @@ class CourseBenchmark(unittest.TestCase):
             'gallery-run': (331, 18, 4, 4),
             'stairwell-run': (301, 18, 4, 5),
             'haunt-run': (0, 18, 5, 6),
+            'shortcut-run': (0, 18, 4, 5),
             'skyway': (0, 1, 0, 0),
             'skyway-run': (0, 15, 3, 0),
             'treetops': (384, 0, 0, 0),
@@ -196,7 +200,7 @@ class CourseBenchmark(unittest.TestCase):
             segments = [(72079, ticks)]
         elif route in ('shore', 'shoal', 'jets', 'coast'):
             segments = [(79296, ticks)]
-        elif route in ('foyer', 'stairs', 'parlor', 'pumpkin', 'gallery', 'stairwell', 'haunt'):
+        elif route in ('foyer', 'stairs', 'parlor', 'pumpkin', 'gallery', 'stairwell', 'haunt', 'shortcut'):
             segments = [(100327, ticks)]
         elif route in ('reef', 'coral', 'surge', 'lagoon'):
             segments = [(94606, 268), (94876, ticks - 268)]
@@ -236,7 +240,7 @@ class CourseBenchmark(unittest.TestCase):
                 if not remaining:
                     break
             self.assertEqual(remaining, 0)
-        if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run', 'stairwell-run', 'haunt-run'):
+        if route in ('treetops-run', 'skyway-run', 'fence-run', 'dodge-run', 'doorway-run', 'loft-run', 'tower3-run', 'reef-run', 'coral-run', 'surge-run', 'lagoon-run', 'foyer-run', 'stairs-run', 'parlor-run', 'pumpkin-run', 'gallery-run', 'stairwell-run', 'haunt-run', 'shortcut-run'):
             segments[14:16] = [(72079, 3493), (75573, 1775), (79296, 219), (79517, 3928), (83446, 681)]
         if route in ('shore-run', 'shoal-run', 'jets-run', 'coast-run'):
             segments[-2:-1] = [(72079, 3493), (75573, 1775)]
@@ -297,7 +301,7 @@ class CourseBenchmark(unittest.TestCase):
             metrics = f'main_cpu_us=50 process_cpu_us={cpu} mean_us=100 frames={length}'
             if course:
                 self.assertEqual(command[command.index('--route') + 1], route or 'run')
-                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7'}.get(route, '1-1')
+                start = {'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}.get(route, '1-1')
                 self.assertEqual(command[command.index('--course') + 1], start)
                 self.assertNotIn('--fast-seek', command)
                 rendered = ticks - int(bool(window) or fault == 'dropped')
@@ -356,6 +360,7 @@ class CourseBenchmark(unittest.TestCase):
                         'gallery': ('1608,960', 18, 'super', 4, 3, 0, 0),
                         'stairwell': ('216,960', 18, 'super', 5, 3, 0, 0),
                         'haunt': ('1672,208', 18, 'super', 6, 3, 0, 14200),
+                        'shortcut': ('744,224', 18, 'super', 5, 3, 0, 14950),
                         'coral-run': ('1224,496', 97, 'small', 0, 1, 1, 0),
                         'surge-run': ('1712,34', 0, 'small', 0, 1, 1, 0),
                         'lagoon-run': ('760,224', 9, 'small', 0, 1, 2, 20700),
@@ -366,6 +371,7 @@ class CourseBenchmark(unittest.TestCase):
                         'gallery-run': ('1608,960', 27, 'super', 4, 3, 0, 0),
                         'stairwell-run': ('216,960', 27, 'super', 5, 3, 0, 0),
                         'haunt-run': ('1672,208', 27, 'super', 6, 3, 0, 14200),
+                        'shortcut-run': ('744,224', 27, 'super', 5, 3, 0, 14950),
                         'tower3': ('385,448', 0, 'small', 2, 0, 0, 22050),
                         'fence-run': ('1360,2248', 93, 'small', 0, 0, 0, 0),
                         'dodge-run': ('1382,2088', 93, 'small', 0, 0, 0, 0),
@@ -425,14 +431,15 @@ class CourseBenchmark(unittest.TestCase):
                     if fault == 'goal':
                         bonus = 0
                     one_up = int((route in ('finish', 'stars', 'haunt', 'haunt-run')) != (fault == 'one_up'))
-                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run')) != (fault == 'checkpoint')
+                    checkpoint = (tower and route not in ('tower', 'chute', 'chute-run', 'drift', 'drift-run', 'shore', 'shore-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run')) != (fault == 'checkpoint')
                     seconds, stars, lives, doors = tower_results.get(route, (0, 7 if route == 'summit' else 4, 1, 0))
                     if fault == 'doors':
                         doors = int(not doors)
                     sewer = 2 if route.startswith('flood') else int(route.startswith('sewer'))
                     exits = 3 if route.startswith('drain') else sewer
-                    view = 3 if route.startswith('loft') else 2 if route.startswith(('drift', 'doorway')) else 1 if route.startswith(('drain', 'blocks', 'coast', 'lagoon')) else sewer
-                    end = ('final_course=3-7 final_area=3 goal_points=0' if route.startswith('haunt') else
+                    view = 3 if route.startswith('loft') else 2 if route.startswith(('drift', 'doorway')) else 1 if route.startswith(('drain', 'blocks', 'coast', 'lagoon', 'shortcut')) else sewer
+                    end = ('final_course=3-7 final_area=3 goal_points=200' if route.startswith('shortcut') else
+                           'final_course=3-7 final_area=3 goal_points=0' if route.startswith('haunt') else
                            'final_course=3-7 final_area=2 goal_points=0' if route.startswith('stairwell') else
                            'final_course=3-7 final_area=1 goal_points=0' if route.startswith(('foyer', 'stairs', 'parlor', 'pumpkin', 'gallery')) else
                            'final_course=3-3 final_area=1 goal_points=200' if route.startswith('lagoon') else
@@ -464,7 +471,7 @@ class CourseBenchmark(unittest.TestCase):
                            'final_course=1-2 final_area=2 goal_points=200')
                     return (f'{info}\n{metrics} player={pos} coins={coins} deaths=0 form={form} '
                             f'stomps={stomps} star_mask={mask} pipes={pipes} '
-                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear", "desert", "dunes", "cloud", "cloud-run", "drain", "drain-run", "oasis", "oasis-run", "wheels", "wheels-run", "blocks", "blocks-run", "drift", "drift-run", "mummy", "mummy-run", "coast", "coast-run", "skyway", "skyway-run", "tower3", "tower3-run", "lagoon", "lagoon-run", "haunt", "haunt-run"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
+                            f'cleared={int(not tower or route in ("duel", "ridge", "sky", "bridge", "castle-clear", "desert", "dunes", "cloud", "cloud-run", "drain", "drain-run", "oasis", "oasis-run", "wheels", "wheels-run", "blocks", "blocks-run", "drift", "drift-run", "mummy", "mummy-run", "coast", "coast-run", "skyway", "skyway-run", "tower3", "tower3-run", "lagoon", "lagoon-run", "haunt", "haunt-run", "shortcut", "shortcut-run"))} goal_one_up={one_up} checkpoint={int(checkpoint)} '
                             f'seconds={seconds} time_bonus={bonus} '
                             f'{end} total_star_coins={stars} bonus_lives={lives} '
                             f'final_view={view ^ (fault == "view")} doors={doors} '
@@ -844,6 +851,23 @@ class CourseBenchmark(unittest.TestCase):
         for fault in ('state', 'view', 'checkpoint', 'one_up', 'goal', 'doors', 'star'):
             with self.assertRaises(SystemExit):
                 self.compare(fault, 'haunt')
+
+    def test_shortcut_round_trip(self):
+        self.compare(route='shortcut')
+        self.compare(route='shortcut-run')
+        full = [4095 - i % 4096 for i in range(80133)]
+        with patch.object(benchmark, 'course_inputs', side_effect=[full[-6512:], full, full]):
+            movie = benchmark.course_movie('course', 'shortcut')
+            self.assertEqual(movie, benchmark.course_movie('course', 'shortcut-run'))
+        self.assertEqual(len(movie), 102639)
+        entrance = [(100327, 6512)]
+        self.assertEqual(list(benchmark.gameplay_segments('shortcut')), entrance)
+        segments = list(benchmark.gameplay_segments('shortcut-run'))
+        self.assertEqual(segments, list(benchmark.gameplay_segments('lagoon-run')) + entrance)
+        self.assertEqual([k for start, n in segments for k in movie[start-4200:start-4200+n]], full)
+        for fault in ('state', 'view', 'checkpoint', 'one_up', 'goal', 'doors', 'star'):
+            with self.assertRaises(SystemExit):
+                self.compare(fault, 'shortcut')
 
     def test_tower3_handoff(self):
         self.compare(route='tower3')

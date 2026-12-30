@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [continuous replay](#world-3-3-underwater-entrance) clears 19 of 86 main-world course slots, seven in World 1, eight in World 2 and four in World 3. It reaches the World 3-3 flag after two pipe transfers and one Star Coin. The [Ghost House extension](#world-3-ghost-house) continues through both side rooms and up the lift to the [second Ghost House Star Coin](#second-star-coin), then through the [upper timed door](#timed-door). The other 67 slots remain unverified. A clear verifies one input sequence. Alternate exits, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#ghost-house-exits) clears 20 of 86 main-world course slots, seven in World 1, eight in World 2 and five in World 3. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 66 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1267,6 +1267,10 @@ build/linux/course/g3_course_tests --verify-stairwell-run "$rom" --scale 1 --com
 | `gallery-run` | 77,921 | Same landing after 19 clears | 27 | 18 | 4 |
 | `stairwell` | 5,900 | Inside the upper timed door in area 2 | 18 | 2 | 0 |
 | `stairwell-run` | 79,521 | Same stairwell after 19 clears | 27 | 18 | 4 |
+| `haunt` | 7,426 | Normal flagpole, area 3, view 0 | 18 | 2 | 1 |
+| `haunt-run` | 81,047 | 20th clear at the normal flagpole | 27 | 18 | 5 |
+| `shortcut` | 6,512 | Secret flagpole, area 3, view 1 | 18 | 2 | 0 |
+| `shortcut-run` | 80,133 | 20th clear at the secret flagpole | 27 | 18 | 4 |
 
 Each linked replay continues from `lagoon-run` and adds the World 3-3 Star Coin to the total. The [paired benchmark](../play/README.md#world-3-ghost-house) uses the same inputs over the same gameplay intervals. The `foyer`, `stairs`, `parlor`, `pumpkin`, `gallery` and `stairwell` pairs end with 391, 377, 368, 354, 331 and 301 seconds remaining, respectively.
 
@@ -1339,7 +1343,30 @@ The [course loader](course.cpp) reads the two destinations from the door actors.
 
 The [core tests](core_tests.cpp) compare all 1,600 updates after `gallery` against melonDS, including velocity, inventory, clock and camera. A second test stays on the switch for 614 updates. The returning cap launches the player into the low ceiling, the doors close and a second press opens them again. The [Vulkan comparison](tests.cpp) checks the incremental image against a full native redraw. At 1× it renders 4,655 of 5,900 frames and reuses 1,245 unchanged frames.
 
-The upper door leads to (216, 960) with the camera at (88, 832). The lower door is visible but cannot be entered yet. Door appearance effects, the rest of the stairwell, the third Star Coin and the exit still need work.
+The upper door leads to (216, 960) with the camera at (88, 832). The lower door skips the stairwell.
+
+#### Ghost House exits
+
+**Normal exit** — Take the upper door. Run right, jump the gap and land on the switch. Jump up the rising stairs to the right and press Up at the sixth door. Outside, jump from the blocks to the top of the flagpole. The `haunt` route earns a 1-Up and a 14,200-point time bonus.
+
+**Secret exit** — Turn left sooner after pressing the hidden switch in the hall. Jump back up, take the lower door before it disappears and run right outside. The `shortcut` route reaches the red flagpole after five doors and earns 200 points plus a 14,950-point time bonus.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route haunt --frames 7426 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route shortcut --frames 6512 --window-height 720 --scale 4
+build/linux/course/g3_course_core_tests --benchmark-haunt "$rom"
+build/linux/course/g3_course_core_tests --benchmark-shortcut "$rom"
+build/linux/course/g3_course_tests --verify-haunt "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-shortcut "$rom" --scale 4 --compact
+build/linux/course/g3_course_tests --verify-haunt-run "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-shortcut-run "$rom" --scale 1 --compact
+```
+
+The [loader](course.cpp) reads the final staircase switch directly from the cartridge. It drives the existing stair animation, collision and Vulkan terrain updates. Both outdoor doors lead to area 3. Each destination selects its own view and flagpole. The [core tests](core_tests.cpp) check both finishes from the same course entrance, including a restart after the normal clear.
+
+Both routes matched the USA DS player and clock samples through the clear. The camera matched for 7,242 normal and 6,328 secret exit updates. Each replay keeps the full 4:3 view during the 184 updates when the DS zooms in on the victory pose. The third Star Coin, door appearance effects and other ghost variants still need verification.
+
+The [Vulkan tests](tests.cpp) compare the incremental output against a full native redraw. At 1×, `haunt-run` reused 7,780 unchanged frames in 81,047 updates. The renderer dispatched 23,207,030 terrain workgroups out of 62,244,096 for a full redraw of every update. These are work counts on Mesa llvmpipe. DS visual parity and physical GPU performance remain unverified.
 
 #### Boo encounters
 
@@ -1348,8 +1375,6 @@ The [course loader](course.cpp) reads six ordinary Boo placements from the hall.
 The [renderer](models.cpp) reads six images from your cartridge. Each 32×32 image fits inside a 24×21 rectangle after transparent borders are removed. The loader checks the discarded pixels and preserves each pivot. One 64×64 indexed texture holds all six images in 4 KiB. The seventh pose mirrors an existing image. Turning requires no texture upload.
 
 The [tests](core_tests.cpp) compare position, vertical velocity, bobbing, animation and timers against 1,542 active Boo samples on `parlor` and another 250 after the replay ends. Two right-block inputs check 78 samples through contact and 207 during an evasive jump.
-
-**Current limit.** The later rooms, other ghost variants and the house exit remain incomplete. The Ghost House contributes no verified clear. The pixel tests compare incremental Vulkan rendering with a full native redraw. DS visual parity remains unverified.
 
 #### Room changes
 

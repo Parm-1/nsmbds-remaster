@@ -24,15 +24,15 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**19 of 86 main-world course slots have a verified clear.** The continuous native replay clears seven courses in World 1, eight in World 2 and four in World 3. The `lagoon-run` replay goes from World 1-1 through the [World 3 Tower boss fight](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance) in 73,621 gameplay updates. Each clear verifies one route. The other 67 courses remain unverified.
+**20 of 86 main-world course slots have a verified clear.** The linked replay clears seven courses in World 1, eight in World 2 and five in World 3. It passes the [World 3 Tower boss](renderer/course/README.md#world-3-tower-climbing-nets) and the [World 3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), then finishes the [Ghost House](renderer/course/README.md#ghost-house-exits). Both exits count toward the same slot. The other 66 courses remain unverified.
 
-The next stop is the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house). Start there with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
+To play the [World 3 Ghost House](renderer/course/README.md#world-3-ghost-house), start with `--play --course 3-7` or continue from the World 3-3 flag. The `parlor` replay climbs the timed staircase, slides down the far side and jumps the pit. Boos approach when you turn away. In the first side room, the left block launches a Super Mushroom and the right block releases another Boo. The replay takes the mushroom and returns to the hall.
 
 In the second side room, hold Jump as you land on a pumpkin to reach the [first Star Coin](renderer/course/README.md#pumpkin-rebounds). The `pumpkin` replay crosses the room in both directions, breaks two pumpkins and brings the Star Coin back into the hall.
 
 The [`gallery` replay](renderer/course/README.md#second-star-coin) continues from the fourth door. Jump from a single brick onto the moving lift, ride up to the timed staircase and double back left for the second Star Coin. The replay stops on the upper landing.
 
-The [`stairwell` replay](renderer/course/README.md#timed-door) continues to the hidden switch. Press it to reveal two doors, then climb back up and enter the upper one before time runs out. The fifth door leads to the stairwell in area 2. The lower door, the third Star Coin and the exit remain unfinished.
+The [`stairwell` replay](renderer/course/README.md#timed-door) continues to the hidden switch. Press it to reveal two doors, then climb back up and enter the upper one before time runs out. The fifth door leads to the stairwell in area 2. The [normal exit](renderer/course/README.md#ghost-house-exits) replay (`haunt`) raises the last staircase and jumps to the top of the flagpole for a 1-Up. The secret exit replay (`shortcut`) takes the lower door straight to the red flagpole. Both collect two of the three Star Coins.
 
 To play World 3-3, use `--play --course 3-3`. Press Down on the green pipe and tap Jump to swim. Dive left under the wall for the first Star Coin, then swim up past the checkpoint. Drop back down to the blue switch to stop the currents. Swim through the lower passage and hold Up under the exit pipe. The `lagoon` replay shows the route to the flag. Use `lagoon-run` to start in World 1-1.
 
@@ -114,11 +114,11 @@ Normal play stores a `.g3.sav` file beside the ROM. Use `--fresh-save` for a tem
 
 ## Benchmark the port against melonDS
 
-The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the World 3-3 benchmark from the repository root.
+The [paired benchmark](renderer/play/README.md#benchmark-on-a-linux-gpu) feeds the same gameplay inputs to both players. After building both players, run the Ghost House benchmark from the repository root. Use `shortcut` for the secret exit or add `-run` to either route to include the preceding 19 clears.
 
 ```sh
 python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
-  --native-course build/linux/course/g3_course --native-route lagoon --runs 2
+  --native-course build/linux/course/g3_course --native-route haunt --runs 2
 ```
 
 | Route | Measured gameplay | Updates |
@@ -167,6 +167,10 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`gallery-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the second Ghost House Star Coin | 77,921 |
 | [`stairwell`](renderer/course/README.md#timed-door) | Reveal the timed doors and enter the stairwell | 5,900 |
 | [`stairwell-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 19 clears and the fifth Ghost House door | 79,521 |
+| [`haunt`](renderer/course/README.md#ghost-house-exits) | Ghost House entrance to the normal flagpole and 1-Up | 7,426 |
+| [`haunt-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 20 clears with the normal exit | 81,047 |
+| [`shortcut`](renderer/course/README.md#ghost-house-exits) | Ghost House entrance to the red flagpole | 6,512 |
+| [`shortcut-run`](renderer/play/README.md#world-3-ghost-house) | World 1-1 through 20 clears with the secret exit | 80,133 |
 
 The headless reference player boots once per run. Its timer excludes startup, map travel and extra display frames at the castle drop, the beach pipes and the tower arena door. It uses melonDS software rendering for both LCDs. The port renders one Vulkan view. Record the CPU, GPU, driver, display mode, scale and power profile when comparing results. The project has yet to establish a hardware speedup or battery-life improvement over melonDS.
 

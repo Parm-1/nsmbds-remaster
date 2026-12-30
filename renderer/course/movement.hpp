@@ -1396,6 +1396,32 @@ struct Controls {
     static Controls hauntRun(unsigned tick) {
         return tick < lagoonRunTicks ? lagoonRun(tick) : haunt(tick - lagoonRunTicks);
     }
+    // Double back to the lower timed door before the gallery closes.
+    // Its outdoor view has the red flagpole.
+    static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
+    static Controls shortcut(unsigned tick) {
+        if (tick < galleryTicks + 819) {
+            return stairwell(tick);
+        }
+        unsigned t = tick - galleryTicks;
+        if (t < 1138) {
+            bool climb = t >= 871 && t < 1006 && (t - 871) % 45 < 26;
+            return {-1, true, (t >= 827 && t < 849) || climb || (t >= 1015 && t < 1053) || (t >= 1066 && t < 1101)};
+        }
+        if (t < 1154) {
+            return {};
+        }
+        if (t < 1236) {
+            return {1, true};
+        }
+        if (t < 1620) {
+            return {0, false, false, -int(t < 1284)};
+        }
+        return {1, true, t >= 1750 && t < 1800};
+    }
+    static Controls shortcutRun(unsigned tick) {
+        return tick < lagoonRunTicks ? lagoonRun(tick) : shortcut(tick - lagoonRunTicks);
+    }
     static Controls skywayRun(unsigned tick) {
         return tick < coastRunTicks ? coastRun(tick) : skyway(tick - coastRunTicks);
     }

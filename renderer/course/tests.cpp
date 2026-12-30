@@ -2734,7 +2734,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
-    bool haunt = mode == "--verify-haunt" || mode == "--verify-haunt-run";
+    bool shortcut = mode == "--verify-shortcut" || mode == "--verify-shortcut-run";
+    bool haunt = shortcut || mode == "--verify-haunt" || mode == "--verify-haunt-run";
     bool stairwell = haunt || mode == "--verify-stairwell" || mode == "--verify-stairwell-run";
     bool gallery = stairwell || mode == "--verify-gallery" || mode == "--verify-gallery-run";
     bool bounds = gallery || mode == "--verify-bounds" || mode == "--verify-bounds-run";
@@ -2754,13 +2755,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool loft = mode == "--verify-loft" || mode == "--verify-loft-run";
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
-    bool fenceRun = mode == "--verify-haunt-run" || mode == "--verify-stairwell-run" ||
-                    mode == "--verify-gallery-run" || mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" ||
-                    mode == "--verify-stairs-run" || mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" ||
-                    mode == "--verify-surge-run" || mode == "--verify-coral-run" || mode == "--verify-reef-run" ||
-                    mode == "--verify-tower3-run" || mode == "--verify-loft-run" || mode == "--verify-doorway-run" ||
-                    mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
-                    mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
+    bool fenceRun = mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
+                    mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" ||
+                    mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" || mode == "--verify-stairs-run" ||
+                    mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" || mode == "--verify-surge-run" ||
+                    mode == "--verify-coral-run" || mode == "--verify-reef-run" || mode == "--verify-tower3-run" ||
+                    mode == "--verify-loft-run" || mode == "--verify-doorway-run" || mode == "--verify-fence-run" ||
+                    mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" ||
+                    mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
@@ -2883,7 +2885,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = haunt       ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
+    auto ticks = shortcut    ? (fenceRun ? Controls::shortcutRunTicks : Controls::shortcutTicks)
+                 : haunt     ? (fenceRun ? Controls::hauntRunTicks : Controls::hauntTicks)
                  : stairwell ? (fenceRun ? Controls::stairwellRunTicks : Controls::stairwellTicks)
                  : gallery   ? (fenceRun ? Controls::galleryRunTicks : Controls::galleryTicks)
                  : pumpkin   ? (fenceRun ? Controls::pumpkinRunTicks : Controls::pumpkinTicks)
@@ -2949,7 +2952,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit    ? Controls::summitTicks
                  : third     ? Controls::canopyTicks
                              : Controls::relayTicks;
-    auto controls = haunt       ? (fenceRun ? Controls::hauntRun : Controls::haunt)
+    auto controls = shortcut    ? (fenceRun ? Controls::shortcutRun : Controls::shortcut)
+                    : haunt     ? (fenceRun ? Controls::hauntRun : Controls::haunt)
                     : stairwell ? (fenceRun ? Controls::stairwellRun : Controls::stairwell)
                     : gallery   ? (fenceRun ? Controls::galleryRun : Controls::gallery)
                     : pumpkin   ? (fenceRun ? Controls::pumpkinRun : Controls::pumpkin)
@@ -3077,7 +3081,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     // The direct hall and short treetops routes have no unchanged frames.
     CHECK(((hall && !stars && !bridge) || (treetops && !fence && !skyway && !treetopsRun)) ? skipped == 0
                                                                                            : skipped > 0);
-    if (haunt) {
+    if (shortcut) {
+        CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 5);
+        CHECK(stage.room().viewId == 1 && stage.room().goal && stage.room().goal->secret);
+        CHECK(stage.goal.points == 200 && !stage.goal.oneUp && stage.goal.timeBonus == 14950);
+        CHECK(stage.player.x == 744 * Body::unit && stage.player.y == 224 * Body::unit);
+        CHECK(stage.form == Form::Super && stage.ticks == 4950 && !stage.remainingFixed());
+        CHECK(stage.coins == (fenceRun ? 27u : 18u) && stage.extraLives == (fenceRun ? 4u : 0u));
+        CHECK(stage.completedStars == (fenceRun ? 16u : 0u) && stage.starCoinMask == 3 && stage.stomps == 4);
+    } else if (haunt) {
         CHECK(stage.room().ghostExit() && stage.cleared() && !stage.transfers && stage.doors == 6);
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.goal.oneUp && stage.goal.timeBonus == 14200);
         CHECK(stage.player.x == 1672 * Body::unit + Body::unit / 2 && stage.player.y == 208 * Body::unit);
@@ -3433,20 +3445,21 @@ int main(int argc, char **argv) {
          mode == "--verify-mummy-run" || mode == "--verify-shoal" || mode == "--verify-shoal-run" ||
          mode == "--verify-coast" || mode == "--verify-coast-run" || mode == "--verify-treetops" ||
          mode == "--verify-fence" || mode == "--verify-fence-run" || mode == "--verify-dodge" ||
-         mode == "--verify-haunt" || mode == "--verify-haunt-run" || mode == "--verify-stairwell" ||
-         mode == "--verify-stairwell-run" || mode == "--verify-gallery" || mode == "--verify-gallery-run" ||
-         mode == "--verify-pumpkin" || mode == "--verify-pumpkin-run" || mode == "--verify-parlor" ||
-         mode == "--verify-parlor-run" || mode == "--verify-stairs" || mode == "--verify-stairs-run" ||
-         mode == "--verify-foyer" || mode == "--verify-foyer-run" || mode == "--verify-lagoon" ||
-         mode == "--verify-lagoon-run" || mode == "--verify-surge" || mode == "--verify-surge-run" ||
-         mode == "--verify-coral" || mode == "--verify-coral-run" || mode == "--verify-dodge-run" ||
-         mode == "--verify-reef" || mode == "--verify-reef-run" || mode == "--verify-tower3" ||
-         mode == "--verify-tower3-run" || mode == "--verify-loft" || mode == "--verify-loft-run" ||
-         mode == "--verify-doorway" || mode == "--verify-doorway-run" || mode == "--verify-treetops-run" ||
-         mode == "--verify-skyway" || mode == "--verify-skyway-run" || mode == "--verify-swim-hit" ||
-         mode == "--verify-chomp" || mode == "--verify-jets" || mode == "--verify-jets-run" ||
-         mode == "--verify-shore" || mode == "--verify-shore-run" || mode == "--verify-rectangles" ||
-         mode == "--verify-bounds" || mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
+         mode == "--verify-haunt" || mode == "--verify-haunt-run" || mode == "--verify-shortcut" ||
+         mode == "--verify-shortcut-run" || mode == "--verify-stairwell" || mode == "--verify-stairwell-run" ||
+         mode == "--verify-gallery" || mode == "--verify-gallery-run" || mode == "--verify-pumpkin" ||
+         mode == "--verify-pumpkin-run" || mode == "--verify-parlor" || mode == "--verify-parlor-run" ||
+         mode == "--verify-stairs" || mode == "--verify-stairs-run" || mode == "--verify-foyer" ||
+         mode == "--verify-foyer-run" || mode == "--verify-lagoon" || mode == "--verify-lagoon-run" ||
+         mode == "--verify-surge" || mode == "--verify-surge-run" || mode == "--verify-coral" ||
+         mode == "--verify-coral-run" || mode == "--verify-dodge-run" || mode == "--verify-reef" ||
+         mode == "--verify-reef-run" || mode == "--verify-tower3" || mode == "--verify-tower3-run" ||
+         mode == "--verify-loft" || mode == "--verify-loft-run" || mode == "--verify-doorway" ||
+         mode == "--verify-doorway-run" || mode == "--verify-treetops-run" || mode == "--verify-skyway" ||
+         mode == "--verify-skyway-run" || mode == "--verify-swim-hit" || mode == "--verify-chomp" ||
+         mode == "--verify-jets" || mode == "--verify-jets-run" || mode == "--verify-shore" ||
+         mode == "--verify-shore-run" || mode == "--verify-rectangles" || mode == "--verify-bounds" ||
+         mode == "--verify-bounds-run" || mode == "--verify-retained-rectangles" ||
          mode == "--verify-retained-rectangles-run" || mode == "--verify-rectangles-run" ||
          mode == "--verify-castle-stars")) {
         unsigned scale = 1;
@@ -3462,20 +3475,20 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 2) {
-        throw std::invalid_argument(
-            "Expected [ROM], --verify-atlas ROM or "
-            "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
-            "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
-            "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
-            "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
-            "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
-            "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
-            "dodge,dodge-run,doorway,doorway-run,loft,loft-run,tower3,tower3-run,reef,reef-run,"
-            "coral,coral-run,surge,surge-run,lagoon,lagoon-run,foyer,foyer-run,stairs,stairs-"
-            "run,parlor,parlor-run,pumpkin,pumpkin-run,gallery,gallery-run,stairwell,stairwell-run,haunt,haunt-run,"
-            "swim-hit,chomp,bounds,bounds-run,"
-            "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
-            "[--scale N] [--compact]");
+        throw std::invalid_argument("Expected [ROM], --verify-atlas ROM or "
+                                    "--verify-{tiles,canopy,summit,tower,ascent,vault,spire,walls,duel,ridge,sky,"
+                                    "castle,retained,hall,castle-stars,castle-clear,bridge,desert,dunes,cloud,cloud-"
+                                    "run,chute,chute-run,sewer,sewer-run,flood,flood-run,drain,drain-run,oasis,oasis-"
+                                    "run,wheels,wheels-run,blocks,blocks-run,drift,drift-run,iron,iron-run,barrage,"
+                                    "barrage-run,tomb,tomb-run,mummy,mummy-run,shore,shore-run,shoal,shoal-run,jets,"
+                                    "jets-run,coast,coast-run,treetops,treetops-run,skyway,skyway-run,fence,fence-run,"
+                                    "dodge,dodge-run,doorway,doorway-run,loft,loft-run,tower3,tower3-run,reef,reef-run,"
+                                    "coral,coral-run,surge,surge-run,lagoon,lagoon-run,foyer,foyer-run,stairs,stairs-"
+                                    "run,parlor,parlor-run,pumpkin,pumpkin-run,gallery,gallery-run,stairwell,stairwell-"
+                                    "run,haunt,haunt-run,shortcut,shortcut-run,"
+                                    "swim-hit,chomp,bounds,bounds-run,"
+                                    "rectangles,rectangles-run,retained-rectangles,retained-rectangles-run} ROM "
+                                    "[--scale N] [--compact]");
     }
     parser();
     movement();
