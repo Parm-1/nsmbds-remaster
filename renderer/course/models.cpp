@@ -1061,6 +1061,8 @@ struct Cache {
 } // namespace
 
 namespace {
+constexpr unsigned peteyParents[] = {0, 0, 0, 0, 0, 4, 5, 5, 0, 8, 0, 10};
+constexpr int peteyScale = 0x1200;
 constexpr unsigned skipperParents[] = {0, 0, 1, 2, 2, 1, 0, 6, 6, 0, 0, 0, 0};
 constexpr int skipperScale = 0x14cc;
 } // namespace
@@ -1093,6 +1095,35 @@ void Cartridge::readSnowSpike(Course::Snowfield &field) const {
                 return Course::Snowfield::Joint{m.origin[2] + v[2], -m.origin[1] - v[1]};
             };
             track[t] = {joint(7, 0), joint(2, 16 * Body::unit), joint(1, 16 * Body::unit)};
+        }
+    }
+}
+
+// Keep BossPackun joint contacts independent of draw frequency. The root
+// and joint 4 are the only intermediate transforms on these two paths.
+void Cartridge::readPetey(Course::PeteyArena &room) const {
+    auto clips = Resource{file(FILE_ENEMY_BOSS_PACKUN_NSBCA)}.at(20);
+    for (unsigned i = 0; i < room.clips.size(); ++i) {
+        if (i == 9) {
+            continue; // alternate intro
+        }
+        auto clip = clips.item(i);
+        if (clip.u16(4) != room.lengths[i] || clip.u16(6) != std::size(peteyParents)) {
+            throw std::runtime_error("Invalid Petey Piranha joint track");
+        }
+        auto &track = room.clips[i];
+        track.resize(room.lengths[i]);
+        for (unsigned t = 0; t < track.size(); ++t) {
+            ContactTransform root;
+            root.basis = {{{peteyScale, 0, 0}, {0, peteyScale, 0}, {0, 0, peteyScale}}};
+            root.apply(sampleJoint(clip, t, 0));
+            auto body = root;
+            body.apply(sampleJoint(clip, t, 3));
+            root.apply(sampleJoint(clip, t, 4));
+            root.apply(sampleJoint(clip, t, 5));
+            auto v = root.project({24 * Body::unit, 0, 0});
+            track[t] = {{body.origin[0], -body.origin[1], body.origin[2]},
+                        {root.origin[0] + v[0], -root.origin[1] - v[1], root.origin[2] + v[2]}};
         }
     }
 }
@@ -1244,7 +1275,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool rollingShots = false;
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, missiles = false,
          nets = false;
-    bool wormFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
+    bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1303,6 +1334,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             fight |= room->towerBoss.has_value();
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
+            peteyFight |= bool(room->peteyArena);
             waterFight |= room->skipperArena.has_value();
             if (room->bridge) {
                 bridgeFight = true;
@@ -1356,10 +1388,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                4 * room->skipperArena.has_value() + room->rightSigns.size() + !room->chomps.empty() +
-                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->broozers.size() +
-                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
-                    room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
+                4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
+                    !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
+                    room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
+                    room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
                     room->dryBones.size() + 3 * room->batteries.size() + room->bulletCapacity() +
                     3 * room->pendulum.has_value() + room->skewers.size() +
@@ -1788,7 +1820,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || bossDoor || wormFight || waterFight) {
+    if (fight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -1811,7 +1843,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || wormFight || waterFight) {
+    if (fight || bridgeFight || wormFight || waterFight || peteyFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         auto sample = [&](unsigned clip, unsigned key) {
@@ -1903,7 +1935,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (wormFight || waterFight) {
+    if (wormFight || waterFight || peteyFight) {
         Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
         Pose drop(Pose::View::Front);
         drop.send(0x13, 0);
@@ -2829,6 +2861,24 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bake(Whomp::poseCount + i, 3, i);
         }
     }
+    if (peteyFight) {
+        // 4x4 selectors occupy 0x23000..0x237ff in slot 1.
+        Model model(gpu, cart.file(FILE_ENEMY_BOSS_PACKUN_NSBMD), 0, 0x6000, 0x5000);
+        auto clips = Resource{cart.file(FILE_ENEMY_BOSS_PACKUN_NSBCA)}.at(20);
+        for (unsigned i = 0; i < peteyClips.size(); ++i) {
+            if (i == 9) {
+                continue;
+            }
+            auto &frames = peteyClips[i];
+            frames.resize(Course::PeteyArena::lengths[i]);
+            bakeClip(frames, clips.item(i), Pose::View::Front, peteyParents, true, [&](Pose &p) {
+                model.shape(p, 11, 0, 0, 0xf0000);
+                auto draw = cache.append(p, peteyScale / 4096.f);
+                draw.yaw = true;
+                return draw;
+            });
+        }
+    }
     if (waterFight) {
         Model model(gpu, cart.file(FILE_ENEMY_BOSSPUKU_NSBMD), 0, 0x1000, 0xc800);
         auto clips = Resource{cart.file(FILE_ENEMY_BOSSPUKU_NSBCA)}.at(20);
@@ -3699,6 +3749,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         return true;
     };
+    if (const auto &room = stage.room().peteyArena) {
+        auto &s = stage.petey;
+        if (!castleScene(s, room->marker) && !(s.immune && (s.immune & 4))) {
+            auto draw = peteyClips[s.clip][s.pose()];
+            draw.turn = fixedTurn(s.yaw);
+            add(draw, s.body, 1, 0.46f, 96);
+        }
+    }
     if (const auto &room = stage.room().skipperArena) {
         auto &s = stage.skipper;
         if (!castleScene(s, room->marker) && (s.phase == Skipper::Fight || s.phase == Skipper::Defeat)) {

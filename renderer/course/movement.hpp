@@ -375,7 +375,7 @@ struct Controls {
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
-               tick == glideRunTicks || tick == manorRunTicks;
+               tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1886,6 +1886,9 @@ struct Controls {
     static Controls capsRun(unsigned t) {
         return t < manorRunTicks ? manorRun(t) : caps(t - manorRunTicks);
     }
+    static constexpr unsigned peteyTicks = 5890, peteyRunTicks = capsRunTicks + peteyTicks + 18;
+    static Controls petey(unsigned t);
+    static Controls peteyRun(unsigned t);
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -2735,6 +2738,59 @@ struct Snowfield {
     void control(Controls &, bool grounded);
 };
 
+struct Petey {
+    enum Phase {
+        Absent,
+        Approach,
+        Intro,
+        Lift,
+        Rise,
+        Fly,
+        Aim,
+        WindUp,
+        Fall,
+        Land,
+        Recover,
+        Slam,
+        Stunned,
+        Wake,
+        Hurt,
+        Stand,
+        Crouch,
+        Hop,
+        Turn,
+        Defeat,
+        Key,
+        Victory
+    };
+    Phase phase = Absent;
+    Body body, key;
+    CourseRandom random{};
+    unsigned frame = 0, damage = 0, immune = 0;
+    int facing = -1, yaw = -0x3000, yawSpeed = 0;
+    // ResetChaseParams latches the flap rates until the next flight.
+    int liftTier = 0, timer = 0, passes = 0, nextVy = 0, flapSpeed = 0;
+    bool counted = false, contact = false;
+    unsigned clip = 7;
+    int position = 0, speed = 0x800;
+    unsigned pose() const {
+        return unsigned(position) >> 12;
+    }
+    bool locksPlayer() const {
+        return phase == Intro || phase == Victory;
+    }
+    bool holdsClock() const {
+        return locksPlayer() || damage >= 90;
+    }
+    bool exposed() const {
+        return (phase == Slam && pose() >= 31) || phase == Stunned || phase == Wake;
+    }
+    void start(Phase next, unsigned animation, int rate = 0x800);
+    void takeOff();
+    void advance(const Course::PeteyArena &room, int playerX);
+    Course::PeteyArena::Frame anchors(const Course::PeteyArena &room) const;
+};
+
 struct Skipper {
     enum Phase { Absent, Approach, Intro, Fight, Defeat, Key, Victory };
     struct Fish {
@@ -2916,6 +2972,9 @@ class Stage {
     void advanceBridge(const Body &before);
     void bridgeSequence();
     void wormSequence();
+    void sealCastle(const Course::CastleArena &room, unsigned t);
+    void peteySequence();
+    void advancePetey(const Body &, bool diving);
     void skipperSequence();
     void advanceSnow(const Body &, int view, bool diving);
     void advanceSnowBlocks(const Course::Snowfield &, const Body &, int view, bool diving);
@@ -3118,6 +3177,7 @@ public:
     TowerBoss boss;
     CastleBoss castle;
     SandWorm worm;
+    Petey petey;
     Skipper skipper;
     Snowfield snow;
     GoalState goal;

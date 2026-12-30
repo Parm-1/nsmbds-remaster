@@ -129,7 +129,7 @@ void Stage::castleVictory(const Body &key, unsigned t, int left, Course::Spawn m
         p.x += std::clamp(key.x - p.x, -unit, unit);
     }
     if (t >= 298 && t < 318 && t % 5 == 3) {
-        int exit = left + (course->skipperArena ? 256 : 240);
+        int exit = left + (course->sandArena ? 240 : 256);
         replace(exit * unit, floor - 16 * unit * int(4 - (t - 298) / 5), 0);
     }
     if (t == 316 || t == 526) {

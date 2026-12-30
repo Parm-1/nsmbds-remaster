@@ -567,37 +567,41 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.snowCourse()) {
         readSnowSpike(c.snow.emplace());
     }
-    // Bosspuku starts below the view. Match its flag to the KoopaJrDemo
-    // trigger before the normal actor visibility filter runs.
-    c.skipperArena.reset();
-    if (c.skipperRoom()) {
-        auto &arena = c.skipperArena.emplace();
+    // Match the boss flag to KoopaJrDemo before the visibility filter.
+    auto castle = [&](Course::CastleArena &arena, unsigned kind, unsigned demo, int offset) {
         unsigned signal = 0, listener = 0;
         for (size_t i = 0; i < c.objects; ++i) {
             auto entry = actors.subspan(i * 12, 12);
             int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
-            switch (word(entry, 0)) {
-                case 0x41:
-                    arena.home = {x + 48, y};
-                    listener = word(entry, 6);
-                    break;
-                case 0x27:
-                    require((dword(entry, 8) & 15) == 4, "Unsupported water castle demo");
-                    if (auto zone = spawnZone((dword(entry, 8) >> 20) & 255, 0)) {
-                        require(zone->right - zone->left == 288, "Invalid water castle width");
-                        arena.left = zone->left + 16; // centre the 256-pixel view
-                    }
-                    arena.trigger = x - 0x70 + 1;
-                    signal = word(entry, 6);
-                    break;
-                case 0x81:
-                    arena.marker = {x - 8, y + 16};
-
-                    break;
+            if (word(entry, 0) == kind) {
+                arena.home = {x + offset, y + (kind == 0xe5 ? 16 : 0)};
+                listener = word(entry, 6);
+            } else if (word(entry, 0) == 0x27) {
+                require((dword(entry, 8) & 15) == demo, "Unsupported castle demo");
+                if (auto zone = spawnZone((dword(entry, 8) >> 20) & 255, 0)) {
+                    require(zone->right - zone->left == 288, "Invalid castle width");
+                    arena.left = zone->left + 16; // centre the 256-pixel view
+                }
+                arena.trigger = x - (demo == 2 ? 0x60 : 0x70) + 1;
+                signal = word(entry, 6);
+            } else if (word(entry, 0) == 0x81) {
+                arena.marker = {x - 8, y + 16};
             }
         }
         require(signal && signal == listener && arena.left && arena.marker.x == arena.left + 232,
-                "Missing water castle actors");
+                "Missing castle actors");
+    };
+    c.peteyArena.reset();
+    if (c.peteyRoom()) {
+        auto arena = std::make_shared<Course::PeteyArena>();
+        castle(*arena, 0xe5, 2, 0);
+        readPetey(*arena);
+        c.peteyArena = std::move(arena);
+    }
+    c.skipperArena.reset();
+    if (c.skipperRoom()) {
+        auto &arena = c.skipperArena.emplace();
+        castle(arena, 0x41, 4, 48);
         readSkipper(arena);
     }
     c.sandArena.reset();
@@ -1673,8 +1677,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3) ||
                           ((room.netTower() || room.liftTower()) && e.targetArea == 2));
-            bool passage = e.door() && (((room.ironHall() || room.skewerHall()) && e.targetArea == 2) ||
-                                        (room.batteryHall() && e.targetArea == 3));
+            bool passage =
+                e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall()) && e.targetArea == 2) ||
+                             (room.batteryHall() && e.targetArea == 3));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
             bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;

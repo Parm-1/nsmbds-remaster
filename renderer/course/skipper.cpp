@@ -5,7 +5,7 @@
 
 namespace native {
 namespace {
-#include "skipper.inc"
+#include "castle.inc"
 using S = Skipper;
 using Swimmer = S::Fish;
 constexpr int unit = Body::unit;
@@ -165,6 +165,20 @@ std::pair<unsigned, unsigned> Skipper::pose() const {
     return {4, (f.age / 2) % 11};
 }
 
+void Stage::sealCastle(const Course::CastleArena &room, unsigned t) {
+    cameraX += std::clamp(room.left - cameraX, -4, 4);
+    // Demo kind 2 seals five rows, kind 4 extends only the left wall.
+    if (t >= 185 && t <= (course->peteyArena ? 217u : 209u) && (t - 185) % 8 == 0) {
+        int y = (room.marker.y - 16 * int(1 + (t - 185) / 8)) * unit;
+        replace((room.left - 16) * unit, y, 0x66);
+        replace((room.left + 256) * unit, y, 0x66);
+        if (t == 209 && course->skipperArena) {
+            replace((room.left - 16) * unit, y - 16 * unit, 0x66);
+            replace((room.left - 16) * unit, y - 32 * unit, 0x66);
+        }
+    }
+}
+
 void Stage::skipperSequence() {
     auto &s = skipper;
     auto &room = *course->skipperArena;
@@ -174,16 +188,7 @@ void Stage::skipperSequence() {
         return;
     }
     ++ticks;
-    cameraX += std::clamp(room.left - cameraX, -4, 4);
-    if (t >= 185 && t <= 209 && (t - 185) % 8 == 0) {
-        int y = (room.marker.y - 16 * int(1 + (t - 185) / 8)) * unit;
-        replace((room.left - 16) * unit, y, 0x66);
-        replace((room.left + 256) * unit, y, 0x66);
-        if (t == 209) {
-            replace((room.left - 16) * unit, y - 16 * unit, 0x66);
-            replace((room.left - 16) * unit, y - 32 * unit, 0x66);
-        }
-    }
+    sealCastle(room, t);
     if (t == 269) {
         s.start(S::Fight);
         spawnSwimmer(s, S::boss, room.home);

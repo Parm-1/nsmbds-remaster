@@ -61,6 +61,9 @@ struct Course {
     bool mushroomRun() const {
         return address.world == 5 && address.course == 4 && address.area == 1;
     }
+    bool peteyRoom() const {
+        return address.world == 5 && address.course == 10 && address.area == 2;
+    }
     bool iceCastleHall() const {
         return address.world == 5 && address.course == 10 && address.area == 1;
     }
@@ -150,7 +153,7 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || iceCastleHall() || liftTower() || netArena() ||
+               iceHills() || winterHouse() || iceCastleHall() || peteyRoom() || liftTower() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -160,7 +163,7 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse();
+               frostCourse() || iceHills() || winterHouse() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -243,13 +246,24 @@ struct Course {
         std::array<std::vector<Joints>, 5> clips;
     };
     std::optional<SandArena> sandArena;
-    struct SkipperArena {
+    struct CastleArena {
         Spawn home{}, marker{};
         int trigger = 0, left = 0;
         // Animation-local centre of the body contact, in fixed12.
         struct Contact {
             int x, y, z;
         };
+    };
+    struct PeteyArena : CastleArena {
+        // BossPackun::RefreshNodePositions samples joints 3 and 5.
+        struct Frame {
+            Contact collider, bounds;
+        };
+        static constexpr unsigned lengths[] = {22, 8, 20, 30, 26, 10, 16, 100, 80, 130, 51, 51, 30, 75};
+        std::array<std::vector<Frame>, std::size(lengths)> clips;
+    };
+    std::shared_ptr<const PeteyArena> peteyArena;
+    struct SkipperArena : CastleArena {
         std::array<std::vector<Contact>, 5> clips;
     };
     std::optional<SkipperArena> skipperArena;
@@ -668,6 +682,7 @@ class Cartridge {
     void readPlantHeads(Course &room) const;
     void readBitePath(Course &room) const;
     void readSnowSpike(Course::Snowfield &field) const;
+    void readPetey(Course::PeteyArena &room) const;
     void readSkipper(Course::SkipperArena &room) const;
     void readSandWorm(Course::SandArena &room) const;
 

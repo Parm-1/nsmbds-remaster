@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-5-4-moving-mushrooms) clears 27 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and six in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 59 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-5-castle-petey-piranha) clears 28 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and seven in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 58 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -22,8 +22,9 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 7 | 5-3 | Ice hills | `glide-run` | 100,560 |
 | 8 | 5-8 | Ghost House | `manor-run` | 105,504 |
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
+| 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), the last verified course. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -176,9 +177,9 @@ The ROM test also runs each benchmark’s scene preparation once. With the scene
 
 All three benchmarks warm up the two paths and alternate their order for 11 runs each. `median_simulation_ns` covers controls and gameplay. `median_simulation_and_scene_ns` also includes camera sampling, draw lists and frame change detection. The numbers are medians of process CPU time per tick. They exclude course loading, model baking, Vulkan submission and display waits. The full replay median uses complete runs, so it can differ from a weighted average of the section medians. Use a release build on the target device when comparing CPU costs.
 
-Use `--benchmark-caps` to time all 27 courses through 5-4 or `--benchmark-manor` to stop at the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
+Use `--benchmark-petey` to time all 28 courses through World 5 Castle, `--benchmark-caps` to stop after 5-4 or `--benchmark-manor` to stop at the World 5 Ghost House. Use `--benchmark-glide` to stop after 5-3. For shorter runs, `--benchmark-skipper`, `--benchmark-snow`, `--benchmark-frost` and `--benchmark-tower5` stop at the World 3 Castle, 5-1, 5-2 and World 5 Tower respectively. Each run checks the final player state and how many frames can be skipped. The 5-3 section takes 2,329 updates when arriving as Super Mario. A standalone Small Mario run takes 2,312.
 
-The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `caps-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
+The paired CPU script accepts the same replay names as the native CPU benchmark, including `duel` for the first Tower and `petey-run` for the full route. The original `duel` command reports a single total for the first four courses. Run `g3_course_core_tests --help` to see each option and replay name. Both builds must support the selected replay.
 
 To compare two releases, set `previous` to the older `g3_course_core_tests` executable. Use the same compiler, target CPU and optimization settings for both builds. The CSV path must be new.
 
@@ -1350,6 +1351,28 @@ Both replays stop with 454 seconds remaining and zero deaths. The player holds t
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
 
+### World 5 Castle Petey Piranha
+
+Press Enter after 5-4 or start with `--play --course 5-10`. Take the [lower conveyor](#world-5-castle-conveyors), cross the ice and press Up at the double door. In area 2, wait for Petey to commit to the dive and run clear. Stomp him when he falls on his back. If he hits you on the way down he can recover without flipping over. After the second stomp, run under his hops. Pick up the key after it lands.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route petey --frames 5890
+build/linux/course/g3_course_tests --verify-petey "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --headless --route petey-run --frames 120259 --skip-unchanged
+build/linux/course/g3_course_core_tests --benchmark-petey "$rom"
+```
+
+| Replay | Start | Castle ticks | Total ticks | Coins | Star Coins |
+|---|---|---:|---:|---:|---:|
+| `petey` | Small at the castle | 5,890 | 5,890 | 21 | 1 |
+| `petey-run` | World 1-1, Super on arrival | 5,908 | 120,259 | 59 | 22 |
+
+Super Mario ducks to clear the low passage and reaches the door 18 ticks later. Both replays then use identical inputs. Each finishes with three boss stomps, a 20,150 point time bonus and no deaths. The linked replay retains six extra lives.
+
+The [native encounter](petey.cpp) uses the [BossPackun](../../src/ov015/boss_packun.cpp) flight and dive tables, 90 damage threshold and three recovery windows. A stomp deals 30 damage, a ground pound 60 and a fireball 10. [KoopaJrDemo](../../src/ov040/koopa_jr_demo.cpp) supplies the trigger and wall sequence. The loader pairs the demo and boss events with the arena zone and key marker. [Models](models.cpp) reads the body and head tracks once from the ROM. Collision stays in fixed point even when the renderer skips a frame. Vulkan rotates the shared mesh for the current heading.
+
+The tested path uses normal stomps. The room-local random stream, sloping contact surfaces, clip transitions, damage flashes and cutscenes can differ from DS play. The native camera keeps the ice visible in the original 4:3 view. Petey can extend above the top during flight. The Mini Mario exit, other power-up paths and a frame-by-frame DS comparison remain open.
+
 ### World 5 Castle conveyors
 
 Start the castle separately with `--play --course 5-10`. Jump between the moving Piranha Plants. Under the springboard, follow the plant on the lower conveyor and jump as the passage opens. The checkpoint is just ahead on the ice. A normal stomp on a large Dry Bones briefly stops it and makes its head shake. Ground-pound it to make it collapse.
@@ -1362,7 +1385,7 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
     --route ice-gate --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --runs 3
 ```
 
-The standalone replay reaches the checkpoint at tick 1,112 and the door at tick 1,750 with 21 coins, the first Star Coin, ten stomps and no damage. All 1,750 ticks change the image. The door leads to an unimplemented boss encounter in area 2. This room therefore adds no verified clear and the linked replay still ends at 5-4. The roulette block, remaining Star Coins and exact DS timing need further work.
+The standalone replay reaches the checkpoint at tick 1,112 and the door at tick 1,750 with 21 coins, the first Star Coin, ten stomps and no damage. All 1,750 ticks change the image. The `ice-gate` replay stops here. Use `petey` to continue through the door. The roulette block, remaining Star Coins and exact DS timing need further work.
 
 The build extracts both belt speeds in each direction from [TileContact](../../src/ov000/tile_contact.cpp) and the landing speed adjustment from [SlotPlayer](../../src/ov010/slot_player.cpp). Movement is relative to the belt while grounded. Takeoff carries its velocity into the jump. The player, Dry Bones and plants share the same terrain lookup. [Karon](../../src/ov024/karon.cpp) supplies the two collider sizes and the head motion. The renderer reuses the walking and collapse poses for both sizes, scales each instance in the vertex shader and prepares the reachable rotations of joint 3 when loading the room.
 

@@ -109,6 +109,8 @@ constexpr Route routes[] = {
     {"manor-run", Controls::manorRun, Controls::manorRunTicks, "1-1", 25},
     {"caps", Controls::caps, Controls::capsTicks, "5-4"},
     {"caps-run", Controls::capsRun, Controls::capsRunTicks, "1-1", 26},
+    {"petey", Controls::petey, Controls::peteyTicks, "5-10"},
+    {"petey-run", Controls::peteyRun, Controls::peteyRunTicks, "1-1", 27},
     {"ice-gate", Controls::iceGate, Controls::iceGateTicks, "5-10"},
     {"shaft", Controls::shaft, Controls::shaftTicks, "5-8-2"},
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
@@ -209,7 +211,7 @@ struct Options {
                         "pumpkin-run, gallery, gallery-run, stairwell, stairwell-run, haunt, haunt-run, skewers, "
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-run, caps, "
-                        "caps-run, ice-gate, shaft, "
+                        "caps-run, petey, petey-run, ice-gate, shaft, "
                         "shortcut "
                         "or "
                         "shortcut-run");
@@ -371,7 +373,7 @@ struct Options {
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
-                       "tower5-run|manor|manor-run|caps|caps-run|ice-gate|shaft|shortcut|"
+                       "tower5-run|manor|manor-run|caps|caps-run|petey|petey-run|ice-gate|shaft|shortcut|"
                        "shortcut-run]"
                        "\n"
                        "          [--frames N] [--timestamps] [--frame-times NEW.csv] [--full-redraw] [--full-atlas] "

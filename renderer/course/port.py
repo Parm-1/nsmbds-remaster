@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(5, 4)):
+for world, slot, node in normal_course_order(last=(5, 10)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -108,6 +108,7 @@ Path(sys.argv[1]).with_name('worm.inc').write_text('\n'.join(tracks) + '\n')
 
 tracks = []
 for path, actor, names in (
+    ('ov015/boss_packun', '', ('TargetVelocityXByTierAndFacing', 'LeapVelocityXByTierAndFacing')),
     ('ov018/bosspuku', 'Bosspuku', ('MoveVelocityByLevel', 'ActionTimerMinimums', 'JumpVelocities', 'ActionOrders')),
     ('ov050/surface_jumper', 'SurfaceJumper', ('MoveVelocitiesByLevel', 'SpeedPerCallByLevel',
                                              'AngleYStepByLevel', 'DiveAccelerations', 'JumpVelocities')),
@@ -116,7 +117,7 @@ for path, actor, names in (
     for name in names:
         row = select(source, rf'^const [su]\d+ g({actor}{name}\[\d+\].*?);')
         tracks.append(f'constexpr int {row};')
-Path(sys.argv[1]).with_name('skipper.inc').write_text('\n'.join(tracks) + '\n')
+Path(sys.argv[1]).with_name('castle.inc').write_text('\n'.join(tracks) + '\n')
 
 # Donketu uses different acceleration on ice, with the same charge
 # target on both surfaces. Keep its facing table in cartridge order.

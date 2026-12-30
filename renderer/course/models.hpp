@@ -141,6 +141,7 @@ class Models {
     };
     std::unique_ptr<Mummy> mummy;
     g3::Actor castleKey{};
+    std::array<std::vector<g3::Actor>, std::size(Course::PeteyArena::lengths)> peteyClips;
     std::array<std::vector<g3::Actor>, 5> skipperClips;
     std::array<g3::Actor, 8> springs{};
     struct RoomPoses {
