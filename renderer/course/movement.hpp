@@ -1555,7 +1555,7 @@ struct Pumpkin {
     Body body;
     enum State : std::uint8_t { Dormant, Walking, Turning, Defeated } state = Dormant;
     static constexpr unsigned frames = 30;
-    std::uint8_t frame = 0, pulse = 0;
+    std::uint8_t frame = 0, pulse = 0, contactWait = 0;
     bool cracked = false;
     std::int16_t yaw = 0, scale = Body::unit;
     bool active() const {
@@ -2121,6 +2121,7 @@ class Stage {
     void wakeBoo(Boo &boo, int x, int y);
     void spawnPumpkins(Course::ViewOrigin view, int reach = 312);
     void advancePumpkins(Course::ViewOrigin view, bool contact, bool diving = false);
+    bool hitGhostHouseEnemy();
     void spawnBoos(Course::ViewOrigin view);
     void advanceBoos(Course::ViewOrigin view, bool contact);
     void advanceBloopers(Course::ViewOrigin view);

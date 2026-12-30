@@ -1511,7 +1511,11 @@ void Stage::advanceDoor() {
         cameraY = player.row() - (course->towerShaft() ? course->walking.upper : 128);
         if (paired || roomRules.nets) {
             door.exitWait = door.netReveal();
-            facing = direction;
+            // A Ghost House door resets the player to face right. Carrying
+            // the entry direction across the door can freeze a pursuing Boo.
+            if (!house) {
+                facing = direction;
+            }
         }
         if (house) {
             cameraLead = 0;
@@ -2412,6 +2416,9 @@ void Pumpkin::turn() {
 }
 
 void Pumpkin::animate() {
+    if (contactWait) {
+        --contactWait;
+    }
     // Kabochan::AdvanceFlipFacingAndRotateYaw pauses only horizontal
     // motion. The rig keeps walking at the current speed.
     if (state == Turning) {
@@ -2430,6 +2437,21 @@ void Pumpkin::animate() {
         int offset = 4 - std::abs(int(pulse & 7) - 4);
         scale += decay + offset * (0x120 - decay);
     }
+}
+
+bool Stage::hitGhostHouseEnemy() {
+    if (exitProtection || transform || protection || deathTicks) {
+        return false;
+    }
+    if (form == Form::Small) {
+        die();
+    } else {
+        pound = {};
+        requested = Form::Small;
+        growthDelay = 3;
+        protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;
+    }
+    return true;
 }
 
 void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) {
@@ -2486,7 +2508,7 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
                 other.turn();
             }
         }
-        if (!contact) {
+        if (!contact || p.contactWait) {
             continue;
         }
         const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
@@ -2495,6 +2517,9 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
             player.y - bounds.y - bounds.halfHeight >= b.y) {
             continue;
         }
+        // ResolveEnemyOrPlayerContact blocks repeat hits on this actor,
+        // even when the player is invulnerable on the first overlap.
+        p.contactWait = 5;
         if (star) {
             p.state = Pumpkin::Defeated;
         } else if (!exitProtection && !transform &&
@@ -2511,16 +2536,7 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
                 p.pulse = 32;
                 b.vx *= 2;
             }
-        } else if (!exitProtection && !transform && !protection && !deathTicks) {
-            if (form == Form::Small) {
-                die();
-            } else {
-                pound = {};
-                requested = Form::Small;
-                // Two recovery steps precede the first vulnerable timer update.
-                growthDelay = 3;
-                protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE + 2;
-            }
+        } else if (hitGhostHouseEnemy()) {
             bool left = player.x < b.x;
             int speed = p.state == Pumpkin::Turning ? 0x800 : std::abs(b.vx);
             b.vx = left ? -speed : speed;
@@ -2568,7 +2584,7 @@ void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
         if (star) {
             boo.state = Boo::Defeated;
         } else {
-            hitHazard();
+            hitGhostHouseEnemy();
         }
     }
     spawnBoos(view);
@@ -6694,8 +6710,14 @@ void Stage::step(Controls input) {
     // pause. On release the player moves one step before actors resume.
     if (growthDelay > 1) {
         if (requested != form) {
-            if (requested == Form::Small && !pumpkins.empty()) {
-                advancePumpkins(viewOrigin(), false);
+            // The hit is queued. Enemies move once more before the shrink pause.
+            if (requested == Form::Small) {
+                if (!pumpkins.empty()) {
+                    advancePumpkins(viewOrigin(), false);
+                }
+                if (!boos.empty()) {
+                    advanceBoos(viewOrigin(), false);
+                }
             }
             changeForm(requested);
         }

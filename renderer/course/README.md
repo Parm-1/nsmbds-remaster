@@ -1286,11 +1286,13 @@ Press Up at the next door to enter area 2, view 2. On the final black frame the 
 
 Run right and jump shortly after the door closes. Keep Jump held as you land on the near pumpkin. Releasing it early gives a short rebound below the Star Coin. Hold it long enough to cross the coin and bounce off the far pumpkin. Turn at the right wall and jump back across the room. Press Up at the left door to return to the hall.
 
-The [Kabochan source](../../src/ov071/kabochan.cpp) supplies the collision box and facing tables through [port.py](port.py). The native simulation moves each pumpkin before resolving contacts. A first stomp cracks the shell, doubles the walking and animation speeds and starts a 32-update pulse. A second stomp breaks it. At a wall or another pumpkin, the horizontal motion pauses while the model turns.
+The [Kabochan source](../../src/ov071/kabochan.cpp) supplies the collision box and facing tables through [port.py](port.py). The native simulation moves each pumpkin before resolving contacts. A first stomp cracks the shell, doubles the walking and animation speeds and starts a 32-update pulse. A second stomp breaks it. At a wall or another pumpkin, the horizontal motion pauses while the model turns. After contact, that pumpkin ignores the player for five updates. This [contact timer](../../src/ov000/reactive_object.cpp) keeps a late jump into the shell from turning into an extra stomp as the player shrinks.
 
 [Models](models.cpp) reads the three-joint animation and two material states from the cartridge. The renderer keeps the indexed poses resident. Each visible pumpkin uses one instance with its position, rotation, scale and palette. The CPU uses fixed-point positions for contacts and camera movement.
 
 The [core tests](core_tests.cpp) check 1,246 live pumpkin samples in the room against a USA cartridge replay in melonDS. They include position, velocity, remaining hits, facing angle, animation frame and pulse. Another input sequence stands still through the first hit, the power change and the next hit. The successful route returns as Super Mario to (1920, 1264) after four door transfers with 354 seconds remaining.
+
+The player faces right on returning to the hall, even after entering the door from the right. The Boo behind the player starts chasing as the door closes. Stand still and it catches up 59 updates past the benchmark. The tests follow the Boo for 140 updates, including the last 40 of the replay. They also check the late jump and the timing of both power changes against the cartridge.
 
 #### Boo encounters
 
@@ -2574,10 +2576,10 @@ These are post-warmup counters from two Linux builds with the same gameplay, on 
 | --- | --- | ---: | ---: | ---: |
 | `lagoon` | `bounds` | 1,896,944 → 1,883,384 | 25,820 → 25,565 | 114,109,504 → 112,701,440 |
 | `lagoon` | `retained-rectangles` | 1,896,944 → 1,883,384 | 24,855 → 24,613 | 28,174,528 → 26,870,016 |
-| `pumpkin` | `bounds` | 812,473 → 812,410 | 6,066 → 6,065 | 34,645,760 → 34,705,344 |
-| `pumpkin` | `retained-rectangles` | 812,473 → 812,410 | 4,985 → 4,976 | 4,881,664 → 4,864,064 |
+| `pumpkin` | `bounds` | 812,602 → 812,539 | 6,093 → 6,092 | 34,798,208 → 34,857,792 |
+| `pumpkin` | `retained-rectangles` | 812,602 → 812,539 | 4,994 → 4,985 | 4,889,728 → 4,872,128 |
 
-`actor_pixels` counts the area cleared for actors. With [retained rectangles](#retain-actors-and-clear-occupied-tiles), the underwater replay cleared 4.63% fewer pixels. The default `bounds` mode can reuse a command with a larger clear rectangle. On `pumpkin` it reused three more commands and cleared 0.17% more pixels. The `hill` control showed no change in the three counters with `bounds`. Actual frame time and energy use need measurement on the target GPU.
+`actor_pixels` counts the area cleared for actors. With [retained rectangles](#retain-actors-and-clear-occupied-tiles), the underwater replay cleared 4.63% fewer pixels and the Ghost House replay cleared 0.36% fewer. The default `bounds` mode can reuse a command with a larger clear rectangle. On `pumpkin` it reused three more commands and cleared 0.17% more pixels. The `hill` control showed no change in the three counters with `bounds`. Actual frame time and energy use need measurement on the target GPU.
 
 #### Actor visibility and lighting
 

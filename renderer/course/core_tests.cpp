@@ -6067,12 +6067,25 @@ static void visitParlor(Stage &s, Models &models, const Resources &gpu) {
 // The first and last pumpkin each take two hits. Hash active actors
 // left-to-right so placement order and allocation order are irrelevant.
 static void visitPumpkins(Stage &s, Models &models, const Resources &gpu) {
-    for (bool wait : {true, false}) {
+    enum class Route { Idle, LateJump, Collect };
+    for (Route route : {Route::Idle, Route::LateJump, Route::Collect}) {
         s.restart();
         s.dirty.clear();
         std::uint32_t motion = 2166136261u, patrol = motion;
-        for (unsigned t = 0; t < (wait ? 3061u : Controls::pumpkinTicks); ++t) {
-            s.step(wait && t >= 2609 ? Controls{} : Controls::pumpkin(t));
+        BooSamples approach;
+        const unsigned end = route == Route::Idle ? 3061u : route == Route::LateJump ? 2970u : Controls::pumpkinTicks;
+        for (unsigned t = 0; t < end; ++t) {
+            auto input = Controls::pumpkin(t);
+            if (route == Route::Idle && t >= 2609) {
+                input = {};
+            } else if (route == Route::LateJump && t >= 2770) {
+                input = {-1, true, t >= 2851 && t < 2941};
+            }
+            s.step(input);
+            if (route == Route::LateJump && t == 2896) {
+                // After shrinking against the pumpkin, keep rising without a third stomp.
+                CHECK(s.form == Form::Small && s.stomps == 2 && s.player.vy == -15232);
+            }
             auto view = s.camera();
             if (t >= 2609) {
                 motion = reefHash(reefHash(reefHash(towerSample(motion, s), s.ticks), view.x), view.y);
@@ -6080,7 +6093,13 @@ static void visitPumpkins(Stage &s, Models &models, const Resources &gpu) {
                     CHECK(gpu.coverage.valid(draw));
                 }
             }
-            if (!wait && t >= 2609 && t <= 2951) {
+            if (route == Route::Collect && t >= 3097) {
+                CHECK(s.facing == 1);
+                if (t >= 3260) {
+                    approach.record(s, t);
+                }
+            }
+            if (route == Route::Collect && t >= 2609 && t <= 2951) {
                 CHECK(s.room().viewId == 2 && s.pumpkins.size() == 4);
                 std::array<std::array<int, 9>, 4> active{};
                 unsigned count = 0;
@@ -6102,15 +6121,34 @@ static void visitPumpkins(Stage &s, Models &models, const Resources &gpu) {
             }
             s.dirty.clear();
         }
-        if (wait) {
+        if (route == Route::Idle) {
             CHECK(s.dying() && s.form == Form::Small && motion == 0xb92b6406u);
+        } else if (route == Route::LateJump) {
+            CHECK(!s.dying() && motion == 0xa5b2690cu);
         } else {
             CHECK(!s.dying() && s.room().ghostHouse() && s.doors == 4);
             CHECK(s.coins == 27 && s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 1);
             CHECK(motion == 0xcf80215cu);
             CHECK(patrol == 0x77ed93bcu);
+            CHECK(approach.count == 40 && approach.hash == 0xd1396a03u);
         }
     }
+
+    // Keep the benchmark endpoint intact. Standing still lets the Boo
+    // catch the player, then move once more before the shrink pause.
+    Stage idle = s;
+    BooSamples encounter;
+    std::uint32_t motion = 2166136261u;
+    for (unsigned t = Controls::pumpkinTicks; t < 3400; ++t) {
+        idle.step({});
+        auto view = idle.camera();
+        motion = reefHash(reefHash(reefHash(towerSample(motion, idle), idle.ticks), view.x), view.y);
+        encounter.record(idle, t);
+        CHECK(idle.form == (t < 3359 ? Form::Super : Form::Small));
+        idle.dirty.clear();
+    }
+    CHECK(!idle.dying() && motion == 0x16cbb56eu);
+    CHECK(encounter.count == 100 && encounter.hash == 0xc3e0ce8fu);
 }
 
 static Address lagoonClear(Stage &run, Models &models, const Resources &gpu, CurrentSamples &jets) {
