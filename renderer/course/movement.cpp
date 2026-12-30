@@ -96,6 +96,7 @@ enum PlatformMask : std::uint16_t {
     hasSquareLift = 1u << 7,
     hasBlockhopper = 1u << 8,
     hasSnow = 1u << 9,
+    hasHeightMushroom = 1u << 10,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -387,6 +388,7 @@ void Stage::place(const Course::Entrance *entry) {
     // is attached after the first place() call.
     roomRules.passages = !course->passages.empty();
     roomRules.treetops = course->treetopsCourse();
+    roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.icy = course->iceCave() || course->iceHills();
@@ -653,6 +655,12 @@ void Stage::place(const Course::Entrance *entry) {
     }
     // Local random stream on entry to World 3-2 in the clean USA replay.
     capRandom.state = 0x16bd7082;
+    heightMushrooms.clear();
+    heightMushrooms.reserve(course->heightMushrooms.size());
+    for (auto spawn : course->heightMushrooms) {
+        heightMushrooms.emplace_back(spawn);
+    }
+    firstHeight = lastHeight = 0;
     mushrooms.clear();
     mushrooms.reserve(course->mushrooms.size());
     int viewX = course->viewOrigin(at.x - 40, at.y).x;
@@ -677,10 +685,12 @@ void Stage::place(const Course::Entrance *entry) {
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
-        (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms);
+        (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
+        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
-    roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
+    roomRules.mushroomPlatforms =
+        !pulleys.empty() || !springs.empty() || !mushrooms.empty() || !heightMushrooms.empty();
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
@@ -720,10 +730,14 @@ void Stage::place(const Course::Entrance *entry) {
         cameraLead -= unit / 2;
         entranceStep = false;
     }
-    if (course->liftTower() && !course->scrollPath.empty()) {
-        const auto &start = course->scrollPath.front();
+    if ((course->liftTower() || course->mushroomRun()) && !course->scrollPath.empty()) {
+        if (course->retrySegment && entry && course->checkpoint && entry->id == course->checkpoint->entry) {
+            scroll.segment = course->retrySegment;
+        }
+        const auto &start = course->scrollPath[scroll.segment];
         cameraX = start.x - 128;
-        cameraY = start.y - 96;
+        cameraY = std::max(course->top, start.y - 96);
+        selectHeightMushrooms(cameraX);
         scroll.x.pos = cameraX * unit;
         scroll.y.pos = cameraY * unit;
         scroll.select(course->scrollPath);
@@ -5146,14 +5160,19 @@ int divideFixed(int value, int span) {
 // LineAttachment::TrySnapToSlopedLine projects vertically, then holds
 // the distance along the segment through the next rotation. Preserve the
 // fixed12 intermediate rounding, even for nearly horizontal platforms.
-int snapSloped(const Line &line, const Body &p) {
+bool projectSloped(const Line &line, const Body &p, int &rise) {
     int x = p.x - line.left;
     if (x < 0 || x >= line.dx) {
-        return -1;
+        return false;
     }
-    int rise = line.dy ? divideFixed(scaled(x, line.dy), line.dx) : 0;
+    rise = line.dy ? divideFixed(scaled(x, line.dy), line.dx) : 0;
     int depth = p.y - (line.top - rise);
-    if (depth < -unit || depth > 8 * unit || (p.grounded && depth <= 0)) {
+    return depth >= -unit && depth <= 8 * unit && (!p.grounded || depth > 0);
+}
+
+int snapSloped(const Line &line, const Body &p) {
+    int x = p.x - line.left, rise;
+    if (!projectSloped(line, p, rise)) {
         return -1;
     }
     // At rest the contact distance is just the horizontal offset.
@@ -5640,6 +5659,96 @@ bool Stage::treetopsBeat() const {
     return ticks == 214 || ticks == 341 || ticks == 468;
 }
 
+#include "ride_height.inc"
+
+RideHeightMushroom::RideHeightMushroom(Course::Mushroom spawn) {
+    x = spawn.x * unit;
+    halfWidth = ((spawn.settings & 15) * 8 + 6) * unit;
+    start = (((spawn.settings >> 4) & 15) + 1) * tileSize;
+    ridden = (((spawn.settings >> 8) & 15) + 1) * tileSize - unit;
+    base = (spawn.y + 32) * unit + start;
+    mHeight = start;
+    previousTop = top = (spawn.y - 1) * unit;
+}
+
+void RideHeightMushroom::advance(bool rider, bool touched) {
+    previousTop = top;
+    if (rider != engaged) {
+        // The collider holds the ridden state until the player clears
+        // the cap. A state change itself takes one stationary tick.
+        if (!rider && touched) {
+            mHeightSpeed = 0;
+        } else {
+            engaged = rider;
+        }
+    } else if (rider || mHeight != start || mHeightSpeed || top != base - start - 33 * unit) {
+        AdvanceHeightToward(rider ? ridden : start);
+    }
+}
+
+// This path always advances to the right. Only the caps near the view
+// participate in collision, animation and rendering, even on a retry.
+void Stage::selectHeightMushrooms(int viewX) {
+    int left = (viewX - 96) * unit, right = (viewX + 352) * unit;
+    while (lastHeight < heightMushrooms.size() && heightMushrooms[lastHeight].x <= right) {
+        ++lastHeight;
+    }
+    while (firstHeight < lastHeight && heightMushrooms[firstHeight].x < left) {
+        ++firstHeight;
+    }
+}
+
+namespace {
+// The three lines translate together. Choose the face from X once.
+// The outer lips have the same pitch as the rocking caps, but are shorter.
+bool landOnHeight(const RideHeightMushroom &m, int top, Body &b, std::int16_t &angle) {
+    int dx = b.x - m.x;
+    if (std::abs(dx) > m.halfWidth + 18 * unit) {
+        return false;
+    }
+    Line line{m.x - m.halfWidth, top, 2 * m.halfWidth, 0, 0};
+    if (dx < -m.halfWidth || dx >= m.halfWidth) {
+        line.angle = dx < 0 ? 0x12e4 : -0x12e4;
+        auto [c, sn] = turnAt(line.angle);
+        line.dx = scaled(0x1138c, c);
+        line.dy = scaled(0x1138c, sn);
+        line.left = dx < 0 ? line.left - line.dx : m.x + m.halfWidth;
+        if (dx < 0) {
+            line.top += line.dy;
+        }
+    }
+    // Carry by movement keeps the horizontal coordinate on a slope.
+    int rise;
+    if (!projectSloped(line, b, rise)) {
+        return false;
+    }
+    angle = line.angle;
+    b.y = line.top - rise;
+    b.grounded = true;
+    return true;
+}
+} // namespace
+
+void Stage::advanceHeightMushrooms(int viewX) {
+    selectHeightMushrooms(viewX);
+    auto &p = player;
+    for (auto &m : std::span(heightMushrooms).subspan(firstHeight, lastHeight - firstHeight)) {
+        std::int16_t angle;
+        bool contact = !riding && p.vy >= 0 && landOnHeight(m, m.top, p, angle);
+        bool touched = m.engaged && !contact && std::abs(p.x - m.x) < m.halfWidth + (m.rising() ? 9 : 17) * unit &&
+                       p.y > m.base - m.mHeight - 37 * unit && p.y - height() < m.base - m.mHeight - 21 * unit;
+        m.advance(contact, touched);
+        if (contact) {
+            p.y += m.top - m.previousTop;
+            riding = true;
+            boardAngle = angle;
+            floorShape = boardShape(boardAngle);
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
+        }
+    }
+}
+
 bool Stage::walkOnMushroom(Body &b, std::int16_t &angle) {
     // Project scalar walking speed using the last contact angle, even
     // on the first airborne step. Tile walls can still reverse the walker.
@@ -5657,6 +5766,13 @@ bool Stage::walkOnMushroom(Body &b, std::int16_t &angle) {
     }
     if (b.grounded || b.vy < 0) {
         return false;
+    }
+    for (auto &m : activeHeightMushrooms()) {
+        if (landOnHeight(m, m.previousTop, b, angle)) {
+            b.y += m.top - m.previousTop;
+            b.vy = 0;
+            return true;
+        }
     }
     for (auto &m : mushrooms) {
         if (!m.active || !m.previousHeight || std::abs(b.x - m.x) > m.halfWidth + m.height / 2 + 32 * unit) {
@@ -6615,7 +6731,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             // so the rebound takes effect immediately. Side hits and
             // kicked shells keep their earlier contact order.
             int top = b.y - box.y - box.halfHeight;
-            k.afterPlayer = roomRules.treetops || winged ||
+            k.afterPlayer = roomRules.capWalkers || winged ||
                             (descending && k.phase == Phase::Walk && b.grounded && unsigned(top - p.y) < 4 * unit &&
                              std::abs(p.x - b.x) < 24 * unit);
             pending |= k.afterPlayer;
@@ -6691,8 +6807,8 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     b.vx = scaled(b.vx, slopeSteps[shape].cosine);
                 }
             }
-            if (roomRules.treetops && !winged) {
-                if (k.phase == Phase::Walk && old.grounded && treetopsBeat()) {
+            if (roomRules.capWalkers && !winged) {
+                if (roomRules.treetops && k.phase == Phase::Walk && old.grounded && treetopsBeat()) {
                     b = old;
                     b.vx = 0;
                     k.dance = 14;
@@ -6742,7 +6858,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     b = old;
                     // Cancel the walk past the lip but still carry
                     // the turning Koopa through the platform's step.
-                    if (roomRules.treetops) {
+                    if (roomRules.capWalkers) {
                         b.vx = 0;
                         b.vy = 0x300;
                         walkOnMushroom(b, k.capAngle);
@@ -8731,6 +8847,9 @@ void Stage::step(Controls input) {
         }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
+        }
+        if (platforms & hasHeightMushroom) {
+            advanceHeightMushrooms(old.x);
         }
         if (platforms & hasRockingMushroom) {
             advanceMushrooms(old.x, old.y);

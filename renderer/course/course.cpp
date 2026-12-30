@@ -487,6 +487,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.walkers.clear();
     c.seesaws.clear();
     c.mushrooms.clear();
+    c.heightMushrooms.clear();
     c.launchers.clear();
     c.springs.clear();
     c.pulleys.clear();
@@ -524,6 +525,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.redTiles.clear();
     c.lifts.clear();
     c.scrollPath.clear();
+    c.retrySegment = 0;
     c.bellows.reset();
     c.ironBalls.clear();
     c.skewers.clear();
@@ -957,8 +959,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             int width = ((param & 15) + 1) * 16;
             c.lifts.push_back({Course::Lift::Climb, x - width / 2, y, width, y - 288, -1, 0x1000 >> (param >> 24)});
         }
+        // The remembered-start marker selects a later point on the
+        // same path. Keep one copy even if the markers are out of order.
+        if (c.mushroomRun() && kind == 0xda && !word(entry, 6) && dword(entry, 8) == 0x1020101) {
+            c.retrySegment = entry[11];
+        }
         if (kind == 0xda && !word(entry, 6) &&
-            ((c.skyLiftCourse() && dword(entry, 8) == 0x20101) || (c.liftTower() && dword(entry, 8) == 0x20000))) {
+            (((c.skyLiftCourse() || c.mushroomRun()) && dword(entry, 8) == 0x20101) ||
+             (c.liftTower() && dword(entry, 8) == 0x20000))) {
             // StartPathScroll selects a path by ID. Block 9 contains
             // progress markers, while blocks 10 and 12 drive the camera.
             auto paths = block(10);
@@ -1207,6 +1215,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.pulleys.push_back({x, y, int(param & 15) * 16, left, right});
             }
         }
+        // Only the reversible, unflagged RideHeightMushroom variant.
+        if (c.mushroomRun() && kind == 0xef && !word(entry, 6) && (dword(entry, 8) & ~0xfffu) == 0x1000) {
+            c.heightMushrooms.push_back({x + 8, y, dword(entry, 8)});
+        }
         // Kind 0xa2 maps to RockingMushroom. The spawn offset is
         // (16,12) and the walkable edge is twelve pixels above it.
         // The treetops and its bonus rooms share a course file. Keep
@@ -1266,7 +1278,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // a shell at rest or select a horizontal or vertical flight path.
         bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
         bool horizontal = kind == 0x96 && c.treetopsCourse() && (dword(entry, 8) & ~1u) == 0x10;
-        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) && (dword(entry, 8) <= 1 || vertical || horizontal)) {
+        // Bit 8 changes the initial acceleration of flying Koopas
+        // only. It is also set on a walking red Koopa here.
+        bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
+        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
+            (dword(entry, 8) <= 1 || walker || vertical || horizontal)) {
             c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
@@ -1286,6 +1302,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
     }
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
+    require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
+    std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);
     if (!c.scrollPath.empty()) {
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);

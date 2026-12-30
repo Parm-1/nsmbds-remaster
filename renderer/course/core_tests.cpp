@@ -8207,6 +8207,35 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
 
 // No cartridge or graphics driver needed. This empty shaft includes
 // the full stop, which the secret exit replay leaves before reaching.
+static void heightMotion() {
+    constexpr int u = Body::unit;
+    RideHeightMushroom sink({152, 368, 0x19f3}), rise({520, 432, 0x1a41});
+    CHECK(sink.top == 367 * u && sink.base == 656 * u && sink.halfWidth == 30 * u);
+    CHECK(!sink.rising() && rise.rising() && rise.ridden == 175 * u);
+    for (auto *m : {&sink, &rise}) {
+        int initial = m->top;
+        m->advance(true, false);
+        CHECK(m->engaged && m->top == initial && !m->mHeightSpeed);
+        int step = m->rising() ? 0x400 : -0x400;
+        for (int i = 1; i <= 8; ++i) {
+            m->advance(true, true);
+            CHECK(m->mHeightSpeed == step * i && m->previousTop - m->top == step * i);
+        }
+        m->advance(false, true);
+        CHECK(m->engaged && !m->mHeightSpeed && m->top == m->previousTop);
+        for (int i = 0; i < 80; ++i) {
+            m->advance(true, true);
+        }
+        CHECK(m->mHeight == m->ridden && !m->mHeightSpeed && m->top == m->base - m->ridden - 33 * u);
+        m->advance(false, false);
+        CHECK(!m->engaged && m->mHeight == m->ridden);
+        for (int i = 0; i < 80; ++i) {
+            m->advance(false, false);
+        }
+        CHECK(m->top == initial && !m->mHeightSpeed && m->mHeight == m->start);
+    }
+}
+
 static void broozerMotion() {
     using B = Broozer;
     constexpr int u = Body::unit;
@@ -8812,7 +8841,8 @@ static void tower5Retry(const Cartridge &cart) {
     const auto *house = hills->nextCourse();
     CHECK(house->start().winterHouse() && house->start().address.area == 1);
     level.preloadNext(cart, 3);
-    CHECK(hills->nextCourse() == house && !house->nextCourse());
+    CHECK(hills->nextCourse() == house && house->nextCourse());
+    CHECK(house->nextCourse()->start().mushroomRun() && !house->nextCourse()->nextCourse());
     Stage s(level);
     // The first ball emerges from the channel beyond the right edge.
     // Standing still on the rising line must take a hit.
@@ -8949,6 +8979,88 @@ static void winterHouseRooms(const Cartridge &cart) {
     CHECK(a.goal.timeBonus == 17750 && a.goal.points == 400 && !a.shaftLift.tick);
 }
 
+static void capsRetry(const Cartridge &cart) {
+    Level level(cart, {5, 4, 1});
+    Stage s(level);
+    const auto &room = s.room();
+    CHECK(room.mushroomRun() && room.scrollPath.size() == 3 && room.retrySegment == 1);
+    CHECK(room.heightMushrooms.size() == 33 && room.koopas.size() == 10 && room.ring);
+    CHECK(room.starCoins.size() == 3 && room.checkpoint && room.goal);
+    CHECK(s.camera().x == 0 && s.camera().y == 304 && s.activeHeightMushrooms().size() == 2);
+    // Omit the jump off the first sinking cap after the checkpoint.
+    for (unsigned t = 0; t < 5100 && !s.deaths; ++t) {
+        s.step(t < 4940 ? Controls::caps(t) : Controls{1, true});
+        if (t == 4939) {
+            CHECK(s.atCheckpoint() && s.camera().x == 2136);
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && s.camera().x == 2064 && s.camera().y == 304);
+    CHECK(s.player.column() == 2232 && s.player.row() == 416 && !s.starCoinMask);
+    for (auto &m : s.heightMushrooms) {
+        CHECK(m.mHeight == m.start && !m.engaged && !m.mHeightSpeed);
+    }
+    for (int i = 0; i < 60; ++i) {
+        s.step({});
+    }
+    CHECK(s.camera().x == 2071 && s.deaths == 1);
+    s.restart();
+    CHECK(!s.atCheckpoint() && s.camera().x == 0 && s.player.column() == 24);
+}
+
+static Address capsRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 4, 1});
+    if (linked) {
+        level.preloadNext(cart, 26);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::manorRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::capsRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.room().ghostExit() && !s.deaths && s.advance());
+        CHECK(s.form == Form::Super && s.coins == 22 && s.completedStars == 20);
+    }
+    CHECK(s.room().mushroomRun());
+    unsigned hash = 2166136261u, skipped = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    std::optional<FrameChanges> changes;
+    FrameChanges::enter(changes, s.room().terrain);
+    unsigned count = linked ? Controls::capsRunTicks - Controls::manorRunTicks : Controls::capsTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::capsRun(t + Controls::manorRunTicks) : Controls::caps(t));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == count));
+        auto view = s.camera();
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        mix(s.onBoard());
+        mix(s.coins);
+        for (auto &m : s.activeHeightMushrooms()) {
+            mix(m.top);
+            mix(m.mHeightSpeed);
+        }
+        for (auto &k : s.koopas) {
+            mix(k.body.x);
+            mix(k.body.y);
+        }
+        skipped += !changes->prepare(models, s, view, !s.dirty.empty()).changed;
+        s.dirty.clear();
+    }
+    CHECK(hash == (linked ? 0x41049557u : 0x65eb6d0fu) && skipped == 428);
+    CHECK(s.atCheckpoint() && s.starCoinMask == 4 && s.player.column() == 4120 && s.player.row() == 480);
+    CHECK(s.goal.timeBonus == 10600 && s.goal.points == 200 && !s.canAdvance());
+    CHECK(s.stomps == 4 && s.coins == (linked ? 36u : 12u) && s.form == (linked ? Form::Super : Form::Small));
+    return s.room().address;
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8977,6 +9089,9 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(glideRoute(cart, true));
     manorRoute(cart, false);
     clears.push_back(manorRoute(cart, true));
+    capsRetry(cart);
+    capsRoute(cart, false);
+    clears.push_back(capsRoute(cart, true));
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9002,7 +9117,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=manor-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=caps-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -9652,11 +9767,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::frostRunTicks,
                                 Controls::tower5RunTicks,
                                 Controls::glideRunTicks,
-                                Controls::manorRunTicks};
+                                Controls::manorRunTicks,
+                                Controls::capsRunTicks};
 constexpr std::string_view sections[]{"1-1",   "1-2",   "1-3",    "tower",  "1-4",    "1-5",    "castle",
                                       "2-1",   "2-2",   "2-3",    "2-4",    "wheels", "blocks", "drift",
                                       "mummy", "coast", "skyway", "tower3", "lagoon", "haunt",  "skipper",
-                                      "snow",  "frost", "tower5", "glide",  "manor"};
+                                      "snow",  "frost", "tower5", "glide",  "manor",  "caps"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -9700,7 +9816,8 @@ constexpr CpuRoute frostReplay{"frost-run", houseSections + 3, Controls::frostRu
 constexpr CpuRoute tower5Replay{"tower5-run", houseSections + 4, Controls::tower5Run};
 constexpr CpuRoute glideReplay{"glide-run", houseSections + 5, Controls::glideRun};
 constexpr CpuRoute manorReplay{"manor-run", houseSections + 6, Controls::manorRun};
-static_assert(manorReplay.count == std::size(sections));
+constexpr CpuRoute capsReplay{"caps-run", houseSections + 7, Controls::capsRun};
+static_assert(capsReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -9767,6 +9884,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-tower5", tower5Replay},
     {"--benchmark-glide", glideReplay},
     {"--benchmark-manor", manorReplay},
+    {"--benchmark-caps", capsReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -9846,7 +9964,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "manor-run") {
+    if (route.name == "caps-run") {
+        CHECK(skipped == (prepare ? 10233u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().mushroomRun() && stage.atCheckpoint());
+        CHECK(stage.coins == 36 && stage.completedStars == 20 && stage.starCoinMask == 4 && stage.stomps == 4);
+        CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 10600);
+    } else if (route.name == "manor-run") {
         CHECK(skipped == (prepare ? 9805u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().winterHouse() && stage.room().ghostExit());
         CHECK(stage.coins == 22 && stage.completedStars == 20 && stage.doors == 1 && stage.stomps == 1);
@@ -10236,12 +10359,12 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 26);
+    CHECK(progression.size() == 27);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
     // Map nodes 2, 4 and 6 are junctions. Slot 9 is the Tower.
-    constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}, {5, 8, 8}};
+    constexpr MapCourse world5[] = {{5, 1, 1}, {5, 2, 3}, {5, 9, 5}, {5, 3, 7}, {5, 8, 8}, {5, 4, 10}};
     CHECK(std::ranges::equal(progression.last(std::size(world5)), world5, [](MapCourse a, MapCourse b) {
         return a.world == b.world && a.course == b.course && a.node == b.node;
     }));
@@ -10258,6 +10381,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    heightMotion();
     broozerMotion();
     shaftMotion();
     snowMechanics();

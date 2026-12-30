@@ -375,7 +375,7 @@ struct Controls {
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
-               tick == glideRunTicks;
+               tick == glideRunTicks || tick == manorRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1813,6 +1813,71 @@ struct Controls {
     static Controls manorRun(unsigned t) {
         return t < glideRunTicks ? glideRun(t) : manorClimb(t - glideRunTicks, true);
     }
+    // World 5-4. One input stream works from both the direct small
+    // start and the Super transition from the house. The linked timer
+    // finishes converting one tick earlier.
+    static constexpr unsigned capsTicks = 8848, capsRunTicks = manorRunTicks + capsTicks - 1;
+    static Controls caps(unsigned t) {
+        static constexpr Run ride[] = {
+            {40, 1},
+            {20, 1, true},
+            {300, 0},
+            {320, 1},
+            {60, 1, true},
+            {20, -1},
+            {80, 1, true},
+            {420, 0},
+            {40, 1, true},
+            {400, 0, true},
+            {80, 1},
+            {40, -1, true},
+            {400, 0},
+            {60, 1, true},
+            {20, 1},
+            {60, -1, true},
+            {40, 1},
+            {500, 0, true},
+            {40, 1, true},
+            {360, 0},
+            {80, 1},
+            {20, -1, true},
+            {420, 0, true},
+            // Pass under the low ceiling and cross the checkpoint.
+            {380, 1},
+            {80, 1, true},
+            {280, -1, true},
+            {240, 1, true},
+            {100, 0, true},
+            {40, 1},
+            {460, 0, true},
+            {540, 1},
+            {100, 1, true},
+            {160, 0},
+            {60, 1},
+            {340, 0},
+            // Jump through the last Star Coin and climb to the flag.
+            {100, 1, true},
+            {380, 0},
+            {40, 1, true},
+            {20, 0},
+            {100, 0, true},
+            {40, 1},
+            {240, 0, true},
+            {40, 1},
+            {20, -1, true},
+            {520, 0, true},
+            {60, 1},
+            {20, -1, true},
+            {140, 0},
+            {40, 1},
+            {20, 1, true},
+            {20, 1},
+        };
+        return t < 8400 ? sprint<ride>(t) : Controls{0, true};
+    }
+    static Controls capsRun(unsigned t) {
+        return t < manorRunTicks ? manorRun(t) : caps(t - manorRunTicks);
+    }
     // World 5 Ghost House, from the alternate shaft's standing
     // entrance. Ride the drop, then jump left to the secret door.
     static constexpr unsigned shaftTicks = 2786;
@@ -2336,6 +2401,30 @@ struct DryBones {
     bool removed = false;
 };
 
+// Fixed12, with upward heights measured from a stationary stem base.
+struct RideHeightMushroom {
+    explicit RideHeightMushroom(Course::Mushroom spawn);
+    int x, base, halfWidth, start, ridden;
+    int mHeight, mHeightSpeed = 0, top, previousTop;
+    bool engaged = false;
+    bool rising() const {
+        return ridden > start;
+    }
+    int width() const {
+        return halfWidth >> 15;
+    }
+    void advance(bool rider, bool touched);
+
+private:
+    struct PlaneVector {
+        int mX, mY;
+    };
+    void RefreshLines(const PlaneVector *center, int offset) {
+        top = base - center->mY - offset;
+    }
+    void AdvanceHeightToward(int target);
+};
+
 struct RockingMushroom {
     explicit RockingMushroom(Course::Mushroom spawn);
     int x, base, height, halfWidth; // fixed12
@@ -2738,10 +2827,10 @@ class Stage {
     bool skidding = false;
     bool wasGrounded = false;
     struct {
-        bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, contactEnemies,
-            mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, secondTower,
-            holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain,
-            rightStop, skewers, icy, housePatrols;
+        bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
+            contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
+            secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
+            timedTerrain, rightStop, skewers, icy, housePatrols;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -2800,6 +2889,9 @@ class Stage {
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
     void advanceBoards(int viewX, int oldX, int oldY);
+    void selectHeightMushrooms(int viewX);
+    void advanceHeightMushrooms(int viewX);
+    size_t firstHeight = 0, lastHeight = 0;
     void advanceMushrooms(int viewX, int viewY);
     void advanceLaunchers(int oldX, int oldY);
     size_t firstSpring = 0, lastSpring = 0;
@@ -3122,6 +3214,10 @@ public:
     CloudRider cloud{};
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
+    std::vector<RideHeightMushroom> heightMushrooms;
+    auto activeHeightMushrooms() const {
+        return std::span(heightMushrooms).subspan(firstHeight, lastHeight - firstHeight);
+    }
     CourseRandom capRandom{};
     std::vector<LaunchPad> launchers;
     std::vector<Spring> springs;

@@ -143,12 +143,12 @@ class Models {
     g3::Actor castleKey{};
     std::array<std::vector<g3::Actor>, 5> skipperClips;
     std::array<g3::Actor, 8> springs{};
-    struct StoneSet {
+    struct RoomPoses {
         const Course *room;
         std::vector<g3::Actor> poses;
-        explicit StoneSet(const Course *room) : room(room) {}
+        explicit RoomPoses(const Course *room) : room(room) {}
     };
-    std::vector<StoneSet> stoneSets;
+    std::vector<RoomPoses> stoneSets, heightSets;
     std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 15> checkpoint{};

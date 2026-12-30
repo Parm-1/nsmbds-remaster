@@ -930,6 +930,35 @@ struct Cache {
         return finish(a, base);
     }
 
+    g3::Actor heightMushroom(const RideHeightMushroom &m, Material cap, Material stem) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        // The cap and neck move rigidly. Only the stalk stretches.
+        // One weighted draw for all three parts, with a fixed UV span.
+        a.spring = true;
+        auto quad = [&](Material surface, float x, float top, float bottom, float u, float v, float depth,
+                        float weight) {
+            for (auto offset : {0, 1, 2, 2, 1, 3}) {
+                indices.push_back(g3::Index(vertices.size() - base + offset));
+            }
+            for (float dx : {0.f, 16.f}) {
+                vertices.push_back({{x + dx, top, depth, 1}, u + dx, 0, 0xffffffffu, surface.texture, surface.palette});
+                vertices.push_back(
+                    {{x + dx, bottom, depth, weight}, u + dx, v, 0xffffffffu, surface.texture, surface.palette});
+            }
+        };
+        int width = m.width();
+        for (int i = 0; i < width + 2; ++i) {
+            float u = !i ? 0.f : i == width + 1 ? 112.f : 16.f;
+            quad(cap, 16.f * (i - 1) - 8.f * width, 33, 9, u, 24, 0, 1);
+        }
+        quad(stem, -8, 16, 0, 0, 16, -0.25f, 1);
+        // RideHeightStalkBodyDrawer repeats the second 16x16 tile.
+        stem.texture = ((stem.texture & ~0x3800000u) + 32) | 0x820000;
+        quad(stem, -8, 0, 0, 0, std::max(m.start, m.ridden) / float(Body::unit), -0.25f, 0);
+        return finish(a, base);
+    }
+
     g3::Actor spring(unsigned height, Material cap, Material stem) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
@@ -1316,9 +1345,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 4 * room->skipperArena.has_value() + room->rightSigns.size() + !room->chomps.empty() +
                     room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->broozers.size() +
                     room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
-                    room->koopas.size() + room->mushrooms.size() + room->launchers.size() + room->springs.size() +
-                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
-                    (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->skewers.size() +
+                    room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
+                    room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
+                    room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
+                    3 * room->pendulum.has_value() + room->skewers.size() +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
                     room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
@@ -2625,7 +2655,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     // Only load variants used in the selected rooms and normal exits.
     Material caps[2]{}, stem{};
     constexpr unsigned capFiles[] = {FILE_ENEMY_I_KINOKO_ASHIBA_NSBTX, FILE_ENEMY_I_KINOKO_ASHIBA2_NSBTX};
-    Material springCap{}, springStem{};
+    Material springCap{}, springStem{}, rideStem{}, rideCaps[2]{};
+    auto rideTexture = [&](unsigned file, unsigned slot) {
+        Resource root{cart.file(file)};
+        return TextureBank(gpu, root.at(root.word(16)), 0x6e800 + slot * 512, 0x11900 + slot * 64)
+            .material(0, slot == 2 ? 0 : 0x50000);
+    };
     StoneMaterials stoneMaterials{};
     std::vector<std::pair<const Course::Stone *, g3::Actor>> meshes;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -2658,6 +2693,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                         springStem = Cache::platformTexture(cart.file(0x53f), gpu, 4);
                     }
                     pose = cache.spring((height + 1) * 16 + 4, springCap, springStem);
+                }
+            }
+            if (!room->heightMushrooms.empty()) {
+                if (!rideStem.texture) {
+                    rideCaps[0] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB_U_NSBTX, 0);
+                    rideCaps[1] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB2U_NSBTX, 1);
+                    rideStem = rideTexture(FILE_ENEMY_I_KINOKO_KUKI_U_NSBTX, 2);
+                }
+                auto &poses = heightSets.emplace_back(room.get()).poses;
+                auto &spawns = room->heightMushrooms;
+                poses.reserve(spawns.size());
+                for (auto &spawn : spawns) {
+                    auto same = std::find_if(spawns.begin(), spawns.end(),
+                                             [&](auto &s) { return spawn.settings == s.settings; });
+                    size_t index = same - spawns.begin();
+                    if (index != poses.size()) {
+                        poses.push_back(poses[index]);
+                        continue;
+                    }
+                    RideHeightMushroom platform(spawn);
+                    poses.push_back(cache.heightMushroom(platform, rideCaps[!platform.rising()], rideStem));
                 }
             }
             for (auto spawn : room->mushrooms) {
@@ -3292,6 +3348,20 @@ void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
         draw.anchor = {x, y, 1, 0.65f};
         draw.scaleY = s.displacement / 4096.f;
         visible.push_back(draw);
+    }
+    if (auto active = stage.activeHeightMushrooms(); !active.empty()) {
+        auto &poses = std::ranges::find(heightSets, &stage.room(), &RoomPoses::room)->poses;
+        auto index = active.data() - stage.heightMushrooms.data();
+        for (auto &m : active) {
+            auto draw = poses[index++];
+            int x = (m.x >> 12) - int(view.x), radius = 16 + 8 * m.width();
+            if (x + radius <= 0 || x - radius >= 256 || (m.top >> 12) >= int(view.y) + 192) {
+                continue;
+            }
+            draw.anchor = {float(x), (m.base >> 12) - float(view.y), 1, 0.68f};
+            draw.scaleY = (m.mHeight >> 6) / 64.f;
+            visible.push_back(draw);
+        }
     }
     for (auto &m : stage.mushrooms) {
         if (!m.active) {

@@ -24,9 +24,11 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**26 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3 and five in World 5. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 60 courses remain unverified.
+**27 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3 and six in World 5. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 59 courses remain unverified.
 
-Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay all 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
+Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
+
+Press Enter after the normal exit or start [World 5-4](renderer/course/README.md#world-5-4-moving-mushrooms) with `--play --course 5-4`. The camera moves continuously. Jump before the yellow caps sink and ride the rising caps to reach higher platforms. Use `--route caps --frames 8848` to watch the crossing or `--route caps-run --frames 114351` to replay all 27 clears from World 1-1.
 
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to replay through the 5-3 flag.
 
@@ -187,6 +189,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`tower5-run`](renderer/course/README.md#world-5-tower) | World 1-1 through 24 native clears | 98,231 |
 | [`manor`](renderer/course/README.md#world-5-ghost-house) | World 5 Ghost House entrance to the normal flag | 4,945 |
 | [`manor-run`](renderer/course/README.md#world-5-ghost-house) | World 1-1 through 26 native clears | 105,504 |
+| [`caps`](renderer/course/README.md#world-5-4-moving-mushrooms) | World 5-4 entrance to flag | 8,848 |
+| [`caps-run`](renderer/course/README.md#world-5-4-moving-mushrooms) | World 1-1 through 27 native clears | 114,351 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |

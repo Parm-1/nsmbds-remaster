@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(5, 8)):
+for world, slot, node in normal_course_order(last=(5, 4)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -554,6 +554,9 @@ for file, kind, velocity in [('iron_ball', 'IronBall', 'gVelocityXByIndexAndSide
 projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
 for name in ('Xs', 'XPerCall', 'YPerCall'):
     parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))
+ride = (root / 'src/ov090/ride_height_mushroom.cpp').read_text()
+Path(sys.argv[1]).with_name('ride_height.inc').write_text(
+    select(ride, r'^void RideHeightMushroom::AdvanceHeightToward\(s32 target\) \{.*?^\}') + '\n')
 hopper = (root / 'src/ov069/gorem.cpp').read_text()
 parts.append(select(hopper, r'^const s32 gLeapSpeedX\[2\] = \{[^}]+\};'))
 Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')

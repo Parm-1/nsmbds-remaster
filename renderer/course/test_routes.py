@@ -277,14 +277,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'manor-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'caps-run')
 except ValueError:
     pass
 else:
@@ -475,6 +475,9 @@ glide = route('glide')
 glide_run = route('glide-run')
 manor = route('manor')
 manor_run = route('manor-run')
+caps = route('caps')
+caps_run = route('caps-run')
+assert len(caps_run) == 114351 and caps_run == manor_run + caps[:-1]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
 assert manor_run[len(glide_run) + 1780:] == manor[1780:-1]
@@ -595,6 +598,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('tower5', '5-9', 6627, tower5),
                                     ('glide', '5-3', 2312, glide),
                                     ('manor', '5-8', 4945, manor),
+                                    ('caps', '5-4', 8848, caps),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
                                     ('castle-gate', '3-9', 2085, castle_gate),
@@ -671,6 +675,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x369db47d), (glide_run, 0xc1cbe392),
                        (manor, 0x7d31d55f), (manor_run, 0x76e5264c),
+                       (caps, 0xdcf40971), (caps_run, 0x847d483f),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

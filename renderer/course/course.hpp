@@ -58,6 +58,9 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool mushroomRun() const {
+        return address.world == 5 && address.course == 4 && address.area == 1;
+    }
     bool winterHouse() const {
         return address.world == 5 && address.course == 8;
     }
@@ -307,7 +310,7 @@ struct Course {
         unsigned settings;
         bool travels = false;
     };
-    std::vector<Mushroom> mushrooms, springs;
+    std::vector<Mushroom> mushrooms, springs, heightMushrooms;
     struct Pulley {
         int x, y, spacing, left, right; // wheel origin and hanging lengths in pixels
     };
@@ -492,6 +495,7 @@ struct Course {
         int x, y, speed, acceleration;
     };
     std::vector<ScrollPoint> scrollPath;
+    unsigned retrySegment = 0;
     struct BellowsPipe {
         Spawn base, pump; // pipe base and pump base, in course pixels
         unsigned area, entry;
