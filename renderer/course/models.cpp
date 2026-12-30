@@ -4228,31 +4228,33 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
         }
     }
-    for (auto &enemy : stage.broozers) {
-        if (!enemy.visible()) {
-            continue;
+    if (stage.hasHousePatrols()) {
+        for (auto &enemy : stage.broozers) {
+            if (!enemy.visible()) {
+                continue;
+            }
+            float x = enemy.body.x / float(Body::unit) - view.x, y = enemy.body.y / float(Body::unit) - view.y;
+            if (x < -32 || x > 288 || y < -8 || y > 240) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(broozer[enemy.clip][enemy.frame >> 12]);
+            draw.anchor = {x, y, 1.f, 0.75f};
+            draw.turn = fixedTurn(enemy.yaw);
         }
-        float x = enemy.body.x / float(Body::unit) - view.x, y = enemy.body.y / float(Body::unit) - view.y;
-        if (x < -32 || x > 288 || y < -8 || y > 240) {
-            continue;
+        for (auto &p : stage.pumpkins) {
+            if (!p.active()) {
+                continue;
+            }
+            float x = p.body.x / float(Body::unit) - view.x, y = p.body.y / float(Body::unit) - view.y;
+            if (x < -16 || x > 272 || y < -8 || y > 224) {
+                continue;
+            }
+            auto &draw = visible.emplace_back((*pumpkin)[p.cracked][p.frame]);
+            float scale = p.scale / float(Body::unit);
+            draw.anchor = {x, y, scale, 0.75f};
+            draw.scaleY = scale;
+            draw.turn = fixedTurn(p.yaw);
         }
-        auto &draw = visible.emplace_back(broozer[enemy.clip][enemy.frame >> 12]);
-        draw.anchor = {x, y, 1.f, 0.75f};
-        draw.turn = fixedTurn(enemy.yaw);
-    }
-    for (auto &p : stage.pumpkins) {
-        if (!p.active()) {
-            continue;
-        }
-        float x = p.body.x / float(Body::unit) - view.x, y = p.body.y / float(Body::unit) - view.y;
-        if (x < -16 || x > 272 || y < -8 || y > 224) {
-            continue;
-        }
-        auto &draw = visible.emplace_back((*pumpkin)[p.cracked][p.frame]);
-        float scale = p.scale / float(Body::unit);
-        draw.anchor = {x, y, scale, 0.75f};
-        draw.scaleY = scale;
-        draw.turn = fixedTurn(p.yaw);
     }
     for (auto &e : stage.enemies) {
         const auto &pose =

@@ -3065,6 +3065,9 @@ public:
     bool hasSkyActors() const {
         return roomRules.skyActors;
     }
+    bool hasHousePatrols() const {
+        return roomRules.housePatrols;
+    }
     bool hasSewerActors() const {
         return roomRules.sewerActors;
     }

@@ -8808,7 +8808,11 @@ static void tower5Retry(const Cartridge &cart) {
     const Level *hills = level.nextCourse();
     CHECK(hills && hills->start().iceHills());
     level.preloadNext(cart, 2);
-    CHECK(level.nextCourse() == hills && !hills->nextCourse());
+    CHECK(level.nextCourse() == hills && hills->nextCourse());
+    const auto *house = hills->nextCourse();
+    CHECK(house->start().winterHouse() && house->start().address.area == 1);
+    level.preloadNext(cart, 3);
+    CHECK(hills->nextCourse() == house && !house->nextCourse());
     Stage s(level);
     // The first ball emerges from the channel beyond the right edge.
     // Standing still on the rising line must take a hit.
@@ -8825,9 +8829,8 @@ static void tower5Retry(const Cartridge &cart) {
     CHECK(s.lifts.size() == 1 && s.lifts.front().started && s.onBoard() && s.camera().y == 2623);
 }
 
-// The second area also contains a separate view for the Star Coin
-// room. These tests exercise each doorway without counting a new
-// course clear until a replay links the original entrance to the flag.
+// Count the normal exit only after traversing the original entrance,
+// stairwell, first lift and outdoor door with controller inputs.
 static Address manorRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{5, 8, 1});
     if (linked) {
@@ -8899,6 +8902,8 @@ static Address manorRoute(const Cartridge &cart, bool linked) {
     return s.room().address;
 }
 
+// The second area shares the Star Coin room and alternate shaft
+// across distinct views. Check both without counting additional clears.
 static void winterHouseRooms(const Cartridge &cart) {
     Level main(cart, {5, 8, 1});
     Stage s(main);
