@@ -31,6 +31,10 @@ class FrameChanges {
     struct Iris {
         g3::TerrainDamage visible, attenuated;
     };
+    // Opening and closing use the same tiles between adjacent phases.
+    std::array<g3::TerrainDamage, g3::Camera::blackPhase - 1> irisSteps;
+    static_assert(g3::Camera::blackPhase - 1 <= 32);
+    std::uint32_t readySteps = 0;
     Iris projectIris(int radius) const {
         Iris out;
         if (!radius) {
@@ -55,7 +59,7 @@ class FrameChanges {
         }
         return out;
     }
-    void changeIris(int before, int after) {
+    void changeIris(g3::Camera before, g3::Camera after) {
         if (!haveIris) {
             for (int y = 0; y < 128; ++y) {
                 auto &b = irisBands[y / 8];
@@ -76,13 +80,30 @@ class FrameChanges {
             }
             haveIris = true;
         }
-        auto a = projectIris(before), b = projectIris(after);
-        for (unsigned row = 0; row < damage.tiles.size(); ++row) {
-            // Preserve existing animation and parallax damage, including
-            // through the clear center. Actor damage is added by Vulkan.
-            damage.tiles[row] |=
-                (a.visible.tiles[row] | b.visible.tiles[row]) & (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
+        auto mark = [&](g3::TerrainDamage &target) {
+            auto a = projectIris(before.irisRadius()), b = projectIris(after.irisRadius());
+            for (unsigned row = 0; row < target.tiles.size(); ++row) {
+                target.tiles[row] |=
+                    (a.visible.tiles[row] | b.visible.tiles[row]) & (a.attenuated.tiles[row] | b.attenuated.tiles[row]);
+            }
+        };
+        auto lo = std::min(before.wipePhase(), after.wipePhase());
+        auto hi = std::max(before.wipePhase(), after.wipePhase());
+        // A seek or a skipped phase has no adjacent transition to reuse.
+        // Phase zero disables the wipe and uses a full redraw in compare().
+        if (!lo || hi != lo + 1 || hi > g3::Camera::blackPhase) {
+            mark(damage);
+            return;
         }
+        auto &step = irisSteps[lo - 1];
+        auto bit = 1u << (lo - 1);
+        if (!(readySteps & bit)) {
+            step = {};
+            mark(step);
+            readySteps |= bit;
+        }
+        // Combine the iris with this frame's animation and parallax.
+        damage.include(step);
     }
     // Both rows of the 16-pixel HUD use the same tile columns.
     std::array<std::uint32_t, 5> digits{};
@@ -253,8 +274,16 @@ public:
             return;
         }
         slot->lastActors.clear();
-        slot->valid = slot->haveAnimation = slot->haveIris = false;
-        slot->irisBands = {};
+        slot->valid = slot->haveAnimation = false;
+        // The doorway mask usually survives a room change. Compare the
+        // immutable resources while both rooms are live. Re-entering
+        // the same object can follow an in-place edit.
+        if (slot->haveIris && (&slot->pan.source() == &terrain ||
+                               std::memcmp(slot->pan.source().iris, terrain.iris, sizeof(terrain.iris)))) {
+            slot->haveIris = false;
+            slot->irisBands = {};
+            slot->readySteps = 0;
+        }
         slot->rows = slot->scenery = 192;
         slot->damage = slot->empty = {};
         slot->scroll = {};
@@ -333,7 +362,7 @@ private:
                         // Phase zero disables the transition pipeline.
                         damage = g3::TerrainDamage::full();
                     } else {
-                        changeIris(last.irisRadius(), next.irisRadius());
+                        changeIris(last, next);
                     }
                     bottom = std::min(192, 96 + r);
                 } else if (next.options & g3::Camera::wipeMask) {

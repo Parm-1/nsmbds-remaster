@@ -3767,6 +3767,27 @@ static void irisDamage() {
     step(3);
     step(29);
     step(28);
+
+    // Warm the transition, then switch rooms. Reversing a phase pair
+    // must touch exactly the same tiles. A different mask, including
+    // one loaded into the same room object, must discard those results.
+    std::optional<FrameChanges> active;
+    auto transition = [&](const g3::Terrain &room, unsigned from, unsigned to) {
+        FrameChanges::enter(active, room);
+        g3::Camera camera{};
+        camera.setIris(from);
+        CHECK(active->updateScene(camera, {}, false));
+        camera.setIris(to);
+        CHECK(active->updateScene(camera, {}, false));
+        return active->sceneryDamage().tiles;
+    };
+    auto expected = transition(*terrain, 15, 16);
+    CHECK(g3::TerrainDamage::countTiles(expected) > 0);
+    auto second = std::make_unique<g3::Terrain>(*terrain);
+    CHECK(transition(*second, 16, 15) == expected);
+    std::memset(second->iris, 0, sizeof(second->iris));
+    CHECK(g3::TerrainDamage::countTiles(transition(*second, 15, 16)) == 0);
+    CHECK(transition(*terrain, 16, 15) == expected);
 }
 
 static void counterDamage() {

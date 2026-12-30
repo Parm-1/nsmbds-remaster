@@ -1224,6 +1224,10 @@ The linked replay matches the clean USA reference for player position, velocity,
 
 The [change tracker](frame_changes.hpp) reads the iris texture in eight-line bands. It marks tiles where transmission can change while retaining tiles that are entirely black or fully open in both frames. Moving actors and animated scenery still contribute their own updates. With the same castle replay, projecting the iris saved 30,276 terrain workgroups. The renderer dispatched 1,675,903 groups, down from 1,706,179 with square bounds. Full redraws used 4,045,824. The 1× and 4× software Vulkan checks compare every pixel against a full redraw of the same native scene. Workgroup counts do not measure frame time or energy use.
 
+Opening and closing a door touch the same tiles between adjacent phases. The tracker caches those 28 masks as needed and adds fresh animation and scrolling changes on each update. It computes skipped phases directly. Entering another room with identical iris pixels keeps the cache. A different texture or reloading a room in place forces a fresh scan. The [core tests](core_tests.cpp) exercise both kinds of invalidation.
+
+A Linux x86-64 Callgrind comparison of `stairwell-run` counted 313,143,722 instructions before caching and 303,601,956 after, a 3.0% reduction. The measured loop included simulation, camera updates, model selection and scenery tracking over 79,521 updates. It excluded loading and Vulkan submission. The tracker grew by 2,696 bytes on this build. Treat this as a CPU instruction count. Frame time and energy use depend on the device.
+
 ### World 3 Ghost House
 
 The normal exit from World 3-3 leads to the Ghost House, course `3-7` in the cartridge tables. Run along the lower passage and jump on the orange switch. Double back to the ledge and jump right up the steps. When the switch expires, the far staircase turns into a steep slide. Jump the pit at the bottom to reach the first interior door.
