@@ -1826,22 +1826,30 @@ struct Controls {
             {60, 1, true},
             {20, -1},
             {80, 1, true},
-            {420, 0},
-            {40, 1, true},
-            {400, 0, true},
-            {80, 1},
-            {40, -1, true},
-            {400, 0},
+            {230, 0},
+            // Clear the second targeted shot before it reaches the cap.
+            {30, 1, true},
+            {220, 0},
             {60, 1, true},
-            {20, 1},
-            {60, -1, true},
-            {40, 1},
-            {500, 0, true},
+            {330, 0},
+            {80, 1, true},
+            {40, -1},
+            {260, 0},
+            {50, 1, true},
+            {130, 0},
             {40, 1, true},
-            {360, 0},
-            {80, 1},
-            {20, -1, true},
-            {420, 0, true},
+            {230, 0},
+            {50, 1, true},
+            {380, 0},
+            // Enter the last firing zone and bounce off the shot.
+            {60, 1},
+            {10, 1, true},
+            {40, -1, true},
+            {300, 0},
+            {90, 1, true},
+            {30, -1, true},
+            {260, 0, true},
+            {60, 1, true},
             // Pass under the low ceiling and cross the checkpoint.
             {380, 1},
             {80, 1, true},
@@ -2830,7 +2838,7 @@ class Stage {
         bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers, icy, housePatrols;
+            timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -3095,10 +3103,13 @@ public:
     };
     struct Bullet {
         int x, y, direction, fall = 0;
+        unsigned rollStart = 0;
+        std::array<std::int16_t, 2> roll(unsigned tick) const;
     };
     std::vector<Battery> batteries;
     std::vector<Bullet> bullets;
-    unsigned barrageDelay = 0, barrageRandom = 0;
+    std::vector<unsigned> barrageDelays;
+    CourseRandom barrageRandom{};
     unsigned nextBall = 0;
     struct Pendulum {
         int total = 0, step = 0, push = 0, opposedPush = 0, decay = 0;

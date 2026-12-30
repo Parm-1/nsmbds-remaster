@@ -3251,7 +3251,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
     } else if (caps) {
-        CHECK(stage.room().mushroomRun() && stage.atCheckpoint() && stage.starCoinMask == 4);
+        CHECK(stage.room().mushroomRun() && stage.atCheckpoint() && stage.starCoinMask == 4 && stage.stomps == 6);
         CHECK(stage.cleared() && !stage.deaths && stage.goal.timeBonus == 10600 && stage.goal.points == 200);
         CHECK(stage.coins == (fenceRun ? 36u : 12u) && stage.completedStars == (fenceRun ? 20u : 0u));
         CHECK(stage.player.column() == 4120 && stage.player.row() == 480);

@@ -28,7 +28,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
-Press Enter after the normal exit or start [World 5-4](renderer/course/README.md#world-5-4-moving-mushrooms) with `--play --course 5-4`. The camera moves continuously. Jump before the yellow caps sink and ride the rising caps to reach higher platforms. Use `--route caps --frames 8848` to watch the crossing or `--route caps-run --frames 114351` to replay all 27 clears from World 1-1.
+Press Enter after the normal exit or start [World 5-4](renderer/course/README.md#world-5-4-moving-mushrooms) with `--play --course 5-4`. The camera moves continuously. Jump before the yellow caps sink and ride the rising caps to reach higher platforms. Bullet Bills aim at your height when they fire. Jump over them or land on top. Use `--route caps --frames 8848` to watch the crossing or `--route caps-run --frames 114351` to replay all 27 clears from World 1-1.
 
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to replay through the 5-3 flag.
 

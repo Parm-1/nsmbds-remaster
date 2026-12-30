@@ -1232,7 +1232,9 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, checkpoints = false, cannons = false, doors = false, fight = false;
-    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, nets = false;
+    bool rollingShots = false;
+    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, missiles = false,
+         nets = false;
     bool wormFight = false, waterFight = false, hasSkewers = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1312,6 +1314,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
             batteries |= !room->batteries.empty();
+            missiles |= room->bulletCapacity() != 0;
+            rollingShots |= std::ranges::any_of(room->bulletZones, &Course::BulletZone::aimAtPlayer);
             pendulum |= room->pendulum.has_value();
             wheels |= !room->wheels.empty();
             boardPresent |= room->jumpBoard.has_value();
@@ -1347,7 +1351,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->walkers.size() +
                     room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
-                    room->dryBones.size() + 3 * room->batteries.size() + (!room->batteries.empty() ? 11 : 0) +
+                    room->dryBones.size() + 3 * room->batteries.size() + room->bulletCapacity() +
                     3 * room->pendulum.has_value() + room->skewers.size() +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
@@ -2350,10 +2354,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         jumpBoard = cache.finish({first, 0, {}}, base);
         jumpBoard.spring = true;
     }
+    if (missiles) {
+        battery = std::make_unique<BatterySet>();
+    }
     if (batteries) {
         // Keep the barrel in the same indexed draw as the stand except
         // during recoil, when its scale changes independently.
-        battery = std::make_unique<BatterySet>();
         auto footData = unpack(cart.file(0x52f).subspan(4));
         auto bodyData = unpack(cart.file(0x530).subspan(4));
         auto barrelData = unpack(cart.file(0x531).subspan(4));
@@ -2383,13 +2389,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         tube.send(0x13, 0);
         barrel.shape(tube, 0, 0, 0);
         battery->barrel = cache.append(tube, 1.f);
+    }
+    // Generator-only rooms need the missile mesh without cannon assets.
+    if (missiles) {
         auto data = unpack(cart.file(0x56f).subspan(4));
         Model missile(gpu, data, 0, 0x14000, 0x16800);
-        Pose pose(Pose::View::Flag);
-        pose.send(0x13, 0);
-        missile.shape(pose, 0, 0, 0);
-        missile.shape(pose, 0, 1, 1);
-        battery->bullet = cache.append(pose, 1.f);
+        auto mesh = [&](Pose::View view) {
+            Pose pose(view);
+            pose.send(0x13, 0);
+            missile.shape(pose, 0, 0, 0);
+            missile.shape(pose, 0, 1, 1);
+            return cache.append(pose, 1.f);
+        };
+        battery->bullet = mesh(Pose::View::Flag);
+        if (rollingShots) {
+            // The vertex shader rolls the local XY plane before the
+            // fixed left-facing yaw. Share textures with the falling pose.
+            auto &draw = battery->rollingBullet;
+            draw = mesh(Pose::View::Front);
+            draw.rotateZ = draw.yaw = true;
+            draw.scaleY = -1;
+        }
     }
     if (pendulum) {
         Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
@@ -3165,9 +3185,17 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 barrel.anchor = {float(x), y - 16 * (mount.extensions + 1), barrel.scaleY, 0.62f};
             }
         }
+    }
+    if (!stage.bullets.empty()) {
         for (const auto &shot : stage.bullets) {
             float x = shot.x / float(Body::unit) - view.x, y = shot.y / float(Body::unit) - view.y;
             if (x >= -16 && x < 272 && y >= -16 && y < 208) {
+                if (shot.rollStart && !shot.fall) {
+                    auto &draw = visible.emplace_back(battery->rollingBullet);
+                    draw.anchor = {x, y, 0, 0.6f};
+                    draw.turn = shot.roll(stage.ticks);
+                    continue;
+                }
                 auto &draw = visible.emplace_back(battery->bullet);
                 draw.anchor = {x, y, float(-shot.direction), 0.6f};
                 if (shot.fall) {

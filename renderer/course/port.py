@@ -554,6 +554,11 @@ for file, kind, velocity in [('iron_ball', 'IronBall', 'gVelocityXByIndexAndSide
 projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
 for name in ('Xs', 'XPerCall', 'YPerCall'):
     parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))
+# Fixed-heading Killer shots start rolling on their first movement tick.
+killer = (root / 'src/ov042/killer.cpp').read_text()
+for name in ['gTiltSpeedPerCallByKind', 'gTiltLimitByKind', 'gTiltSpeedKindPattern']:
+    parts.append('constexpr ' + select(killer, rf'^const (u\d+ {name}\[\d+\] = \{{[^}}]+\}};)'))
+parts.append('constexpr ' + select(killer, r'^void Killer::AdvanceTiltBetweenLimits\(\) \{.*?^\}'))
 ride = (root / 'src/ov090/ride_height_mushroom.cpp').read_text()
 Path(sys.argv[1]).with_name('ride_height.inc').write_text(
     select(ride, r'^void RideHeightMushroom::AdvanceHeightToward\(s32 target\) \{.*?^\}') + '\n')

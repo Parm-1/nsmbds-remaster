@@ -85,7 +85,7 @@ class Models {
     struct BatterySet {
         // Each of the two castle heights has an idle and recoil pose.
         std::array<g3::Actor, 2> idle{}, stand{};
-        g3::Actor barrel{}, bullet{};
+        g3::Actor barrel{}, bullet{}, rollingBullet{};
     };
     std::unique_ptr<BatterySet> battery;
     g3::Actor ring{};

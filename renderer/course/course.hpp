@@ -329,7 +329,17 @@ struct Course {
     struct SpawnZone {
         int left, top, right, bottom, altitude;
     };
-    std::optional<SpawnZone> cloudZone, barrage;
+    std::optional<SpawnZone> cloudZone;
+    struct BulletZone {
+        SpawnZone bounds;
+        bool aimAtPlayer;
+    };
+    std::vector<BulletZone> bulletZones;
+    size_t bulletCapacity() const {
+        // Cannons stop at ten active shots. A creator can fire again
+        // after 240 ticks, before its previous shot leaves the view.
+        return (batteries.empty() ? 0 : 10) + 2 * bulletZones.size();
+    }
     struct PlantRim {
         int x, y;
         Pipe direction = Pipe::Up;

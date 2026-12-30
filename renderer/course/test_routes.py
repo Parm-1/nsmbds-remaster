@@ -676,7 +676,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x369db47d), (glide_run, 0xc1cbe392),
                        (manor, 0x7d31d55f), (manor_run, 0x76e5264c),
-                       (caps, 0xdcf40971), (caps_run, 0x847d483f),
+                       (caps, 0xd10fcdf5), (caps_run, 0x5a64d7ab),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

@@ -77,6 +77,18 @@ constexpr int pixelRatio(int minor, int major) {
 struct PointRecord {
     int mX, mY, mTargetY;
 };
+// Only used during constant evaluation of the small missile roll.
+struct Killer {
+    static constexpr bool mIsSmall = true;
+    int mSpeedPatternIndex = 0, mIsTiltDecreasing = 0;
+    struct {
+        s16 mAngleZ = 0;
+    } mRotation;
+    struct {
+        s32 z = 0;
+    } mPos;
+    constexpr void AdvanceTiltBetweenLimits();
+};
 #include "movement.inc"
 #include "lift_script.hpp"
 
@@ -585,11 +597,10 @@ void Stage::place(const Course::Entrance *entry) {
     ironBalls.clear();
     batteries.assign(course->batteries.size(), {});
     bullets.clear();
-    if (!batteries.empty()) {
-        bullets.reserve(10 + bool(course->barrage));
-        barrageDelay = 31;
-        barrageRandom = 0;
-    }
+    roomRules.bulletSources = course->bulletCapacity() != 0;
+    bullets.reserve(course->bulletCapacity());
+    barrageDelays.assign(course->bulletZones.size(), 31);
+    barrageRandom = {};
     nextBall = 0;
     wheels.clear();
     jumpBoard = {};
@@ -700,8 +711,9 @@ void Stage::place(const Course::Entrance *entry) {
                        !hoppers.empty() || !spiked.empty();
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms = course->snow || course->shaftLift || roomRules.skewers || course->jumpBoard ||
-                           !squares.empty() || course->pendulum || !batteries.empty() || !course->ironBalls.empty() ||
-                           !wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
+                           !squares.empty() || course->pendulum || roomRules.bulletSources ||
+                           !course->ironBalls.empty() || !wheels.empty() || !seesaws.empty() ||
+                           !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
                                course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
@@ -3755,6 +3767,21 @@ int Stage::touchBatteries(const Body &before) {
     return 0;
 }
 
+std::array<std::int16_t, 2> Stage::Bullet::roll(unsigned tick) const {
+    // At one pixel per tick from x=264 the shot is past the left
+    // clip edge by tick 280, even without the forward camera motion.
+    static constexpr auto frames = [] {
+        std::array<std::array<std::int16_t, 2>, 281> turns{};
+        Killer missile;
+        for (auto &turn : turns) {
+            turn = turnAt(missile.mRotation.mAngleZ);
+            missile.AdvanceTiltBetweenLimits();
+        }
+        return turns;
+    }();
+    return frames[std::min(tick - rollStart, unsigned(frames.size() - 1))];
+}
+
 void Stage::advanceBatteries(int viewX, bool diving) {
     const auto &p = player;
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
@@ -3808,13 +3835,26 @@ void Stage::advanceBatteries(int viewX, bool diving) {
             }
         }
     }
-    if (auto &zone = course->barrage; zone && p.x >= zone->left * unit && p.x <= zone->right * unit &&
-                                      p.y >= zone->top * unit && p.y <= zone->bottom * unit && !--barrageDelay) {
-        // The creator counts only ticks inside the zone. The first delay
-        // is fixed. Use a room-local stream for subsequent intervals.
-        barrageRandom = barrageRandom * 0x19660d + 0x3c6ef35f;
-        barrageDelay = 240 + ((barrageRandom >> 16) & 63);
-        bullets.push_back({(viewX + 264) * unit, zone->altitude * unit, -1});
+    // AdvanceCreateWhilePlayerInRect pauses each timer independently.
+    // Only a shot consumes the room-local random stream. Heading 3
+    // travels left at one pixel per tick, independent of camera speed.
+    for (size_t i = 0; i < barrageDelays.size(); ++i) {
+        const auto &creator = course->bulletZones[i];
+        const auto &zone = creator.bounds;
+        if (p.x < zone.left * unit || p.x > zone.right * unit || p.y < zone.top * unit || p.y > zone.bottom * unit ||
+            --barrageDelays[i]) {
+            continue;
+        }
+        barrageDelays[i] = 240 + ((barrageRandom.advance() >> 16) & 63);
+        int y = zone.altitude * unit;
+        if (creator.aimAtPlayer) {
+            // ComputeHalfHeightOffset uses the power record even while
+            // crouching. Capture it once, without tracking the player.
+            y = p.y - (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2;
+        } else {
+            barrageRandom.advance(); // Fixed-height spread sample.
+        }
+        bullets.push_back({(viewX + 264) * unit, y, -1, 0, creator.aimAtPlayer ? ticks : 0});
     }
 }
 
@@ -9161,7 +9201,7 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (!batteries.empty()) {
+    if (roomRules.bulletSources) {
         advanceBatteries(old.x, diving);
         if (deathTicks || transform) {
             return;

@@ -494,7 +494,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.platforms.clear();
     c.cloudZone.reset();
     c.batteries.clear();
-    c.barrage.reset();
+    c.bulletZones.clear();
     c.pipePlants.clear();
     c.arrows.clear();
     c.manholes.clear();
@@ -1088,10 +1088,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.fishZones.push_back(*zone);
             }
         }
-        if (c.batteryHall() && kind == 0x37 && !word(entry, 6) && (dword(entry, 8) & 255) == 2) {
-            // KillerCreator, fixed height, one pixel spread (always zero).
-            c.barrage = spawnZone(dword(entry, 8) >> 8, y + 8);
-            require(c.barrage.has_value(), "Missing barrage zone");
+        if (kind == 0x37 && !word(entry, 6)) {
+            // KillerCreator selects the rectangle by ID, independently
+            // of actor order. The castle's one-pixel spread rounds to zero.
+            unsigned param = dword(entry, 8);
+            bool aimed = c.mushroomRun() && (param & ~0xff00u) == 1;
+            if (aimed || (c.batteryHall() && (param & 255) == 2)) {
+                auto zone = spawnZone((param >> 8) & 255, y + 8);
+                require(zone.has_value(), "Missing barrage zone");
+                c.bulletZones.push_back({*zone, aimed});
+            }
         }
         if (c.cloudCourse() && !word(entry, 6)) {
             unsigned param = dword(entry, 8);

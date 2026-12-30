@@ -7987,7 +7987,9 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
               << " scroll=" << scroll << std::dec << " checkpoint=1" << '\n';
 
     CHECK(s.room().batteryHall() && s.batteries.size() == 4 && s.dunes.size() == 2 && s.sandButtons.size() == 2);
-    CHECK(s.room().barrage && s.room().barrage->left == 624 && s.room().barrage->right == 864);
+    CHECK(s.room().bulletZones.size() == 1 && !s.room().bulletZones[0].aimAtPlayer);
+    const auto &zone = s.room().bulletZones[0].bounds;
+    CHECK(zone.left == 624 && zone.right == 864);
     auto bulletCapacity = s.bullets.capacity();
     for (unsigned t = Controls::ironTicks; t < Controls::barrageTicks; ++t) {
         s.step(Controls::barrageRun(Controls::driftRunTicks + t));
@@ -8207,6 +8209,42 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
 
 // No cartridge or graphics driver needed. This empty shaft includes
 // the full stop, which the secret exit replay leaves before reaching.
+static void bulletGenerators() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 24;
+    room->spawnY = 144;
+    room->startTime = 400;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    room->bulletZones = {{{32, 128, 64, 160, 0}, true}, {{80, 160, 96, 176, 0}, true}};
+    Stage s(*room);
+    for (unsigned t = 0; t < 30; ++t) {
+        s.step({});
+    }
+    CHECK(s.bullets.empty() && s.barrageDelays[0] == 1 && s.barrageDelays[1] == 31);
+    // Leaving the first rectangle pauses its last tick. The second
+    // timer runs independently, including on the far edge.
+    s.player.x = 96 * u;
+    s.step({});
+    CHECK(s.barrageDelays[0] == 1 && s.barrageDelays[1] == 30);
+    s.player.x = 64 * u;
+    s.step({});
+    CHECK(s.barrageDelays[0] == 286 && s.barrageDelays[1] == 30);
+    CHECK(s.bullets.size() == 1 && s.bullets.front().x == 264 * u && s.bullets.front().y == 152 * u);
+    auto shot = s.bullets.front();
+    CHECK(shot.direction == -1 && shot.roll(s.ticks) == fixedTurn(0));
+    CHECK(shot.roll(s.ticks + 20) == fixedTurn(0x1400));
+    CHECK(shot.roll(s.ticks + 60) == fixedTurn(-0x1400));
+    CHECK(shot.roll(s.ticks + 80) == fixedTurn(0x1400));
+    s.step({0, true, true});
+    CHECK(s.player.y < 160 * u && s.bullets.front().x == 263 * u && s.bullets.front().y == shot.y);
+    s.restart();
+    CHECK(s.bullets.empty() && s.barrageDelays[0] == 31 && s.barrageDelays[1] == 31 && !s.barrageRandom.state);
+}
+
 static void heightMotion() {
     constexpr int u = Body::unit;
     RideHeightMushroom sink({152, 368, 0x19f3}), rise({520, 432, 0x1a41});
@@ -8985,6 +9023,10 @@ static void capsRetry(const Cartridge &cart) {
     const auto &room = s.room();
     CHECK(room.mushroomRun() && room.scrollPath.size() == 3 && room.retrySegment == 1);
     CHECK(room.heightMushrooms.size() == 33 && room.koopas.size() == 10 && room.ring);
+    CHECK(room.batteries.empty() && room.bulletZones.size() == 3);
+    CHECK(std::ranges::all_of(room.bulletZones, &Course::BulletZone::aimAtPlayer));
+    CHECK(room.bulletZones[0].bounds.left == 832 && room.bulletZones[1].bounds.left == 1344 &&
+          room.bulletZones[2].bounds.left == 384);
     CHECK(room.starCoins.size() == 3 && room.checkpoint && room.goal);
     CHECK(s.camera().x == 0 && s.camera().y == 304 && s.activeHeightMushrooms().size() == 2);
     // Omit the jump off the first sinking cap after the checkpoint.
@@ -8997,6 +9039,8 @@ static void capsRetry(const Cartridge &cart) {
     }
     CHECK(s.deaths == 1 && s.atCheckpoint() && s.camera().x == 2064 && s.camera().y == 304);
     CHECK(s.player.column() == 2232 && s.player.row() == 416 && !s.starCoinMask);
+    CHECK(s.bullets.empty() && !s.barrageRandom.state && s.barrageDelays.size() == 3);
+    CHECK(std::ranges::all_of(s.barrageDelays, [](unsigned delay) { return delay == 31; }));
     for (auto &m : s.heightMushrooms) {
         CHECK(m.mHeight == m.start && !m.engaged && !m.mHeightSpeed);
     }
@@ -9028,6 +9072,8 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
         CHECK(s.form == Form::Super && s.coins == 22 && s.completedStars == 20);
     }
     CHECK(s.room().mushroomRun());
+    const auto capacity = s.bullets.capacity();
+    unsigned launches = 0;
     unsigned hash = 2166136261u, skipped = 0;
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     std::optional<FrameChanges> changes;
@@ -9043,6 +9089,32 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
         mix(view.y);
         mix(s.onBoard());
         mix(s.coins);
+        CHECK(s.bullets.capacity() == capacity);
+        for (auto &shot : s.bullets) {
+            mix(shot.x);
+            mix(shot.y);
+            mix(shot.fall);
+            if (shot.rollStart == s.ticks) {
+                ++launches;
+                CHECK(shot.y == s.player.y - (linked ? 16 : 8) * Body::unit);
+            }
+        }
+        for (auto delay : s.barrageDelays) {
+            mix(delay);
+        }
+        if (t == 746) {
+            CHECK(launches == 1 && s.bullets.front().x == 566 * Body::unit && s.barrageDelays[2] == 286);
+        } else if (t == 1069) {
+            // Omit the jump over the second shot. The larger body
+            // reaches it two updates sooner and loses its power-up.
+            Stage idle = s;
+            unsigned hit = linked ? 37 : 39;
+            for (unsigned i = 0; i < hit; ++i) {
+                CHECK(!idle.dying() && !idle.transform);
+                idle.step({0, true});
+            }
+            CHECK(linked ? idle.transform != 0 : idle.dying());
+        }
         for (auto &m : s.activeHeightMushrooms()) {
             mix(m.top);
             mix(m.mHeightSpeed);
@@ -9054,10 +9126,10 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
         skipped += !changes->prepare(models, s, view, !s.dirty.empty()).changed;
         s.dirty.clear();
     }
-    CHECK(hash == (linked ? 0x41049557u : 0x65eb6d0fu) && skipped == 428);
+    CHECK(hash == (linked ? 0xb5f3d7f5u : 0x042e5de0u) && skipped == 394 && launches == 9);
     CHECK(s.atCheckpoint() && s.starCoinMask == 4 && s.player.column() == 4120 && s.player.row() == 480);
     CHECK(s.goal.timeBonus == 10600 && s.goal.points == 200 && !s.canAdvance());
-    CHECK(s.stomps == 4 && s.coins == (linked ? 36u : 12u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(s.stomps == 6 && s.coins == (linked ? 36u : 12u) && s.form == (linked ? Form::Super : Form::Small));
     return s.room().address;
 }
 
@@ -9965,9 +10037,9 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
     if (route.name == "caps-run") {
-        CHECK(skipped == (prepare ? 10233u : 0u));
+        CHECK(skipped == (prepare ? 10199u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().mushroomRun() && stage.atCheckpoint());
-        CHECK(stage.coins == 36 && stage.completedStars == 20 && stage.starCoinMask == 4 && stage.stomps == 4);
+        CHECK(stage.coins == 36 && stage.completedStars == 20 && stage.starCoinMask == 4 && stage.stomps == 6);
         CHECK(stage.form == Form::Super && stage.extraLives == 6 && stage.goal.timeBonus == 10600);
     } else if (route.name == "manor-run") {
         CHECK(skipped == (prepare ? 9805u : 0u));
@@ -10381,6 +10453,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    bulletGenerators();
     heightMotion();
     broozerMotion();
     shaftMotion();
