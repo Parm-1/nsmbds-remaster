@@ -1950,7 +1950,7 @@ Across the same 1,976 interior DS frames, comparing offsets from six ticks earli
 | `vram_upload_bytes` | Bytes staged and copied to device VRAM for changed cell words or trimmed page runs |
 | `vram_page_bytes` | Bytes the same writes would transfer at full 4 KiB page granularity |
 | `terrain_dispatches` | Terrain compute dispatches after warmup. A submission can skip terrain while updating the actor layer |
-| `terrain_dispatch_bytes` | Bytes the CPU wrote to the indirect terrain commands. Each dispatch can reuse all three words, change just the height or replace all 12 bytes |
+| `terrain_dispatch_bytes` | Bytes written to indirect terrain commands. Each slot starts with 12 bytes. Later updates write four bytes per changed dimension |
 | `terrain_id_bytes` | Bytes the CPU wrote for individual terrain tiles, four-tile runs and the list header. A retained list can issue workgroups with zero new bytes |
 | `terrain_view_bytes` | Bytes written to the camera and actor coverage blocks, including first use of a slot |
 | `reused_view_bytes` | Camera and coverage bytes left in the slot because the previous data still applies |
@@ -2615,7 +2615,7 @@ The first workgroups draw runs. Group `i` reads the byte at `912 + (i >> 2)`, mu
 
 For example, marking columns 8–11 and 31 on row 23 needs two ID bytes. The first four workgroups share run ID 186. The fifth reads tile ID 255 in the bottom band. A full row in a mixed update needs eight run IDs, up from one row ID in the previous format. A grid of complete rows starting at the top still needs no IDs.
 
-Both sequences start at the bottom of the screen. Each of the three upload slots keeps 24 masks and 25 pairs of 16-bit end positions, totaling 196 CPU bytes. A change to the top HUD can leave the lower screen's IDs in place. The CPU rebuilds only the portion above the first difference, including the changed row. It writes the two changed ranges and any changed header directly to the upload buffer. The camera uniform stays at 1,392 bytes.
+Both sequences start at the bottom of the screen. Each of the three upload slots keeps 24 masks and 25 pairs of 16-bit end positions (196 CPU bytes), plus an eight-byte copy of the last list header. A change to the top HUD can leave the lower screen's IDs in place. The CPU rebuilds the changed row and those above it, skips empty copies and writes each changed header word separately. Geometry can overwrite the list and its header, so the next list restores both words even if they are zero. The camera uniform stays at 1,392 bytes.
 
 #### Four-tile runs on the 19-course replay
 
@@ -2643,17 +2643,35 @@ build/linux/course/g3_course_tests --verify-reef-run "$rom" --scale 1 --compact
 
 #### Reusing terrain dispatches
 
-Each of the three Vulkan upload slots keeps its own copy of the last `VkDispatchIndirectCommand`. A width of 32 selects a grid. A width of one selects the tile list. Both use a depth of one. After the slot fence signals, the CPU can write just the height when the number of rows or listed tiles changes. The indirect command lives beyond the geometry upload range, so a geometry pass can invalidate the lists and leave the command intact.
+Each Vulkan upload slot retains a `VkDispatchIndirectCommand`. A width of 32 selects a grid. A width of one selects the tile list. The first dispatch sets all three dimensions, including a depth of one. Once the slot fence signals, the CPU writes only the width or height that changed. Switching from a single full row to one listed tile changes just the width. Geometry leaves the command intact because it lives beyond the shared upload range.
+
+On the 20-course `haunt-run` replay, [860e0ec](https://github.com/Parm-1/nsmbds-remaster/commit/860e0ecc0de74ed56edc762da95a252db32652e3) and the updated player each submitted 73,267 frames and dispatched 23,207,029 terrain workgroups. Of 72,914 dispatches, 11,370 reused both dimensions, 58,021 changed only the height, 46 changed only the width and 3,477 changed both. The two list header words changed independently on 11,843 submissions.
+
+| CPU writes to mapped Vulkan memory after warmup | Before | After | Bytes saved |
+| --- | ---: | ---: | ---: |
+| Tile IDs and list headers | 7,569,809 | 7,522,437 | 47,372 |
+| Indirect terrain commands | 274,360 | 260,084 | 14,276 |
+| Combined | 7,844,169 | 7,782,521 | 61,648 |
+
+The 1× headless comparison used Linux x86-64 and Mesa llvmpipe. In a separate Callgrind test, GCC 14 at `-O3` replayed the same tile masks through three simulated slots. Preparing the lists and indirect commands took 67,357,206 instructions, down from 68,503,922 (1.67%). This included 32 warmup submissions. Independent decoders on x86-64 and emulated ARM64 recovered the requested tiles. These measurements cover part of the CPU work. GPU time and power use still need measurements on hardware.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route haunt-run --frames 81047 \
+  --headless --scale 1 --skip-unchanged --near-mask on --actor-vertices compact --terrain-threads 32 --timestamps
+build/linux/course/g3_course_tests --verify-haunt-run "$rom" --scale 1 --compact
+```
+
+#### Earlier dispatch measurements
 
 The 1× headless `tower3-run` replay on Linux x86-64 covered 68,854 gameplay ticks. Of 62,774 submissions, 310 needed no terrain pass. The [previous build](https://github.com/Parm-1/nsmbds-remaster/commit/ac53a832fb04755792d59fad2e8fc6b7edd5a7af) wrote 12 bytes for each of the 62,464 dispatches. The [updated renderer](https://github.com/Parm-1/nsmbds-remaster/commit/d4706df07367bd977b33a119bb53e64bf44efe43) wrote **233,896 bytes instead of 749,568** for those commands, a **68.8% reduction**. Both versions dispatched 19,494,176 workgroups and wrote 11,264,923 bytes of tile IDs and list headers.
 
-| Change within one slot | Dispatches | Bytes per dispatch |
+| Change within one slot at `d4706df` | Dispatches | Bytes per dispatch |
 | --- | ---: | ---: |
 | Same dimensions | 9,560 | 0 |
 | Height only | 50,119 | 4 |
 | Grid to list or list to grid | 2,785 | 12 |
 
-To reproduce the command totals with a local ROM, run the following from the repository root. Compare `terrain_dispatch_bytes` with `12 × terrain_dispatches`. The player excludes warmup from both counters.
+To reproduce these earlier totals with a local ROM, run the following from the repository root at `d4706df`. Compare `terrain_dispatch_bytes` with `12 × terrain_dispatches`. The player excludes warmup from both counters.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route tower3-run --frames 68854 \

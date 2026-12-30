@@ -548,7 +548,12 @@ struct Slot {
     Target lcd;
     vk::Extent2D lcdSize;
     bool lcdReady = false;
-    TerrainDamage::TileCache tileCache;
+    struct {
+        TerrainDamage::TileCache cache;
+        // Both words can be zero on the first list. Use values outside
+        // the range of a 32x24 tile grid until each word is written.
+        TerrainDamage::TileHeader header{~0u, ~0u};
+    } tileList;
     // The indirect command lives beyond the shared geometry range, so
     // it survives a geometry pass even when the tile list does not.
     vk::DispatchIndirectCommand terrainDispatch{};
@@ -1695,22 +1700,28 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
     if (std::any_of(rows.begin() + prefix, rows.end(), [](auto bits) { return bits != 0; })) {
         TileList ids;
         auto *base = slot.upload.mapped + vramSize;
-        auto previous = slot.tileCache.header();
-        // A first list can have a zero header if only the top band
-        // is active. Geometry resets both cached counts to zero.
-        auto end = slot.tileCache.ends[0];
+        auto &previous = slot.tileList.header;
         std::span<std::byte, sizeof(TileList)> mapped(base + listOffset, sizeof(TileList));
-        auto list = damage.prepareUpload(ids, slot.tileCache);
-        auto header = slot.tileCache.header();
-        if ((!end.tiles && !end.runs) || previous != header) {
-            std::memcpy(base + windowBytes, header.data(), sizeof(header));
-            stats.terrainIdBytes += sizeof(header);
+        auto list = damage.prepareUpload(ids, slot.tileList.cache);
+        auto header = slot.tileList.cache.header();
+        // The number of groups in runs and the band ends for single
+        // tiles change independently. Compare against this slot's copy.
+        for (unsigned i = 0; i < header.size(); ++i) {
+            if (previous[i] != header[i]) {
+                std::memcpy(base + windowBytes + i * sizeof(header[i]), &header[i], sizeof(header[i]));
+                previous[i] = header[i];
+                stats.terrainIdBytes += sizeof(header[i]);
+            }
         }
         auto bytes = list.count - list.first;
-        std::memcpy(mapped.data() + list.first, ids.data() + list.first, bytes);
+        if (bytes) {
+            std::memcpy(mapped.data() + list.first, ids.data() + list.first, bytes);
+        }
         auto runStart = TerrainDamage::runOffset + list.firstRun;
         auto runs = list.runCount - list.firstRun;
-        std::memcpy(mapped.data() + runStart, ids.data() + runStart, runs);
+        if (runs) {
+            std::memcpy(mapped.data() + runStart, ids.data() + runStart, runs);
+        }
         stats.terrainIdBytes += bytes + runs;
         dispatch = vk::DispatchIndirectCommand{1, list.groups(), 1};
     } else if (!prefix) {
@@ -1761,18 +1772,25 @@ bool Vulkan::Impl::prepareTiles(Slot &slot, const TerrainDamage &damage, const T
             }
         }
     }
-    // Width selects grid or list addressing. Within either mode only
-    // the height can change. A zero cached width initializes all words.
+    // Depth stays one for the lifetime of this slot. Grid and list
+    // dispatches can have the same height, even when the width changes.
     auto &saved = slot.terrainDispatch;
     auto *command = slot.upload.mapped + dispatchOffset;
-    if (saved.x != dispatch.x) {
+    if (!saved.x) {
         std::memcpy(command, &dispatch, sizeof(dispatch));
         saved = dispatch;
         stats.terrainDispatchBytes += sizeof(dispatch);
-    } else if (saved.y != dispatch.y) {
-        std::memcpy(command + offsetof(vk::DispatchIndirectCommand, y), &dispatch.y, sizeof(dispatch.y));
-        saved.y = dispatch.y;
-        stats.terrainDispatchBytes += sizeof(dispatch.y);
+    } else {
+        if (saved.x != dispatch.x) {
+            std::memcpy(command + offsetof(vk::DispatchIndirectCommand, x), &dispatch.x, sizeof(dispatch.x));
+            saved.x = dispatch.x;
+            stats.terrainDispatchBytes += sizeof(dispatch.x);
+        }
+        if (saved.y != dispatch.y) {
+            std::memcpy(command + offsetof(vk::DispatchIndirectCommand, y), &dispatch.y, sizeof(dispatch.y));
+            saved.y = dispatch.y;
+            stats.terrainDispatchBytes += sizeof(dispatch.y);
+        }
     }
     ++stats.terrainDispatches;
     stats.terrainGroups += dispatch.x * dispatch.y;
@@ -2053,7 +2071,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             if (swapchain) {
                 swapchain->invalidateWork(next);
             }
-            slot.tileCache = {};
+            slot.tileList = {};
             slot.projectionValid = false;
         }
     }

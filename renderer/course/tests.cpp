@@ -2029,11 +2029,26 @@ static void pixels() {
         gpu.submitTerrain(view, true, {}, i % 2 ? top : strip);
         CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
         if (i >= 3) {
-            CHECK(gpu.terrainStats().terrainDispatchBytes == before + 12);
+            // The depth was initialized on the first lap.
+            CHECK(gpu.terrainStats().terrainDispatchBytes == before + 8);
         }
     }
     CHECK(gpu.terrainStats().terrainGroups - reuse.terrainGroups == 32 * 12);
     CHECK(gpu.terrainStats().reusedCommands >= reuse.reusedCommands + 9);
+    // Changing from a 32x1 grid to a single listed tile and back
+    // leaves the height and depth intact on all three slots.
+    for (int i = 0; i < 3; ++i) {
+        gpu.submitTerrain(hud, true, {}, top);
+    }
+    g3::TerrainDamage single;
+    single.tiles[0] = 1;
+    for (int i = 0; i < 6; ++i) {
+        auto before = gpu.terrainStats().terrainDispatchBytes;
+        hud.setCounters(i % 2 ? 27 : 28, 400);
+        gpu.submitTerrain(hud, true, {}, i < 3 ? single : top);
+        CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+        CHECK(gpu.terrainStats().terrainDispatchBytes == before + 4);
+    }
     // Three slots retain a full bottom row and a sparse row above it.
     // Only the changed HUD row needs another upload on the next lap.
     g3::TerrainDamage ground;
@@ -2083,8 +2098,40 @@ static void pixels() {
     CHECK(gpu.terrainStats().terrainIdBytes - bytes == 3 * (4 + 8 + sizeof(g3::TerrainDamage::TileHeader)));
     // Geometry left the commands intact. Only the slot that drew the
     // full grid above must switch back to the list shape.
-    CHECK(gpu.terrainStats().terrainDispatchBytes - dispatch.terrainDispatchBytes == 12);
+    CHECK(gpu.terrainStats().terrainDispatchBytes - dispatch.terrainDispatchBytes == 8);
     CHECK(gpu.terrainStats().terrainProjectionBytes - projection >= 3 * 200);
+
+    // Alter the run count, then the single-tile band ends, then both.
+    // Each slot keeps the bottom two rows. Check every header transition
+    // and a second lap where only the HUD contents change.
+    auto checkHeader = [&](unsigned singles, unsigned runs, unsigned words) {
+        auto start = gpu.terrainStats().terrainIdBytes;
+        for (unsigned i = 0; i < 6; ++i) {
+            hud.setCounters(i % 2 ? 27 : 28, 400);
+            gpu.submitTerrain(hud, true, {}, ground);
+            CHECK(rgb(0) == (i % 2 ? (251u << 8) : 0u));
+            auto written = std::min(i + 1, 3u) * (singles + runs + 4 * words);
+            CHECK(gpu.terrainStats().terrainIdBytes - start == written);
+        }
+    };
+    ground.tiles[0] = 0xf3;
+    checkHeader(2, 1, 1);
+    ground.tiles[11] = 1;
+    checkHeader(3, 1, 1);
+    ground.tiles[11] = 15;
+    checkHeader(2, 2, 2);
+    ground.tiles[11] = 0;
+    checkHeader(2, 1, 1);
+    ground.tiles[0] = 3;
+    checkHeader(2, 0, 1);
+    // A lone top-band tile gives two zero header words. After geometry
+    // neither word is resident, even though the new counts are zero.
+    for (int i = 0; i < 3; ++i) {
+        gpu.submit({unrelated, {}, {}, 0, 0});
+    }
+    ground = single;
+    checkHeader(1, 0, 2);
+
     // Insert and remove a draw on either side of a stationary actor.
     // Only the lower-right tile changes on each insertion and removal.
     for (int i = 0; i < 3; ++i) {
