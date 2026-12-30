@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-5-1-snow) clears 22 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and one in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 64 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-5-2-ice-cave) clears 23 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3 and two in World 5. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 63 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1325,6 +1325,29 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 5-2 ice cave
+
+Press Enter after clearing 5-1 or start in 5-2. Walk right into the entrance pipe. Ice changes how quickly Mario starts, turns and stops. After the checkpoint, build up speed before holding Down to coast under the low bricks. Keep crouching until the overhead beetle passes. At the far right, jump into the ceiling pipe while holding Up.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-2
+build/linux/course/g3_course --rom "$rom" --play --route frost --frames 3095 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route frost-run --frames 91604 --skip-unchanged
+build/linux/course/g3_course_tests --verify-frost "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-frost "$rom" --scale 4 --compact
+```
+
+The [native simulation](movement.cpp) advances [Spiky Beetles](../../src/ov068/toge_met_body.cpp) by a quarter pixel per tick. On this cave's rectangular tile edges, their 14-pixel path spans at most one corner. Two straight segments give the midpoint and tangent for the collision box. The [Vulkan actor shader](../shaders/actor.vert) applies the same turn to a resident mesh. The [table extractor](port.py) reads crouching probes from [SlotPlayer](../../src/ov010/slot_player.cpp).
+
+Both replays cross the checkpoint and take the normal flag with two stomps, zero deaths and a 17,550-point time bonus. The controller tests also miss a jump on purpose and check the restart in the cave.
+
+| Replay | Ticks | Start | At the flag |
+| --- | ---: | --- | --- |
+| `frost` | 3,095 | World 5-2 | Small, 2 coins |
+| `frost-run` | 91,604 | World 1-1 | Super, 56 coins, 18 Star Coins |
+
+The two replays cover the normal flag. The secret exit, bonus room, hidden blocks, carrying the springboard and exact DS animation and collision timing still need work. The image checks compare incremental rendering with full native redraws.
 
 ### World 5-1 snow
 

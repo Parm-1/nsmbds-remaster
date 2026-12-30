@@ -141,6 +141,8 @@ consteval auto coinContacts(const TileBoundsRecord (&bounds)[4]) {
     }
     return cells;
 }
+constexpr auto squatContacts = coinContacts(gSquatBoundsSetRow0);
+constexpr auto bigSquatContacts = coinContacts(gSquatBoundsSetRows1256);
 constexpr auto smallContacts = coinContacts(gPowerBoundsSetRow0);
 constexpr auto largeContacts = coinContacts(gPowerBoundsSetRows1256);
 constexpr auto swimContacts = coinContacts(gSwimBoundsSetRow0);
@@ -174,7 +176,7 @@ int flatAcceleration(int speed, Controls key, bool ground) {
 // takeoff the target and step switch to air values, while the incline
 // still affects acceleration and displacement for this one tick.
 int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAngle = 0, bool spinning = false,
-               bool reverseOnLine = false) {
+               bool reverseOnLine = false, bool ice = false) {
     const auto &a = gAccelerationTable;
     int target = key.direction * (spinning ? 0x1800 : key.run ? stats.mRunSpeed : stats.mNoRunSpeed);
     // On level ground and in free flight a runner at target speed
@@ -220,6 +222,17 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
             factor = scaled(factor, gSlopeClassScales[gSlopeClassByShape[shape]]);
         }
         delta = scaled(delta, factor);
+    }
+    // SlotPlayer::ScaleAccelerationBySpeedSigns. Preserve the original
+    // fixed-point rounding, including the small final coast on release.
+    if (ice) {
+        if (!target) {
+            delta = v < 0x800 ? 0x10 : scaled(delta, 0x600);
+        } else if (speed && (speed ^ target) < 0) {
+            delta = scaled(delta, v < stats.mNoRunSpeed ? 0x200 : 0x600);
+        } else if (v < 0x800) {
+            delta = scaled(delta, 0x400);
+        }
     }
     return speed + std::clamp(target - speed, -delta, delta);
 }
@@ -360,6 +373,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.treetops = course->treetopsCourse();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
+    roomRules.iceCave = course->iceCave();
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
@@ -411,7 +425,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     door = {};
     cannon = {};
-    downHeld = slipping = slideFall = false;
+    downHeld = slipping = slideFall = crouched = false;
     slipDelay = 0;
     slideDrop = 0;
     slideBoost = false;
@@ -454,6 +468,9 @@ void Stage::place(const Course::Entrance *entry) {
     // underwater room on the clean USA route. Coin pulses, currents
     // and every third Blooper ascent advance this same stream.
     underwaterRandom.state = course->reefCourse() && course->underwater ? 0x1ce22c8c : 0xdec48d95;
+    beetles.clear();
+    beetleSpawned.assign(course->beetles.size(), false);
+    firstBeetle = 0;
     swoopers.clear();
     swoopers.reserve(course->swoopers.size());
     for (auto at : course->swoopers) {
@@ -640,15 +657,16 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
-    roomRules.sewerActors = roomRules.sewer || course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty();
+    roomRules.sewerActors = roomRules.sewer || roomRules.iceCave || !swoopers.empty() || course->waterSwitch ||
+                            roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms = course->snow || roomRules.skewers || course->jumpBoard || !squares.empty() ||
                            course->pendulum || !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() ||
                            !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
-    roomRules.contactEnemies = course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
-                               !swoopers.empty() || !groundPlants.empty();
+    roomRules.contactEnemies = !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
+                               course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     ring = {};
     for (auto coin : course->starCoins) {
@@ -2267,7 +2285,10 @@ static bool touchesCoin(const Body &player, const Body &b, const TileBoundsRecor
 
 void Stage::advanceAngledCoins(Course::ViewOrigin view) {
     int left = view.x;
-    auto bounds = form != Form::Small ? gPowerBoundsSetRows1256 : swimming ? gSwimBoundsSetRow0 : gPowerBoundsSetRow0;
+    auto bounds = crouched              ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)
+                  : form != Form::Small ? gPowerBoundsSetRows1256
+                  : swimming            ? gSwimBoundsSetRow0
+                                        : gPowerBoundsSetRow0;
     bool emit = false;
     advanceAndErase(angledCoins, [&](MovingCoin &coin) {
         auto &b = coin.body;
@@ -3148,6 +3169,12 @@ static unsigned cellFlags(const Course &room, int column, int row, unsigned id) 
     }
     return id < 0x600 ? room.terrain.flags[id] : 0;
 }
+int Stage::height() const {
+    if (crouched) {
+        return (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[1].mThirdValues[0];
+    }
+    return (form == Form::Small ? 16 : 27) * Body::unit;
+}
 unsigned Stage::flags(int x, int y) const {
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
@@ -3548,9 +3575,11 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     constexpr bool centerFoot = kind == Probes::CenterFoot || flung;
     const int side = (flung ? 8 : centerFoot ? 6 : 7) * unit, foot = 5 * unit;
     int height = controlled ? this->height() : 16 * unit;
-    int upper = controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
-                : controlled && swimming          ? gSwimBoundsSetRow0[2].mSecond
-                                                  : gPowerBoundsSetRow0[2].mSecond;
+    int upper = controlled && crouched
+                    ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[2].mSecond
+                : controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
+                : controlled && swimming            ? gSwimBoundsSetRow0[2].mSecond
+                                                    : gPowerBoundsSetRow0[2].mSecond;
     int dx = b.vx < 0 ? -1 : 1;
     // WorldObject::AdvancePosAlongAngle projects the step, preserving
     // the scalar speed for the next tick and for jump-speed selection.
@@ -4741,6 +4770,136 @@ std::array<std::int16_t, 2> fixedTurn(std::uint16_t angle) {
     return turnAt(angle);
 }
 
+// TogeMetBody compares two points 56 quarter-pixel steps apart and
+// positions the feet halfway along that path. A 14-pixel span on the
+// cave's tile edges can cross at most one corner. Keep its two runs
+// instead of copying all 64 samples of the original circular buffer.
+namespace {
+// Only 55 intermediate tilts occur. Resolve the decomp's
+// seven-bit FX_Atan2Idx ratio at compile time.
+constexpr auto beetleTilt = [] {
+    std::array<int, 56> result{};
+    for (int p = 1; p < 56; ++p) {
+        int q = 56 - p;
+        int tilt = FX_AtanIdxTable_[128 * std::min(p, q) / std::max(p, q)];
+        result[p] = p > q ? 0x4000 - tilt : tilt;
+    }
+    return result;
+}();
+constexpr int beetleStep = Body::unit / 4;
+constexpr int alongX[]{beetleStep, 0, -beetleStep, 0};
+constexpr int alongY[]{0, -beetleStep, 0, beetleStep};
+} // namespace
+void SpikyBeetle::reverse() {
+    int previous = (side - turn) & 3;
+    headX -= direction * (alongX[side] * progress + alongX[previous] * (56 - progress));
+    headY -= direction * (alongY[side] * progress + alongY[previous] * (56 - progress));
+    direction = -direction;
+    side = previous;
+    if (turn) {
+        turn = -turn;
+        progress = 56 - progress;
+    }
+    pause = 16;
+}
+void Stage::advanceBeetles(int viewX, int halfWidth, int halfHeight) {
+    auto &spawns = course->beetles;
+    while (firstBeetle && spawns[firstBeetle - 1].x >= viewX - 48) {
+        --firstBeetle;
+    }
+    while (firstBeetle < spawns.size() && spawns[firstBeetle].x < viewX - 48) {
+        ++firstBeetle;
+    }
+    for (size_t i = firstBeetle; i < spawns.size() && spawns[i].x <= viewX + 304; ++i) {
+        if (beetleSpawned[i]) {
+            continue;
+        }
+        const auto [x, y, side, dir] = spawns[i];
+        int hx = x * unit + dir * 28 * alongX[side], hy = y * unit + dir * 28 * alongY[side];
+        beetleSpawned[i] = true;
+        if (flags(hx - alongY[side], hy + alongX[side]) & 0x08190000) {
+            auto &a = beetles.emplace_back();
+            a.headX = hx;
+            a.headY = hy;
+            a.side = side;
+            a.direction = dir;
+            a.spawn = i;
+        }
+    }
+    std::erase_if(beetles, [&](SpikyBeetle &a) {
+        if (a.pause) {
+            --a.pause;
+        } else {
+            int dir = a.direction;
+            int dx = alongX[a.side], dy = alongY[a.side];
+            if (!((dx ? a.headX : a.headY) & (tileSize - 1))) {
+                // Test the outside cell first for an inside corner, then
+                // wrap around the end of the support if the next cell is air.
+                int x = a.headX + dir * dx, y = a.headY + dir * dy;
+                if (flags(x + dy, y - dx) & 0x08190000) {
+                    a.turn = dir;
+                } else if (!(flags(x - dy, y + dx) & 0x88b90000)) {
+                    a.turn = -dir;
+                }
+                a.side = (a.side + a.turn) & 3;
+                dx = alongX[a.side];
+                dy = alongY[a.side];
+            }
+            a.headX += dir * dx;
+            a.headY += dir * dy;
+            if (a.turn && ++a.progress == 56) {
+                a.progress = a.turn = 0;
+            }
+            int previous = (a.side - a.turn) & 3;
+            int back = std::max(0, 28 - a.progress);
+            a.body.x = a.headX - dir * (dx * (28 - back) + alongX[previous] * back);
+            a.body.y = a.headY - dir * (dy * (28 - back) + alongY[previous] * back);
+            if (a.body.column() < viewX - 64 || a.body.column() > viewX + 320) {
+                beetleSpawned[a.spawn] = false;
+                return true;
+            }
+            int angle = previous * 0x4000;
+            angle += a.turn * beetleTilt[a.progress];
+            a.rotation = turnAt(angle);
+            a.centerX = a.body.x - 8 * a.rotation[1];
+            a.centerY = a.body.y - 8 * a.rotation[0];
+        }
+        if (++a.frame == 30) {
+            a.frame = 0;
+        }
+        if (std::abs(player.x - a.centerX) < halfWidth + 6 * unit && player.y > a.centerY - 6 * unit &&
+            player.y - 2 * halfHeight < a.centerY + 6 * unit) {
+            if (star) {
+                return true;
+            }
+            if (!deathTicks && !transform) {
+                hitHazard();
+            }
+        }
+        return false;
+    });
+    for (size_t i = 0; i < beetles.size(); ++i) {
+        auto &a = beetles[i];
+        for (size_t j = 0; j < i; ++j) {
+            auto &b = beetles[j];
+            int dx = b.centerX - a.centerX, dy = b.centerY - a.centerY;
+            if (std::abs(dx) >= 12 * unit || std::abs(dy) >= 12 * unit) {
+                continue;
+            }
+            auto approaching = [&](const SpikyBeetle &e) {
+                return e.direction *
+                       ((e.side & 1) ? dy * (alongY[e.side] / beetleStep) : dx * (alongX[e.side] / beetleStep));
+            };
+            if (!a.pause && approaching(a) > 0) {
+                a.reverse();
+            }
+            if (!b.pause && approaching(b) < 0) {
+                b.reverse();
+            }
+        }
+    }
+}
+
 // TileMapView::AdvanceToNextPathPoint projects the current node's
 // rates onto the next segment. Resolve the direction once per bend.
 void PathScroll::select(std::span<const Course::ScrollPoint> points) {
@@ -5838,7 +5997,10 @@ void Stage::addCoin() {
 
 void Stage::collectCoins(int contactX, int contactY) {
     auto &p = player;
-    const auto &contacts = form != Form::Small ? largeContacts : swimming ? swimContacts : smallContacts;
+    const auto &contacts = crouched              ? (form == Form::Small ? squatContacts : bigSquatContacts)
+                           : form != Form::Small ? largeContacts
+                           : swimming            ? swimContacts
+                                                 : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
@@ -7658,8 +7820,22 @@ void Stage::step(Controls input) {
     }
     bool climbing = roomRules.nets && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
     bool controlled = climbing || guided;
-    bool pounding = !controlled && !pendulum.grip && !jumpBoard.timer && !hanging && !submerged && !spinning &&
-                    !dropping && advancePound(input);
+    if (roomRules.iceCave) {
+        // Probe pipe entrances first. Once inside a low passage the
+        // standing side and head probes must clear before rising.
+        if (crouched && input.vertical <= 0) {
+            int top = p.y - (form == Form::Small ? 16 : 27) * unit;
+            if (!((flags(p.x - 7 * unit, top) | flags(p.x + 7 * unit, top)) & solid)) {
+                crouched = false;
+            }
+        }
+        if (input.vertical > 0 && p.grounded && floorShape == flat && !controlled && !jumpBoard.timer &&
+            pound.phase == GroundPound::Phase::None) {
+            crouched = true;
+        }
+    }
+    bool pounding = !crouched && !controlled && !pendulum.grip && !jumpBoard.timer && !hanging && !submerged &&
+                    !spinning && !dropping && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -7719,6 +7895,12 @@ void Stage::step(Controls input) {
         } else {
             p.vy = gravity(p.vy, false);
         }
+    } else if (crouched && p.grounded && !pressed) {
+        // AdvanceSquat coasts toward rest, including ice friction.
+        bool ice = (flags(p.x, p.y) & 0xf000) == 0x1000;
+        p.vx = accelerate(p.vx, {}, true, flat, 0, false, false, ice);
+        p.vy = gravity(p.vy, false);
+        skidding = false;
     } else if (slipping && p.grounded) {
         int target = floorShape == flat ? 0 : (slopeSteps[floorShape].sine < 0 ? 4 : -4) * unit;
         int delta = floorShape == flat ? gAccelerationTable.mInAirBrakeAcceleration
@@ -7823,12 +8005,16 @@ void Stage::step(Controls input) {
                 forcedRise = ropeJump;
             }
         }
+        bool ice = roomRules.iceCave && p.grounded && !riding && p.vy >= 0 && (flags(p.x, p.y) & 0xf000) == 0x1000;
         if (skidding && p.grounded && p.vy >= 0) {
             // The first grounded step after a fast slide brakes toward
             // run speed before the slower turn animation takes over.
             int brake = std::abs(p.vx) > stats.mRunSpeed && course->stairs.event
                             ? gAccelerationTable.mBrakeAcceleration << 2
                             : gAccelerationTable.mTurnAcceleration;
+            if (ice) {
+                brake = scaled(brake, 0x600);
+            }
             p.vx -= std::clamp(p.vx, -brake, brake);
             if (!p.vx) {
                 skidding = false;
@@ -7839,6 +8025,9 @@ void Stage::step(Controls input) {
                    p.vy >= 0) {
             int brake = turnTicks == 3 ? gAccelerationTable.mDefaultAcceleration
                                        : gAccelerationTable.mAgainstFacingAcceleration;
+            if (ice) {
+                brake = scaled(brake, 0x300);
+            }
             if (riding && roomRules.battery && floorShape != flat) {
                 brake = scaled(brake, gSlopeBrakeScales[floorShape][p.vx < 0]);
             }
@@ -7872,7 +8061,7 @@ void Stage::step(Controls input) {
         } else {
             turnTicks = turned = 0;
             p.vx = accelerate(p.vx, input, p.grounded && p.vy >= 0, p.grounded ? floorShape : flat,
-                              riding ? boardAngle : 0, false, riding && roomRules.battery);
+                              riding ? boardAngle : 0, false, riding && roomRules.battery, ice);
         }
         if (startFall) {
             p.vy = 0;
@@ -8046,7 +8235,9 @@ void Stage::step(Controls input) {
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact =
                 before.vx * input.direction > 0 && (before.x + before.vx != p.x || (roomRules.battery && !p.vx));
-            int upperProbe = roomRules.insetProbes ? (form == Form::Small ? 11 : 19) * unit : height();
+            int upperProbe = crouched ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[2].mSecond
+                             : roomRules.insetProbes ? (form == Form::Small ? 11 : 19) * unit
+                                                     : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
                 wallGrace =
@@ -8427,7 +8618,7 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.contactEnemies) {
-        const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &box = crouched || form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
         if (!swoopers.empty() || !groundPlants.empty()) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
         }
@@ -8440,6 +8631,9 @@ void Stage::step(Controls input) {
         if (course->boomerangBro) {
             advanceThrower(old.x, box.halfWidth, box.halfHeight, diving);
         }
+        if (!course->beetles.empty()) {
+            advanceBeetles(old.x, box.halfWidth, box.halfHeight);
+        }
         if (!spiked.empty()) {
             advanceSpiked(old.x, box.halfWidth, box.halfHeight);
         }
@@ -8448,7 +8642,7 @@ void Stage::step(Controls input) {
         }
     }
     bool died = false;
-    advanceAndErase(enemies, [&](Walker &e) {
+    auto updateWalker = [&](Walker &e) {
         bool dunes = roomRules.dune;
         // Backtracking past the active margin can release the newest
         // spawn. Re-arm its cursor so a second approach starts afresh.
@@ -8527,7 +8721,10 @@ void Stage::step(Controls input) {
         }
         died = true;
         return false;
-    });
+    };
+    if (!enemies.empty()) {
+        advanceAndErase(enemies, updateWalker);
+    }
     // Newly visible actors stay at their spawn point for one update.
     if (roomRules.deferredSpawn &&
         (old.x >= nextActorX || (firstWalker && old.x - 56 <= course->walkers[firstWalker - 1].x))) {

@@ -1215,7 +1215,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
-    bool winterRoom = false, hasHammer = false, hasThrower = false, hasBellows = false, shootingPlants = false;
+    bool hasBeetles = false, hasBats = false, winterRoom = false, hasHammer = false, hasThrower = false,
+         hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
@@ -1225,6 +1226,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             nets |= room->netTower();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
+            hasBats |= !room->swoopers.empty();
+            hasBeetles |= !room->beetles.empty();
             stairs |= !room->stairs.cells.empty();
             groundPlants |= !room->groundPlants.empty();
             shootingPlants |= !room->shootingPoses.empty();
@@ -1319,7 +1322,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
                     room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->groundPlants.size() +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->groundPlants.size() +
                     (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -1342,7 +1345,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     Cache cache;
     // The two models share their TEX0 banks. Only the larger body
     // uses joint 8 as the initial matrix for its display list.
-    auto poses = [&](Character &character, bool big) {
+    auto poses = [&](Character &character, bool big, bool squatOnly = false) {
         Model body(bodyData, !big, bodyBank), head(headData, !big, headBank);
         auto player = [&](Bytes data, unsigned clip, unsigned tick, Pose::View view = Pose::View::Player) {
             Pose p(view);
@@ -1354,6 +1357,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             head.shape(p, 15, !big, 4);
             return cache.append(p, big ? 2.f : 1.125f);
         };
+        if (squatOnly) {
+            character.stoop = player(motion, 14, 0);
+            return;
+        }
         character.idle = big ? player(running, 1, 0) : player(motion, 35, 0);
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
@@ -1925,7 +1932,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     bool hasWater = std::ranges::any_of(surfaces, [](auto pool) { return pool; });
-    if (chute || dunes || groundPlants || hasWater || waterSwitch || sandRoom) {
+    if (chute || hasBats || dunes || groundPlants || hasWater || waterSwitch || sandRoom) {
         sewer = std::make_unique<Sewer>();
         if (dunes) {
             sewer->dune = cache.dune(gpu, cart.file(FILE_ENEMY_I_SUNA_NSBTX), dunes);
@@ -1953,7 +1960,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (chute) {
+    if (hasBats) {
         // The hanging and flying meshes use different skeletons. Bake a
         // small set of poses once. Yaw stays in the instance for actor.vert.
         Model perch(gpu, cart.file(FILE_ENEMY_BASABASA_WAIT_NSBMD), 0, 0x5e800, 0x15400);
@@ -2759,6 +2766,27 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
         }
     }
+    if (hasBeetles) {
+        poses(small, false, true);
+        poses(large, true, true);
+        Model model(gpu, cart.file(FILE_ENEMY_TOGE_MET_BODY_NSBMD), 0, 0x3900, 0xc10);
+        auto clip = Resource{cart.file(FILE_ENEMY_MET_NSBCA)}.at(20).item(0);
+        constexpr unsigned parents[]{0, 0, 1, 2, 2, 2, 2, 2};
+        beetleFrames.resize(30);
+        bakeClip(beetleFrames, clip, Pose::View::Walker, parents, true, [&](Pose &pose) {
+            // The shell and legs restore slots 0..4, assigned to
+            // joints 2..6 by the model. The head uses joint 7 directly.
+            for (unsigned slot = 0; slot < 5; ++slot) {
+                pose.send(0x14, slot + 2);
+                pose.send(0x13, slot);
+            }
+            model.shape(pose, 0, 1, 1, 0xf0000);
+            model.shape(pose, 7, 0, 0, 0xf0000);
+            auto mesh = cache.append(pose, 1.f);
+            mesh.rotateZ = true;
+            return mesh;
+        });
+    }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
 g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
@@ -3377,6 +3405,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         pose = character.spin;
         pose.turn = fixedTurn(stage.spin.angle);
     }
+    if (stage.crouched) {
+        pose = character.stoop;
+    }
     if (stage.slipping) {
         pose = character.slip;
         pose.rotateZ = true;
@@ -3796,6 +3827,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8) * Body::unit, y * Body::unit}, 1, depth);
     }
     if (stage.hasSewerActors()) {
+        for (const auto &a : stage.beetles) {
+            auto mesh = beetleFrames[a.frame];
+            mesh.turn = a.rotation;
+            // The shader mirrors the local X axis after applying the turn.
+            mesh.turn[1] *= a.direction;
+            add(mesh, a.body, a.direction, 0.44f);
+        }
         auto &room = stage.room();
         auto outside = [&](auto at, int x, int y) {
             return at.x + x <= int(view.x) || at.x >= int(view.x) + 256 + x || at.y + y <= int(view.y) ||

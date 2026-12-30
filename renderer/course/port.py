@@ -301,13 +301,13 @@ parts.append('return bandIndex; }')
 parts.append(select(contact, r'^static inline s32 ComputeTopSlopeDepth\(.*?^\}'))
 # Compile the original entry sensors with native tile and entrance lookups.
 # Each stance has foot, head, side and net contact probes. The swim
-# animation uses records 12..15 in SlotPlayer's bounds selection.
+# crouch animation uses records 4..7 and swimming uses 12..15 in SlotPlayer's bounds selection.
 for name in ['gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
     records = select(player, rf'^const PowerBoundsSet {name} = \{{\{{(.*?)^\}}\}};')
     rows = re.findall(r'\{([^{}]+)\}', records)
     if len(rows) < 16:
         raise SystemExit(f'Missing player sensors for {name}')
-    for label, first in ((name, 0), (name.replace('Power', 'Swim'), 12)):
+    for label, first in ((name, 0), (name.replace('Power', 'Squat'), 4), (name.replace('Power', 'Swim'), 12)):
         parts.append(f'constexpr TileBoundsRecord {label}[] = {{')
         for row in rows[first:first + 4]:
             fields, third = row.rsplit(',', 1)

@@ -8425,6 +8425,94 @@ static Address snowRoute(const Cartridge &cart, bool linked) {
     return s.room().address;
 }
 
+static Address frostRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{5, 2, 1});
+    if (linked) {
+        level.preloadNext(cart, 22);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::snowRunTicks; ++t) {
+            if (s.cleared() && Controls::startsNextCourse(t)) {
+                CHECK(s.advance());
+            }
+            s.step(Controls::snowRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.canAdvance() && s.advance());
+    }
+    CHECK(s.room().frostCourse() && s.room().viewId == 1);
+    unsigned hash = 2166136261u, sides = 0, bends = 0, duck = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::frostTicks; ++t) {
+        s.step(Controls::frost(t));
+        auto view = s.camera();
+        CHECK(!s.dying() && !s.deaths && !s.transform);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(view.x);
+        mix(view.y);
+        if (s.crouched) {
+            ++duck;
+        }
+        if (t == 600) {
+            const auto &cave = s.room();
+            CHECK(cave.iceCave() && cave.beetles.size() == 38 && s.swoopers.size() == 12 && s.plants.size() == 7);
+            CHECK(cave.starCoins.size() == 2 && cave.jumpBoard && cave.jumpBoard->x == 1984 && cave.checkpoint);
+        }
+        if (t == 1895 && linked) {
+            // Releasing Down with the standing probes still inside the
+            // brick ledge cannot raise the player through its underside.
+            auto released = s;
+            released.step({1, true, false});
+            CHECK(released.crouched && released.player.x > s.player.x);
+        }
+        for (const auto &a : s.beetles) {
+            sides |= 1u << a.side;
+            bends += a.turn != 0;
+
+            mix(a.body.x);
+            mix(a.body.y);
+            mix(a.centerX);
+            mix(a.centerY);
+            mix(a.frame);
+            mix(a.direction);
+        }
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(sides == 15 && duck == 52 && bends == (linked ? 2503u : 2538u));
+    CHECK(hash == (linked ? 0xd4a8e0c6u : 0x529d14fbu));
+    CHECK(s.cleared() && s.atCheckpoint() && s.transfers == 2 && !s.doors && !s.canAdvance());
+    CHECK(s.room().frostCourse() && s.room().viewId == 0 && s.room().address.area == 1);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.coins == (linked ? 56u : 2u));
+    CHECK(s.completedStars == (linked ? 18u : 0u) && !s.starCoinMask && s.stomps == 2);
+    CHECK(!s.seconds() && s.goal.timeBonus == 17550 && s.player.column() == 632 && s.player.row() == 944);
+    return s.room().address;
+}
+
+static void frostRetry(const Cartridge &cart) {
+    Level level(cart, {5, 2, 1});
+    Stage s(level);
+    // Miss the jump over the beetle after the checkpoint.
+    for (unsigned t = 0; t <= 1783; ++t) {
+        s.step(t < 1780 ? Controls::frost(t) : Controls{1, true, false});
+        CHECK(s.dying() == (t == 1783));
+    }
+    for (int i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(s.atCheckpoint() && s.room().iceCave() && s.deaths == 1 && !s.dying() && !s.crouched);
+    CHECK(s.player.column() == 2024 && s.player.row() == 480 && s.coins == 2 && s.beetles.empty());
+    s.restart();
+    // Restart resets the course state and retains the session death count.
+    CHECK(!s.atCheckpoint() && s.room().viewId == 1 && !s.coins && s.deaths == 1);
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8438,6 +8526,9 @@ static void courseCoverage(const Cartridge &cart) {
     snowBlockContacts(cart);
     snowRoute(cart, false);
     clears.push_back(snowRoute(cart, true));
+    frostRetry(cart);
+    frostRoute(cart, false);
+    clears.push_back(frostRoute(cart, true));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -8459,7 +8550,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=snow-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=frost-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 

@@ -497,6 +497,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.pipePlants.clear();
     c.arrows.clear();
     c.manholes.clear();
+    c.beetles.clear();
     c.swoopers.clear();
     c.currents.clear();
     c.angledCoins.clear();
@@ -690,7 +691,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Coin::TryInitOnCreate and StarCoin::TryInitOnCreate use different depth fields.
         // Only placed coins with depth index one belong to the far side.
-        if ((c.sewerRoom() || c.netTower()) && word(entry, 0) == 0x39 && !word(entry, 6) &&
+        if ((c.sewerRoom() || c.netTower() || c.iceCave()) && word(entry, 0) == 0x39 && !word(entry, 6) &&
             (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) {
             require(placed < 32, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
@@ -864,6 +865,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                                      gLiftPauseFrameCounts[speed], word(entry, 6) ? 1u << (word(entry, 6) - 1) : 0});
             }
         }
+        if (c.iceCave() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0xdb && !(param & ~0x31u)) {
+                // Store the contact on the tile boundary. The DS places
+                // underside and left-edge probes one pixel inside the cell.
+                int side = (param >> 4) & 3;
+                constexpr int dx[]{8, 16, 8, 0}, dy[]{16, 8, 0, 8};
+                c.beetles.push_back({x + dx[side], y + dy[side], side, (param & 1) ? -1 : 1});
+            } else if (kind == 0x21 && param == 0x10) {
+                c.jumpBoard = {x + 16, y + 16};
+            }
+        }
         if (c.wheelRoom() && kind == 0x21 && !word(entry, 6) && !dword(entry, 8)) {
             c.jumpBoard = {x + 8, y + 16};
         }
@@ -973,7 +986,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
         }
-        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom()) && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave()) && !word(entry, 6) &&
+            !dword(entry, 8)) {
             if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && c.skyLiftCourse())) {
                 bool giant = kind == 0x7a;
                 c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant, kind == 0x7b});
@@ -1007,7 +1021,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto param = dword(entry, 8);
             c.water = {y, int((param >> 8) & 255) * 16, int(param & 127) << 8, word(entry, 6), (param >> 16) & 31};
         }
-        if (c.sewerRoom() && !word(entry, 6)) {
+        if ((c.sewerRoom() || c.iceCave()) && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0x75 && settings == 0x1010) {
                 c.cameraFence = {x, y};
@@ -1247,6 +1261,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // A forward-only camera crosses each activation edge once.
         std::ranges::sort(c.lifts, {}, &Course::Lift::activationX);
     }
+    std::ranges::sort(c.beetles, {}, &Course::BeetleSpawn::x);
     std::ranges::sort(c.skewers, {}, &Course::Skewer::x);
     std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
     if (!c.groundPlants.empty()) {
@@ -1536,6 +1551,8 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!following) {
         if (start().firstDesertCourse() || start().cloudCourse() || start().sewerCourse() || start().blockCourse()) {
             following = std::make_unique<Level>(cart, Address{2, address.course + 1, 1});
+        } else if (start().snowCourse()) {
+            following = std::make_unique<Level>(cart, Address{5, 2, 1});
         } else if (start().skewerHall()) {
             // ComputeNextWorldIndex(2) leads to world index 4.
             following = std::make_unique<Level>(cart, Address{5, 1, 1});

@@ -374,7 +374,7 @@ struct Controls {
                tick == cloudRunTicks || tick == drainRunTicks || tick == oasisRunTicks || tick == wheelsRunTicks ||
                tick == blocksRunTicks || tick == driftRunTicks || tick == mummyRunTicks || tick == coastRunTicks ||
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
-               tick == skipperRunTicks;
+               tick == skipperRunTicks || tick == snowRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -1473,6 +1473,28 @@ struct Controls {
     static Controls snowRun(unsigned t) {
         return t < skipperRunTicks ? skipperRun(t) : snow(t - skipperRunTicks);
     }
+    // Follow the normal route through 5-2. Wait for both sizes to
+    // finish each pipe transfer before accelerating away from the exit.
+    static constexpr unsigned frostTicks = 3095, frostRunTicks = snowRunTicks + frostTicks;
+    static Controls frost(unsigned t) {
+        auto hold = [t](unsigned first, unsigned end) { return t >= first && t < end; };
+        if (hold(115, 344) || hold(2228, 2500)) {
+            return {};
+        }
+        // Coast under the brick ledge and the beetle on the ice.
+        if (hold(1886, 1938)) {
+            return {0, true, false, 1};
+        }
+        bool jump = hold(559, 569) || hold(598, 613) || hold(659, 674) || hold(703, 708) || hold(806, 816) ||
+                    hold(830, 840) || hold(885, 890) || hold(952, 962) || hold(1021, 1026) || hold(1125, 1130) ||
+                    hold(1170, 1175) || hold(1335, 1345) || hold(1597, 1612) || hold(1698, 1718) || hold(1780, 1790) ||
+                    hold(1975, 1990) || hold(2027, 2047) || hold(2077, 2102) || hold(2124, 2129) || hold(2199, 2220) ||
+                    hold(2543, 2573) || hold(2578, 2598);
+        return {1, true, jump, hold(2188, 2228) ? -1 : 0};
+    }
+    static Controls frostRun(unsigned t) {
+        return t < snowRunTicks ? snowRun(t) : frost(t - snowRunTicks);
+    }
     // Double back to the lower timed door before the gallery closes.
     // Its outdoor view has the red flagpole.
     static constexpr unsigned shortcutTicks = 6512, shortcutRunTicks = lagoonRunTicks + shortcutTicks;
@@ -1796,6 +1818,16 @@ struct Fish {
     bool large = false, rising = false;
     unsigned school = 0; // One-based zone index. Placed fish have no owner.
     void advance(unsigned ticks);
+};
+struct SpikyBeetle {
+    Body body;
+    int headX, headY, side, direction;
+    int turn = 0, progress = 0;
+    int centerX = 0, centerY = 0;
+    std::array<std::int16_t, 2> rotation{};
+    unsigned frame = 0, pause = 0;
+    size_t spawn;
+    void reverse();
 };
 struct Swooper {
     enum Phase { Waiting, Dive, Turn, Rise, Gone } phase = Waiting;
@@ -2401,7 +2433,7 @@ class Stage {
         bool opening, deferredSpawn, lead, walkingBounds, followHeight, insetProbes, aquatic, movingPlatforms,
             contactEnemies, mechanisms, desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery,
             secondTower, holdSlide, lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight,
-            timedTerrain, rightStop, skewers;
+            timedTerrain, rightStop, skewers, iceCave;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterTimedDoor(const Body &before);
@@ -2507,6 +2539,7 @@ class Stage {
     void advanceSquares(int viewX, int viewY);
     void advanceHoppers(int viewX, const Body &before);
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
+    void advanceBeetles(int viewX, int halfWidth, int halfHeight);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
     void advanceIronBalls(int viewX);
     int touchBatteries(const Body &before);
@@ -2576,9 +2609,7 @@ class Stage {
     void updateStarCoins();
     void updateRing();
     void changeForm(Form target);
-    int height() const {
-        return (form == Form::Small ? 16 : 27) * Body::unit;
-    }
+    int height() const;
     unsigned deathTicks = 0, groundTimer = 0, exitProtection = 0, recovery = 0;
     bool submergedDeath = false;
     std::uint8_t growthDelay = 0;
@@ -2702,6 +2733,9 @@ public:
     std::vector<Blockhopper> hoppers;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
+    std::vector<SpikyBeetle> beetles;
+    std::vector<bool> beetleSpawned;
+    size_t firstBeetle = 0;
     std::vector<Swooper> swoopers;
     std::vector<WaterCurrent> currents;
     bool hasMushroomPlatforms() const {
@@ -2925,7 +2959,7 @@ public:
         unsigned frame = 0;
     } cannon;
     std::array<std::int16_t, 2> slideTurn() const;
-    bool slipping = false;
+    bool slipping = false, crouched = false;
     unsigned slideHits = 0;
     std::vector<bool> openManholes;
     // One byte per gate. 1 is contact, 2..17 open the flap, 18 holds it.

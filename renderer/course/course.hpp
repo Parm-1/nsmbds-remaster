@@ -52,6 +52,12 @@ struct Course {
     bool skyLiftCourse() const {
         return address.world == 2 && address.course == 6;
     }
+    bool frostCourse() const {
+        return address.world == 5 && address.course == 2;
+    }
+    bool iceCave() const {
+        return frostCourse() && address.area == 2;
+    }
     bool snowCourse() const {
         return address.world == 5 && address.course == 1 && address.area == 1;
     }
@@ -119,8 +125,8 @@ struct Course {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
-               ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || netArena() ||
-               (sewerCourse() && address.area == 1 && goal);
+               ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
+               netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -128,7 +134,8 @@ struct Course {
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
-               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse();
+               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
+               frostCourse();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -353,6 +360,10 @@ struct Course {
         bool hidden = false, retracts = false;
     };
     std::vector<SandSwitch> sandSwitches;
+    struct BeetleSpawn {
+        int x, y, side, direction;
+    };
+    std::vector<BeetleSpawn> beetles;
     std::vector<Spawn> manholes, swoopers;
     struct FishSpawn {
         int x, y;

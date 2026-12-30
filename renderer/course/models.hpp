@@ -29,7 +29,7 @@ class Models {
         std::array<g3::Actor, 3> grab{}, leap{};
         std::array<g3::Actor, 2> land{};
         std::array<g3::Actor, 5> celebrate{};
-        g3::Actor slide{}, slip{}, wait{};
+        g3::Actor slide{}, slip{}, wait{}, stoop{};
     } small, large;
     std::vector<g3::Actor> swimDeath;
     using Rising = std::array<g3::Actor, 16>;
@@ -68,6 +68,7 @@ class Models {
         std::vector<g3::Actor> shooting;
     };
     std::unique_ptr<Sewer> sewer;
+    std::vector<g3::Actor> beetleFrames;
     std::vector<g3::Actor> kelp;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     std::array<std::vector<g3::Actor>, 2> fish;
