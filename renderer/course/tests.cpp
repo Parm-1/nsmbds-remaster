@@ -2835,6 +2835,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool cloud = mode == "--verify-cloud";
     bool cloudRun = mode == "--verify-cloud-run";
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
+    bool shaft = mode == "--verify-shaft";
     bool tower5 = mode == "--verify-tower5" || mode == "--verify-tower5-run";
     bool glide = tower5 || mode == "--verify-glide" || mode == "--verify-glide-run";
     bool frost = glide || mode == "--verify-frost" || mode == "--verify-frost-run";
@@ -2915,8 +2916,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
-                    wheels || blocks || drift || iron || shore;
+    bool isolated = shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute ||
+                    oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -2932,11 +2933,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {snow && !fenceRun                                                          ? 5u
+    Level level(cart, {shaft || (snow && !fenceRun)                                               ? 5u
                        : shore || (treetops && !treetopsRun)                                      ? 3u
                        : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                   : 1u,
-                       tower5 && !fenceRun                      ? 9u
+                       shaft                                    ? 8u
+                       : tower5 && !fenceRun                    ? 9u
                        : glide && !fenceRun                     ? 3u
                        : frost && !fenceRun                     ? 2u
                        : snow && !fenceRun                      ? 1u
@@ -2952,7 +2954,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                        : chute                                  ? 3u
                        : cloud || (treetops && !treetopsRun)    ? 2u
                                                                 : 1u,
-                       1});
+                       shaft ? 2u : 1u});
     if (!isolated) {
         level.preloadNext(cart, tower5        ? 23
                                 : glide       ? 24
@@ -3008,7 +3010,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = tower5       ? (fenceRun ? Controls::tower5RunTicks : Controls::tower5Ticks)
+    auto ticks = shaft        ? Controls::shaftTicks
+                 : tower5     ? (fenceRun ? Controls::tower5RunTicks : Controls::tower5Ticks)
                  : glide      ? (fenceRun ? Controls::glideRunTicks : Controls::glideTicks)
                  : frost      ? (fenceRun ? Controls::frostRunTicks : Controls::frostTicks)
                  : snow       ? (fenceRun ? Controls::snowRunTicks : Controls::snowTicks)
@@ -3083,7 +3086,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit     ? Controls::summitTicks
                  : third      ? Controls::canopyTicks
                               : Controls::relayTicks;
-    auto controls = tower5       ? (fenceRun ? Controls::tower5Run : Controls::tower5)
+    auto controls = shaft        ? Controls::shaft
+                    : tower5     ? (fenceRun ? Controls::tower5Run : Controls::tower5)
                     : glide      ? (fenceRun ? Controls::glideRun : Controls::glide)
                     : frost      ? (fenceRun ? Controls::frostRun : Controls::frost)
                     : snow       ? (fenceRun ? Controls::snowRun : Controls::snow)
@@ -3236,6 +3240,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (shaft) {
+        CHECK(stage.room().winterHouse() && stage.room().ghostExit() && stage.room().goal->secret);
+        CHECK(stage.cleared() && stage.doors == 1 && stage.coins == 15 && !stage.deaths);
+        CHECK(stage.player.column() == 712 && stage.player.row() == 240);
     } else if (tower5) {
         CHECK(stage.room().liftArena() && stage.room().towerBoss && stage.boss.damage == 0x90);
         CHECK(stage.cleared() && !stage.deaths && !stage.seconds());
@@ -3701,6 +3709,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-gallery-run",
     "--verify-stairwell",
     "--verify-stairwell-run",
+    "--verify-shaft",
     "--verify-tower5",
     "--verify-tower5-run",
     "--verify-glide",

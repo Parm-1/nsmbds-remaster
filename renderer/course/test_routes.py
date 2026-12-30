@@ -463,6 +463,12 @@ haunt = route('haunt')
 haunt_run = route('haunt-run')
 snow = route('snow')
 snow_run = route('snow-run')
+shaft = route('shaft')
+assert len(shaft) == 2786 and route('shaft', '--course', '5-8-2') == shaft
+for start in ('5-8', '5-8-3'):
+    result = subprocess.run([*player, '--print-inputs', '--route', 'shaft', '--course', start],
+                            capture_output=True, text=True)
+    assert result.returncode != 0 and 'World 5-8-2' in result.stderr
 tower5 = route('tower5')
 tower5_run = route('tower5-run')
 glide = route('glide')
@@ -655,6 +661,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (gallery, 0xddc4a033), (gallery_run, 0x32db8a4c),
                        (stairwell, 0xcde098ad), (stairwell_run, 0x53f4cc72),
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
+                       (shaft, 0x9a00ba38),
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
                        (glide, 0x369db47d), (glide_run, 0xc1cbe392),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),

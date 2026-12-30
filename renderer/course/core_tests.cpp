@@ -8205,6 +8205,48 @@ static std::array<Address, 7> hauntRun(const Cartridge &cart) {
     return {exitAddress, coastExit, s.room().address, towerExit, lagoonExit, hauntExit, waterExit};
 }
 
+// No cartridge or graphics driver needed. This empty shaft includes
+// the full stop, which the secret exit replay leaves before reaching.
+static void shaftMotion() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 3072;
+    room->spawnX = 296;
+    room->spawnY = 1736;
+    room->startTime = 400;
+    room->shaftLift = {304, 1760};
+    Stage s(*room);
+    constexpr int unit = Body::unit;
+    s.player.x = 368 * unit;
+    s.step({});
+    CHECK(!s.onBoard() && !s.shaftLift.tick && s.shaftLift.y == 1760 * unit);
+
+    s.restart();
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned tick = 1; tick <= 2000; ++tick) {
+        s.step({});
+        const auto &lift = s.shaftLift;
+        CHECK(lift.tick == std::min(tick, 1965u));
+        mix(lift.y);
+        mix(lift.turn[0]);
+        mix(lift.turn[1]);
+        if (tick == 1) {
+            CHECK(s.onBoard() && lift.y == 1760 * unit + unit / 2);
+            CHECK(s.player.y == lift.y - 8 * unit);
+        } else if (tick == 696 || tick == 760) {
+            CHECK(lift.turn[0] == 2896 && lift.turn[1] == (tick == 696 ? -2896 : 2896));
+        } else if (tick == 1303) {
+            CHECK(!s.onBoard() && lift.y - s.player.y > 12 * unit);
+        } else if (tick == 1413 || tick == 2000) {
+            CHECK(s.onBoard() && s.player.y == lift.y - 8 * unit);
+        }
+    }
+    CHECK(hash == 0x224719ecu);
+    s.restart();
+    CHECK(!s.shaftLift.tick && s.shaftLift.y == 1760 * unit && !s.onBoard());
+}
+
 static void snowMechanics() {
     using Drift = Snowfield::Drift;
     Drift d;
@@ -8732,6 +8774,52 @@ static void tower5Retry(const Cartridge &cart) {
     CHECK(s.lifts.size() == 1 && s.lifts.front().started && s.onBoard() && s.camera().y == 2623);
 }
 
+// The second area also contains a separate view for the Star Coin
+// room. These tests exercise each doorway without counting a new
+// course clear until a replay links the original entrance to the flag.
+static void winterHouseRooms(const Cartridge &cart) {
+    Level main(cart, {5, 8, 1});
+    Stage s(main);
+    CHECK(main.size() == 3 && s.room().winterHouse() && s.room().shaftLift);
+    CHECK(s.room().shaftLift->x == 304 && s.room().shaftLift->y == 1760 && s.room().boos.size() == 2);
+    CHECK(!main.destination(2, 1, true));
+    auto enter = [&](int x, int y) {
+        s.player = {x * Body::unit, y * Body::unit, 0, 2 * Body::unit, true};
+        for (int t = 0; t < 320; ++t) {
+            s.step({0, true, false, t < 40 ? -1 : 0});
+        }
+    };
+    enter(32, 2480);
+    CHECK(s.doors == 1 && s.room().address.area == 2 && s.room().viewId == 2 && !s.room().shaftLift);
+    CHECK(s.room().starCoins.size() == 1 && s.room().starCoins.front().index == 1);
+    enter(896, 2544);
+    CHECK(s.doors == 2 && &s.room() == &main.start() && !s.shaftLift.tick);
+    enter(48, 592);
+    CHECK(s.doors == 3 && s.room().ghostExit() && s.room().goal && !s.room().goal->secret);
+
+    Level alternate(cart, {5, 8, 2});
+    Stage a(alternate);
+    CHECK(alternate.size() == 2 && a.room().viewId == 1 && a.room().shaftLift);
+    CHECK(a.room().shaftLift->x == 1168 && a.room().shaftLift->y == 1368);
+    CHECK(a.room().pumpkins.size() == 5 && a.room().boos.size() == 1);
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::shaftTicks; ++t) {
+        a.step(Controls::shaft(t));
+        CHECK(!a.dying() && !a.deaths && a.cleared() == (t + 1 == Controls::shaftTicks));
+        mix(a.player.x);
+        mix(a.player.y);
+        mix(a.camera().x);
+        mix(a.camera().y);
+        mix(a.shaftLift.tick);
+        mix(a.coins);
+    }
+    CHECK(hash == 0xaba52692u);
+    CHECK(a.room().ghostExit() && a.room().viewId == 1 && a.room().goal && a.room().goal->secret);
+    CHECK(a.doors == 1 && !a.transfers && a.coins == 15 && !a.starCoinMask && !a.canAdvance());
+    CHECK(a.goal.timeBonus == 17750 && a.goal.points == 400 && !a.shaftLift.tick);
+}
+
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
@@ -8748,6 +8836,7 @@ static void courseCoverage(const Cartridge &cart) {
     frostRetry(cart);
     frostRoute(cart, false);
     clears.push_back(frostRoute(cart, true));
+    winterHouseRooms(cart);
     tower5Retry(cart);
     tower5Route(cart, false);
     clears.push_back(tower5Route(cart, true));
@@ -10030,6 +10119,7 @@ int main(int argc, char **argv) {
     actorHistory();
     boardCoverage();
     curvedCoverage();
+    shaftMotion();
     snowMechanics();
     blockCycles();
     mushrooms();

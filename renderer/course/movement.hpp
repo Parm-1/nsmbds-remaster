@@ -1649,6 +1649,21 @@ struct Controls {
         }
         return tick <= 3032 ? Controls{1, false, (tick - 2560) % 36 < 13} : Controls{};
     }
+    // World 5 Ghost House, from the alternate shaft's standing
+    // entrance. Ride the drop, then jump left to the secret door.
+    static constexpr unsigned shaftTicks = 2786;
+    static Controls shaft(unsigned tick) {
+        if (tick < 1805) {
+            return {0, true};
+        }
+        if (tick < 1872) {
+            return {-1, true, true};
+        }
+        if (tick < 2100) {
+            return {0, true, false, -1};
+        }
+        return {1, true, tick >= 2300};
+    }
     static Controls benchmark(unsigned tick) {
         // Same inputs as play/benchmark.py starting at frame 4200.
         return {1, true, tick >= 35 && (tick - 35) % 66 < 30};
@@ -2599,6 +2614,7 @@ class Stage {
     void respawn(Form initial = Form::Small);
     bool riding = false;
     int boardAngle = 0;
+    void advanceShaftLift(const Body &before);
     void advanceBoards(int viewX, int oldX, int oldY);
     void advanceMushrooms(int viewX, int viewY);
     void advanceLaunchers(int oldX, int oldY);
@@ -2822,6 +2838,11 @@ public:
     } pendulum;
     std::vector<WheelLift> wheels;
     std::vector<SquareLift> squares;
+    struct {
+        int x = 0, y = 0;
+        unsigned tick = 0;
+        std::array<std::int16_t, 2> turn{Body::unit, 0};
+    } shaftLift;
     std::vector<ToggleBlock> toggles;
     unsigned liftFlags = 0;
     JumpBoard jumpBoard;

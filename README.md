@@ -24,7 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**25 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3 and four in World 5. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave and Tower to the ice hills. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both Ghost House exits count toward the same slot. The other 61 courses remain unverified.
+**25 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3 and four in World 5. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave and Tower to the ice hills. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 61 courses remain unverified.
+
+Play the [World 5 Ghost House lift](renderer/course/README.md#world-5-ghost-house-lifts) with `--play --course 5-8-2`. The `shaft` replay starts inside the second area and reaches the secret flag. Coverage counts a course once a route clears it from its original entrance.
 
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to watch all 25 clears from 1-1.
 
@@ -183,6 +185,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`snow-run`](renderer/course/README.md#world-5-1-snow) | World 1-1 through 22 native clears | 88,509 |
 | [`tower5`](renderer/course/README.md#world-5-tower) | World 5 Tower through Bowser Jr. | 6,627 |
 | [`tower5-run`](renderer/course/README.md#world-5-tower) | World 1-1 through 24 native clears | 98,231 |
+| [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |
 | [`frost`](renderer/course/README.md#world-5-2-ice-cave) | World 5-2 through the normal flag | 3,095 |

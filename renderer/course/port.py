@@ -459,6 +459,30 @@ parts.append('constexpr std::array<s16, 2> lineTurns[] = {')
 for i in range(0, len(pairs), 2):
     parts.append(f'{{{pairs[i + 1]}, {pairs[i]}}},')
 parts.append('};')
+# SavageLift advances deterministically after the first rider. Keep the
+# overlay's fixed-point handlers, including their ENTER and EXIT steps.
+# Audio cues have no effect on the path. The native adapter evaluates
+# the entire trip at compile time, independently of the ROM or renderer.
+savage = (root / 'src/ov118/savage_lift.cpp').read_text()
+sequence = select(savage, r'^const SequenceTableEntry gSequenceTable.*?;')
+handlers = re.findall(r'&SavageLift::(\w+)', select(savage, r'static SavageLiftFn kindHandlers.*?;'))
+if len(handlers) != 7 or handlers[:2] != ['AdvanceStopped', 'AdvanceUntilRidden']:
+    raise SystemExit('Unexpected SavageLift dispatch')
+methods = []
+methods.append('struct SequenceTableEntry { int mKind, mFuncArgument; };')
+methods.append(sequence.replace('const ', 'static constexpr '))
+
+methods.append('constexpr void dispatch(int kind, int argument) { switch (kind) {')
+for i, name in enumerate(handlers):
+    methods.append(f'case {i}: {name}(argument); break;')
+methods.append('default: throw "Unknown lift handler"; }}')
+for name in handlers:
+    body = select(savage, rf'^BOOL SavageLift::{name}\(.*?^\}}')
+    body = re.sub(r'StartSoundId(?:UnlessRunning)?\(.*?\);', '', body)
+    body = body.replace('MUL_FIXED12_ROUNDED', 'scaled')
+    methods.append(body.replace('BOOL SavageLift::', 'constexpr BOOL '))
+Path(sys.argv[1]).with_name('lift_handlers.inc').write_text('\n'.join(methods) + '\n')
+
 mushroom = (root / 'src/ov090/rocking_mushroom.cpp').read_text()
 parts.append('constexpr ' + select(mushroom, r'^const (u32 gMinHeights\[\] = \{[^}]+\};)'))
 init = select(mushroom, r'^s32 RockingMushroom::TryInitOnCreate\(\).*?^\}')

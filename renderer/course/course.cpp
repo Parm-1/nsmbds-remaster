@@ -530,6 +530,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.leadRamp.reset();
     c.wheels.clear();
     c.squares.clear();
+    c.shaftLift.reset();
     c.toggles.clear();
     c.jumpBoard.reset();
     c.hoppers.clear();
@@ -732,6 +733,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height) {
             continue;
         }
+        if (c.winterHouse() && kind == 0x12c && !word(entry, 6)) {
+            // Kind 300 has zero placement offsets. SavageLift applies
+            // the low nibble to the owner before creating its floor.
+            c.shaftLift = {x, y + int(dword(entry, 8) & 15)};
+        }
         if (c.snow && !word(entry, 6)) {
             auto &field = *c.snow;
             unsigned param = dword(entry, 8);
@@ -781,14 +787,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell()) && kind == 0x11c && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x11c &&
+            !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell()) && kind == 0x26 && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x26 &&
+            !word(entry, 6) && !dword(entry, 8)) {
             c.boos.push_back({x + 8, y + 16});
         }
         // Single, initially visible Gesso. Flag-triggered groups and
@@ -1306,7 +1312,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.iceHills() || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1647,9 +1653,13 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             // Each arrival has its own goal and no return passage.
             bool outside =
                 e.door() && e.targetArea == 3 &&
-                ((room.ghostStairwell() && e.targetId == 0) || (room.ghostHouse() && e.timed && e.targetId == 1));
+                ((room.winterHouse() && ((room.address.area == 1 && e.targetId == 0) ||
+                                         (room.address.area == 2 && room.viewId == 1 && e.targetId == 1))) ||
+                 (room.ghostStairwell() && e.targetId == 0) || (room.ghostHouse() && e.timed && e.targetId == 1));
             bool house = e.door() && !e.timed &&
-                         ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1));
+                         ((room.ghostHouse() && e.targetArea == 2) || (room.ghostSideRoom() && e.targetArea == 1) ||
+                          (room.winterHouse() && ((room.address.area == 1 && e.targetArea == 2) ||
+                                                  (room.address.area == 2 && e.targetArea == 1))));
             bool door =
                 e.door() && (arena || passage || house || stairwell || outside || e.targetArea == room.address.area);
             if ((e.door() && !door) || destination(e.targetArea, e.targetId, door)) {
@@ -1670,7 +1680,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&
                               target->goal->secret == (e.targetId == 1))) &&
                 (!house || (exit->door() && exit->targetArea == room.address.area && exit->targetId == e.id &&
-                            (target->ghostHouse() || target->ghostSideRoom())))) {
+                            (target->ghostHouse() || target->ghostSideRoom() || target->winterHouse())))) {
                 rooms.push_back(std::move(target));
             }
         }

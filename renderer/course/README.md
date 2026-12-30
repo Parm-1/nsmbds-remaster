@@ -21,7 +21,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 5 | 5-9 | Tower | `tower5-run` | 98,231 |
 | 7 | 5-3 | Ice hills | `glide-run` | 100,560 |
 
-Press Enter after the time bonus to continue. This sequence stops at 5-3. The World 5 Ghost House, interactive map, Mini Mario branches and optional paths are outside this route.
+Press Enter after the time bonus to continue. This sequence stops at 5-3. The [World 5 Ghost House lifts](#world-5-ghost-house-lifts) are playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1347,6 +1347,24 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 5 Ghost House lifts
+
+The playable section starts at the standing entrance in the second area of cartridge slot 5-8. Stay near the centre while the lift tilts and drops. Let it catch you, jump left onto the upper landing, stop at the door and press Up. Outside, run right to the secret flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-8-2 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --route shaft --frames 2786
+build/linux/course/g3_course_tests --verify-shaft "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom "$rom" \
+    --route shaft --scale 1 --actor-vertices compact --terrain-threads 32 --near-mask on --skip-unchanged --runs 3
+```
+
+The `shaft` replay finishes with 15 coins, one door transfer, 400 flag points and a 17,750 time bonus. It starts inside the alternate shaft. The normal entrance, lower Broozer stairwell and the connection to this shaft still need a continuous replay. The 25-course route ends at 5-3.
+
+The [build script](port.py) extracts the sequence and movement handlers from [SavageLift](../../src/ov118/savage_lift.cpp). After boarding, the motion depends only on elapsed updates. The [compile-time adapter](lift_script.hpp) evaluates it once and stores a four-byte movement record per update. Both shafts use the same table. Their starting heights come from the area objects.
+
+The collision line sits eight pixels above the model pivot. [Player movement](movement.cpp) follows the displacement of the line's left endpoint during the tilt. The fast drop releases vertical carry so the player falls independently. The [renderer](models.cpp) uses one resident mesh for all three lift sections and the same fixed-point rotation as the collision line. The [CPU tests](core_tests.cpp) check the entire 1,965-update trip in an empty shaft, then use the cartridge to check the Star Coin room round trip, both outdoor views and the secret flag replay.
 
 ### World 5 Tower
 

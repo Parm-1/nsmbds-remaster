@@ -78,6 +78,7 @@ struct PointRecord {
     int mX, mY, mTargetY;
 };
 #include "movement.inc"
+#include "lift_script.hpp"
 
 constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
@@ -552,6 +553,11 @@ void Stage::place(const Course::Entrance *entry) {
         toggles.push_back({block});
     }
     squares.clear();
+    shaftLift = {};
+    if (course->shaftLift) {
+        shaftLift.x = course->shaftLift->x * unit;
+        shaftLift.y = course->shaftLift->y * unit;
+    }
     squares.reserve(course->squares.size());
     for (auto hub : course->squares) {
         squares.push_back({hub});
@@ -649,9 +655,9 @@ void Stage::place(const Course::Entrance *entry) {
     }
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
-    roomRules.movingPlatforms = course->snow || !seesaws.empty() || !mushrooms.empty() || !pulleys.empty() ||
-                                !course->lifts.empty() || !ropes.empty() || !wheels.empty() || !squares.empty() ||
-                                !hoppers.empty();
+    roomRules.movingPlatforms = course->snow || course->shaftLift || !seesaws.empty() || !mushrooms.empty() ||
+                                !pulleys.empty() || !course->lifts.empty() || !ropes.empty() || !wheels.empty() ||
+                                !squares.empty() || !hoppers.empty();
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty();
@@ -663,9 +669,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
     roomRules.skewers = !course->skewers.empty();
-    roomRules.mechanisms = course->snow || roomRules.skewers || course->jumpBoard || !squares.empty() ||
-                           course->pendulum || !batteries.empty() || !course->ironBalls.empty() || !wheels.empty() ||
-                           !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
+    roomRules.mechanisms = course->snow || course->shaftLift || roomRules.skewers || course->jumpBoard ||
+                           !squares.empty() || course->pendulum || !batteries.empty() || !course->ironBalls.empty() ||
+                           !wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty();
     roomRules.contactEnemies = !snails.empty() || !course->beetles.empty() || course->boomerangBro || !spiked.empty() ||
                                course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
@@ -949,7 +955,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     transit.targetY = y;
     if (source.door()) {
         door.entering = true;
-        door.house = course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
+        door.house =
+            course->winterHouse() || course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
         door.drop =
             (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom());
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
@@ -4750,17 +4757,17 @@ struct Line {
 
 // LineAttachment::TrySnapToRotatedLine, for ordinary single-player
 // boards. Angle truncation must follow negation for the inverse turn.
-int snap(const Line &line, const Body &p, int oldX, int oldY) {
+template <bool deep = false> int snap(const Line &line, const Body &p, int oldX, int oldY) {
     auto [left, top, dx, dy, angle] = line;
     auto [c, sn] = turnAt(-angle);
     int x = p.x - left, y = top - p.y;
     int d = scaled(x, c) - scaled(y, sn);
     int depth = scaled(x, sn) + scaled(y, c);
-    if (d < 0 || depth > unit || depth < -8 * unit || (p.grounded && depth >= 0)) {
+    if (d < 0 || depth > unit || depth < -(deep ? 16 : 8) * unit || (p.grounded && depth >= 0)) {
         return -1;
     }
     int span = scaled(dx, c) - scaled(dy, sn);
-    if (d >= span || scaled(oldX - left, sn) + scaled(top - oldY, c) <= -unit) {
+    if (d >= span || (!deep && scaled(oldX - left, sn) + scaled(top - oldY, c) <= -unit)) {
         return -1;
     }
     return d;
@@ -5366,6 +5373,42 @@ void Stage::advanceMushrooms(int viewX, int viewY) {
             groundTimer = roomRules.treetops && p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
         }
     }
+}
+
+void Stage::advanceShaftLift(const Body &before) {
+    auto &lift = shaftLift;
+    const auto &frame = liftTrip[lift.tick];
+    auto [c, sn] = lift.turn;
+    Line line{lift.x - 64 * c, lift.y - 8 * unit + 64 * sn, 128 * c, 128 * sn, frame.angle()};
+    auto &p = player;
+    // DEEP_SNAP permits 16 pixels of penetration. COMPARE_Y_MOVEMENT
+    // also allows a faster ascending floor to catch a jumping player.
+    bool catchable = p.vy >= 0;
+    if (!catchable && lift.tick && lift.tick + 1 < liftTrip.size()) {
+        auto &prev = liftTrip[lift.tick - 1];
+        int dy = frame.dy + 64 * (sn - turnAt(prev.angle())[1]);
+        catchable = dy < p.vy;
+    }
+    int distance = catchable ? snap<true>(line, p, before.x, before.y) : -1;
+    if ((lift.tick || distance >= 0) && lift.tick + 1 < liftTrip.size()) {
+        lift.y += liftTrip[++lift.tick].dy;
+    }
+    auto &next = liftTrip[lift.tick];
+    lift.turn = turnAt(next.angle());
+    if (distance < 0) {
+        return;
+    }
+    // SavageLift sets mCarryByMovement. Snap to the old line and
+    // add the displacement of its left endpoint, preserving the old
+    // rotation for this contact. The fast drop suppresses Y carry.
+    p.x = lift.x - 64 * lift.turn[0] + scaled(distance, c);
+    int top = next.falling ? line.top : lift.y - 8 * unit + 64 * lift.turn[1];
+    p.y = top - scaled(distance, sn);
+    riding = p.grounded = true;
+    boardAngle = frame.angle();
+    floorShape = boardShape(boardAngle);
+    p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+    groundTimer = 0;
 }
 
 void Stage::advanceBoards(int viewX, int oldX, int oldY) {
@@ -8319,6 +8362,9 @@ void Stage::step(Controls input) {
     if (roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
+        if (course->shaftLift) {
+            advanceShaftLift(before);
+        }
         if (!seesaws.empty()) {
             advanceBoards(old.x, before.x, before.y);
         }

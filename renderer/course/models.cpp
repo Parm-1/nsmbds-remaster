@@ -1217,7 +1217,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasSnails = false, hasBeetles = false, hasBats = false, winterRoom = false, hasHammer = false,
          hasThrower = false, hasBellows = false, shootingPlants = false;
-    bool wheels = false, boardPresent = false, squares = false, balls = false, pendulum = false, bossDoor = false;
+    bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
+         bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -1270,7 +1271,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
                 return e.door() && (e.targetArea == room->address.area || room->ironHall() || room->ghostHouse() ||
-                                    room->ghostStairwell() || room->ghostSideRoom());
+                                    room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse());
             });
             hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
@@ -1284,6 +1285,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             pendulum |= room->pendulum.has_value();
             wheels |= !room->wheels.empty();
             boardPresent |= room->jumpBoard.has_value();
+            hasShaft |= room->shaftLift.has_value();
             squares |= !room->squares.empty();
             desertActors |= !room->spiked.empty();
             hasThrower |= room->boomerangBro.has_value();
@@ -1317,16 +1319,17 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->stones.size() + room->dryBones.size() + 3 * room->batteries.size() +
                     (!room->batteries.empty() ? 11 : 0) + 3 * room->pendulum.has_value() + room->skewers.size() +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->squares.size() +
-                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
-                    room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
-                    room->groundPlants.size() + (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) +
-                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
+                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
+                    room->snails.size() + room->groundPlants.size() +
+                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
+                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
+                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -2378,6 +2381,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             ironBalls[large].rotateZ = true;
         }
     }
+    if (hasShaft) {
+        Model lift(gpu, cart.file(FILE_ENEMY_SAVAGE_LIFT_NSBMD), 0, 0x5f800, 0x16180);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        for (unsigned part = 0; part < 3; ++part) {
+            lift.shape(pose, 0, part, part);
+        }
+        shaftLift = cache.append(pose, 1.f);
+        shaftLift.rotateZ = true;
+    }
     if (squares) {
         Model lift(gpu, cart.file(FILE_ENEMY_SQUARE_LIFT_NSBMD), 0, 0x5f000, 0x16000);
         Pose pose(Pose::View::Front);
@@ -3005,6 +3018,15 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(jumpBoard);
             draw.anchor = {float(x), float(y), 1, 0.6f};
             draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
+        }
+    }
+    if (stage.room().shaftLift) {
+        const auto &lift = stage.shaftLift;
+        float x = lift.x / float(Body::unit) - view.x, y = lift.y / float(Body::unit) - view.y;
+        if (x > -72 && x < 256 + 72 && y > -72 && y < 192 + 72) {
+            auto &draw = visible.emplace_back(shaftLift);
+            draw.anchor = {x, y, 1, 0.65f};
+            draw.turn = lift.turn;
         }
     }
     for (const auto &lift : stage.squares) {
