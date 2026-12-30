@@ -648,7 +648,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
     for options in (['--course', '1-1'], ['--course', start + '-2'], ['--entrance', '0']):
         result = subprocess.run([*player, '--route', name, '--print-inputs', *options], capture_output=True, text=True)
         # For single-area courses the address parser rejects area 2 before the route check.
-        invalid_area = start in ('5-1', '5-4') and options == ['--course', start + '-2']
+        invalid_area = start in ('5-1', '5-4', '6-4') and options == ['--course', start + '-2']
         expected = 'No such course area' if invalid_area else 'World ' + start
         assert result.returncode != 0 and expected in result.stderr
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
