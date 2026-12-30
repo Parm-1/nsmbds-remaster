@@ -2129,6 +2129,9 @@ static void pixels() {
     for (int i = 0; i < 3; ++i) {
         gpu.submit({unrelated, {}, {}, 0, 0});
     }
+    // Restore the scene with a full grid before requesting a list.
+    // The grid leaves all three slots' list headers uninitialized.
+    gpu.submitTerrain(hud, true);
     ground = single;
     checkHeader(1, 0, 2);
 
