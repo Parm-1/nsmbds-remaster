@@ -3157,14 +3157,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                       i == Controls::blocksRunTicks || i == Controls::wheelsRunTicks || i == Controls::oasisRunTicks ||
                       i == Controls::drainRunTicks || i == Controls::cloudRunTicks)
                          ? 0u
-                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
-                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
-                        i == Controls::hauntRunTicks)
-                         ? 2u
-                     : i == Controls::skyTicks   ? 3u
-                     : i == Controls::ridgeTicks ? 0u
-                     : i == Controls::relayTicks ? 1u
-                                                 : 7u));
+                     : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks)       ? 1u
+                     : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks) ? 2u
+                     : (i == Controls::skyTicks || i == Controls::hauntRunTicks)          ? 3u
+                     : i == Controls::ridgeTicks                                          ? 0u
+                     : i == Controls::relayTicks                                          ? 1u
+                                                                                          : 7u));
             CHECK(stage.advance());
         }
         stage.step(controls(i));
