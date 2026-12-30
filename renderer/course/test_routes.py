@@ -3,12 +3,30 @@ from pathlib import Path
 import subprocess
 import sys
 
-from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_overlay_runs,
+from benchmark import (ROUTE_TICKS, check_actor_mesh, check_atlas, check_clear_draws, check_course_result, check_overlay_runs,
                        check_overlay_upload, check_replay_inputs, check_submissions, check_terrain_dispatches, check_terrain_view,
                        check_window_snapshot, paired_times)
 from benchmark_cpu import parse_replay
 
 player = sys.argv[1:]
+
+# All four views belong to one area. The bonus pipe returns to the
+# lift room, then both routes leave through the ceiling pipe to view 2.
+for name, coins, form, lives, pipes, stars, mask, bonus in (
+        ('firebars', '15', 'small', '0', '4', '1', '4', '10250'),
+        ('firebars-run', '52', 'super', '7', '2', '22', '0', '10750')):
+    result = dict(player='3880,480', coins=coins, stomps='0', deaths='0', form=form, bonus_lives=lives,
+                  cleared='1', final_course='6-4', final_area='1', final_view='2', pipes=pipes,
+                  total_star_coins=stars, star_mask=mask, goal_points='400', goal_one_up='0',
+                  checkpoint='1', seconds='0', time_bonus=bonus, doors='0', side_exits='0')
+    assert check_course_result(name, result)[-2:] == ('0', bonus)
+    try:
+        check_course_result(name, dict(result, final_view='0'))
+    except SystemExit as error:
+        assert 'Unexpected final room' in str(error)
+    else:
+        raise AssertionError('Accepted the starting view as the flag room')
+
 
 # A ratio of medians would show a decrease here, even though most
 # pairs took longer. Keep the original pairings and exclude ties from wins.

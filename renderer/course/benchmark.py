@@ -427,11 +427,16 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
                 raise SystemExit('Inconsistent window tile, split or run count')
             check_overlay_runs(fields, tiles)
         fields['background_pixels'] = str(available - skipped)
-    state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     header = f'P6\n{256 * scale} {192 * scale}\n255\n'.encode()
     if (not pixels.startswith(header) or len(pixels) != len(header) + 256 * 192 * 3 * scale**2
             or fields['frames'] != ticks):
         raise SystemExit('Incomplete native run')
+    return (info, check_course_result(route, fields), pixels), fields
+
+
+def check_course_result(route, fields):
+    """Validate gameplay independently of the renderer and capture format."""
+    state = tuple(fields[k] for k in ('player', 'coins', 'stomps', 'deaths', 'form', 'bonus_lives'))
     contacts = {
         'hill': ('2047,480', '16', '1', '0', 'super'),
         'damage': ('2372,481', '17', '2', '0', 'small'),
@@ -596,7 +601,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
     if route in ('chute', 'chute-run', 'sewer', 'sewer-run', 'flood', 'flood-run', 'drain', 'drain-run', 'oasis', 'oasis-run', 'wheels', 'wheels-run', 'blocks', 'blocks-run', 'drift', 'drift-run', 'iron', 'iron-run', 'barrage', 'barrage-run', 'tomb', 'tomb-run', 'mummy', 'mummy-run', 'shore', 'shore-run', 'shoal', 'shoal-run', 'jets', 'jets-run', 'coast', 'coast-run', 'treetops', 'treetops-run', 'skyway', 'skyway-run', 'fence', 'fence-run', 'dodge', 'dodge-run', 'doorway', 'doorway-run', 'loft', 'loft-run', 'tower3', 'tower3-run', 'reef', 'reef-run', 'coral', 'coral-run', 'surge', 'surge-run', 'lagoon', 'lagoon-run', 'foyer', 'foyer-run', 'stairs', 'stairs-run', 'parlor', 'parlor-run', 'pumpkin', 'pumpkin-run', 'gallery', 'gallery-run', 'stairwell', 'stairwell-run', 'haunt', 'haunt-run', 'shortcut', 'shortcut-run', 'skewers', 'skewers-run', 'whomps', 'whomps-run', 'castle-gate', 'castle-gate-run', 'skipper', 'skipper-run', 'snow', 'snow-run', 'frost', 'frost-run', 'glide', 'glide-run', 'tower5', 'tower5-run', 'manor', 'manor-run', 'caps', 'caps-run', 'petey', 'petey-run', 'cliff', 'cliff-run', 'tide', 'tide-run', 'tower6', 'tower6-run', 'forest', 'forest-run', 'firebars', 'firebars-run', 'ice-gate', 'shaft'):
         status = tuple(fields.get(k) for k in ('checkpoint', 'seconds', 'time_bonus', 'doors', 'final_view'))
         status += (fields.get('side_exits', '0'),)
-        target = (('1', '0', '10250' if route == 'firebars' else '10750', '0', '0', '0') if route.startswith('firebars') else
+        target = (('1', '0', '10250' if route == 'firebars' else '10750', '0', '2', '0') if route.startswith('firebars') else
                   ('1', '0', '17450' if route == 'forest' else '17550', '0', '0', '0') if route.startswith('forest') else
                   ('1', '0', '21850' if route == 'tower6' else '21350', '3', '0', '0') if route.startswith('tower6') else
                   ('1', '0', '20800' if route == 'tide' else '20750', '0', '2', '0') if route.startswith('tide') else
@@ -684,7 +689,7 @@ def measure(executable, args, route, full_redraw=False, window_tiles=None, actor
             expected = {'stars': '17600', 'finish': '18050', 'relay': '17450', 'canopy': '18500', 'summit': '17900'}[route]
             if state[-2:] != ('0', expected):
                 raise SystemExit('Unexpected course time bonus')
-    return (info, state, pixels), fields
+    return state
 
 
 def paired_times(first, second):
