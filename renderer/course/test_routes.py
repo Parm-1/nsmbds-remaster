@@ -277,14 +277,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'tower6-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'forest-run')
 except ValueError:
     pass
 else:
@@ -497,6 +497,10 @@ tower6 = route('tower6')
 tower6_run = route('tower6-run')
 assert len(tower6) == 4097 and len(tower6_run) == 131747
 assert tower6_run[:127212] == tide_run
+forest = route('forest')
+forest_run = route('forest-run')
+assert len(forest) == 4141 and len(forest_run) == 135394
+assert forest_run[:131747] == tower6_run
 assert tower6_run[127212 + 3129:127212 + 3938] == tower6[2687:3496]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
@@ -623,6 +627,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('cliff', '6-1', 2302, cliff),
                                     ('tide', '6-2', 4641, tide),
                                     ('tower6', '6-9', 4097, tower6),
+                                    ('forest', '6-3', 4141, forest),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -706,6 +711,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (cliff, 0x55cba55a), (cliff_run, 0xb05338e2),
                        (tide, 0x1db531c4), (tide_run, 0x1c41c7c8),
                        (tower6, 0x2bab0628), (tower6_run, 0xc80db84b),
+                       (forest, 0x98281f82), (forest_run, 0xbee4e8c8),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

@@ -30,12 +30,13 @@ int PipePlant::extension() const {
 
 void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     int viewX = view.x;
+    bool useMargins = roomRules.dune || course->pipeForest();
     for (auto &plant : plants) {
         int x = plant.rim.x;
         auto rim = plant.rim;
         bool side = rim.horizontal();
         bool outside = x > viewX + 320;
-        if (course->duneCourse()) {
+        if (useMargins) {
             // Activation and retirement use different margins. A brief
             // reversal at a ledge must not restart the emergence clip.
             bool active = plant.cycle >= 0;
@@ -64,8 +65,14 @@ void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight
         plant.yaw += std::clamp(target - plant.yaw, -0x600, 0x600);
         // A pipe stays closed under the player. Finish turning before
         // playing the retraction clip in reverse.
+        // VPakkun pattern zero fires with 40 ticks left on its
+        // 96-tick timer. Wait for the head to face the player.
+        bool fire = rim.shooting && plant.cycle + 41 == rise + plant.exposed;
         if ((plant.cycle || rim.direction != Pipe::Up || std::abs(dx) >= 28 * unit) &&
-            (plant.cycle != rise + plant.exposed || plant.yaw == target)) {
+            ((!fire && plant.cycle != rise + plant.exposed) || plant.yaw == target)) {
+            if (fire && plantShots.size() < maxPlantShots) {
+                firePlantShot(x * unit + 9 * plant.yaw / 4, (rim.y - 24) * unit);
+            }
             ++plant.cycle;
             if (plant.cycle == 2 * rise + plant.exposed + wait) {
                 plant.cycle = 0;

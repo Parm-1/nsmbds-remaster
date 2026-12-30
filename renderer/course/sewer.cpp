@@ -47,6 +47,13 @@ void Swooper::advance(const Body &player) {
     }
 }
 
+void Stage::firePlantShot(int x, int y) {
+    int dx = player.column() - (x >> 12);
+    bool far = std::abs(dx) >= 80;
+    int vx = far ? 0xe00 : 0xb00, vy = far ? 0x500 : 0xb00;
+    plantShots.push_back({x, y, dx < 0 ? -vx : vx, player.y - height() / 2 < y ? -vy : vy});
+}
+
 bool Stage::advancePlantShots(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     // Projectiles outlive the plant. Use the same two fixed-point
     // diagonals and three-pixel contact box as Projectile::SetupDiagonal.
@@ -172,10 +179,7 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
             auto muzzle = course->shootingPoses[GroundPlant::fireFrame].muzzle;
             int x = b.x + offsetX(muzzle);
             int y = oldY - muzzle.y;
-            int dx = p.column() - (x >> 12);
-            bool far = std::abs(dx) >= 80;
-            int vx = far ? 0xe00 : 0xb00, vy = far ? 0x500 : 0xb00;
-            plantShots.push_back({x, y, dx < 0 ? -vx : vx, p.y - height() / 2 < y ? -vy : vy});
+            firePlantShot(x, y);
         }
         int scale = plant.giant ? 2 : 1;
         if (std::abs(b.x - p.x) > 40 * scale * unit && shots.empty()) {

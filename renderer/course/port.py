@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 9)):
+for world, slot, node in normal_course_order(last=(6, 3)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -662,7 +662,8 @@ for i in range(11):
 parts.append('};')
 waves = (root / 'src/ov054/surface_waves.cpp').read_text()
 rows = select(waves, r'^const WaveParameters gWaveParameters\[3\] = \{(.*?)\};')
-water, lava, _ = re.findall(r'\{([^}]+)\}', rows)
+water, lava, poison = re.findall(r'\{([^}]+)\}', rows)
 parts.append('constexpr struct WaveParameters { int firstX, secondX, firstHeight, firstStep, secondHeight, secondStep, '
-             'firstRate, secondRate, scale, delay, ripple; } waterWave = {' + water + '}, lavaWave = {' + lava + '};')
+             'firstRate, secondRate, scale, delay, ripple; } waterWave = {' + water + '}, lavaWave = {' + lava + '}, '
+             'poisonWave = {' + poison + '};')
 Path(sys.argv[1]).with_name('koopa.inc').write_text('\n'.join(parts) + '\n')

@@ -1350,7 +1350,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
          ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasTilt = false,
-         hasWhomps = false;
+         hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1434,6 +1434,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
             hasTilt |= room->tiltPlatform.has_value();
+            hasLogs |= !room->rollingLogs.empty();
+            hasPoison |= room->poison.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
             for (const auto &mount : room->batteries) {
@@ -1479,19 +1481,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->walkers.size() + room->koopas.size() + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + room->springs.size() + room->seesaws.size() + room->stones.size() +
                     room->dryBones.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    room->skewers.size() + 2 * room->tiltPlatform.has_value() +
-                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
-                    room->snails.size() + room->groundPlants.size() +
-                    (room->shootingPoses.empty() ? 0 : Stage::maxPlantShots) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
-                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
+                    bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
+                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
+                    room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
+                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -2618,6 +2620,26 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
         swingSpan = cache.swing(rope.material(0, 0x10000));
+    }
+    if (hasLogs) {
+        Model log(gpu, cart.file(FILE_ENEMY_W_MARUTA_NSBMD), 0, 0x15a00, 0x6700);
+        // The root joint rotates the authored Y axis onto X. Bake a
+        // quarter yaw as well so the shader can roll XY before undoing
+        // the yaw. Model::bind already applies the position scale.
+        Pose pose(Pose::View::Flag);
+        for (int v : {0, -4096, 0, 4096, 0, 0, 0, 0, 4096}) {
+            pose.send(0x1a, v);
+        }
+        pose.send(0x13, 0);
+        log.shape(pose, 0, 0, 0, 0xf0000);
+        rollingLog = cache.append(pose, 1.f);
+        rollingLog.rotateZ = rollingLog.yaw = true;
+    }
+    if (hasPoison) {
+        static_assert(poisonWave.scale == 0x1000);
+        auto data = unpack(cart.file(FILE_ENEMY_DOKU_TEXANIM1_NSBTX).subspan(4));
+        Cache::uploadWave(gpu, Cache::waveFrames(data, false), 24, WaveTexture::poisonBase);
+        poison = cache.wave(poisonWave, {}, WaveTexture::poisonBase);
     }
     if (hasTilt) {
         Model deck(gpu, cart.file(FILE_ENEMY_W_RIFT_NSBMD), 0, 0x15400, 0x6100);
@@ -4748,6 +4770,21 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 surface.flatWaterRows = (192 - y - waterBand) / 8;
             }
             wave(surface, waterWave, y, stage.waterTicks + 1);
+        }
+    } else if (stage.room().poison) {
+        for (size_t i = 0; i < stage.rollingLogs.size(); ++i) {
+            auto [x, y] = stage.room().rollingLogs[i];
+            x -= int(view.x);
+            if (x <= -RollingLog::half || x >= 256 + RollingLog::half) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(rollingLog);
+            draw.anchor = {float(x), float(y) - view.y, 0, 0.62f};
+            draw.turn = fixedTurn(stage.rollingLogs[i].angle);
+        }
+        int y = *stage.room().poison - 2 - int(view.y);
+        if (y < 196 && y >= -waterDepth) {
+            wave(poison, poisonWave, y, stage.ticks + 1);
         }
     }
     return visible;

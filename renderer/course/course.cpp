@@ -541,6 +541,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
+    c.poison.reset();
+    c.rollingLogs.clear();
+    c.shootingPipes = false;
     c.bubbles.clear();
     c.ring.reset();
     c.stones.clear();
@@ -1071,8 +1074,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
             }
         }
-        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() || c.iceCastleHall()) &&
-            !word(entry, 6) && !dword(entry, 8)) {
+        if (c.pipeForest() && !word(entry, 6)) {
+            if (kind == 0x103 && dword(entry, 8) == 0xf0000) {
+                c.poison = y;
+            } else if (kind == 0x6f && dword(entry, 8) == 0x50000000) {
+                c.rollingLogs.push_back({x, y});
+            }
+        }
+        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() || c.iceCastleHall() ||
+             c.pipeForest()) &&
+            !word(entry, 6) && (!dword(entry, 8) || (c.pipeForest() && kind == 0x17 && dword(entry, 8) == 1))) {
             if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && (c.skyLiftCourse() || c.iceCastleHall()))) {
                 bool giant = kind == 0x7a;
                 c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant, kind == 0x7b});
@@ -1083,7 +1094,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 auto direction = directions[kind - 0x17];
                 constexpr int dx[]{16, 16, 32, 0};
                 constexpr int dy[]{0, 32, 16, 16};
-                c.pipePlants.push_back({x + dx[kind - 0x17], y + dy[kind - 0x17], direction});
+                c.pipePlants.push_back({x + dx[kind - 0x17], y + dy[kind - 0x17], direction, bool(dword(entry, 8))});
+                c.shootingPipes |= c.pipePlants.back().shooting;
             }
         }
         // Upright, unshifted floor switch with no prerequisite flag.
@@ -1405,7 +1417,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || !c.ropes.empty()) {
+        c.spikeTower() || c.pipeForest() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

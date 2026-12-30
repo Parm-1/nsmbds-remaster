@@ -11,7 +11,7 @@ namespace native {
 struct WaveTexture {
     static constexpr unsigned base = 0x70000, waterBase = 0x76000, coastBase = 0x7e000;
     // Opaque water occupies the free range between the player and enemies.
-    static constexpr unsigned tideBase = 0x9000;
+    static constexpr unsigned tideBase = 0x9000, poisonBase = 0xb000;
     // The sand and rotating hub textures sit on either side of this bank.
     static constexpr unsigned towerBase = 0x7a000;
     static constexpr unsigned coastShift = (coastBase - waterBase) / 8;
@@ -59,14 +59,17 @@ struct WaveTexture {
         for (unsigned i = 0; i < colors.size(); ++i) {
             unsigned p = (i & (water ? 7 : 31)) * 2;
             unsigned rgb = palette[p] | (palette[p + 1] << 8);
-            unsigned alpha = (((i >> 3) + 1) * (opacity + 1) - 1) >> 5;
-            colors[i] = water ? rgba5(rgb, alpha) : rgba(rgb, i >> 5);
+            // Poison uses A3I5 like lava, with a translucent polygon.
+            unsigned source = water ? i >> 3 : ((i >> 5) << 2) | (i >> 6);
+            unsigned alpha = ((source + 1) * (opacity + 1) - 1) >> 5;
+            colors[i] = rgba5(rgb, alpha);
         }
         for (unsigned i = 0; i < pixels.size(); ++i) {
             pixels[i] = colors[image[i]];
         }
     }
 };
+static_assert(WaveTexture::tideBase + sizeof(WaveTexture) <= WaveTexture::poisonBase);
 static_assert(WaveTexture::towerBase + sizeof(WaveTexture) <= 0x7c000);
 static_assert(sizeof(WaveTexture) == 8192 && WaveTexture::coastBase + sizeof(WaveTexture) <= 0x80000);
 } // namespace native

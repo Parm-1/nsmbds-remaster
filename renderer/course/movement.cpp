@@ -110,6 +110,7 @@ enum PlatformMask : std::uint16_t {
     hasSnow = 1u << 9,
     hasHeightMushroom = 1u << 10,
     hasTilt = 1u << 11,
+    hasLogs = 1u << 12,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -520,7 +521,7 @@ void Stage::place(const Course::Entrance *entry) {
         swoopers.emplace_back().body = {at.x * unit, at.y * unit};
     }
     plantShots.clear();
-    if (!course->shootingPoses.empty()) {
+    if (course->hasPlantShots()) {
         plantShots.reserve(maxPlantShots);
     }
     groundPlants.clear();
@@ -636,13 +637,16 @@ void Stage::place(const Course::Entrance *entry) {
         }
     }
     cloud = {};
+    rollingLogs.assign(course->rollingLogs.size(), {});
     plants.clear();
     plants.reserve(course->pipePlants.size());
     for (auto rim : course->pipePlants) {
         auto &plant = plants.emplace_back(PipePlant{rim});
         // Horizontal and vertical mouths in the sand course use
         // different waits between emergence and retraction.
-        if (roomRules.dune) {
+        if (rim.shooting) {
+            plant.exposed = 96;
+        } else if (roomRules.dune) {
             plant.exposed = rim.horizontal() ? 66 : 58;
         }
     }
@@ -713,7 +717,8 @@ void Stage::place(const Course::Entrance *entry) {
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
-        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms);
+        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms) |
+        (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms =
@@ -6204,6 +6209,58 @@ void TiltPlatform::advance(bool occupied, int delta) {
     }
 }
 
+// WMaruta keeps its draw rotation when the player jumps. Only the
+// angle accumulated during this ride lowers the one-way contact line.
+bool RollingLog::advance(bool occupied) {
+    if (occupied) {
+        if (speed < 0x400) {
+            speed += 2;
+            if (speed >= 0x80) {
+                speed += 2;
+            }
+        }
+        sum += speed;
+    } else {
+        if (sum) {
+            speed = std::max(speed, 0x80);
+            sum = 0;
+        }
+        speed = std::max(0, speed - 2);
+    }
+    angle += speed;
+    return sum < 0x4000;
+}
+
+void Stage::advanceLogs(const Body &before) {
+    auto &p = player;
+    for (size_t i = 0; i < rollingLogs.size(); ++i) {
+        auto [x, y] = course->rollingLogs[i];
+        auto &log = rollingLogs[i];
+        bool over = !riding && p.vy >= 0 && std::abs(p.x - x * unit) <= RollingLog::half * unit;
+        if (!over && !log.speed) {
+            continue;
+        }
+        bool occupied = false;
+        if (over && log.sum < 0x4000) {
+            int line = y * unit - log.height();
+            occupied = before.y <= line && p.y >= line;
+        }
+        if (log.advance(occupied) && occupied) {
+            riding = true;
+            p.grounded = true;
+            groundTimer = 0;
+            p.y = y * unit - log.height();
+            p.vy = 2 * unit;
+            floorShape = flat;
+        }
+    }
+    // Surface::TryInitPoison sets the lethal level eight pixels below
+    // the wave origin. This is fatal even for a powered-up player.
+    if (course->poison && p.y >= (*course->poison + 8) * unit) {
+        die();
+    }
+}
+
 void Stage::advanceTilt(const Body &before) {
     auto [cx, cy] = *course->tiltPlatform;
     auto &p = player;
@@ -9236,6 +9293,12 @@ void Stage::step(Controls input) {
         riding = false;
         if (platforms & hasShaftLift) {
             advanceShaftLift(before);
+        }
+        if (platforms & hasLogs) {
+            advanceLogs(before);
+            if (deathTicks) {
+                return;
+            }
         }
         if (platforms & hasTilt) {
             advanceTilt(before);

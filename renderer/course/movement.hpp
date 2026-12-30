@@ -376,7 +376,7 @@ struct Controls {
                tick == skywayRunTicks || tick == tower3RunTicks || tick == lagoonRunTicks || tick == hauntRunTicks ||
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
-               tick == cliffRunTicks || tick == tideRunTicks;
+               tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -2245,6 +2245,172 @@ struct Controls {
                                        {4, 0, false, -1}};
         return t < 3129 ? sprint<path>(t) : tiltFight(t - 3129);
     }
+    // World 6-3. Both paths cross the two poison chambers. Small
+    // takes the Star Coin detour through the middle group of pipes.
+    static constexpr unsigned forestTicks = 4141, forestRunTicks = tower6RunTicks + 3647;
+    static Controls forest(unsigned t) {
+        static constexpr Run path[] = {{30, 1},
+                                       {20, 1, true},
+                                       {10, 1},
+                                       {10, 0},
+                                       {10, -1},
+                                       {10, -1, true},
+                                       {10, 0, true},
+                                       {70, 1, true},
+                                       {10, 1},
+                                       {50, 1, true},
+                                       {10, 1},
+                                       {40, -1, true},
+                                       {40, 0, true},
+                                       {10, 1, false, 1},
+                                       {250, 0},
+                                       {40, 1},
+                                       {60, 1, true},
+                                       {10, 1},
+                                       {80, 1, true},
+                                       {10, 1},
+                                       {90, 1, true},
+                                       {10, 0},
+                                       {50, 1, true},
+                                       {10, -1},
+                                       {10, 1, true},
+                                       {10, -1, false, -1},
+                                       {230, 0},
+                                       {90, 1},
+                                       {10, 1, true},
+                                       {10, 1},
+                                       {20, 1, false, 1},
+                                       {240, 0},
+                                       {40, -1},
+                                       {10, 1},
+                                       {10, 0, true},
+                                       {20, 1},
+                                       {10, 0, true, -1},
+                                       {240, 0},
+                                       {20, 1},
+                                       {40, 1, true},
+                                       {10, 0, true},
+                                       {10, -1, true},
+                                       {10, 1},
+                                       {20, 0},
+                                       {10, 1, false, 1},
+                                       {250, 0},
+                                       {50, 1},
+                                       {10, 0, true},
+                                       {90, 1},
+                                       {20, -1, true},
+                                       {10, -1},
+                                       {30, 0},
+                                       {50, 1},
+                                       {70, 1, true},
+                                       {20, -1},
+                                       {60, 1},
+                                       {10, 0, true},
+                                       {10, 1},
+                                       {20, 0},
+                                       {10, 0, true},
+                                       {10, 1},
+                                       {10, 1, true, -1},
+                                       {250, 0},
+                                       {140, 1, true},
+                                       {10, 1},
+                                       {50, 1, true},
+                                       {10, 1},
+                                       {70, 1, true},
+                                       {10, 1},
+                                       {50, 1, true},
+                                       {10, 1},
+                                       {92, 1, true},
+                                       {6, 0},
+                                       {12, 0, true},
+                                       {54, 1},
+                                       {12, 1, true},
+                                       {24, 1},
+                                       {30, 1, true},
+                                       {6, 1},
+                                       {6, 1, true},
+                                       {72, 1},
+                                       {6, -1},
+                                       {36, 1, true}};
+        return sprint<path>(t);
+    }
+    static Controls forestRun(unsigned t) {
+        if (t < tower6RunTicks) {
+            return tower6Run(t);
+        }
+        static constexpr Run path[] = {{30, 1},
+                                       {20, 1, true},
+                                       {20, 0},
+                                       {10, -1},
+                                       {10, 0, true},
+                                       {50, 1, true},
+                                       {30, 0},
+                                       {20, 0, true},
+                                       {30, 1},
+                                       {10, 1, true},
+                                       {40, 1},
+                                       {30, 1, true},
+                                       {20, -1, false, 1},
+                                       {290, 0},
+                                       {40, 1},
+                                       {70, 1, true},
+                                       {10, 1},
+                                       {80, 1, true},
+                                       {10, 1},
+                                       {20, 1, true},
+                                       {90, 1},
+                                       {10, 1, true},
+                                       {30, 1},
+                                       {10, 1, true},
+                                       {10, 1, true, -1},
+                                       {290, 0},
+                                       {20, 1, true},
+                                       {30, 0},
+                                       {50, 1, true},
+                                       {10, -1},
+                                       {10, 1, true},
+                                       {40, 1},
+                                       {10, -1, true},
+                                       {10, -1, false, 1},
+                                       {260, 0},
+                                       {50, 1},
+                                       {40, 1, true},
+                                       {10, 0},
+                                       {30, 0, true},
+                                       {60, 1},
+                                       {10, 1, true},
+                                       {10, -1},
+                                       {30, 1},
+                                       {50, 1, true},
+                                       {10, 0},
+                                       {80, 1},
+                                       {40, 1, true},
+                                       {20, -1, true},
+                                       {20, -1, true, -1},
+                                       {10, 1, false, -1},
+                                       {20, -1, true, -1},
+                                       {280, 0},
+                                       {140, 1, true},
+                                       {10, 1},
+                                       {50, 1, true},
+                                       {10, 1},
+                                       {70, 1, true},
+                                       {10, 0},
+                                       {20, 0, true},
+                                       {40, 1},
+                                       {60, 1, true},
+                                       {10, 1},
+                                       {90, 1, true},
+                                       {10, 1},
+                                       {20, 1, true},
+                                       {10, 1},
+                                       {30, 1, true},
+                                       {10, 0},
+                                       {100, 1, true},
+                                       {10, 1},
+                                       {10, 1, true}};
+        return sprint<path>(t - tower6RunTicks);
+    }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -2966,6 +3132,16 @@ struct GoalState {
     int drop = 0; // fixed12 distance traveled by the flag
 };
 
+struct RollingLog {
+    int speed = 0, sum = 0;
+    std::uint16_t angle = 0;
+    static constexpr int half = 128;
+    int height() const {
+        return sum ? 32 * fixedTurn(sum)[0] : 32 * Body::unit;
+    }
+    bool advance(bool occupied);
+};
+
 struct TiltPlatform {
     int angle = 0, speed = 0, acceleration = 0;
     int offset = 0, velocity = 0, force = 0;
@@ -3382,6 +3558,8 @@ class Stage {
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
     void advanceTilt(const Body &before);
+    void advanceLogs(const Body &before);
+    void firePlantShot(int x, int y);
     void advanceBoards(int viewX, int oldX, int oldY);
     void selectHeightMushrooms(int viewX);
     void advanceHeightMushrooms(int viewX);
@@ -3545,6 +3723,7 @@ public:
     Body player;
     TowerBoss boss;
     TiltPlatform tilt;
+    std::vector<RollingLog> rollingLogs;
     CastleBoss castle;
     SandWorm worm;
     Petey petey;

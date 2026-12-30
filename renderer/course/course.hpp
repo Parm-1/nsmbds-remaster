@@ -67,6 +67,9 @@ struct Course {
     bool tideCourse() const {
         return address.world == 6 && address.course == 2 && address.area == 1;
     }
+    bool pipeForest() const {
+        return address.world == 6 && address.course == 3;
+    }
     bool spikeTower() const {
         return address.world == 6 && address.course == 9 && address.area == 1;
     }
@@ -162,8 +165,8 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || peteyRoom() ||
-               liftTower() || spikeTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
+               peteyRoom() || liftTower() || spikeTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -172,8 +175,8 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || spikeTower() ||
-               peteyRoom();
+               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
+               spikeTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -391,6 +394,7 @@ struct Course {
     struct PlantRim {
         int x, y;
         Pipe direction = Pipe::Up;
+        bool shooting = false;
         bool horizontal() const {
             return direction == Pipe::Left || direction == Pipe::Right;
         }
@@ -623,7 +627,12 @@ struct Course {
         int x, y, length, rise; // left pin and signed rise to the right pin, in pixels
     };
     std::vector<Rope> ropes;
-    std::optional<int> lava;
+    std::optional<int> lava, poison;
+    std::vector<Spawn> rollingLogs;
+    bool hasPlantShots() const {
+        return !shootingPoses.empty() || shootingPipes;
+    }
+    bool shootingPipes = false;
     std::vector<Spawn> bubbles;
     struct RedRing {
         Spawn center;

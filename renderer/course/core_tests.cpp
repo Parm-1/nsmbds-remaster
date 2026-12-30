@@ -2321,6 +2321,13 @@ static void surfaceColors() {
     }
     expectError<std::runtime_error>([&] { WaveTexture bad{std::span(indices).first(2047), palette}; });
     expectError<std::runtime_error>([&] { WaveTexture bad{indices, std::span(palette).first(63)}; });
+    WaveTexture poison(indices, palette, 24);
+    for (unsigned i = 0; i < indices.size(); ++i) {
+        unsigned source = alpha[indices[i] >> 5] >> 3;
+        unsigned a = ((source + 1) * 25 - 1) / 32;
+        CHECK((poison.pixels[i] >> 24) == (8 * a + a / 4));
+        CHECK((poison.pixels[i] & 0xffffff) == (wave.pixels[i] & 0xffffff));
+    }
     auto small = std::span(palette).first(16);
     WaveTexture water(indices, small, 20);
     CHECK(!water.flatBottom());
@@ -6791,6 +6798,22 @@ static void visitStairwell(Stage &s, Models &models, const Resources &gpu) {
     CHECK(s.form == Form::Super && s.stomps == 4 && s.starCoinMask == 3 && s.coins == 27);
 }
 
+static void logMotion() {
+    // WMaruta accelerates faster after crossing speed 0x80. Stepping
+    // off restores the line but preserves the roll and its momentum.
+    RollingLog log;
+    CHECK(log.advance(true) && log.sum == 2 && log.speed == 2);
+    CHECK(log.advance(false) && !log.sum && log.speed == 126 && log.angle == 128);
+    CHECK(log.advance(true) && log.speed == 130 && log.sum == 130);
+    log = {};
+    for (int i = 0; i < 115; ++i) {
+        CHECK(log.advance(true));
+    }
+    CHECK(log.sum < 0x4000 && log.height() > 0);
+    CHECK(!log.advance(true) && log.sum >= 0x4000);
+    CHECK(log.advance(false) && log.height() == 32 * Body::unit);
+}
+
 static void skewerMotion() {
     // Group 1 reverses 27 entries, skipping the table's padding word.
     // The two short pillars in the shaft travel 7/16 of a full stroke.
@@ -8325,7 +8348,133 @@ static void conveyorContacts() {
     }
 }
 
-// This is a gate replay, never a course clear. The boss is in area 2.
+static Address forestRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{6, 3, 1});
+    if (linked) {
+        level.preloadNext(cart, 31);
+    }
+    Stage s(level);
+    struct ForestResources : Resources {
+        std::vector<std::array<float, 3>> extents;
+        void loadActors(std::span<const g3::Vertex> vertices, std::span<const g3::Index> indices,
+                        std::span<const g3::ActorPose> poses) override {
+            Resources::loadActors(vertices, indices, poses);
+            for (auto pose : poses) {
+                auto &bounds = extents.emplace_back();
+                for (auto index : indices.subspan(pose.first, pose.count)) {
+                    const auto &position = vertices[pose.baseVertex + index].position;
+                    for (unsigned axis = 0; axis < 3; ++axis) {
+                        bounds[axis] = std::max(bounds[axis], std::abs(position[axis]));
+                    }
+                }
+            }
+        }
+    } gpu;
+    Models models(cart, gpu, level);
+    unsigned offset = linked ? Controls::tower6RunTicks : 0;
+    for (unsigned t = 0; t < offset; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            CHECK(s.cleared() && s.advance());
+        }
+        s.step(Controls::tower6Run(t));
+        s.dirty.clear();
+    }
+    if (linked) {
+        CHECK(s.cleared() && !s.deaths && s.room().tiltPlatform && s.advance());
+        CHECK(s.coins == 5 && s.completedStars == 22 && s.form == Form::Super);
+    }
+    CHECK(s.room().pipeForest() && s.room().passages.size() == 4 && s.plants.size() == 9);
+    CHECK(std::ranges::count(s.room().pipePlants, true, &Course::PlantRim::shooting) == 2);
+    if (!linked) {
+        auto red = level.destination(2, 0), lower = level.destination(2, 4);
+        CHECK(red && red->ring && red->rollingLogs.size() == 3 && red->poison == 736 && red->viewId == 1);
+        CHECK(lower && lower->rollingLogs.size() == 2 && lower->poison == 224 && !lower->viewId);
+        CHECK(lower->pipePlants.size() == 7 && lower->starCoins.size() == 1 && lower->starCoins[0].index == 1);
+        CHECK(level.destination(2, 3) == lower && level.destination(2, 2) == lower);
+    }
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, rides = 0, views = 0, skipped = 0, shots = 0;
+    unsigned count = linked ? Controls::forestRunTicks - offset : Controls::forestTicks;
+    for (unsigned t = 0; t < count; ++t) {
+        s.step(linked ? Controls::forestRun(t + offset) : Controls::forest(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == count));
+        if (room != &s.room()) {
+            room = &s.room();
+            CHECK(room->address.area == (views % 2 ? 2u : 1u));
+            CHECK(room->viewId == (views == 1 ? 1u : 0u));
+            CHECK(s.rollingLogs.size() == room->rollingLogs.size() && s.plantShots.empty());
+            FrameChanges::enter(changes, room->terrain);
+            ++views;
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        rides += s.onBoard();
+        shots += s.plantShots.size();
+        if (s.onBoard()) {
+            // The shader turns the long axis back onto X after rolling.
+            // A missing root transform leaves the contact line invisible.
+            auto log = std::ranges::find_if(f.actors, [](const auto &a) { return a.rotateZ && a.yaw; });
+            CHECK(log != f.actors.end() && log->anchor[2] == 0 && log->scaleY == 1);
+            auto bounds = gpu.extents.at(log->pose);
+            CHECK(bounds[0] == 32 && bounds[1] == 32 && bounds[2] == RollingLog::half);
+            CHECK(f.actors.back().effect == g3::Actor::Effect::Water);
+        }
+        auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+        mix(s.room().address.area);
+        mix(s.room().viewId);
+        for (auto &k : s.rollingLogs) {
+            mix(k.speed);
+            mix(k.angle);
+            mix(k.sum);
+        }
+        for (auto &k : s.plants) {
+            mix(k.cycle);
+            mix(k.yaw);
+        }
+        for (auto &k : s.plantShots) {
+            mix(k.x);
+            mix(k.y);
+        }
+        mix(s.coins);
+        mix(s.starCoinMask);
+        mix(s.transfers);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(hash == (linked ? 0xf0028321u : 0x3f22b579u));
+    CHECK(rides == (linked ? 277u : 253u) && skipped == (linked ? 535u : 722u));
+    CHECK(shots == (linked ? 123u : 382u));
+    CHECK(views == (linked ? 5u : 7u) && s.transfers + 1 == views && s.atCheckpoint() && !s.canAdvance());
+    CHECK(s.goal.points == (linked ? 100 : 800) && s.player.column() == 3272 && s.player.row() == 768);
+    CHECK(s.coins == (linked ? 34u : 23u) && s.form == (linked ? Form::Super : Form::Small));
+    CHECK(s.extraLives == (linked ? 7u : 0u) && s.goal.timeBonus == (linked ? 17550 : 17450));
+    CHECK(s.starCoinMask == (linked ? 0u : 2u) && s.completedStars == (linked ? 22u : 0u) && !s.remainingFixed());
+    return s.room().address;
+}
+
+static void forestRetry(const Cartridge &cart) {
+    Level level(cart, {6, 3, 1});
+    Stage s(level);
+    // Stop giving input after landing on the first log. Let it roll
+    // through a quarter turn and check the failed crossing resets.
+    for (unsigned i = 0; i < 675; ++i) {
+        s.step(Controls::forest(i));
+    }
+    CHECK(s.onBoard() && s.rollingLogs.size() == 3 && s.rollingLogs[0].sum == 2);
+    for (unsigned i = 0; i < 122; ++i) {
+        s.step({});
+    }
+    CHECK(s.dying() && s.player.row() == 743 && !s.onBoard() && s.deaths == 1);
+    for (unsigned i = 0; i < 300 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && !s.atCheckpoint() && !s.transfers && s.rollingLogs.empty() && s.plantShots.empty());
+    CHECK(s.player.column() == 72 && s.player.row() == 736 && s.room().address.area == 1);
+}
+
 static Address tower6Route(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{6, 9, 1});
     if (linked) {
@@ -8675,6 +8824,7 @@ static Address peteyRoute(const Cartridge &cart, bool linked) {
     return s.room().address;
 }
 
+// This is a gate replay, never a course clear. The boss is in area 2.
 static void iceGateRoute(const Cartridge &cart) {
     Level level(cart, {5, 10, 1});
     Stage s(level);
@@ -9700,6 +9850,9 @@ static void courseCoverage(const Cartridge &cart) {
     tower6Route(cart, false);
     clears.push_back(tower6Route(cart, true));
     tower6Retry(cart);
+    forestRoute(cart, false);
+    clears.push_back(forestRoute(cart, true));
+    forestRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -9725,7 +9878,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=tower6-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=forest-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -10380,11 +10533,12 @@ constexpr unsigned boundaries[]{0,
                                 Controls::peteyRunTicks,
                                 Controls::cliffRunTicks,
                                 Controls::tideRunTicks,
-                                Controls::tower6RunTicks};
+                                Controls::tower6RunTicks,
+                                Controls::forestRunTicks};
 constexpr std::string_view sections[]{"1-1",    "1-2",    "1-3",    "tower",  "1-4",     "1-5",   "castle", "2-1",
                                       "2-2",    "2-3",    "2-4",    "wheels", "blocks",  "drift", "mummy",  "coast",
                                       "skyway", "tower3", "lagoon", "haunt",  "skipper", "snow",  "frost",  "tower5",
-                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide",  "tower6"};
+                                      "glide",  "manor",  "caps",   "petey",  "cliff",   "tide",  "tower6", "forest"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -10433,7 +10587,8 @@ constexpr CpuRoute peteyReplay{"petey-run", houseSections + 8, Controls::peteyRu
 constexpr CpuRoute cliffReplay{"cliff-run", houseSections + 9, Controls::cliffRun};
 constexpr CpuRoute tideReplay{"tide-run", houseSections + 10, Controls::tideRun};
 constexpr CpuRoute tower6Replay{"tower6-run", houseSections + 11, Controls::tower6Run};
-static_assert(tower6Replay.count == std::size(sections));
+constexpr CpuRoute forestReplay{"forest-run", houseSections + 12, Controls::forestRun};
+static_assert(forestReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -10505,6 +10660,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-cliff", cliffReplay},
     {"--benchmark-tide", tideReplay},
     {"--benchmark-tower6", tower6Replay},
+    {"--benchmark-forest", forestReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -10584,7 +10740,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "tower6-run") {
+    if (route.name == "forest-run") {
+        CHECK(skipped == (prepare ? 12503u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.room().pipeForest() && stage.atCheckpoint());
+        CHECK(stage.coins == 34 && stage.completedStars == 22 && !stage.starCoinMask && stage.transfers == 4);
+        CHECK(stage.form == Form::Super && stage.extraLives == 7 && stage.goal.timeBonus == 17550 &&
+              !stage.remainingFixed());
+    } else if (route.name == "tower6-run") {
         CHECK(skipped == (prepare ? 11968u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.room().tiltPlatform && stage.atCheckpoint());
         CHECK(stage.coins == 5 && stage.completedStars == 22 && !stage.starCoinMask && stage.doors == 3);
@@ -11003,7 +11165,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 31);
+    CHECK(progression.size() == 32);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -11014,7 +11176,8 @@ int main(int argc, char **argv) {
     }));
     CHECK(progression[28].world == 6 && progression[28].course == 1 && progression[28].node == 2);
     CHECK(progression[29].world == 6 && progression[29].course == 2 && progression[29].node == 4);
-    CHECK(progression.back().world == 6 && progression.back().course == 9 && progression.back().node == 5);
+    CHECK(progression[30].world == 6 && progression[30].course == 9 && progression[30].node == 5);
+    CHECK(progression.back().world == 6 && progression.back().course == 3 && progression.back().node == 6);
     pacing();
     actorVertexTable();
     packedTiles();
@@ -11109,6 +11272,7 @@ int main(int argc, char **argv) {
     coinContacts();
     coinProbeOrder();
     reserveItems();
+    logMotion();
     skewerMotion();
     whompMotion();
     patrolMotion();
