@@ -129,9 +129,16 @@ class PanDamage {
 
     template <unsigned layerIndex, class Profile> void build(const std::uint16_t *map, const Profile &profile) {
         auto &m = maps[layerIndex];
-        bool clearZero = transparent(32768);
         auto changesDown = [&](unsigned a, unsigned b, const TileProfile &tile) {
-            return (a != b || !tile.vertical) && !(clearZero && !((a | b) & 1023));
+            // Flipping identical rows vertically has no effect. Other
+            // attributes still matter unless both characters are blank.
+            if (!tile.vertical) {
+                return true;
+            }
+            if (((a ^ b) & ~0x800u) == 0) {
+                return false;
+            }
+            return !tile.blank || !profile(b).blank;
         };
         auto uniform = [](const std::uint16_t *row) { return std::memcmp(row, row + 1, 63 * sizeof(*row)) == 0; };
         for (unsigned y = 0; y < 64; ++y) {

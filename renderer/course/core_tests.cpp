@@ -2902,6 +2902,40 @@ static void hiddenBackground() {
     check(g3::TerrainDamage::full());
 }
 
+static void verticalSeams() {
+    for (unsigned index : {0u, 1u}) {
+        auto t = std::make_unique<g3::Terrain>();
+        auto &layer = t->layers[index];
+        layer.offset = 504;
+        layer.verticalRate = 4096;
+        auto map = index ? t->near : t->distant;
+        auto last = map + 63 * 64;
+        // Character 1 repeats a striped row. Character 2 changes with y.
+        for (unsigned i = 0; i < 64; ++i) {
+            t->characters[32768 + 64 + i] = 1 + i % 8;
+            t->characters[32768 + 128 + i] = 1 + i / 8;
+        }
+        last[0] = 1;
+        map[0] = 1 | 0x800;
+        last[1] = 4 | 0x4000;
+        map[1] = 3 | 0xc00;
+        // A different palette, a horizontal flip, nonuniform rows and
+        // a transition out of transparency must all redraw at the wrap.
+        last[2] = last[3] = 1;
+        map[2] = 1 | 0x1000;
+        map[3] = 1 | 0x400;
+        last[4] = map[4] = 2;
+        last[5] = 3;
+        map[5] = 1;
+        FrameChanges track(*t);
+        track.updateScene({}, {}, false);
+        CHECK(track.updateScene({0, 1}, {}, false));
+        CHECK(track.sceneryDamage().tiles[0] == 0x3c);
+        CHECK(track.updateScene({}, {}, false));
+        CHECK(track.sceneryDamage().tiles[0] == 0x3c);
+    }
+}
+
 static void parallaxSteps() {
     auto t = std::make_unique<g3::Terrain>();
     auto &layer = t->layers[1];
@@ -8387,6 +8421,7 @@ int main(int argc, char **argv) {
     roomClassifications();
     hiddenBackground();
     parallaxSteps();
+    verticalSeams();
     verticalParallax();
     parallaxStrips();
     parallaxOffsets();
