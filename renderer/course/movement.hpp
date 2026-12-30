@@ -2294,7 +2294,7 @@ class Stage {
     struct CoinBlock {
         Course *room;
         int x, y;
-        unsigned hits;
+        unsigned started, hits;
     };
     std::vector<CoinBlock> coinBlocks;
     void strike(int x, int y, unsigned info);

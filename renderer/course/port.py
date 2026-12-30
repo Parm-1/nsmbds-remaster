@@ -147,13 +147,19 @@ for name in ['SLOT_PLAYER_NO_GRAVITY_FRAMES', 'SLOT_PLAYER_JUMP_CHAIN_FRAMES', '
 content = (root / 'src/ov010/content_object.cpp').read_text()
 coin_ticks = select(content, r'BOOL ContentObject::AdvanceRiseAndAddCoin\(\) \{.*?mStepTimer = (\d+);')
 parts.append(f'constexpr unsigned coinRiseTimer = {coin_ticks};')
+countdown = (root / 'src/ov010/countdown_timer.cpp').read_text()
+reactive = (root / 'src/ov000/reactive_object.cpp').read_text()
+window = select(countdown, r'if \(\(mCreationParam & 0xf\) == 0\) \{\s+mTimer = (\d+);')
+slots = select(reactive, r'^TileStrikeEntry gTileStrikeEntries\[(\d+)\] =')
+bonus = select(reactive, r'if \(\(u8\) strikeResultBits >= (\d+)\) \{\s+strikeKeptFlag = 0;\s+tileCode = 8;')
+parts.append(f'constexpr unsigned coinBlockTicks = {window}, coinBlockBonusHits = {bonus}, coinBlockSlots = {slots};')
 items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:
     parts.append(select(items, rf'^#define {name} \w+$'))
 for name in ['KOOPA_JR_GUARD_FRAMES', 'KOOPA_JR_PLAYER_RELEASE_FRAMES', 'KOOPA_JR_AFTER_SIGNAL_WAIT_FRAMES']:
     parts.append(select(junior, rf'^#define {name} \w+$'))
-for source, names in [((root / 'src/ov000/reactive_object.cpp').read_text(),
+for source, names in [(reactive,
                        ['gStrikeObjectCodesKind0', 'gStrikeObjectCodesKind1', 'gSlideVelocityXLowByFacing', 'gStompReachLimits']),
                       (koopa, ['gGroundVelocityXByDirection', 'gJumpVelocityXByDirection']),
                       (goomba, ['gVelocityXByDirection']),

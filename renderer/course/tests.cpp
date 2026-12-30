@@ -152,10 +152,16 @@ static void rewards() {
     CHECK(cell == 3 && s.bumps.empty());
     s.restart();
     cell = 4;
-    for (int hits = 1; hits <= 10; ++hits) {
+    // These jumps are 44 updates apart. Hit five is at age 176,
+    // hit six at 220 closes the window with one last coin.
+    for (unsigned hits = 1; hits <= 5; ++hits) {
         jump();
-        CHECK(s.coins == unsigned(hits) && cell == (hits == 10 ? 0x18 : 4));
+        CHECK(s.coins == hits && cell == 4);
     }
+    jump();
+    CHECK(s.coins == 6 && cell == 0x18 && s.items.empty());
+    jump();
+    CHECK(s.coins == 6 && cell == 0x18 && s.items.empty());
     s.restart();
     CHECK(cell == 4 && !s.coins && s.items.empty());
     cell = 2;

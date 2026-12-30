@@ -11,7 +11,7 @@ add_custom_command(OUTPUT worm.inc matching.inc movement.inc spin.inc koopa.inc
         "${root}/src/ov011/slot_player_facing_power_acceleration.cpp" "${root}/src/ov010/slot_player.cpp" "${root}/include/ov010/slot_player.h"
         "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov071/kabochan.cpp" "${root}/src/ov010/koopa_troopa.cpp"
         "${root}/src/ov087/water_current.cpp"
-        "${root}/src/ov010/content_object.cpp" "${root}/src/ov011/file_table_slot_oam_entries.cpp"
+        "${root}/src/ov010/content_object.cpp" "${root}/src/ov010/countdown_timer.cpp" "${root}/src/ov011/file_table_slot_oam_entries.cpp"
         "${root}/src/ov000/tile_contact.cpp" "${root}/include/ov000/tile_contact.h" "${root}/include/main/text_reader_and_canvas.h"
         "${root}/src/ov000/tile_contact_tile_pairs.cpp" "${root}/src/ov010/slot_shakes.cpp"
         "${root}/include/ov011/slot_player_facing_power_acceleration.h"

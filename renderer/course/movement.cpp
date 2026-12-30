@@ -3748,7 +3748,10 @@ template <Stage::Probes kind> bool Stage::move(Body &b) {
                 continue;
             }
             int stop = (top & -tileSize) + tileSize + height;
-            y = controlled && roomRules.insetProbes && !(info & (block | brick)) ? std::max(y, stop - unit) : stop;
+            // A spent block has plain break-table contact. Without an
+            // active strike it allows the same one-pixel inset as a ceiling.
+            bool inset = controlled && (info == 0x80000 || (roomRules.insetProbes && !(info & (block | brick))));
+            y = inset ? std::max(y, stop - unit) : stop;
             b.vy = 0;
             if (controlled && course->wheelRoom() && (info & 0xf000) == 0x6000 &&
                 pound.phase == GroundPound::Phase::None) {
@@ -5447,11 +5450,22 @@ void Stage::strike(int x, int y, unsigned info) {
         case CONTENT_COIN_PER_HIT: {
             auto it = std::find_if(coinBlocks.begin(), coinBlocks.end(),
                                    [&](auto c) { return c.room == course && c.x == column && c.y == row; });
-            if (it == coinBlocks.end()) {
-                coinBlocks.push_back({course, column, row, 0});
-                it = coinBlocks.end() - 1;
-            }
-            if (++it->hits < 10) {
+            // AddStrikeAtTile starts one countdown on the first strike. Resolve
+            // expiry lazily against the active stage clock. The closing strike
+            // spends the brick and uses only the preceding hits for the bonus.
+            if (it != coinBlocks.end() && ticks - it->started >= coinBlockTicks) {
+                bool bonus = it->hits >= coinBlockBonusHits;
+                coinBlocks.erase(it);
+                if (bonus) {
+                    reward = Reward::Mushroom;
+                    break;
+                }
+            } else {
+                if (it != coinBlocks.end()) {
+                    ++it->hits;
+                } else if (coinBlocks.size() < coinBlockSlots) {
+                    coinBlocks.push_back({course, column, row, ticks, 1});
+                }
                 result = course->terrain.cells[y >> 16][x >> 16];
             }
             [[fallthrough]];

@@ -4213,6 +4213,101 @@ static void goals() {
     CHECK(stage.deaths == 1 && stage.goal.phase == Finish::Playing && !stage.ticks);
 }
 
+static void coinBrickTimers() {
+    // Adjacent bricks have independent countdowns, including across
+    // a paused transformation. Only an actual strike consumes the last coin.
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 320;
+    room->spawnX = 128;
+    room->spawnY = 144;
+    auto &t = room->terrain;
+    t.flags[1] = t.flags[8] = 0x10000;
+    t.flags[0x18] = 0x80000;
+    t.flags[0x55] = 0x100005;
+    std::fill_n(t.cells[9], 32, 1);
+    t.cells[6][7] = t.cells[6][8] = 0x55;
+    Stage s(*room);
+    auto hit = [&](int column, unsigned delay, unsigned result) {
+        for (unsigned i = 1; i < delay; ++i) {
+            s.step({});
+        }
+        s.player = {(column * 16 + 8) * u, 129 * u, 0, -4 * u, false};
+        s.step({});
+        CHECK(s.bumps.size() == 1 && s.bumps[0].reward == Reward::Coin && s.bumps[0].result == result);
+    };
+    hit(7, 1, 0x55);
+    unsigned started = s.ticks;
+    hit(8, 40, 0x55);
+    s.transform = 30;
+    hit(7, 189, 0x55); // Still live at age 199.
+    CHECK(s.ticks - started == 199);
+    hit(7, 20, 0x18);
+    hit(8, 20, 0x55);
+    hit(8, 20, 0x18);
+    for (int i = 0; i < 30; ++i) {
+        s.step({});
+    }
+    CHECK(s.coins == 6 && s.items.empty() && t.cells[6][7] == 0x18 && t.cells[6][8] == 0x18);
+    s.restart();
+    hit(7, 40, 0x55);
+    s.restart();
+    hit(7, 1, 0x55);
+    hit(7, 200, 0x18);
+}
+
+static void coinBrickRoute(const Cartridge &cart) {
+    auto room = std::make_unique<Course>();
+    cart.load({1, 1, 1}, *room);
+    Stage s(*room);
+    auto &tile = room->terrain.cells[22][46];
+    for (unsigned hits : {9u, 10u, 11u}) {
+        // Get the mushroom and coast onto the three bricks below the
+        // World 1-1 coin brick. Drive every strike with normal jump inputs.
+        s.restart();
+        for (unsigned i = 0; i < 600; ++i) {
+            s.step(i < 469 ? Controls::pipeRoute(i) : Controls{0, false, i >= 487 && i < 509});
+        }
+        CHECK(s.form == Form::Super && s.coins == 6 && tile == 0x55);
+        auto jump = [&](unsigned interval, Reward reward, unsigned result) {
+            for (unsigned i = 0; i < interval; ++i) {
+                s.step({0, false, i < 10});
+                if (i == 6) {
+                    CHECK(s.player.y == 395 * Body::unit && s.player.vy == 0);
+                    CHECK(tile == 8 && s.bumps.size() == 1);
+                    CHECK(s.bumps[0].reward == reward && s.bumps[0].result == result);
+                }
+            }
+        };
+        // Nine or ten prior hits at expiry. Also squeeze in an eleventh
+        // coin one tick before expiry and close the brick on the next jump.
+        for (unsigned i = 0; i < hits; ++i) {
+            unsigned gap = 20;
+            if (hits == 9 && i == 8) {
+                gap = 40;
+            } else if (hits == 11 && i == 9) {
+                gap = 19;
+            }
+            jump(gap, Reward::Coin, 0x55);
+        }
+        bool bonus = hits >= 10;
+        jump(20, bonus ? Reward::Mushroom : Reward::Coin, 0x18);
+        // The same jump into the spent cell reaches one pixel higher,
+        // takes one update longer to land and releases no more items.
+        for (unsigned i = 0; i < 20; ++i) {
+            s.step({0, false, i < 10});
+            if (i == 6) {
+                CHECK(s.player.y == 394 * Body::unit && s.player.vy == 0 && s.bumps.empty());
+            }
+            CHECK(s.player.grounded == (i == 19));
+        }
+        CHECK(tile == 0x18 && s.bumps.empty() && s.items.size() == unsigned(bonus));
+        CHECK(!bonus || s.items[0].kind == Reward::Mushroom);
+        CHECK(s.coins == 6 + hits + !bonus && s.deaths == 0);
+    }
+}
+
 static void contactSeams() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -7576,6 +7671,7 @@ static std::array<Address, 6> hauntRun(const Cartridge &cart) {
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
 static void courseCoverage(const Cartridge &cart) {
+    coinBrickRoute(cart);
     auto clears = driftRun(cart);
     for (auto exit : hauntRun(cart)) {
         clears.push_back(exit);
@@ -8854,6 +8950,7 @@ int main(int argc, char **argv) {
     pickupAreas();
     coinContacts();
     coinProbeOrder();
+    coinBrickTimers();
     contactSeams();
     slope();
     goals();
