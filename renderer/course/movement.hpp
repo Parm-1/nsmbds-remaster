@@ -4152,6 +4152,8 @@ struct Controls {
     static Controls vineRoom(unsigned tick);
     static constexpr unsigned sandSpinTicks = 2971;
     static Controls sandSpin(unsigned tick);
+    static constexpr unsigned swingPathTicks = 3771;
+    static Controls swingPath(unsigned tick);
     static constexpr unsigned brickRunTicks = 5120;
     static Controls brickRun(unsigned tick);
     static constexpr unsigned pulseCapsTicks = 1901;
@@ -4698,6 +4700,16 @@ struct SpikedEnemy {
     int segmentX(int i) const;
     int segmentY(int i) const;
     int turn(int i) const;
+};
+
+struct SwingPlatform {
+    int x = 0, y = 0; // fixed12 pivot, positive Y down
+    int angle = 0, speed = 0, amplitude = 0;
+    std::uint16_t phase = 0, wheel = 0;
+    int step = 0, direction = 0, pause = 0;
+    bool occupied = false;
+    void reset(const Course::Swing &at);
+    void advance(const Course::Swing &at, const Body *rider, Controls input);
 };
 
 struct Seesaw {
@@ -5606,6 +5618,7 @@ class Stage {
     void advanceLogs(const Body &before);
     void firePlantShot(int x, int y);
     void advanceBoards(int viewX, int oldX, int oldY);
+    void advanceSwings(const Body &before, Controls input);
     void selectHeightMushrooms(int viewX);
     void advanceHeightMushrooms(int viewX);
     size_t firstHeight = 0, lastHeight = 0;
@@ -6095,6 +6108,7 @@ public:
     std::vector<Body> plantShots;
     std::vector<CloudRider> clouds;
     std::vector<Seesaw> seesaws;
+    std::vector<SwingPlatform> swings;
     std::vector<RockingMushroom> mushrooms;
     std::vector<RideHeightMushroom> heightMushrooms;
     auto activeHeightMushrooms() const {

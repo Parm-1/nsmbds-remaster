@@ -428,8 +428,8 @@ void Stage::place(const Course::Entrance *entry) {
                            course->secondTower() || course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
-    roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->tornadoCourse() || course->tideCourse() ||
-                             (course->spinCliffs() && !course->cannons.empty());
+    roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->swingCourse() || course->tornadoCourse() ||
+                             course->tideCourse() || (course->spinCliffs() && !course->cannons.empty());
     roomRules.opening = course->openingCourse();
     cueClock.start(course->music);
     musicCue = false;
@@ -792,6 +792,7 @@ void Stage::place(const Course::Entrance *entry) {
         bubbles.push_back({spawn});
     }
     riding = false;
+    swings.assign(course->swings.size(), {});
     seesaws.clear();
     seesaws.reserve(course->seesaws.size());
     for (auto pivot : course->seesaws) {
@@ -826,16 +827,17 @@ void Stage::place(const Course::Entrance *entry) {
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
         (!course->snake.cells.empty() ? hasSnake : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
-        (!seesaws.empty() ? hasSeesaw : noPlatforms) | (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) |
-        (!pulleys.empty() ? hasPulley : noPlatforms) | (!ropes.empty() ? hasRope : noPlatforms) |
-        (!course->lifts.empty() ? hasLift : noPlatforms) | (!wheels.empty() ? hasWheel : noPlatforms) |
-        (!squares.empty() ? hasSquareLift : noPlatforms) | (!hoppers.empty() ? hasBlockhopper : noPlatforms) |
-        (!course->pulses.empty() ? hasPulse : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
-        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms) |
-        (!islets.empty() ? hasIslets : noPlatforms) | (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
+        (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
+        (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
+        (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
+        (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
+        (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (!course->pulses.empty() ? hasPulse : noPlatforms) |
+        (course->snow ? hasSnow : noPlatforms) | (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
+        (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
+        (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
-    roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty() ||
+    roomRules.mushroomPlatforms = !swings.empty() || !pulleys.empty() || !springs.empty() || !mushrooms.empty() ||
                                   !heightMushrooms.empty() || !course->pulses.empty();
     // Cache adjacent room-specific draws together. Keep live projectiles,
     // spawned coins and emerging ghosts independent of the room's spawns.
@@ -7218,6 +7220,31 @@ Controls Controls::brickRun(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 6-B. Launch out of the two vertical pipes and transfer
+// between the two moving rods above the last wide gap.
+Controls Controls::swingPath(unsigned tick) {
+    static constexpr Run inputs[] = {{18, 1},       {28, 1, true},     {6, 1},        {36, 1, true}, {31, 1, false, 1},
+                                     {312, 1},      {25, 1, true},     {10, 1},       {6, 1, true},  {48, 1},
+                                     {6, -1, true}, {36, 1},           {12, 1, true}, {60, 1},       {18, 1, true},
+                                     {36, 1},       {72, 1, true},     {6, 1},        {30, 1, true}, {5, 1},
+                                     {5, 1, true},  {65, 1},           {5, 1, true},  {25, 1},       {95, 1, true},
+                                     {5, 1},        {15, 1, true},     {45, 1},       {5, -1},       {80, 1, true},
+                                     {5, 1},        {15, 1, true},     {55, 1},       {5, 0},        {35, 1, true},
+                                     {15, -1},      {10, -1, true},    {10, 0, true}, {10, 0},       {5, -1},
+                                     {5, -1, true}, {29, 1, false, 1}, {215, 1},      {60, 1, true}, {6, 1},
+                                     {84, 1, true}, {156, 1},          {18, -1},      {66, 1, true}, {6, 1},
+                                     {54, 1, true}, {48, 1},           {12, 1, true}, {42, 1},       {18, 1, true},
+                                     {24, 1},       {12, 1, true},     {42, 1},       {12, 1, true}, {36, 1},
+                                     {18, 1, true}, {18, 1},           {24, 1, true}, {30, 1},       {6, 1, true},
+                                     {42, 1},       {6, 1, true},      {64, 1},       {60, 1, true}, {16, -1, true},
+                                     {4, 0, true},  {56, 1, true},     {4, -1, true}, {4, 0, true},  {4, -1, true},
+                                     {4, 0, true},  {4, -1, true},     {4, 1, true},  {4, 1},        {20, 1, true},
+                                     {262, 1},      {54, 1, true},     {6, 1},        {54, 1, true}, {6, 1},
+                                     {6, 1, true},  {24, 1},           {36, 1, true}, {6, 1},        {12, 1, true},
+                                     {156, 1},      {498, 1, true},    {3, 1}};
+    return sprint<inputs>(tick);
+}
+
 Controls Controls::sandSpin(unsigned tick) {
     static constexpr Run inputs[] = {
         {60, 1},        {24, 0, true},  {12, 1},       {48, 1, true}, {60, 1},       {12, 1, true}, {60, 1},
@@ -7932,6 +7959,298 @@ void Stage::advanceTilt(const Body &before) {
     boss.floor = y - tilt.offset - divideFixed(scaled(boss.body.x - x, tilt.turn[1]), tilt.turn[0]);
     if (attached) {
         boss.body.y = boss.floor;
+    }
+}
+
+// Bake TileFollower's half-pixel travel into the immutable course. Only the
+// first tile of each multi-tile bend contributes an arc. Joins are exact
+// pixel coordinates, independent of rounding in the intermediate turns.
+void Course::prepareSwingTracks() {
+    struct Edge {
+        Spawn a, b, centre{};
+        int radius = 0, angle = 0, quarter = 0;
+    };
+    std::vector<Edge> edges;
+    for (int y = top; y < top + height; y += 16) {
+        for (int x = left; x < left + width; x += 16) {
+            auto id = terrain.cells[y / 16][x / 16];
+            if (id >= std::size(terrain.flags)) {
+                continue;
+            }
+            auto f = terrain.flags[id];
+            int r = f <= 20 ? 16 : 32;
+            switch (f) {
+                case 5:
+                    edges.push_back({{x, y + 16}, {x + 16, y + 16}});
+                    break;
+                case 6:
+                    edges.push_back({{x + 16, y}, {x + 16, y + 16}});
+                    break;
+                case 17:
+                case 21:
+                    edges.push_back({{x, y + r}, {x + r, y}, {x + r, y + r}, r, 0x8000, 1});
+                    break;
+                case 18:
+                case 23:
+                    edges.push_back({{x, y}, {x + r, y + r}, {x, y + r}, r, -0x4000, 1});
+                    break;
+                case 19:
+                case 27:
+                    edges.push_back({{x, y}, {x + r, y + r}, {x + r, y}, r, 0x8000, -1});
+                    break;
+                case 20:
+                case 28: {
+                    int cx = x + 16 - r;
+                    edges.push_back({{cx, y + r}, {cx + r, y}, {cx, y}, r, 0x4000, -1});
+                    break;
+                }
+            }
+        }
+    }
+    auto same = [](Spawn a, Spawn b) { return a.x == b.x && a.y == b.y; };
+    auto distance = [](Spawn a, Spawn b) {
+        std::int64_t dx = a.x - b.x, dy = a.y - b.y;
+        return dx * dx + dy * dy;
+    };
+    for (auto &at : swings) {
+        if (at.mushroom || !(at.settings & 16)) {
+            continue;
+        }
+        // Walk both ways from the closest junction to find an end or
+        // close a loop. Never follow an edge twice, even on malformed rails.
+        auto unused = edges;
+        Spawn start{};
+        auto best = std::int64_t(48 * 48);
+        for (auto &edge : unused) {
+            for (auto p : {edge.a, edge.b}) {
+                if (auto d = distance(p, at.origin); d < best) {
+                    best = d;
+                    start = p;
+                }
+            }
+        }
+        if (best == 48 * 48) {
+            continue;
+        }
+        auto walk = [&](Spawn end) {
+            std::vector<Spawn> points;
+            for (;;) {
+                auto it = std::find_if(unused.begin(), unused.end(),
+                                       [&](const Edge &e) { return same(end, e.a) || same(end, e.b); });
+                if (it == unused.end()) {
+                    break;
+                }
+                auto e = *it;
+                unused.erase(it);
+                bool forward = same(end, e.a);
+                int count = e.radius == 32 ? 101 : e.radius == 16 ? 51 : 32;
+                for (int i = 1; i <= count; ++i) {
+                    int t = forward ? i : count - i;
+                    if (e.radius) {
+                        auto [c, s] = turnAt(e.angle + e.quarter * (0x4000 * t / count));
+                        points.push_back({e.centre.x * unit + e.radius * c, e.centre.y * unit + e.radius * s});
+                    } else {
+                        points.push_back({e.a.x * unit + (e.b.x - e.a.x) * t * (unit / 32),
+                                          e.a.y * unit + (e.b.y - e.a.y) * t * (unit / 32)});
+                    }
+                }
+                end = forward ? e.b : e.a;
+                if (same(end, start)) {
+                    at.loop = true;
+                    break;
+                }
+            }
+            return points;
+        };
+        auto &path = at.path;
+        path = walk(start);
+        if (!at.loop) {
+            auto other = walk(start);
+            std::reverse(path.begin(), path.end());
+            path.push_back({start.x * unit, start.y * unit});
+            path.insert(path.end(), other.begin(), other.end());
+        }
+        Spawn origin{at.origin.x * unit, at.origin.y * unit};
+        at.start = int(std::min_element(path.begin(), path.end(),
+                                        [&](Spawn a, Spawn b) { return distance(a, origin) < distance(b, origin); }) -
+                       path.begin());
+    }
+}
+
+void SwingPlatform::reset(const Course::Swing &at) {
+    *this = {};
+    x = at.origin.x * unit;
+    y = (at.origin.y + (at.mushroom ? 50 : 0)) * unit;
+    direction = 1;
+    if (!at.path.empty()) {
+        step = at.start;
+        x = at.path[step].x;
+        y = at.path[step].y;
+        int next = (step + 1) % int(at.path.size());
+        if (at.path[next].x < x) {
+            direction = -1;
+        }
+        if (at.settings & 0x100) {
+            direction = -direction;
+        }
+    }
+}
+
+void SwingPlatform::advance(const Course::Swing &at, const Body *rider, Controls input) {
+    bool landed = rider && !occupied;
+    occupied = rider != nullptr;
+    if (at.mushroom) {
+        // SeesawMushroom uses the player's horizontal offset, with a
+        // four-pixel dead zone and damping towards the level position.
+        int dx = rider ? rider->x - x : 0;
+        int force = -((dx - std::clamp(dx, -4 * unit, 4 * unit)) >> 12);
+        int restore = (-angle >> 2) - speed;
+        if (!force || (force ^ restore) >= 0) {
+            force += restore;
+        }
+        speed = std::clamp(speed + std::clamp(force, -192, 192), -384, 384);
+        angle = std::clamp(angle + speed, -0x2c00, 0x2c00);
+        return;
+    }
+    if (pause) {
+        --pause;
+    } else if (at.path.empty()) {
+        wheel += 0x400;
+    } else {
+        int count = int(at.path.size());
+        step += direction;
+        if (step < 0 || step >= count) {
+            if (at.loop) {
+                step = step < 0 ? count - 1 : 0;
+            } else {
+                step -= direction;
+                direction = -direction;
+                pause = 7;
+            }
+        }
+        x = at.path[step].x;
+        y = at.path[step].y;
+        if (!pause) {
+            wheel -= direction * 0x400;
+        }
+    }
+    if (landed) {
+        int impulse = (rider->vx * turnAt(angle)[0]) >> 14;
+        amplitude = std::abs(angle) + std::abs(impulse);
+        // Invert the same fixed-point sine table only on first contact.
+        int lo = 0, hi = 0x400;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (turnAt(mid * 16)[1] * amplitude < std::abs(angle) * unit) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        phase = angle < 0 ? -lo * 16 : lo * 16;
+        if (impulse < 0) {
+            phase = 0x8000 - phase;
+        }
+        amplitude = std::min(amplitude, 0x3fff);
+    }
+    int n = at.length() / 16;
+    phase += 0x200 - 32 * (n - 4);
+    int sine = turnAt(phase)[1];
+    angle = (sine * amplitude) >> 12;
+    int gain = -(512 + n - 1) / n;
+    if (rider && (input.direction || input.vertical)) {
+        bool opposed = !input.direction || ((std::int16_t(phase + 0x4000) ^ input.direction) < 0);
+        gain = opposed ? -(2048 + n - 1) / n : 512 / n;
+    }
+    amplitude = std::clamp(amplitude + (((unit - std::abs(sine)) * gain) >> 12), 0, 0x3fff);
+    if (!amplitude) {
+        phase = rider && input.direction < 0 ? 0x8000 : 0;
+    }
+}
+
+void Stage::advanceSwings(const Body &before, Controls input) {
+    auto view = viewOrigin();
+    auto &p = player;
+    auto &line = pendulum;
+    if (line.cooldown) {
+        --line.cooldown;
+    }
+    for (std::size_t i = 0; i < swings.size(); ++i) {
+        const auto &at = course->swings[i];
+        auto &s = swings[i];
+        if (!s.occupied && (at.origin.x < view.x - 256 || at.origin.x > view.x + 512 || at.origin.y < view.y - 320 ||
+                            at.origin.y > view.y + 352)) {
+            s.direction = 0;
+            continue;
+        }
+        if (!s.direction) {
+            s.reset(at);
+        }
+        if (!at.mushroom) {
+            // LineRider::TryAttachToStraightLine probes both ends of
+            // the player every eight pixels along the rotated rod.
+            int reach = at.length() + 8, length = (reach + 13) * unit;
+            int half = (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2;
+            bool held = s.occupied && line.grip;
+            if (!line.grip && !line.cooldown && !p.grounded && pound.phase == GroundPound::Phase::None &&
+                std::abs(p.x - s.x) <= (reach + 4) * unit) {
+                auto [c, sn] = turnAt(s.angle);
+                int dx = p.x - s.x - reach * sn;
+                int dy = s.y + reach * c - p.y;
+                for (int u = 4; u * unit <= length - 4 * unit; u += 8) {
+                    if (std::abs(dx + u * sn) > 4 * unit ||
+                        std::min(std::abs(dy - u * c), std::abs(dy + 2 * half - u * c)) > 4 * unit) {
+                        continue;
+                    }
+                    int distance = scaled(dy + half, c) - scaled(dx, sn) - half;
+                    if (distance >= -half && distance <= length - 2 * half) {
+                        // Bias by half a body plus one so zero always
+                        // denotes a free player, including at the tip.
+                        line.grip = distance + half + 1;
+                        line.heldTicks = 0;
+                        held = true;
+                        jumping = false;
+                        forcedRise = jumpChain = groundTimer = 0;
+                    }
+                    break;
+                }
+            }
+            s.advance(at, held ? &p : nullptr, input);
+            if (held) {
+                ++line.heldTicks;
+                if (line.heldTicks > 36 && !input.direction && input.vertical) {
+                    line.grip = std::clamp(line.grip - input.vertical * unit, 1, length - half + 1);
+                }
+                int distance = line.grip - half - 1;
+                line.riderAngle = s.angle;
+                line.phase = s.phase;
+                auto [c, sn] = turnAt(s.angle);
+                p.x = s.x + reach * sn - scaled(distance, sn);
+                p.y = s.y + reach * c - scaled(distance, c);
+                p.vx = p.vy = 0;
+                p.grounded = false;
+                line.dx = p.x - before.x;
+            }
+            continue;
+        }
+        auto surface = [&]() -> Line {
+            auto [c, sn] = turnAt(s.angle);
+            int half = 14 + 16 * at.widthIndex();
+            return {s.x - half * c - 62 * sn, s.y + half * sn - 62 * c, 2 * half * c, 2 * half * sn, s.angle};
+        };
+        int d = riding || line.grip || p.vy < 0 ? -1 : snap(surface(), p, before.x, before.y);
+        s.advance(at, d < 0 ? nullptr : &p, input);
+        if (d >= 0) {
+            auto line = surface();
+            auto [c, sn] = turnAt(line.angle);
+            p.x = line.left + scaled(d, c);
+            p.y = line.top - scaled(d, sn);
+            p.grounded = riding = true;
+            boardAngle = line.angle;
+            floorShape = boardShape(boardAngle);
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = 0;
+        }
     }
 }
 
@@ -11909,6 +12228,9 @@ void Stage::step(Controls input) {
         }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
+            if (!swings.empty()) {
+                advanceSwings(before, input);
+            }
         }
         if ((platforms & hasPulse) && !riding && p.vy >= 0 && landOnPulse(*course, ticks, p, boardAngle)) {
             riding = true;

@@ -1714,7 +1714,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    2 * room->swings.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
                     3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
@@ -1763,7 +1763,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
-        if (pendulum) {
+        if (pendulum || level.start().swingCourse()) {
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
             for (unsigned i = 0; i < character.swing.size(); ++i) {
                 character.swing[i] = player(finishing, 26, 16 * i);
@@ -3829,6 +3829,45 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     poses.push_back(cache.heightMushroom(platform, rideCaps[!platform.rising()], rideStem));
                 }
             }
+            if (!room->swings.empty() && !swingMeshes) {
+                swingMeshes = std::make_unique<SwingMeshes>();
+                auto &meshes = *swingMeshes;
+                auto cap = Cache::platformTexture(cart.file(FILE_ENEMY_I_KINOKO_ASHIB_S_NSBTX), gpu, 0);
+                auto stalk = Cache::platformTexture(cart.file(0x53d), gpu, 2);
+                Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, 0x7c000, 0x15d00);
+                Pose pose(Pose::View::Front);
+                pose.send(0x13, 0);
+                hub.shape(pose, 0, 0, 0, 0x100400);
+                meshes.hub = cache.append(pose, 1.f);
+                meshes.hub.rotateZ = true;
+                Resource root{cart.file(FILE_ENEMY_W_BOU_NSBTX)};
+                TextureBank rod(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+                for (auto &at : room->swings) {
+                    if (at.mushroom) {
+                        auto &mesh = meshes.caps[at.widthIndex()];
+                        if (!mesh.count) {
+                            mesh = cache.platform(at.widthIndex(), cap, stalk);
+                        }
+                        continue;
+                    }
+                    auto &mesh = meshes.rods[at.settings & 7];
+                    if (mesh.count) {
+                        continue;
+                    }
+                    // WBouDrawer uses two texels per pixel along the rod.
+                    unsigned base = cache.vertices.size();
+                    unsigned first = cache.indices.size();
+                    int length = at.length() - 8;
+                    cache.rectangle(base, rod.material(0, 0x20000), -4, 0, 4, length);
+                    cache.rectangle(base, rod.material(1, 0), -4, length, 4, length + 8);
+                    for (unsigned i = base; i < cache.vertices.size(); ++i) {
+                        cache.vertices[i].s *= 2;
+                        cache.vertices[i].t *= 2;
+                    }
+                    mesh = cache.finish({first, 0, {}}, base);
+                    mesh.rotateZ = true;
+                }
+            }
             for (auto spawn : room->mushrooms) {
                 RockingMushroom m(spawn);
                 auto &pose = platforms[m.texture][m.width];
@@ -4825,6 +4864,33 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
 }
 
 void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
+    for (std::size_t i = 0; i < stage.swings.size(); ++i) {
+        auto &s = stage.swings[i];
+        if (!s.direction) {
+            continue;
+        }
+        auto &at = stage.room().swings[i];
+        float x = s.x / float(Body::unit) - view.x, y = s.y / float(Body::unit) - view.y;
+        int radius = at.mushroom ? 128 : at.length() + 16;
+        if (x < -radius || x > 256 + radius || y < -radius || y > 192 + radius) {
+            continue;
+        }
+        if (at.mushroom) {
+            auto &cap = visible.emplace_back(swingMeshes->caps[at.widthIndex()]);
+            cap.anchor = {x, y + 50, 1, 0.68f};
+            cap.scaleY = 100;
+            cap.turn = fixedTurn(s.angle);
+        } else {
+            auto &rod = visible.emplace_back(swingMeshes->rods[at.settings & 7]);
+            rod.anchor = {x, y, 1, 0.68f};
+            rod.turn = fixedTurn(s.angle);
+            if (x >= -16 && x <= 272 && y >= -16 && y <= 208) {
+                auto &hub = visible.emplace_back(swingMeshes->hub);
+                hub.anchor = {x, y, 1, 0.69f};
+                hub.turn = fixedTurn(s.wheel);
+            }
+        }
+    }
     for (auto &lift : stage.pulleys) {
         int left = lift.origin.x - int(view.x), y = lift.origin.y - int(view.y);
         int right = left + lift.origin.spacing;

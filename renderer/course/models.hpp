@@ -239,6 +239,12 @@ class Models {
         explicit RoomPoses(const Course *room) : room(room) {}
     };
     std::vector<RoomPoses> stoneSets, heightSets;
+    struct SwingMeshes {
+        g3::Actor hub{};
+        std::array<g3::Actor, 8> rods{};
+        std::array<g3::Actor, 4> caps{};
+    };
+    std::unique_ptr<SwingMeshes> swingMeshes;
     std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 15> checkpoint{};

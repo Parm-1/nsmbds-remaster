@@ -126,6 +126,7 @@ constexpr Route routes[] = {
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
     {"sand-spin", Controls::sandSpin, Controls::sandSpinTicks, "6-7"},
+    {"swing-path", Controls::swingPath, Controls::swingPathTicks, "6-8"},
     {"brick-run", Controls::brickRun, Controls::brickRunTicks, "5-7"},
     {"pulse-caps-stars", Controls::vineRoom, Controls::vineRoomTicks, "5-5"},
     {"pulse-caps", Controls::pulseCaps, Controls::pulseCapsTicks, "5-5"},
@@ -278,7 +279,7 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "sand-spin, brick-run, pulse-caps-stars, pulse-caps, ice-fields, spin-river, "
+                        "sand-spin, swing-path, brick-run, pulse-caps-stars, pulse-caps, ice-fields, spin-river, "
                         "spin-river-secret, sharks, "
                         "striders, "
                         "jumping-fish, "
@@ -465,7 +466,8 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|sand-spin|brick-run|pulse-caps-stars|pulse-caps|"
+                       "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|brick-run|pulse-caps-stars|"
+                       "pulse-caps|"
                        "ice-fields|"
                        "spin-"
                        "river|spin-river-"

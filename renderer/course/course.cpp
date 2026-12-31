@@ -490,6 +490,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.walkers.clear();
     c.walkerPipe.reset();
     c.seesaws.clear();
+    c.swings.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
     c.pulses.clear();
@@ -876,7 +877,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.drain = {x, x + 16 * (1 + int((param >> 8) & 15)), y, target->id};
             }
         }
-        if (c.volcanoShaft() && kind == 0x11f && !word(entry, 6) && dword(entry, 8) == 2) {
+        if ((c.volcanoShaft() || c.swingCourse()) && kind == 0x11f && !word(entry, 6) && dword(entry, 8) == 2) {
             c.walkerPipe = Course::Spawn{x, y};
             continue;
         }
@@ -1489,8 +1490,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.rollingLogs.push_back({x, y});
             }
         }
-        if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() || c.iceCastleHall() ||
-             c.pipeForest() || c.pipeMaze()) &&
+        if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
+             c.iceCastleHall() || c.pipeForest() || c.pipeMaze()) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1725,7 +1726,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
             if (variant == 4 || (c.brothersCourse() && variant == 5) ||
-                ((c.tideCourse() || c.spinCliffs() || c.tornadoCourse()) && variant < 4) ||
+                ((c.tideCourse() || c.spinCliffs() || c.tornadoCourse() || c.swingCourse()) && variant < 4) ||
                 (c.netTower() && (variant == 0 || variant == 3)) ||
                 ((c.lavaTower() || c.volcanoShaft()) && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
@@ -1742,6 +1743,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (kind == 0x6d && !(param & ~0x30u)) {
                 c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
             }
+        }
+        if (c.swingCourse() && !word(entry, 6) && (kind == 0xe9 || kind == 0xee)) {
+            c.swings.push_back({{x, y}, dword(entry, 8), kind == 0xee, {}});
         }
         // A checkpoint detects a change in sign along its selected axis.
         if ((kind == 0x83 || kind == 0x84) && !word(entry, 6) && dword(entry, 8) <= 1) {
@@ -1885,7 +1889,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
         if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
-            (dword(entry, 8) <= 1 || walker || vertical || horizontal)) {
+            (dword(entry, 8) <= 1 || walker || vertical || horizontal ||
+             (c.swingCourse() && kind == 0x96 && dword(entry, 8) == 0x1000))) {
             c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal,
                                 Course::KoopaSpawn::None, accelerateLeft, faceRight});
         }
@@ -1948,11 +1953,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
-        c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() ||
-        c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() ||
-        c.vineRoom() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() ||
-        c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
-        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
+        c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
+        c.pulseCourse() || c.vineRoom() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
+        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
@@ -2310,6 +2315,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
+    if (!c.swings.empty()) {
+        c.prepareSwingTracks();
+    }
     // Each patrol follows one fixed strip. Resolve both probes once
     // after building the cell map, including nets behind a moving panel.
     for (auto &k : c.netKoopas) {

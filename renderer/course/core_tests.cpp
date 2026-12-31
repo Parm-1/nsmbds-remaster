@@ -12529,6 +12529,78 @@ static Address tornadoRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static Address swingRoute(const Cartridge &cart) {
+    Level level(cart, {6, 8, 1});
+    auto &room = level.start();
+    CHECK(room.swingCourse() && room.swings.size() == 12 && room.koopas.size() == 14);
+    unsigned caps = 0, fixed = 0, loops = 0;
+    for (auto &at : room.swings) {
+        caps += at.mushroom;
+        fixed += !at.mushroom && at.path.empty();
+        loops += at.loop;
+        if (at.path.empty()) {
+            continue;
+        }
+        CHECK(unsigned(at.start) < at.path.size());
+        for (std::size_t i = !at.loop; i < at.path.size(); ++i) {
+            auto a = at.path[i ? i - 1 : at.path.size() - 1], b = at.path[i];
+            int dx = a.x - b.x, dy = a.y - b.y;
+            auto squared = std::int64_t(dx) * dx + std::int64_t(dy) * dy;
+            CHECK(squared > 1800 * 1800 && squared < 2300 * 2300);
+        }
+    }
+    CHECK(caps == 6 && fixed == 1 && loops == 3);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned grips = 0, tilts = 0;
+    for (unsigned t = 1; t <= Controls::swingPathTicks; ++t) {
+        s.step(Controls::swingPath(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::swingPathTicks));
+        CHECK(s.atCheckpoint() == (t >= 1594));
+        unsigned held = 0;
+        for (unsigned i = 0; i < s.swings.size(); ++i) {
+            if (!s.swings[i].occupied) {
+                continue;
+            }
+            if (room.swings[i].mushroom) {
+                tilts |= 1u << i;
+                CHECK(s.player.grounded && s.swings[i].angle);
+            } else {
+                grips |= 1u << i;
+                ++held;
+                CHECK(!s.player.grounded && s.pendulum.riderAngle == s.swings[i].angle);
+            }
+        }
+        CHECK(held == unsigned(bool(s.pendulum.grip)));
+        if (t == 457 || t == 2656) {
+            CHECK(s.pendulum.heldTicks == 1 && s.pendulum.phase == (t == 457 ? 448 : 480));
+        }
+        if (t == 467 || t == 2629 || t == 2911) {
+            CHECK(!held && s.player.vx > 0 && s.player.vy < 0);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(std::popcount(grips) == 5 && std::popcount(tilts) == 5);
+    CHECK(s.room().goal && !s.room().goal->secret && !s.transfers && !s.sideExits);
+    CHECK(s.coins == 59 && !s.starCoinMask && s.stomps == 4 && s.player.column() == 7368 && s.player.row() == 752);
+    s.restart();
+    for (unsigned t = 0; t < 461; ++t) {
+        s.step(Controls::swingPath(t));
+        s.dirty.clear();
+    }
+    CHECK(s.pendulum.grip && s.pendulum.heldTicks == 5);
+    s.restart();
+    CHECK(!s.pendulum.grip && !s.atCheckpoint() && !s.pendulum.cooldown);
+    for (auto &platform : s.swings) {
+        CHECK(!platform.direction && !platform.occupied && !platform.angle);
+    }
+    return room.address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13220,6 +13292,7 @@ static void courseCoverage(const Cartridge &cart) {
     }));
     // Optional map exits have their own replays and never change rescue-run.
     clears.push_back(tornadoRoute(cart));
+    clears.push_back(swingRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13255,7 +13328,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=9 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=10 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
