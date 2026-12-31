@@ -24,7 +24,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**35 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5 and seven in World 6. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 51 courses remain unverified.
+**36 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5 and eight in World 6. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 50 courses remain unverified.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
@@ -42,7 +42,9 @@ In [World 6-3](renderer/course/README.md#world-6-3-rolling-logs), take the pipes
 
 [World 6-4](renderer/course/README.md#world-6-4-firebars) adds rotating firebars, a red switch and a climb across narrow ledges. Press Enter after 6-3 or start at `--play --course 6-4`. The `firebars` replay takes the upper pipe to the third Star Coin. The `firebars-run` replay continues from 6-3 in Super form and takes the lower route to the flag.
 
-The [second World 6 Tower and 6-5](renderer/course/README.md#world-6-second-tower-and-6-5) extend that run to 35 clears. Start at `--play --course 6-10` to climb the tower and fight Bowser Jr. above the lava. In `--play --course 6-5`, a whirlpool leads to a hidden underwater room. The `whirlpool` replay collects all three Star Coins.
+[World 6-6](renderer/course/README.md#world-6-6-spin-platforms-and-pipe-cannons) is the latest verified clear. Start with `--play --course 6-6` to climb past Chain Chomps, turn brick walls into coins and launch from pipe cannons. The `spin-cliffs` replay collects all three Star Coins. The linked route `spin-cliffs-run` reaches the same flag from World 1-1 in 161,715 ticks.
+
+The [second World 6 Tower and 6-5](renderer/course/README.md#world-6-second-tower-and-6-5) are clears 34 and 35. Start at `--play --course 6-10` to climb the tower and fight Bowser Jr. above the lava. In `--play --course 6-5`, a whirlpool leads to a hidden underwater room. The `whirlpool` replay collects all three Star Coins.
 
 Play the [World 5 Tower](renderer/course/README.md#world-5-tower) with `--play --course 5-9` or press Enter after clearing 5-2. Ride the lift and jump across the rolling iron balls. After beating Bowser Jr., press Enter to continue to [5-3](renderer/course/README.md#world-5-3-ice-hills). Use `--route glide-run --frames 100560` to replay through the 5-3 flag.
 
@@ -221,6 +223,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`lava-tower-run`](renderer/course/README.md#world-6-second-tower-and-6-5) | World 1-1 through 34 native clears | 147,201 |
 | [`whirlpool`](renderer/course/README.md#world-6-second-tower-and-6-5) | World 6-5 with all three Star Coins | 8,357 |
 | [`whirlpool-run`](renderer/course/README.md#world-6-second-tower-and-6-5) | World 1-1 through 35 native clears | 155,558 |
+| [`spin-cliffs`](renderer/course/README.md#world-6-6-spin-platforms-and-pipe-cannons) | World 6-6 with all three Star Coins | 6,157 |
+| [`spin-cliffs-run`](renderer/course/README.md#world-6-6-spin-platforms-and-pipe-cannons) | World 1-1 through 36 native clears | 161,715 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |

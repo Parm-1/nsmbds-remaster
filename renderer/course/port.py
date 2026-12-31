@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 5)):
+for world, slot, node in normal_course_order(last=(6, 6)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -363,6 +363,11 @@ for name in ('gScatterVelocityYByRandom', 'gLandingVelocityY'):
 for name in ('LIFETIME', 'BLINK_START', 'BLINK_INTERVAL'):
     count = select(coin, rf'^#define COIN_{name}_FRAMES (\w+)')
     parts.append(f'constexpr int COIN_{name}_FRAMES = {count};')
+wanwan = (root / 'src/ov057/wanwan.cpp').read_text()
+for name in ('gWanwanGroundOffsetY', 'gWanwanStartOffsetY', 'gWanwanAnchorOffsetY', 'gWanwanColliderDistance',
+             'gWanwanEndYawByFacing', 'gWanwanYawPerCallByFacing', 'gWanwanAwayVelocityXByFacing',
+             'gWanwanAccelerationXByFacing', 'gWanwanMaxVelocityXByFacing'):
+    parts.append('constexpr ' + select(wanwan, rf'^const (s(?:16|32) {name}(?:\[2\])? = .*?;)'))
 battan = (root / 'src/ov034/battan.cpp').read_text()
 angles = (root / 'include/ov034/battan.h').read_text()
 still = battan[battan.index('BOOL Battan::AdvanceUntilPlayerNear()'):battan.index('BOOL Battan::AdvanceCreateCoinsThenRequestEnd()')]

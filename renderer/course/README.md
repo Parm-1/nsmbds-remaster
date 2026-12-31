@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-6-second-tower-and-6-5) clears 35 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and seven in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 51 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-6-6-spin-platforms-and-pipe-cannons) clears 36 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and eight in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 50 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -24,7 +24,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8 and 6-5 at node 10. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10 and [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1350,6 +1350,28 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 6-6 spin platforms and pipe cannons
+
+Press Enter after 6-5 or start in 6-6. Jump from a rotating platform to spin and glide. Release Left and Right and press Down to dive. To reach the first Star Coin, ground-pound the switch block from above and press the blue P Switch that drops from it. Cross the wall while its bricks are coins. After the checkpoint, hit the ceiling switch from below to reach the high pipe. In the last area, press Down on each cannon rim and steer onto the next pipe after the launch.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 6-6 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --headless --route spin-cliffs --frames 6157 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route spin-cliffs-run --frames 161715 --skip-unchanged
+build/linux/course/g3_course_core_tests --benchmark-spin-cliffs "$rom"
+```
+
+| Replay | Starts in | Ticks | Coins at flag | Extra lives | Total Star Coins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `spin-cliffs` | 6-6 | 6,157 | 48 | 0 | 3 |
+| `spin-cliffs-run` | 1-1 | 161,715 | 27 | 8 | 28 |
+
+The linked replay appends the same 6,157 inputs to `whirlpool-run`. It starts 6-6 with 79 coins and earns an extra life at 100. Both replays clear the three areas with two pipe transfers, six cannon shots, one stomp and no deaths. The checkpoint test deliberately loses a life after the second switch and checks that the first two Star Coins survive the retry.
+
+[Chain Chomps](../../src/ov057/wanwan.cpp) track the player, hop twice and lunge until the chain goes taut. Three ground pounds sink a [post](../../src/ov057/wanwan_anchor.cpp) and release its Chomp. The CPU simulates the links in fixed point. The renderer shares a single link mesh and two jaw animations across all three enemies. [Blue switches](../../src/ov054/block.cpp) update the affected tile list only at activation and expiry. The [background sampler](../shaders/terrain.comp) repeats the upper sky page during the tallest climbs without copying the map.
+
+The run checks the upper pipe route. The lower entrance, map-dependent Hammer Bros. and flying item blocks, exact enemy contact timing, and a frame comparison with DS hardware remain unverified.
 
 ### World 6 second tower and 6-5
 

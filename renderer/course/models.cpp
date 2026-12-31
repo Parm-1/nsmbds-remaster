@@ -580,17 +580,20 @@ struct Cache {
 
     g3::Actor spriteRect(Word texture, unsigned palette, float width, float rows, float left, float top, bool flip,
                          float x, float y) {
+        // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
+        return texturedRect({texture, 0x8000u | (paletteBase / 16 + palette * 64)}, width, rows, left, top, flip, x, y);
+    }
+    g3::Actor texturedRect(Material m, float width, float rows, float left, float top, bool flip = false, float x = 0,
+                           float y = 0) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         for (auto offset : {0, 1, 2, 2, 1, 3}) {
             indices.push_back(vertices.size() - base + offset);
         }
-        // The actor pipeline reserves bit 15 for the expanded OBJ palettes.
-        auto material = 0x8000u | (paletteBase / 16 + palette * 64);
         for (float v : {0.f, rows}) {
             for (float u : {0.f, width}) {
                 vertices.push_back(
-                    {{u + left, top - v, 0, 1}, x + (flip ? width - u : u), y + v, 0xffffffffu, texture, material});
+                    {{u + left, top - v, 0, 1}, x + (flip ? width - u : u), y + v, 0xffffffffu, m.texture, m.palette});
             }
         }
         return finish(a, base);
@@ -1382,7 +1385,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
-    bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false;
+    bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
+         hasBlueSwitch = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -1416,6 +1420,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             if (!room->sandSwitches.empty()) {
                 sandRoom = room.get();
+                hasBlueSwitch |= !room->blueTiles.empty();
             }
             if (room->redSwitch) {
                 redRoom = room.get();
@@ -1426,6 +1431,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasChomp |= !room->chomps.empty();
             hasBloopers |= !room->bloopers.empty();
             hasBoos |= !room->boos.empty() || room->ghostSideRoom();
+            hasPosts |= !room->posts.empty();
             hasKelp |= !room->kelp.empty();
             hasWhirlpools |= !room->whirlpools.empty();
             fishPresent[0] |= !room->fishZones.empty() || !room->chaseZones.empty() || room->skipperRoom();
@@ -1514,22 +1520,22 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
                     room->whirlpools.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
-                    room->heightMushrooms.size() + room->launchers.size() + room->springs.size() +
-                    room->seesaws.size() + room->stones.size() + room->dryBones.size() + batteryActors +
-                    room->bulletCapacity() + 3 * room->pendulum.has_value() + flames + room->skewers.size() +
-                    2 * room->tiltPlatform.has_value() + room->rollingLogs.size() + bool(room->poison) +
-                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
-                    room->toggles.size() + room->cannons.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + 3 * room->boomerangBro.has_value() + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
-                    room->snails.size() + room->groundPlants.size() +
-                    (room->hasPlantShots() ? Stage::maxPlantShots : 0) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
-                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    room->heightMushrooms.size() + room->launchers.size() + 12 * room->posts.size() +
+                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
+                    batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() + flames +
+                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
+                    bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
+                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
+                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
+                    7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
+                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
+                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
+                    room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
+                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -1741,6 +1747,36 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 auto draw = cache.append(pose, 1.25f);
                 draw.rotateZ = true;
                 return draw;
+            });
+        }
+    }
+    if (hasPosts) {
+        chainChomp = std::make_unique<ChompPoses>();
+        // WPileQuad crops the texture from the bottom as the post sinks.
+        Resource post{cart.file(FILE_ENEMY_W_PILE_NSBTX)};
+        auto wood = TextureBank(gpu, post.at(post.word(16)), 0xd400, 0x2900).material(0, 0);
+        for (unsigned i = 0; i < chainChomp->posts.size(); ++i) {
+            int height = 49 - 2 * int(i);
+            chainChomp->posts[i] = cache.texturedRect(wood, 16, height, -8, height);
+        }
+        Model chain(gpu, cart.file(FILE_ENEMY_WANWAN_CHAIN_NSBMD), 0, 0xd200, 0x2800);
+        Pose link(Pose::View::Front);
+        link.send(0x13, 0);
+        chain.shape(link, 0, 0, 0);
+        chainChomp->link = cache.append(link, 1.f);
+        Model head(gpu, cart.file(FILE_ENEMY_WANWAN_NSBMD), 0, 0xd000, 0x2700);
+        auto clips = Resource{cart.file(FILE_ENEMY_WANWAN_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 0};
+        for (unsigned i = 0; i < 2; ++i) {
+            auto &frames = chainChomp->jaws[i];
+            frames.resize(i ? 15 : 18);
+            bakeClip(frames, clips.item(i), Pose::View::Flag, parents, true, [&](Pose &pose) {
+                head.shape(pose, 2, 2, 1);
+                head.shape(pose, 2, 1, 2);
+                head.shape(pose, 1, 0, 0);
+                auto mesh = cache.append(pose, 1.f);
+                mesh.rotateZ = mesh.yaw = true;
+                return mesh;
             });
         }
     }
@@ -2262,6 +2298,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             };
             if (waterSwitch || sandRoom) {
                 bake(sewer->button, 14);
+            }
+            if (hasBlueSwitch) {
+                // The linked run fills the shared sprite bank. Keep the
+                // three P Switch images beside the post texture in slot 0.
+                auto next = cache.spriteBase;
+                cache.spriteBase = 0xd800;
+                bake(sewer->blueButton, 0);
+                cache.spriteBase = next;
             }
             if (redRoom) {
                 bake(sewer->redButton, 7);
@@ -3471,6 +3515,36 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
 }
 
 void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
+    if (stage.hasMechanisms(Stage::ChainPosts)) {
+        constexpr float unit = Body::unit;
+        for (const auto &h : stage.chainChomps) {
+            if (!h.visible()) {
+                continue;
+            }
+            int x = h.at.x - int(view.x), y = h.at.y - int(view.y);
+            if (h.sink < 24 && x > -8 && x < 264 && y > 0 && y < 192 + h.postHeight()) {
+                visible.emplace_back(chainChomp->posts[h.sink]).anchor = {float(x), float(y), 1.f, 0.54f};
+            }
+            for (const auto &p : h.links) {
+                float lx = p.x / unit - view.x, ly = p.y / unit - view.y;
+                if (lx > -8 && lx < 264 && ly > -8 && ly < 200) {
+                    visible.emplace_back(chainChomp->link).anchor = {lx, ly, 1.f, 0.52f};
+                }
+            }
+            float px = h.pivot.x / unit - view.x, py = h.pivot.y / unit - view.y;
+            if (px <= -36 || px >= 292 || py <= -36 || py >= 228) {
+                continue;
+            }
+            const auto &frames = chainChomp->jaws[h.phase == ChainChomp::Lunge];
+            unsigned frame = h.phase == ChainChomp::Aim ? h.age : h.age >> 1;
+            auto &draw = visible.emplace_back(frames[frame % frames.size()]);
+            // Pitch the left-facing side view, then turn about world Y.
+            auto [c, s] = fixedTurn(h.yaw + 0x4000);
+            draw.anchor = {px, py, c / 4096.f, 0.45f};
+            draw.scaleY = s / 4096.f;
+            draw.turn = fixedTurn(h.pitch);
+        }
+    }
     if (stage.hasMechanisms(Stage::Firebars)) {
         for (size_t i = 0; i < stage.firebars.size(); ++i) {
             auto motion = stage.firebars[i];
@@ -4032,7 +4106,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.cannon.phase == Stage::Cannon::Launch) {
         pose = character.shoot;
     }
-    if (stage.cannon.phase != Stage::Cannon::Free) {
+    // Once the shot descends it can pass below the launch rim,
+    // for example on the long diagonal to the 6-6 flagpole.
+    if (stage.cannon.phase != Stage::Cannon::Free && !(stage.cannon.phase == Stage::Cannon::Launch && p.vy >= 0)) {
         pose.clip.bottom = std::clamp(stage.cannon.pipe->y - int(view.y), 0, 192);
     }
     if (auto &pipe = stage.room().bellows; pipe && pipe->pump.x < int(view.x) + 272) {
@@ -4502,11 +4578,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         for (size_t i = 0; i < stage.sandButtons.size(); ++i) {
             auto at = room.sandSwitches[i];
-            if (outside(at, 24, 32) || (at.hidden && !stage.sandButtons[i].revealed)) {
+            const auto &state = stage.sandButtons[i];
+            at.y += state.drop >> 12;
+            if (outside(at, 24, 32) || (at.hidden && !state.revealed) || state.spent ||
+                (at.blue && at.retracts && state.remaining && state.remaining <= 540 - 8)) {
                 continue;
             }
-            auto pressed = stage.sandButtons[i].contacts;
-            auto button = sewer->button[pressed < 3 ? 0 : pressed < 5 ? 1 : 2];
+            auto pressed = state.contacts;
+            auto button = (at.blue ? sewer->blueButton : sewer->button)[pressed < 3 ? 0 : pressed < 5 ? 1 : 2];
             int y = at.y + 16;
             if (at.inverted) {
                 button.rotateZ = true;

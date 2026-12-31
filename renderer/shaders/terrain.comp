@@ -178,9 +178,13 @@ uint rowOrigin(uint layer, uvec2 p) {
     }
     ivec4 a = layers[layer].params;
     int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
-    uint line = (p.y+uint(v))&511u;
+    // Mode 4 copies the sky page over the lower half on tall climbs.
+    // Signed lines above the origin retain the first HBlank rate.
+    const int repeatUpperPage=1<<20;
+    bool folded=a.w>=repeatUpperPage && v<repeatUpperPage;
+    uint line = (p.y+uint(v))&(folded?255u:511u);
     // A horizontal-blank update takes effect on the following scanline.
-    ivec2 rate = layers[layer].rates[(line-uint(p.y!=0u))&511u];
+    ivec2 rate = layers[layer].rates[folded?0u:(line-uint(p.y!=0u))&511u];
     uint tick = view.frame+uint(p.y!=0u);
     uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
     return line*512u+((dx>>12)&511u);

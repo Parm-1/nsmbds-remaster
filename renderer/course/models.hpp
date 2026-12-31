@@ -69,7 +69,7 @@ class Models {
     struct Sewer {
         std::array<g3::Actor, Course::Water::banks> surface{}, submerged{};
         std::array<g3::Actor, 4> dune{};
-        std::array<g3::Actor, 3> button{}, redButton{};
+        std::array<g3::Actor, 3> button{}, redButton{}, blueButton{};
         std::array<g3::Actor, 8> perch{}, bank{};
         std::array<g3::Actor, 12> flight{};
         std::array<g3::Actor, 30> plant{};
@@ -79,6 +79,12 @@ class Models {
     std::vector<g3::Actor> beetleFrames, buzzyFrames;
     g3::Actor buzzyShell{};
     std::array<std::vector<g3::Actor>, 3> snailFrames;
+    struct ChompPoses {
+        std::array<g3::Actor, 24> posts;
+        std::array<std::vector<g3::Actor>, 2> jaws;
+        g3::Actor link;
+    };
+    std::unique_ptr<ChompPoses> chainChomp;
     std::vector<g3::Actor> kelp, whirlpool;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     std::array<std::vector<g3::Actor>, 2> fish;

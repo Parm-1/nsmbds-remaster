@@ -416,7 +416,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.spikeFloor = course->secondTower() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
-    roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->tideCourse();
+    roomRules.launchCamera =
+        roomRules.cloud || roomRules.nets || course->tideCourse() || (course->spinCliffs() && !course->cannons.empty());
     roomRules.opening = course->openingCourse();
     cueClock.start(course->music);
     musicCue = false;
@@ -562,6 +563,7 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
+    blueActive = false;
     stairs = {};
     if (!course->stairs.cells.empty()) {
         dirty.reserve(course->stairs.cells.size() + 12 + 8);
@@ -741,10 +743,15 @@ void Stage::place(const Course::Entrance *entry) {
                             roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !hoppers.empty() || !spiked.empty();
+    chainChomps.clear();
+    chainChomps.reserve(course->posts.size());
+    for (auto post : course->posts) {
+        chainChomps.push_back({post});
+    }
     firebars.assign(course->firebars.size(), {});
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms =
-        (!firebars.empty() ? Firebars : 0u) |
+        (!chainChomps.empty() ? ChainPosts : 0u) | (!firebars.empty() ? Firebars : 0u) |
         (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || course->pendulum ? SnowAndLifts
                                                                                                         : 0u) |
         (!batteries.empty() ? CannonMounts : 0u) |
@@ -848,7 +855,7 @@ void Stage::place(const Course::Entrance *entry) {
     guard = {};
     whomps.assign(course->whomps.size(), {});
     scatterCoins.clear();
-    scatterCoins.reserve(4 * (whomps.size() + course->whompPatrol.has_value()));
+    scatterCoins.reserve(3 * chainChomps.size() + 4 * (whomps.size() + course->whompPatrol.has_value()));
     dryBones.assign(course->dryBones.size(), {});
     if (!stones.empty()) {
         cameraY = at.y - 128;
@@ -1324,6 +1331,20 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         auto &state = sandButtons[i];
         const auto &at = course->sandSwitches[i];
         int x = at.x * unit;
+        if (state.spent) {
+            continue;
+        }
+        if (state.speed) {
+            // A downward bump releases the cap on the far side of
+            // the block. AdvanceFallUntilGrounded carries it to the floor.
+            state.speed = std::min(state.speed + 0x480, 2 * unit);
+            state.drop += state.speed;
+            int foot = (at.y + 16) * unit + state.drop;
+            if (flags(x + 8 * unit, foot) & solid) {
+                state.drop -= foot & (tileSize - 1);
+                state.speed = 0;
+            }
+        }
         // Dormant switches have no timer or pending event. Reject the
         // whole swept interval before testing the cap and both sides.
         if (!state.contacts && (std::max(before.x, p.x) < x - 8 * unit || std::min(before.x, p.x) > x + 25 * unit)) {
@@ -1333,9 +1354,13 @@ void Stage::advanceSand(const Body &before, bool lowering) {
             continue;
         }
         bool overlap = p.x >= x - 4 * unit && p.x < x + 21 * unit;
-        int surface = at.y + (!at.hidden && !at.inverted && !course->ghostStairwell());
+        int surface = at.y + (state.drop >> 12) + (!at.hidden && !at.inverted && !course->ghostStairwell());
         if (state.remaining && !--state.remaining) {
             state.contacts = 0;
+            if (at.blue && at.retracts) {
+                state.spent = true;
+                continue;
+            }
             // The returning cap launches a rider from its lowered height.
             // Motion starts next update, after gravity has been applied.
             if (!at.inverted && !at.retracts && (!at.hidden || course->ghostHouse()) && overlap && before.grounded &&
@@ -1411,6 +1436,17 @@ void Stage::advanceSand(const Body &before, bool lowering) {
                         wallGrace = 2;
                     }
                 }
+            }
+        }
+    }
+    // No flag uses bit zero. Both P Switches keep it asserted while
+    // active. Rewrite only on transitions and preserve pickups and hits.
+    if (!course->blueTiles.empty() && blueActive != events[0]) {
+        blueActive = events[0];
+        for (auto cell : course->blueTiles) {
+            auto from = blueActive ? cell.normal : cell.active;
+            if (course->terrain.cells[cell.row][cell.column] == from) {
+                replace(cell.column * tileSize, cell.row * tileSize, blueActive ? cell.active : cell.normal);
             }
         }
     }
@@ -3217,7 +3253,7 @@ void Stage::advanceBroozers(Course::ViewOrigin view, bool contact, bool diving) 
             e.start(++e.hits >= 3 ? B::Falling : B::Stunned, underwaterRandom);
             bounceFromEnemy();
             player.vx = player.x < b.x ? -unit : unit;
-        } else if (hitGhostHouseEnemy()) {
+        } else if (takeEnemyHit()) {
             if (e.state == B::Turn) {
                 e.start(B::Patrol, underwaterRandom);
             }
@@ -3276,7 +3312,7 @@ void Pumpkin::animate() {
     }
 }
 
-bool Stage::hitGhostHouseEnemy() {
+bool Stage::takeEnemyHit() {
     if (exitProtection || transform || protection || deathTicks) {
         return false;
     }
@@ -3373,7 +3409,7 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
                 p.pulse = 32;
                 b.vx *= 2;
             }
-        } else if (hitGhostHouseEnemy()) {
+        } else if (takeEnemyHit()) {
             bool left = player.x < b.x;
             int speed = p.state == Pumpkin::Turning ? 0x800 : std::abs(b.vx);
             b.vx = left ? -speed : speed;
@@ -3421,7 +3457,7 @@ void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
         if (star) {
             boo.state = Boo::Defeated;
         } else {
-            hitGhostHouseEnemy();
+            takeEnemyHit();
         }
     }
     spawnBoos(view);
@@ -3867,6 +3903,13 @@ void Stage::spawn(Course::ViewOrigin view) {
             if (p.horizontal) {
                 int vx = left ? -unit : unit;
                 koopas.push_back({{p.x * unit, p.y * unit, vx}, p.red, left ? -1 : 1, Koopa::Phase::Horizontal});
+                if (p.accelerateLeft) {
+                    auto &k = koopas.back();
+                    k.accelerateLeft = true;
+                    k.body.vx = 0;
+                    k.direction = 1;
+                    k.flightStep = -0x40;
+                }
                 continue;
             }
             if (p.vertical) {
@@ -5426,7 +5469,267 @@ bool ScatterCoin::visible() const {
            ((COIN_BLINK_START_FRAMES - 1 - left) / (COIN_BLINK_INTERVAL_FRAMES + 1)) % 2;
 }
 
-void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
+// ov057/wanwan.cpp places the collider one radius forward of the
+// model's pivot. Turning changes the reach as well as the drawing.
+std::array<int, 2> ChainChomp::centre() const {
+    auto [c, s] = turnAt(-pitch);
+    return {pivot.x + scaled(scaled(gWanwanColliderDistance, c), turnAt(yaw)[1]),
+            pivot.y - scaled(gWanwanColliderDistance, s)};
+}
+void ChainChomp::release() {
+    phase = Released;
+    age = 0;
+    left = pivot.x < at.x * unit;
+    pivot.vx = gWanwanAwayVelocityXByFacing[left];
+    pivot.vy = -0x4000;
+    targetPitch = 0;
+    trail.fill(pivot.y);
+}
+void ChainChomp::advance(const Body &player, CourseRandom &random) {
+    int home = at.x * unit, base = at.y * unit;
+    auto patrol = [&] {
+        phase = Patrol;
+        age = 0;
+        targetPitch = 0;
+        pivot.vx = gWanwanMaxVelocityXByFacing[left];
+        pivot.vy = -0xa00;
+    };
+    if (phase == Dormant) {
+        left = player.x < home;
+        ground = base - gWanwanGroundOffsetY;
+        pivot = {home, base - gWanwanStartOffsetY};
+        for (auto &link : links) {
+            link = {home, base - gWanwanAnchorOffsetY};
+        }
+        patrol();
+        return;
+    }
+    ++age;
+    if (phase == Lunge) {
+        if (!taut) {
+            int x = pivot.x + pivot.vx, y = pivot.y + pivot.vy;
+            int dx = x - home, dy = y - (base - gWanwanAnchorOffsetY);
+            // Reject the whole step that would exceed the 60-pixel tether.
+            if (scaled(dx, dx) + scaled(dy, dy) > 0xe10000) {
+                taut = true;
+                wave = 0x8000;
+                waveAngle = 0;
+                pivot.vx = pivot.vy = 0;
+            } else {
+                pivot.x = x;
+                pivot.y = y;
+            }
+        }
+        if (age >= 0x80) {
+            phase = Recover;
+            age = 0;
+            targetPitch = 0;
+            hops = 0;
+        }
+    } else {
+        bool returning = phase == Recover;
+        if (returning) {
+            pivot.vx = std::clamp(pivot.vx + gWanwanAccelerationXByFacing[left], gWanwanMaxVelocityXByFacing[1],
+                                  gWanwanMaxVelocityXByFacing[0]);
+        }
+        pivot.vy = std::min(pivot.vy + (returning || phase == Released ? 0x300 : 0x80), 0x8000);
+        pivot.x += pivot.vx;
+        pivot.y += pivot.vy;
+        if ((phase == Patrol || returning) && std::abs(pivot.x - home) > 0x3c000) {
+            pivot.x -= pivot.vx;
+            pivot.vx = -pivot.vx;
+            left = !left;
+        }
+        if (pivot.y > ground && pivot.vy > 0) {
+            pivot.y = ground;
+            if (phase == Released) {
+                pivot.vy = -0x4000;
+                ground -= 0x20000;
+            } else if (phase == Aim) {
+                // Two complete hops once the jaws face the target.
+                if (std::abs(yaw) >= 0x3e00 && !--hops) {
+                    auto [c, s] = turnAt(angle);
+                    pivot.vx = c * 8;
+                    pivot.vy = -s * 8;
+                    phase = Lunge;
+                    age = 0;
+                    taut = false;
+                } else {
+                    pivot.vy = -0xa00;
+                }
+            } else if (returning && !hops) {
+                left = pivot.x < home;
+                pivot.vx = left ? -std::abs(pivot.vx) : std::abs(pivot.vx);
+                pivot.vy = -0x2000;
+                ++hops;
+            } else {
+                pivot.vy = returning ? -0x2000 : -0xa00;
+                int progress = left ? home - pivot.x : pivot.x - home;
+                if (progress >= (returning ? 0x8000 : 0)) {
+                    int target = std::uint16_t(ComputeAngleFromComponents(pivot.y - player.y, player.x - pivot.x));
+                    target = target > 0xc000 ? 0 : std::min(0x8000, target);
+                    if (target <= 0xe38 || target >= 0x71c8) {
+                        target += (target <= 0xe38 ? 1 : -1) * int(random.choose(2)) * 0x1000;
+                    }
+                    if ((left ? target > 0x4000 : target < 0x4000) || (!returning && chosen)) {
+                        angle = left ? std::max(0x5800, target) : std::min(0x2800, target);
+                        targetPitch = left ? angle - 0x8000 : -angle;
+                        pivot.vx = 0;
+                        pivot.vy = -0xa00;
+                        phase = Aim;
+                        age = 0;
+                        hops = 2;
+                    } else {
+                        left = !left;
+                        chosen = true;
+                        if (returning) {
+                            patrol();
+                        } else {
+                            pivot.vx = -pivot.vx;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    yaw =
+        std::clamp(yaw + gWanwanYawPerCallByFacing[left], int(gWanwanEndYawByFacing[1]), int(gWanwanEndYawByFacing[0]));
+    pitch += std::clamp(targetPitch - pitch, -0x200, 0x200);
+    moveChain();
+}
+void ChainChomp::moveChain() {
+    int x = pivot.x, y = pivot.y;
+    int floor = at.y * unit - gWanwanAnchorOffsetY;
+    if (phase == Lunge) {
+        if (taut) {
+            if (wave) {
+                int amplitude = scaled(wave, turnAt(waveAngle)[1]);
+                int theta = 0x924;
+                for (auto &link : links) {
+                    link.y = link.vy - scaled(amplitude, turnAt(theta)[1]);
+                    theta += 0x1249;
+                }
+                waveAngle += 0x2000;
+                wave = std::max(0, wave - (wave >> 4) - 0x200);
+                if (!wave) {
+                    for (auto &link : links) {
+                        link.y = link.vy;
+                    }
+                }
+            }
+            return;
+        }
+        auto [c, s] = turnAt(ComputeAngleFromComponents(floor - y, at.x * unit - x));
+        int gap = 4;
+        for (auto &link : links) {
+            x += gap * c;
+            y += gap * s;
+            link.x = x;
+            link.y = std::min(floor, y);
+            link.vy = link.y; // Keep the resting position during the wave.
+            gap = 8;
+        }
+        return;
+    }
+    if (phase == Recover && !age) {
+        for (auto &link : links) {
+            link.vy = 0;
+        }
+    }
+    int spacing = (phase == Released ? 4 : 8) * unit;
+    int reach = spacing / 2;
+    unsigned index = age;
+    if (phase == Released) {
+        trail[index & 15] = pivot.y;
+    }
+    for (auto &link : links) {
+        link.x = std::clamp(link.x, x - reach, x + reach);
+        if (phase == Released) {
+            link.y = trail[(index - 1) & 15];
+            index -= 2;
+        } else {
+            link.vy = std::min(link.vy + 0x300, 0x8000);
+            link.y += link.vy;
+            int bottom = std::min(floor, y + reach);
+            if (link.y > bottom) {
+                link.y = bottom;
+                link.vy = 0;
+            }
+        }
+        x = link.x;
+        y = link.y;
+        reach = spacing;
+    }
+}
+
+void Stage::advanceChainChomps(Course::ViewOrigin view, const Body &before, bool diving) {
+    advanceScatterCoins();
+    for (auto &h : chainChomps) {
+        if (h.phase == ChainChomp::Gone) {
+            continue;
+        }
+        int x = h.at.x * unit, y = h.at.y * unit;
+        // The anchor owns both models. Keep a sunken post's progress
+        // across despawn without advancing a distant character.
+        bool nearby = h.at.x >= view.x - 248 && h.at.x <= view.x + 256 + 248 && h.at.y >= view.y - 140 &&
+                      h.at.y <= view.y + 192 + 140 + 54;
+        if (!nearby && h.phase != ChainChomp::Released && !(h.sink % 8)) {
+            if (h.visible()) {
+                auto sink = h.sink;
+                h = {h.at};
+                h.sink = sink;
+            }
+            continue;
+        }
+        if (h.phase != ChainChomp::Released) {
+            int top = h.postTop();
+            // WanwanAnchor::RefreshBoundsFromHeight changes just the
+            // upper face. A normal pound lowers it 16 px over eight ticks.
+            if (h.sink % 8 && ++h.sink == 24) {
+                h.release();
+                for (unsigned i = 0; i < 3; ++i) {
+                    auto bits = underwaterRandom.advance() >> 16;
+                    int speed = bits & 0xfff;
+                    int vy = -gScatterVelocityYByRandom[(bits >> 4) & 7] - 2 * unit;
+                    scatterCoins.push_back({{x, y, bits & 1 ? -speed : speed, vy}});
+                }
+            } else if (player.x > x - 14 * unit && player.x < x + 13 * unit && player.y >= top &&
+                       player.y - height() < y + 15 * unit) {
+                if (before.y <= top && player.vy >= 0) {
+                    player.grounded = true;
+                    player.vy = 2 * unit;
+                    player.y = h.postTop();
+                    floorShape = flat;
+                    if (diving && !(h.sink % 8)) {
+                        ++h.sink;
+                    }
+                } else if (before.x <= x - 14 * unit || before.x >= x + 13 * unit) {
+                    player.x = before.x < x ? x - 14 * unit : x + 13 * unit;
+                    player.vx = 0;
+                } else if (before.y - height() >= y + 15 * unit && player.vy < 0) {
+                    player.y = y + 15 * unit + height();
+                    player.vy = 0;
+                }
+            }
+        }
+        h.advance(player, underwaterRandom);
+        if (h.phase == ChainChomp::Released &&
+            (std::abs(h.pivot.x - x) > 512 * unit || h.pivot.y < (course->top - 256) * unit)) {
+            h.phase = ChainChomp::Gone;
+            continue;
+        }
+        auto [cx, cy] = h.centre();
+        int dx = std::max(0, std::abs(cx - player.x) - 6 * unit);
+        int dy = std::max(0, std::abs(cy - (player.y - height() / 2)) - height() / 2);
+        constexpr int radius = 12 * unit;
+        if (!star && dx < radius && dy < radius &&
+            std::int64_t(dx) * dx + std::int64_t(dy) * dy < std::int64_t(radius) * radius && takeEnemyHit()) {
+            return;
+        }
+    }
+}
+
+void Stage::advanceScatterCoins() {
     if (!scatterCoins.empty()) {
         auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
         advanceAndErase(scatterCoins, [&](ScatterCoin &coin) {
@@ -5450,6 +5753,9 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
             return ++coin.age == COIN_LIFETIME_FRAMES || b.row() > course->top + course->height + 64;
         });
     }
+}
+void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
+    advanceScatterCoins();
     auto &p = player;
     auto hurt = [&] {
         if (!protection && !exitProtection && !transform && !deathTicks) {
@@ -7445,8 +7751,10 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             b.y += b.vy;
             bool horizontal = k.phase == Phase::Horizontal;
             int &velocity = horizontal ? b.vx : b.vy;
-            if (k.age > 24) {
-                unsigned step = (k.age - 25) % 176;
+            // Shift only the speed cycle. Bobbing uses the spawn age.
+            unsigned flightAge = k.age + (k.accelerateLeft ? 88 : 0);
+            if (flightAge > 24) {
+                unsigned step = (flightAge - 25) % 176;
                 if (!step) {
                     k.flightStep = velocity > 0 ? -0x40 : 0x40;
                 }
@@ -8181,6 +8489,8 @@ bool Stage::tryGoal() {
         goal.points = gGoalFlagScores[band];
     }
     pound = {};
+    // An angled shot can intersect the pole before landing.
+    cannon = {};
     goal.phase = Finish::Grab;
     player.grounded = false;
     facing = 1;
@@ -9457,6 +9767,19 @@ void Stage::step(Controls input) {
         startFall = true;
     }
     if (roomRules.timedTerrain) {
+        if ((diving || spin.diving) && p.grounded && !course->blueTiles.empty()) {
+            for (size_t i = 0; i < sandButtons.size(); ++i) {
+                auto at = course->sandSwitches[i];
+                auto &button = sandButtons[i];
+                if (at.blue && at.hidden && !button.revealed && p.y == (at.y + 16) * unit && p.x >= (at.x - 4) * unit &&
+                    p.x < (at.x + 21) * unit && flags(at.x * unit, p.y) == brick) {
+                    replace(at.x * unit, p.y, 0x18);
+                    button.revealed = true;
+                    button.drop = 32 * unit;
+                    button.speed = 1;
+                }
+            }
+        }
         if (input.vertical < 0 && course->stairs.doorSwitch && !controlled && !pounding && !turning &&
             enterTimedDoor(before)) {
             return;
@@ -9546,6 +9869,12 @@ void Stage::step(Controls input) {
         bool canSlide = !p.grounded && p.vy > 0 && !wallCooldown && !spinning && !pounding && !guided;
         lifted = advanceStones(old, before, canSlide ? input.direction : 0);
         if (deathTicks || transform) {
+            return;
+        }
+    }
+    if (hasMechanisms(ChainPosts)) {
+        advanceChainChomps(old, before, diving);
+        if (deathTicks || growthDelay || transform) {
             return;
         }
     }

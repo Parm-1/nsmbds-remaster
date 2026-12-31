@@ -1,5 +1,6 @@
 #pragma once
 #include "g3/terrain.hpp"
+#include "background.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -244,6 +245,20 @@ class PanDamage {
             }
         }
 
+        if constexpr (layerIndex == 1) {
+            if (terrain->layers[1].offset >= repeatUpperPage) {
+                // A high map row can denote either the lower page or
+                // a repeated sky row. Keep both possibilities in the
+                // damage masks. The 255->0 seam has a different neighbor.
+                for (unsigned y = 32; y < 64; ++y) {
+                    for (auto &a : m.across) {
+                        a.rows[y] |= a.rows[y - 32];
+                    }
+                    m.down.rows[y] |= m.down.rows[y - 32];
+                }
+                m.down.rows[63] = ~std::uint64_t{};
+            }
+        }
         for (auto &a : m.across) {
             a.prepare();
         }
@@ -322,8 +337,13 @@ class PanDamage {
 
     // Line zero precedes the first horizontal-blank update. Entries
     // 0 through 190 supply the other 191 lines of the LCD.
+    static bool repeated(const g3::Terrain::Layer &layer, unsigned top) {
+        // Normal bottom-relative origins end at line 320. Wrapped
+        // origins in these rooms begin no earlier than line 408.
+        return top > 320 && layer.offset >= repeatUpperPage;
+    }
     bool uniformBand(unsigned i, unsigned top) const {
-        return maps[i].run[top] >= 191 && !terrain->layers[i].rows[top].velocity;
+        return maps[i].run[top] >= 191 && !terrain->layers[i].rows[top].velocity && !repeated(terrain->layers[i], top);
     }
 
     void publish(g3::TerrainScroll &scroll, unsigned layer, unsigned x, unsigned first, unsigned end,
@@ -456,6 +476,16 @@ class PanDamage {
             return 192;
         }
         unsigned bottom = 0;
+        // Only change rate lookup. The masks still use the actual
+        // coordinates on either side of the page seam. Let the shader
+        // sample this layer directly while it needs the shorter wrap.
+        bool folded = repeated(layer, top);
+        if (folded) {
+            line = 0;
+        }
+        if (repeated(layer, prior)) {
+            prior = 0;
+        }
         auto band = [&](unsigned y, unsigned end, unsigned delay) {
             if constexpr (stationary) {
                 if (!layer.rows[line].velocity) {
@@ -485,7 +515,9 @@ class PanDamage {
                     }
                 }
             }
-            publish(scroll, i, next, first, end / 8);
+            if (!folded) {
+                publish(scroll, i, next, first, end / 8);
+            }
             unsigned left = old, dx = distance(left, next);
             if (dx > 8) {
                 damage.add(0, y, 256, end);
@@ -528,6 +560,9 @@ class PanDamage {
     void hideDistant(g3::Camera view, g3::TerrainDamage &damage, unsigned limit) const {
         const auto &layer = terrain->layers[1];
         unsigned top = firstLine(layer, view.y);
+        if (repeated(layer, top)) {
+            return;
+        }
         for (unsigned r = 0; r < limit;) {
             // LCD lines 0 and 1 both use the first rate entry. The
             // first tile row therefore needs seven matching entries.
@@ -766,7 +801,8 @@ class PanDamage {
         }
         for (unsigned i = 0; i < 2; ++i) {
             const auto &rows = next.layers[i].rows;
-            if (std::memcmp(terrain->layers[i].rows, rows, sizeof(rows))) {
+            if ((terrain->layers[i].offset >= repeatUpperPage) != (next.layers[i].offset >= repeatUpperPage) ||
+                std::memcmp(terrain->layers[i].rows, rows, sizeof(rows))) {
                 return false;
             }
         }

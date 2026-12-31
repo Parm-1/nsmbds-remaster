@@ -2837,6 +2837,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool spinCliffs = mode == "--verify-spin-cliffs" || mode == "--verify-spin-cliffs-run";
     bool whirlpool = mode == "--verify-whirlpool" || mode == "--verify-whirlpool-run";
     bool lavaTower = mode == "--verify-lava-tower" || mode == "--verify-lava-tower-run";
     bool firebars = mode == "--verify-firebars" || mode == "--verify-firebars-run";
@@ -2848,8 +2849,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool iceGate = mode == "--verify-ice-gate";
     bool shaft = mode == "--verify-shaft";
     bool tower5 = mode == "--verify-tower5" || mode == "--verify-tower5-run";
-    bool glide = whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff || petey || caps || manor ||
-                 tower5 || mode == "--verify-glide" || mode == "--verify-glide-run";
+    bool glide = spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff || petey ||
+                 caps || manor || tower5 || mode == "--verify-glide" || mode == "--verify-glide-run";
     bool frost = glide || mode == "--verify-frost" || mode == "--verify-frost-run";
     bool snow = frost || mode == "--verify-snow" || mode == "--verify-snow-run";
     bool skipper = snow || mode == "--verify-skipper" || mode == "--verify-skipper-run";
@@ -2878,19 +2879,19 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
     bool fenceRun =
-        mode == "--verify-whirlpool-run" || mode == "--verify-lava-tower-run" || mode == "--verify-firebars-run" ||
-        mode == "--verify-forest-run" || mode == "--verify-tower6-run" || mode == "--verify-tide-run" ||
-        mode == "--verify-cliff-run" || mode == "--verify-petey-run" || mode == "--verify-caps-run" ||
-        mode == "--verify-manor-run" || mode == "--verify-tower5-run" || mode == "--verify-glide-run" ||
-        mode == "--verify-frost-run" || mode == "--verify-snow-run" || mode == "--verify-skipper-run" ||
-        mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" || mode == "--verify-skewers-run" ||
-        mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" || mode == "--verify-stairwell-run" ||
-        mode == "--verify-gallery-run" || mode == "--verify-pumpkin-run" || mode == "--verify-parlor-run" ||
-        mode == "--verify-stairs-run" || mode == "--verify-foyer-run" || mode == "--verify-lagoon-run" ||
-        mode == "--verify-surge-run" || mode == "--verify-coral-run" || mode == "--verify-reef-run" ||
-        mode == "--verify-tower3-run" || mode == "--verify-loft-run" || mode == "--verify-doorway-run" ||
-        mode == "--verify-fence-run" || mode == "--verify-dodge-run" || mode == "--verify-retained-rectangles-run" ||
-        mode == "--verify-bounds-run";
+        mode == "--verify-spin-cliffs-run" || mode == "--verify-whirlpool-run" || mode == "--verify-lava-tower-run" ||
+        mode == "--verify-firebars-run" || mode == "--verify-forest-run" || mode == "--verify-tower6-run" ||
+        mode == "--verify-tide-run" || mode == "--verify-cliff-run" || mode == "--verify-petey-run" ||
+        mode == "--verify-caps-run" || mode == "--verify-manor-run" || mode == "--verify-tower5-run" ||
+        mode == "--verify-glide-run" || mode == "--verify-frost-run" || mode == "--verify-snow-run" ||
+        mode == "--verify-skipper-run" || mode == "--verify-castle-gate-run" || mode == "--verify-whomps-run" ||
+        mode == "--verify-skewers-run" || mode == "--verify-shortcut-run" || mode == "--verify-haunt-run" ||
+        mode == "--verify-stairwell-run" || mode == "--verify-gallery-run" || mode == "--verify-pumpkin-run" ||
+        mode == "--verify-parlor-run" || mode == "--verify-stairs-run" || mode == "--verify-foyer-run" ||
+        mode == "--verify-lagoon-run" || mode == "--verify-surge-run" || mode == "--verify-coral-run" ||
+        mode == "--verify-reef-run" || mode == "--verify-tower3-run" || mode == "--verify-loft-run" ||
+        mode == "--verify-doorway-run" || mode == "--verify-fence-run" || mode == "--verify-dodge-run" ||
+        mode == "--verify-retained-rectangles-run" || mode == "--verify-bounds-run";
     bool fence = tower3 || loft || doorway || dodge || fenceRun || mode == "--verify-fence" || retainedRects || bounds;
     bool skyway = mode == "--verify-skyway" || mode == "--verify-skyway-run";
     bool treetopsRun = fenceRun || mode == "--verify-treetops-run" || mode == "--verify-skyway-run";
@@ -2949,40 +2950,43 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff) && !fenceRun ? 6u
-                       : iceGate || shaft || (snow && !fenceRun)                                              ? 5u
-                       : shore || (treetops && !treetopsRun)                                                  ? 3u
-                       : (desert || cloud || chute || oasis || wheels || blocks || drift || iron)             ? 2u
-                                                                                                              : 1u,
-                       whirlpool && !fenceRun                   ? 5u
-                       : lavaTower && !fenceRun                 ? 10u
-                       : firebars && !fenceRun                  ? 4u
-                       : forest && !fenceRun                    ? 3u
-                       : tower6 && !fenceRun                    ? 9u
-                       : tide && !fenceRun                      ? 2u
-                       : cliff && !fenceRun                     ? 1u
-                       : iceGate || (petey && !fenceRun)        ? 10u
-                       : shaft || (manor && !fenceRun)          ? 8u
-                       : caps && !fenceRun                      ? 4u
-                       : tower5 && !fenceRun                    ? 9u
-                       : glide && !fenceRun                     ? 3u
-                       : frost && !fenceRun                     ? 2u
-                       : snow && !fenceRun                      ? 1u
-                       : skewers && !fenceRun                   ? 9u
-                       : foyer && !fenceRun                     ? 7u
-                       : reef && !fenceRun                      ? 3u
-                       : iron                                   ? 9u
-                       : hall || wheels || (fence && !fenceRun) ? 8u
-                       : walls                                  ? 7u
-                       : drift                                  ? 6u
-                       : blocks                                 ? 5u
-                       : oasis                                  ? 4u
-                       : chute                                  ? 3u
-                       : cloud || (treetops && !treetopsRun)    ? 2u
-                                                                : 1u,
-                       shaft ? 2u : 1u});
+    Level level(
+        cart, {(spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff) && !fenceRun ? 6u
+               : iceGate || shaft || (snow && !fenceRun)                                                            ? 5u
+               : shore || (treetops && !treetopsRun)                                                                ? 3u
+               : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
+                                                                                          : 1u,
+               spinCliffs && !fenceRun                  ? 6u
+               : whirlpool && !fenceRun                 ? 5u
+               : lavaTower && !fenceRun                 ? 10u
+               : firebars && !fenceRun                  ? 4u
+               : forest && !fenceRun                    ? 3u
+               : tower6 && !fenceRun                    ? 9u
+               : tide && !fenceRun                      ? 2u
+               : cliff && !fenceRun                     ? 1u
+               : iceGate || (petey && !fenceRun)        ? 10u
+               : shaft || (manor && !fenceRun)          ? 8u
+               : caps && !fenceRun                      ? 4u
+               : tower5 && !fenceRun                    ? 9u
+               : glide && !fenceRun                     ? 3u
+               : frost && !fenceRun                     ? 2u
+               : snow && !fenceRun                      ? 1u
+               : skewers && !fenceRun                   ? 9u
+               : foyer && !fenceRun                     ? 7u
+               : reef && !fenceRun                      ? 3u
+               : iron                                   ? 9u
+               : hall || wheels || (fence && !fenceRun) ? 8u
+               : walls                                  ? 7u
+               : drift                                  ? 6u
+               : blocks                                 ? 5u
+               : oasis                                  ? 4u
+               : chute                                  ? 3u
+               : cloud || (treetops && !treetopsRun)    ? 2u
+                                                        : 1u,
+               shaft ? 2u : 1u});
     if (!isolated) {
-        level.preloadNext(cart, whirlpool     ? 34
+        level.preloadNext(cart, spinCliffs    ? 35
+                                : whirlpool   ? 34
                                 : lavaTower   ? 33
                                 : firebars    ? 32
                                 : forest      ? 31
@@ -3046,7 +3050,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = whirlpool    ? (fenceRun ? Controls::whirlpoolRunTicks : Controls::whirlpoolTicks)
+    auto ticks = spinCliffs   ? (fenceRun ? Controls::spinCliffsRunTicks : Controls::spinCliffsTicks)
+                 : whirlpool  ? (fenceRun ? Controls::whirlpoolRunTicks : Controls::whirlpoolTicks)
                  : lavaTower  ? (fenceRun ? Controls::lavaTowerRunTicks : Controls::lavaTowerTicks)
                  : firebars   ? (fenceRun ? Controls::firebarsRunTicks : Controls::firebarsTicks)
                  : forest     ? (fenceRun ? Controls::forestRunTicks : Controls::forestTicks)
@@ -3133,7 +3138,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit     ? Controls::summitTicks
                  : third      ? Controls::canopyTicks
                               : Controls::relayTicks;
-    auto controls = whirlpool    ? (fenceRun ? Controls::whirlpoolRun : Controls::whirlpool)
+    auto controls = spinCliffs   ? (fenceRun ? Controls::spinCliffsRun : Controls::spinCliffs)
+                    : whirlpool  ? (fenceRun ? Controls::whirlpoolRun : Controls::whirlpool)
                     : lavaTower  ? (fenceRun ? Controls::lavaTowerRun : Controls::lavaTower)
                     : firebars   ? (fenceRun ? Controls::firebarsRun : Controls::firebars)
                     : forest     ? (fenceRun ? Controls::forestRun : Controls::forest)
@@ -3304,6 +3310,13 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (spinCliffs) {
+        CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().spinCliffs() && stage.room().address.area == 3 && stage.transfers == 2);
+        CHECK(stage.form == Form::Small && stage.completedStars == (fenceRun ? 25u : 0u));
+        CHECK(stage.player.column() == 1704 && stage.player.row() == 672 && stage.goal.points == 400);
+        CHECK(stage.coins == (fenceRun ? 27u : 48u) && stage.extraLives == (fenceRun ? 8u : 0u));
+        CHECK(stage.starCoinMask == 7 && stage.goal.timeBonus == 14150 && stage.stomps == 1);
     } else if (whirlpool || lavaTower) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.form == Form::Small && stage.completedStars == (fenceRun ? 22u : 0u));
@@ -3844,6 +3857,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-manor-run",
     "--verify-caps",
     "--verify-caps-run",
+    "--verify-spin-cliffs",
+    "--verify-spin-cliffs-run",
     "--verify-whirlpool",
     "--verify-whirlpool-run",
     "--verify-lava-tower",

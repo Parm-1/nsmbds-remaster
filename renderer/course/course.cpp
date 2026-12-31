@@ -1,4 +1,5 @@
 #include "course.hpp"
+#include "background.hpp"
 #include "types.h"
 #include "main/file_ids.h"
 #ifdef __APPLE__
@@ -488,6 +489,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.seesaws.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
+    c.posts.clear();
     c.launchers.clear();
     c.springs.clear();
     c.pulleys.clear();
@@ -688,6 +690,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.waterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
+    c.blueTiles.clear();
     c.stairs = {};
     unsigned doorEvent = 0;
     unsigned placed = 0;
@@ -719,7 +722,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x39 && !word(entry, 6) &&
             (((c.sewerRoom() || c.netTower() || c.iceCave()) &&
               (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) ||
-             (c.firebarCourse() && dword(entry, 8) && !(dword(entry, 8) & ~0x1100000u)))) {
+             ((c.firebarCourse() || c.spinCliffs()) && dword(entry, 8) && !(dword(entry, 8) & ~0x1100000u)))) {
             require(placed < 32, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
             if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
@@ -1000,7 +1003,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xc6 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if (((c.duneCourse() || c.iceHills()) && !settings) ||
+            if (((c.duneCourse() || c.iceHills() || c.spinCliffs()) && !settings) ||
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
@@ -1303,8 +1306,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
-            if (variant == 4 || (c.tideCourse() && variant < 4) || (c.netTower() && (variant == 0 || variant == 3)) ||
-                (c.lavaTower() && variant == 3)) {
+            if (variant == 4 || ((c.tideCourse() || c.spinCliffs()) && variant < 4) ||
+                (c.netTower() && (variant == 0 || variant == 3)) || (c.lavaTower() && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
             }
         }
@@ -1359,6 +1362,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
             c.launchers.push_back({x + 8, y});
         }
+        // Both BlueTileSwitch and BlueSwitch drive global timer 1.
+        if (c.spinCliffs() && !word(entry, 6)) {
+            if (kind == 0x58 && !dword(entry, 8)) {
+                c.sandSwitches.push_back({{x, y - 16, 0}, false, true, true, true});
+            }
+            if (kind == 0x42 && dword(entry, 8) == 0x101) {
+                c.sandSwitches.push_back({{x, y, 0}, true, false, false, true});
+            }
+        }
+        if (c.spinCliffs() && kind == 0x2a && !word(entry, 6) && dword(entry, 8) == 1) {
+            c.posts.push_back({x, y});
+        }
         if (kind == 0xf4 && !word(entry, 6) && !(dword(entry, 8) & ~0x1137u)) {
             unsigned param = dword(entry, 8);
             unsigned side = (param >> 4) & 3;
@@ -1408,13 +1423,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.
         bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
-        bool horizontal = kind == 0x96 && (c.treetopsCourse() || c.cliffCourse()) && (dword(entry, 8) & ~1u) == 0x10;
+        // In 6-6 the last horizontal Paratroopa has direction 2 (left)
+        // and bit 8 set. It starts at rest halfway through the turn.
+        bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
+        bool horizontal =
+            kind == 0x96 && (accelerateLeft || ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs()) &&
+                                                (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
         if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
             (dword(entry, 8) <= 1 || walker || vertical || horizontal)) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal});
+            c.koopas.push_back(
+                {x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal, false, accelerateLeft});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -1470,7 +1491,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || !c.ropes.empty()) {
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1615,6 +1636,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 rates.velocity = row->mScrollRate;
             }
         }
+        // The tall cliff views use one sky band from the top through
+        // line 328. Negative scroll continues that band's HBlank rate,
+        // sampling the first 256 lines again above the physical map.
+        if (i && (mode >> 4) == 4 && screen == 25 && dst.offset == 288 &&
+            std::int64_t(c.height - 192) * dst.verticalRate > 288 * 4096) {
+            dst.offset += repeatUpperPage;
+        }
     }
     auto rectangles = file(gIndexedFileIds[index]);
     const Bytes offsets[] = {file(0x258), file(lookup(gEntryOffsetsFileIds, set)), file(FILE_BG_UNT_I_S_NOHARA_HD_BIN)};
@@ -1651,6 +1679,29 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     "Switch block outside tile map");
             c.storeTile(col, row, 0x50);
             writer.used.set(0x50);
+        }
+    }
+    if (std::ranges::any_of(c.sandSwitches, &Course::SandSwitch::blue)) {
+        // TileMapView::ComputeRemappedTileFlags. Record only the cells
+        // affected by the P Switch, once, outside the simulation loop.
+        unsigned xmax = std::min(unsigned(std::size(t.cells[0])), unsigned(c.left + c.width) / 16);
+        unsigned ymax = std::min(unsigned(std::size(t.cells)), unsigned(c.top + c.height) / 16);
+        for (unsigned y = c.top / 16; y < ymax; ++y) {
+            for (unsigned x = c.left / 16; x < xmax; ++x) {
+                auto id = t.cells[y][x];
+                if (!id || id >= std::size(t.flags)) {
+                    continue;
+                }
+                auto f = t.flags[id];
+                std::uint16_t active = f == Course::coinFlags ? 0x50
+                                       : f == 0x100000        ? 0x22
+                                       : id == 0x24           ? 0x29
+                                       : id == 0x25           ? 0x21
+                                                              : 0;
+                if (active) {
+                    c.blueTiles.push_back({std::uint16_t(x), std::uint16_t(y), id, active});
+                }
+            }
         }
     }
     if (c.redSwitch) {

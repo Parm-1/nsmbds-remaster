@@ -26,6 +26,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov020/damaging_edge_mover.cpp" "${root}/src/ov024/karon.cpp"
         "${root}/src/ov010/coin.cpp"
         "${root}/src/ov034/battan.cpp"
+        "${root}/src/ov057/wanwan.cpp"
         "${root}/include/ov034/battan.h"
         "${root}/src/ov120/i_test_kui.cpp"
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"

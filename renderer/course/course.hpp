@@ -73,6 +73,9 @@ struct Course {
     bool firebarCourse() const {
         return address.world == 6 && address.course == 4 && address.area == 1;
     }
+    bool spinCliffs() const {
+        return address.world == 6 && address.course == 6;
+    }
     bool lavaTower() const {
         return address.world == 6 && address.course == 10 && address.area == 1;
     }
@@ -178,8 +181,8 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || netArena() ||
-               (sewerCourse() && address.area == 1 && goal);
+               firebarCourse() || spinCliffs() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
+               netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -189,7 +192,7 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spikeTower() || lavaTower() || peteyRoom();
+               firebarCourse() || spinCliffs() || spikeTower() || lavaTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -325,7 +328,7 @@ struct Course {
         bool winged = false;
     };
     std::vector<WalkerSpawn> walkers;
-    std::vector<Spawn> seesaws, launchers, whomps;
+    std::vector<Spawn> seesaws, launchers, whomps, posts;
     struct BoneSpawn {
         int x, y;
         bool large;
@@ -466,9 +469,13 @@ struct Course {
     std::vector<Switch> dunes;
     struct SandSwitch : Switch {
         bool inverted;
-        bool hidden = false, retracts = false;
+        bool hidden = false, retracts = false, blue = false;
     };
     std::vector<SandSwitch> sandSwitches;
+    struct BlueTile {
+        std::uint16_t column, row, normal, active;
+    };
+    std::vector<BlueTile> blueTiles;
     struct BeetleSpawn {
         int x, y, side, direction;
     };
@@ -702,6 +709,7 @@ struct Course {
         bool vertical = false;
         bool horizontal = false;
         bool buzzy = false;
+        bool accelerateLeft = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {
