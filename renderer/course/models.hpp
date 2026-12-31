@@ -27,6 +27,12 @@ class Models {
         std::array<g3::Actor, 8> climb{}, across{};
         std::array<g3::Actor, 4> punch{};
         g3::Actor netWait{};
+        struct PlantPoses {
+            g3::Actor wait;
+            std::array<g3::Actor, 6> grab;
+            std::array<g3::Actor, 8> climb;
+        };
+        std::unique_ptr<PlantPoses> plant;
         std::array<g3::Actor, 8> swing{};
         std::array<g3::Actor, 9> paddle{};
         g3::Actor floatPose{};

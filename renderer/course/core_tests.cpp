@@ -12397,6 +12397,51 @@ static Address pulseCapsRoute(const Cartridge &cart) {
     CHECK(room.goal && !room.goal->secret && !s.transfers && s.atCheckpoint());
     CHECK(s.starCoinMask == 5 && s.coins == 10 && s.stomps == 1 && s.form == Form::Small);
     CHECK(s.player.column() == 3384 && s.player.row() == 480);
+    s.restart();
+
+    // Reuse the resident rooms and meshes. The longer route visits the
+    // upper room and returns through the zone below the bottom of its view.
+    CHECK(level.areas().size() == 2);
+    auto &upper = *level.areas().back();
+    CHECK(upper.vineRoom() && upper.entranceZones.size() == 1 && room.entranceZones.size() == 1);
+    CHECK(upper.blueTiles.size() == 25 && upper.launchers.size() == 1 && upper.starCoins.size() == 1);
+    auto &field = room.terrain.cells;
+    auto &sky = upper.terrain.cells;
+    CHECK(field[21][135] == 0x56 && !field[19][135] && !sky[23][1]);
+    Stage bonus(level);
+    unsigned blue = 0, ascents = 0;
+    for (unsigned t = 1; t <= Controls::vineRoomTicks; ++t) {
+        bool spinning = bonus.spin.active;
+        bonus.step(Controls::vineRoom(t - 1));
+        bonus.dirty.clear();
+        CHECK(!bonus.deaths && !bonus.dying() && bonus.cleared() == (t == Controls::vineRoomTicks));
+        for (auto &actor : models.draw(bonus, bonus.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        blue += bonus.blueActive;
+        ascents += !spinning && bonus.spin.active;
+        if (t == 1145) {
+            CHECK(!field[19][135] && bonus.net.tip == 321);
+        } else if (t == 1162) {
+            CHECK(field[19][135] == 0x16 && field[18][135] == 0x17);
+        } else if (t == 1201) {
+            CHECK(bonus.net.active && bonus.net.grab == 18 && !bonus.net.punch);
+        } else if (t == 1524) {
+            CHECK(bonus.sideExits == 1 && bonus.net.entrance == 95 && bonus.player.row() == 496);
+        } else if (t == 1619) {
+            CHECK(bonus.net.active && !bonus.net.entrance && bonus.player.row() == 401);
+            CHECK(sky[23][1] == 0x16 && !sky[22][1]);
+        } else if (t == 2474) {
+            CHECK(bonus.starCoinMask == 3 && bonus.blueActive && bonus.sideExits == 1);
+        } else if (t == 2653) {
+            CHECK(bonus.sideExits == 2 && bonus.room().pulseCourse() && bonus.player.column() == 2408);
+        }
+    }
+    CHECK(blue == 403 && ascents == 2 && !bonus.net.active && bonus.atCheckpoint());
+    CHECK(bonus.starCoinMask == 7 && bonus.coins == 22 && bonus.stomps == 1 && bonus.form == Form::Small);
+    CHECK(bonus.sideExits == 2 && !bonus.transfers && bonus.player.column() == 3384 && bonus.player.row() == 480);
+    bonus.restart();
+    CHECK(field[21][135] == 0x56 && !field[19][135] && !sky[23][1] && !bonus.net.active && !bonus.net.tip);
     return room.address;
 }
 

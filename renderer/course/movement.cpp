@@ -611,6 +611,8 @@ void Stage::place(const Course::Entrance *entry) {
     facing = 1;
     hanging = false;
     net = {};
+    net.vine = course->pulseCourse() || course->vineRoom();
+    roomRules.climbable = net.vine || roomRules.nets;
     netKoopas.assign(course->netKoopas.size(), {});
     for (const auto &spark : course->sparks) {
         net.lowest = std::max(net.lowest, (spark.y + 10) * unit);
@@ -1023,6 +1025,17 @@ void Stage::place(const Course::Entrance *entry) {
         cameraY = at.y - course->walking.upper;
         cameraLead = 0;
         leadLimited = true;
+    }
+    if (entry && entry->type == 21 && course->vineRoom()) {
+        // StartPeaPlantEntrance creates the height-limited trail at the
+        // entry and locks normal controls until the climb has finished.
+        net.entrance = 60 + 95;
+        net.vineX = at.x;
+        net.tip = at.y;
+        net.stop = at.y - 128;
+        player.grounded = false;
+        cameraX = course->left;
+        cameraY = course->top + course->height - 192;
     }
     if (entry && entry->type == 20) {
         // SetupEntranceRise launches from below the room. No tile or
@@ -1662,7 +1675,11 @@ bool Stage::touchesNet(int x, int y) const {
     static_assert(half == gPowerBoundsSetRows1256[3].mThirdValues[0]);
     int left = x - half - unit, right = x + half;
     int row = y + unit - 1;
-    return Course::isNet(flags(left, row)) || ((left >> 16) != (right >> 16) && Course::isNet(flags(right, row)));
+    auto grip = [&](int column) {
+        auto tile = flags(column, row);
+        return net.vine ? tile == 0x4000000 : Course::isNet(tile);
+    };
+    return grip(left) || ((left >> 16) != (right >> 16) && grip(right));
 }
 
 static int netReach(Form form) {
@@ -1676,6 +1693,39 @@ static Body projectNet(Course::Spawn pivot, int dx, int dy, int z, std::uint16_t
     int depth = 256 * unit + scaled(dx, s) - scaled(z, c);
     auto project = [depth](int offset) { return int((((std::int64_t(offset) << 32) / depth) + 0x800) >> 12); };
     return {pivot.x * unit + project(scaled(dx, c) + scaled(z, s)), pivot.y * unit + project(dy)};
+}
+
+bool Stage::advanceVine(Controls input) {
+    if (net.tip > net.stop) {
+        // ContentObject::AdvanceGrowTileTrail moves one pixel per update.
+        // Commit one alternating map tile per crossed row. The two forms
+        // use the same panels, with a height limit on the entrance plant.
+        int y = --net.tip;
+        if (y <= net.stop || flags(net.vineX * unit, (y - 16) * unit) == 0x23) {
+            net.tip = net.stop;
+        } else if (!(y & 15)) {
+            int x = net.vineX * unit, row = (y - 16) * unit;
+            if (flags(x, row) & solid) {
+                net.tip = net.stop;
+            } else {
+                replace(x, row, (y & 16) ? 0x17 : 0x16);
+            }
+        }
+    }
+    if (net.entrance) {
+        // AdvancePeaPlantEntrance waits 60 ticks, then climbs 95 pixels.
+        if (net.entrance <= 95) {
+            player.y -= unit;
+            net.frame += 12;
+        }
+        if (!--net.entrance) {
+            net.active = true;
+        }
+        held = input.jump;
+        runHeld = input.run;
+        return true;
+    }
+    return false;
 }
 
 // AdvanceNetOrPeaPlantMove and AdvanceNetAttack. Up catches the net
@@ -1693,6 +1743,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
             return false;
         }
         net.active = true;
+        net.grab = net.vine ? 19 : 0;
         jumpChain = groundTimer = turnTicks = turned = 0;
         wallLaunch = wallRising = jumping = false;
         p.vx = p.vy = 0;
@@ -1707,7 +1758,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
             net.angle = 0;
         }
         return true;
-    } else if (net.punch || (input.run && !runHeld)) {
+    } else if (!net.vine && (net.punch || (input.run && !runHeld))) {
         p.vx = p.vy = 0;
         if (++net.punch == 14) {
             auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
@@ -1737,7 +1788,16 @@ bool Stage::advanceNet(Controls input, bool pressed) {
         jumping = pressed;
         return false;
     }
-    p.vx = input.direction * ((input.run ? 0x1400 : 0xe00) - net.brake);
+    if (net.vine) {
+        // AdvanceNetOrPeaPlantMove allows horizontal motion only with
+        // neither vertical key held. Run never punches a pea plant.
+        if (net.grab) {
+            --net.grab;
+        }
+        p.vx = input.vertical ? 0 : input.direction * (input.run ? 0xb00 : 0x800);
+    } else {
+        p.vx = input.direction * ((input.run ? 0x1400 : 0xe00) - net.brake);
+    }
     if (p.vx && (flags(p.x + input.direction * 8 * unit, p.y - 4 * unit) & solid)) {
         p.vx = 0;
     }
@@ -7002,6 +7062,110 @@ void Stage::selectHeightMushrooms(int viewX) {
     }
 }
 
+Controls Controls::vineRoom(unsigned tick) {
+    static constexpr Run inputs[] = {{32, 1},
+                                     {40, 1, true},
+                                     {8, 1},
+                                     {56, 1, true},
+                                     {8, 1},
+                                     {80, 1, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {24, 1},
+                                     {104, 1, true},
+                                     {8, 1},
+                                     {16, 1, true},
+                                     {32, 1},
+                                     {80, 1, true},
+                                     {8, 1},
+                                     {16, 1, true},
+                                     {8, 1},
+                                     {116, 1, true},
+                                     {8, -1},
+                                     {8, -1, true},
+                                     {28, 0},
+                                     {8, 1},
+                                     {28, 1, true},
+                                     {24, -1},
+                                     {24, 0, true},
+                                     {12, 1, true},
+                                     {6, 0},
+                                     {34, 1, true},
+                                     {16, -1},
+                                     {12, 1, true},
+                                     {4, 1},
+                                     {104, 1, true},
+                                     {4, 1},
+                                     {4, 1, true},
+                                     {12, 1},
+                                     {8, 0, true},
+                                     {56, 1, true},
+                                     {4, 0, true},
+                                     {8, 1, true},
+                                     {28, 0, true},
+                                     {4, 1, true},
+                                     {4, 1},
+                                     {32, 0, true},
+                                     {40, -1},
+                                     {4, 1, true},
+                                     {24, -1, true, -1},
+                                     {36, 1, false, -1},
+                                     {6, 1, true, -1},
+                                     {6, 1, false, -1},
+                                     {18, -1, true, -1},
+                                     {6, 1, true, -1},
+                                     {6, 0, false, -1},
+                                     {6, 0, true, -1},
+                                     {6, 1, false, -1},
+                                     {12, -1, false, -1},
+                                     {18, 1, true, -1},
+                                     {320, 0, false, -1},
+                                     {10, 1, true},
+                                     {65, 0},
+                                     {17, 1},
+                                     {30, 1, true},
+                                     {42, -1, true},
+                                     {24, 1},
+                                     {230, 0},
+                                     {40, -1, true},
+                                     {40, 1, true},
+                                     {30, -1, true},
+                                     {10, 1},
+                                     {4, -1},
+                                     {4, 1},
+                                     {24, 0},
+                                     {28, -1},
+                                     {4, 0},
+                                     {4, 0, true},
+                                     {1, -1},
+                                     {27, -1, true},
+                                     {6, 0},
+                                     {9, 1},
+                                     {3, 0},
+                                     {30, 1},
+                                     {48, 1, true},
+                                     {20, -1, true},
+                                     {4, 0, true},
+                                     {32, -1, true},
+                                     {28, 1},
+                                     {12, 1, true},
+                                     {4, 0, true},
+                                     {44, 1},
+                                     {56, 0, true},
+                                     {32, -1},
+                                     {40, 1, true},
+                                     {96, 1},
+                                     {48, 1, true},
+                                     {8, 1},
+                                     {88, 1, true},
+                                     {8, -1},
+                                     {72, 1, true},
+                                     {8, 1},
+                                     {464, 1, true},
+                                     {11, 1}};
+    return sprint<inputs>(tick);
+}
+
 Controls Controls::pulseCaps(unsigned tick) {
     static constexpr Run inputs[] = {
         {32, 1},       {40, 1, true},  {8, 1},  {56, 1, true}, {8, 1},   {80, 1, true},  {8, 1},        {8, 1, true},
@@ -9021,6 +9185,15 @@ void Stage::strike(int x, int y, unsigned info) {
             reward = Reward::None;
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
+        case CONTENT_GROW_TILE_TRAIL:
+            if (!isBrick || !course->pulseCourse() || net.tip > net.stop) {
+                return;
+            }
+            net.vineX = (column >> 12) + 8;
+            net.tip = row >> 12;
+            net.stop = 0;
+            reward = Reward::None;
+            break;
         case CONTENT_TRIPLE_EMITTERS:
             if (!course->graveyard() || !course->jumpBoard || course->jumpBoard->x != (column >> 12) + 8 ||
                 course->jumpBoard->y != (row >> 12)) {
@@ -10894,6 +11067,9 @@ void Stage::step(Controls input) {
         input = {};
         p.vx = 0;
     }
+    if (net.vine && advanceVine(input)) {
+        return;
+    }
     if (transit.rising) {
         // AdvanceRiseUntilFalling ignores steering and jump release.
         p.vy = gravity(p.vy, true);
@@ -11010,7 +11186,8 @@ void Stage::step(Controls input) {
         pendulum.grip = 0;
         pendulum.cooldown = 10;
     }
-    bool climbing = roomRules.nets && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
+    bool climbing =
+        roomRules.climbable && !guided && pound.phase == GroundPound::Phase::None && advanceNet(input, pressed);
     bool controlled = climbing || guided || ledge.phase != Ledge::Free;
     if (roomRules.icy) {
         // TryStartSlipOnSlideSlope enters the attack from Down. Ice

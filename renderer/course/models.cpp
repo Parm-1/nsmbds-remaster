@@ -1502,7 +1502,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     int maxBend = 0;
     unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
-         columns = false, ledges = false, missiles = false, nets = false;
+         columns = false, ledges = false, missiles = false, nets = false, vines = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
          hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
@@ -1539,6 +1539,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 maxBend = std::max(maxBend, std::abs(pipe.bend()));
             }
             nets |= room->netTower();
+            vines |= room->pulseCourse() || room->vineRoom();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
             hasBarrels |= !room->barrelCenters.empty();
@@ -1817,6 +1818,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             for (unsigned i = 0; i < character.paddle.size(); ++i) {
                 character.paddle[i] = player(finishing, 61, 2 * i);
+            }
+        }
+        if (vines) {
+            // gStartAnimationTable rows 0x90 through 0x92.
+            character.plant = std::make_unique<Character::PlantPoses>();
+            auto &plant = *character.plant;
+            plant.wait = player(finishing, 74, 0, Pose::View::Front);
+            for (unsigned i = 0; i < plant.grab.size(); ++i) {
+                plant.grab[i] = player(finishing, 73, 3 * i, Pose::View::Front);
+            }
+            for (unsigned i = 0; i < plant.climb.size(); ++i) {
+                plant.climb[i] = player(finishing, 72, 5 * i, Pose::View::Front);
             }
         }
         if (nets) {
@@ -4980,6 +4993,20 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         pose = line.heldTicks <= 36 ? character.grab[(line.heldTicks - 1) / 12] : character.swing[phase >> 13];
         pose.rotateZ = true;
         pose.turn = fixedTurn(stage.facing * line.riderAngle);
+    }
+    if (stage.net.vine && (stage.net.active || stage.net.entrance) && !stage.dying()) {
+        const auto &plant = *character.plant;
+        unsigned key = (stage.net.frame / 40) % plant.climb.size();
+        if (stage.net.grab) {
+            pose = plant.grab[(18 - stage.net.grab) / 3];
+        } else if (stage.net.entrance || p.vx || p.vy) {
+            // AdvanceNetOrPeaPlantMove runs the clip backwards on ascent.
+            pose = plant.climb[stage.net.entrance || p.vy > 0 ? key : (plant.climb.size() - key) % plant.climb.size()];
+        } else {
+            pose = plant.wait;
+        }
+        pose.yaw = true;
+        pose.turn = fixedTurn(0x8000);
     }
     if (stage.hasNets()) {
         const auto &net = stage.net;

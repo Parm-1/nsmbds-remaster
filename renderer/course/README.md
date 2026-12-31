@@ -1946,16 +1946,23 @@ The build extracts both belt speeds in each direction from [TileContact](../../s
 
 ### World 5-A pulsing mushrooms
 
-Use `--play --course 5-5` for World 5-A. Watch the blue caps wobble before they change width. After the checkpoint, take the lower path to the first Star Coin. Turn back left and jump up to the snow-covered ledge. Cross the next set of mushrooms and take the low path again for the third Star Coin.
+Use `--play --course 5-5` for World 5-A. Watch the blue caps wobble before they change width. After the checkpoint, take the lower path to the first Star Coin. Turn back left and jump up to the snow-covered ledge. The low path near the flag leads to the third Star Coin.
+
+For the second Star Coin, hit the lone brick over the next set of mushrooms from below. Jump onto the vine and hold Up to climb into the clouds. Hold Run to climb faster. Jump right to the spinning pad and launch. Glide down onto the P Switch, then jump left back to the pad. Launch again while the coins are bricks. Land on a high brick and jump for the Star Coin. Fall through the bottom of the room to return to the main course.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-5
+build/linux/course/g3_course --rom "$rom" --play --route pulse-caps-stars --frames 3445
+build/linux/course/g3_course_tests --verify-pulse-caps-stars "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-pulse-caps-stars "$rom" --scale 4 --compact
 build/linux/course/g3_course --rom "$rom" --play --route pulse-caps --frames 1901
 build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 4 --compact
 ```
 
-The [pulse-caps replay](movement.cpp) reaches the normal flag in 1,901 updates with ten ordinary coins, Star Coins 1 and 3, one stomp and no deaths. The vine entrance to the bonus room and the second Star Coin remain unsupported. The replay checks a single route. Comparisons with DS timing and pixels are still needed.
+The [pulse-caps-stars replay](movement.cpp) takes 3,445 updates and reaches the normal flag with all three Star Coins, 22 ordinary coins, one stomp and no deaths. The shorter `pulse-caps` replay skips the bonus room and finishes in 1,901 updates with ten ordinary coins and Star Coins 1 and 3. Together they count as one verified course.
+
+The [vine](../../src/ov010/content_object.cpp) grows one pixel per update. Each completed row changes one terrain tile. The [bonus entrance](../../src/ov010/slot_player.cpp) waits 60 updates, then carries the player up 95 pixels before restoring control. The port samples the grab and climb animations and uses a single waiting pose. The growing tip and its effects are incomplete. DS timing and pixel accuracy still need reference checks.
 
 All 22 mushrooms use the [decomp's 348-tick cycle](../../src/ov090/pulsing_mushroom.cpp). The warning wobble changes only the visible width and thickness. During expansion and contraction the cap carries riders along the flat centre and angled edges. Both sizes and both starting phases share a fixed-point table. The [renderer](models.cpp) uploads each distinct mesh once and selects a pose for each visible cap.
 

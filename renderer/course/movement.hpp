@@ -4148,6 +4148,8 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned vineRoomTicks = 3445;
+    static Controls vineRoom(unsigned tick);
     static constexpr unsigned pulseCapsTicks = 1901;
     static Controls pulseCaps(unsigned tick);
     static constexpr unsigned iceFieldsTicks = 3678;
@@ -5509,7 +5511,7 @@ class Stage {
             lowLanding, launchCamera, mushroomPlatforms, skyActors;
         bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1;
         bool pushRight, timedTerrain, rightStop, skewers, icy, canCrouch, housePatrols, bulletSources, conveyors,
-            ledges, chute, zones;
+            ledges, chute, zones, climbable;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -5519,6 +5521,7 @@ class Stage {
     bool beginPassage(const Course::Entrance &source, Pipe mouth, int x, int y);
     bool advanceEncounter(Controls);
     bool touchesNet(int x, int y) const;
+    bool advanceVine(Controls);
     bool advanceNet(Controls, bool pressed);
     void resolveNet();
     bool touchSparks();
@@ -6168,7 +6171,10 @@ public:
     unsigned currentPause = 0;
     unsigned redTicks = 0;
     struct NetGrip {
-        bool active = false, behind = false, release = false;
+        bool active = false, behind = false, release = false, vine = false;
+        // The entrance vine and the brick vine are in separate rooms.
+        std::uint8_t entrance = 0, grab = 0;
+        int vineX = 0, tip = 0, stop = 0;
         int brake = 0; // last airborne horizontal acceleration
         int lowest = 0; // lowest spark edge in fixed12
         unsigned shock = 0;

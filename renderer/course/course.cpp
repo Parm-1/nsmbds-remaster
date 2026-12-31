@@ -831,10 +831,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             ++placed;
             continue;
         }
-        // The two overhead EntranceColliders and the two return zones
+        // Overhead EntranceColliders and their return zones
         // sit outside the actor filter. Width and height are stored minus one.
-        if (((address.world == 8 && address.course == 1) || c.volcanoShaft()) && word(entry, 0) == 0x9b &&
-            !word(entry, 6)) {
+        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.pulseCourse() || c.vineRoom()) &&
+            word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
             int right = x + 16 * (1 + int((param >> 8) & 15));
@@ -1766,9 +1766,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
-        // The upright P Switch in 5-B is single-use. Both the brick
+        // The upright P Switches in 5-A and 5-B are single-use. Both the brick
         // conversion and the switch timer use the shared blue event.
-        if (c.iceFields() && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.iceFields() || c.vineRoom()) && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
             c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
         }
         // The two underwater caps are inverted, single-use P Switches.
@@ -1916,10 +1916,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() || c.iceFields() ||
-        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() ||
-        c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() ||
-        c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() || c.vineRoom() ||
+        c.iceFields() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() ||
+        c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() ||
+        c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2330,6 +2330,7 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
             auto entry = room->find(id);
             if (entry && entry->view == room->viewId &&
                 (entry->acceptsPassage(door) ||
+                 (!door && entry->type == 21 && room->vineRoom() && !room->entranceZones.empty()) ||
                  (!door && entry->type == 20 &&
                   (!room->entranceZones.empty() ||
                    (room->address.world == 8 && room->address.course == 6 && room->address.area == 2))))) {
@@ -2370,7 +2371,10 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 auto target = std::make_unique<Course>();
                 cart.load({address.world, address.course, zone.area}, *target, zone.entry);
                 auto exit = target->find(zone.entry);
-                require(exit && exit->view == target->viewId && exit->type == (returning ? 0u : 20u),
+                require(exit && exit->view == target->viewId &&
+                            exit->type == (returning            ? 0u
+                                           : target->vineRoom() ? 21u
+                                                                : 20u),
                         "Invalid entrance zone destination");
                 rooms.push_back(std::move(target));
             }
