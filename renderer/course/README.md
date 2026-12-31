@@ -1380,11 +1380,11 @@ build/linux/course/g3_course_core_tests --benchmark-cistern "$rom"
 | `cistern` | 8-2 | 5,492 | 661 | 12 | 0 | 0 |
 | `cistern-run` | 1-1 | 174,804 | 15,910 | 72 | 8 | 31 |
 
-The linked replay appends the same inputs to `graveyard-run`. Both paths pass through six pipes and seven views, activate the checkpoint and finish as Small Mario with 200 flag points and a 10,850-point time bonus. The [gameplay tests](core_tests.cpp) also let a switch expire and miss the last jump to check the checkpoint reset.
+The linked replay appends the same inputs to `graveyard-run`. Both paths pass through six pipes and seven views, activate the checkpoint and finish as Small Mario with 200 flag points and a 10,850-point time bonus. A separate [gameplay test](core_tests.cpp) collects the first Star Coin. Hold Left against the wall as you fall out of the last narrow shaft in the brick passage. Wall jump toward the right just below the opening and keep holding Right and Jump. Land on the ledge, then turn back toward the checkpoint. This path reaches the same flag in 5,498 ticks and keeps the coin after a checkpoint death. Other tests let a switch expire and stay on a sinking barrel until it ejects the player.
 
 The [loader](course.cpp) reads the [switch](../../src/ov054/block.cpp) orientation and reset delay once per view. The [water simulation](sewer.cpp) uses the [surface](../../src/ov054/surface.cpp) event and speed to raise and drain the water. Five [barrels](../../src/ov096/barrel.cpp) stay active in their room, including offscreen. [Pipe currents](../../src/ov087/water_current.cpp) and [growing blocks](../../src/ov111/growing_block.cpp) share the existing native movement and drawing paths.
 
-This verifies the normal exit. The third area and Star Coin paths remain unverified. Barrel recovery and spin are approximations. Flying random blocks, effects, sounds and exact timing still need comparison with DS gameplay.
+This verifies the normal exit. The third area and the other two Star Coins remain unverified. Barrel recovery and spin are approximations. Flying random blocks, effects, sounds and exact timing still need comparison with DS gameplay.
 
 ### World 8-1 graveyard
 

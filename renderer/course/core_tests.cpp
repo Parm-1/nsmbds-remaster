@@ -8678,11 +8678,42 @@ static void cisternRetry(const Cartridge &cart) {
         }
     }
     CHECK(!s.switchContacts && !s.waterTimer && !s.waterRise && !s.deaths);
-    Stage retry(level);
-    for (unsigned t = 0; t < 4982; ++t) {
-        retry.step(t < 4906 ? Controls::cistern(t) : Controls{1, true});
+
+    // Brake on the last barrel and stay on it until it ejects the rider.
+    Stage ride(level);
+    for (unsigned t = 0; t < 2045; ++t) {
+        ride.step(t < 1981 ? Controls::cistern(t) : Controls{t < 2004 ? -1 : 0, true});
     }
-    CHECK(retry.deaths == 1 && retry.atCheckpoint() && !retry.cleared());
+    auto barrel = std::ranges::find_if(ride.barrels, [](const auto &b) { return b.ridden; });
+    CHECK(barrel != ride.barrels.end());
+    CHECK(barrel->phase == Stage::Barrel::Sink && ride.player.grounded);
+    CHECK(ride.player.y == barrel->y - 16 * Body::unit);
+    ride.step({0, true});
+    CHECK(!barrel->ridden && barrel->phase == Stage::Barrel::Recover);
+    CHECK(!ride.player.grounded && ride.player.vy == -Body::unit);
+
+    // Wall jump off the left side of the last shaft. Rejoin the normal
+    // route in the checkpoint pipe six ticks later with the first coin.
+    static constexpr Controls::Run detour[] = {{25, -1}, {65, 1, true}, {68, -1, true}, {4, 0, true}, {32, 1, true}};
+    Stage bonus(level);
+    for (unsigned t = 0; t < 4912; ++t) {
+        bonus.step(t < 2898   ? Controls::cistern(t)
+                   : t < 3092 ? Controls::sprint<detour>(t - 2898)
+                              : Controls::cistern(t - 6));
+        if (t == 2979) {
+            CHECK(bonus.starCoinMask == 1 && !bonus.atCheckpoint());
+        }
+    }
+    CHECK(bonus.atCheckpoint() && bonus.room().address.area == 1 && bonus.room().viewId == 1);
+    Stage retry = bonus;
+    for (unsigned t = 4906; t < Controls::cisternTicks; ++t) {
+        bonus.step(Controls::cistern(t));
+    }
+    CHECK(bonus.cleared() && !bonus.deaths && bonus.starCoinMask == 1);
+    for (unsigned t = 0; t < 76; ++t) {
+        retry.step({1, true});
+    }
+    CHECK(retry.deaths == 1 && retry.atCheckpoint() && !retry.cleared() && retry.starCoinMask == 1);
     CHECK(retry.room().address.area == 2 && retry.room().viewId == 2);
     CHECK(retry.player.x == 952 * Body::unit && retry.player.y == 2192 * Body::unit);
     CHECK(!retry.switchContacts && !retry.waterTimer && !retry.waterRise && retry.barrels.empty());
