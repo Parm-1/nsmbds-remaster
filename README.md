@@ -48,7 +48,7 @@ In [World 6-3](renderer/course/README.md#world-6-3-rolling-logs), take the pipes
 
 The [second World 8 tower](renderer/course/README.md#world-8-second-tower) is the latest verified clear. Play with `--play --course 8-10` or watch `--play --route snake` collect all three Star Coins and defeat the masked boss. The `snake-run` replay starts in World 1-1 and clears 48 courses in 216,865 ticks with 49 Star Coins.
 
-The [World 8 final castle opening](renderer/course/README.md#world-8-final-castle-opening) is playable through both burner halls and the first Star Coin. Try `--play --course 8-12` or watch `--play --route burner`. The rest of the castle is in progress.
+The [World 8 final castle](renderer/course/README.md#world-8-final-castle-opening) is playable up to the door to the final fight. Try `--play --course 8-12` or watch `--play --route maze` collect all three Star Coins. The final fight is unfinished.
 
 For [World 8-2](renderer/course/README.md#world-8-2-cistern), use `--play --course 8-2` to swim through the caves, trigger timed water switches and cross the floating barrels. The `cistern-run` replay reaches the flag from World 1-1 in 174,804 ticks with 31 Star Coins. It takes the normal exit without collecting the Star Coins in 8-2.
 

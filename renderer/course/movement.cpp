@@ -350,6 +350,9 @@ void Stage::restart() {
 }
 
 void Stage::respawn(Form initial) {
+    if (region.pending) {
+        setRegionLoop(false);
+    }
     if (timedDoors) {
         setTimedDoors(false);
     }
@@ -413,6 +416,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
     roomRules.icy = course->iceCave() || course->iceHills() || course->iceCastleHall() || course->peteyRoom();
+    roomRules.canCrouch = roomRules.icy || course->burnerHall() || course->finalMaze();
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
@@ -841,6 +845,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     burners.assign(course->burners.size(), {});
     firebars.assign(course->firebars.size(), {});
+    region = {};
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms =
         (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
@@ -2218,6 +2223,9 @@ void Stage::transfer() {
     }
     bool changeRoom = course != transit.destination;
     if (changeRoom) {
+        if (region.pending) {
+            setRegionLoop(false);
+        }
         if (redTicks) {
             setRedTiles(false);
         }
@@ -10874,7 +10882,7 @@ void Stage::step(Controls input) {
             skidding = false;
         }
     }
-    if (roomRules.icy || hasMechanisms(Burners)) {
+    if (roomRules.canCrouch) {
         // Probe pipe entrances first. Once inside a low passage the
         // standing side and head probes must clear before rising.
         if (crouched && input.vertical <= 0) {

@@ -1378,7 +1378,17 @@ build/linux/course/g3_course_tests --verify-burner "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-burner "$rom" --scale 4 --compact
 ```
 
-These checks compare incremental and full redraws within the port. Exact camera and hazard timing still need comparison with the DS. The path out of the third mirror chamber, the maze and the final fight remain unverified. The castle adds no clear to the 48-course sequence.
+The longer `maze` replay picks up where `burner` stops. Climb up the left side, cross over the central wall, then take the passage to the upper right. Return through the door and ride the lift to the higher door in the first burner hall. Run under the stairs for the second Star Coin and climb back to the exit.
+
+In the next area, take the low path, then the high path, then the middle path. The [maze logic](cloud.cpp) reads the wrong lanes and corridor bounds from the ROM. Taking a wrong lane changes the tiles ahead. At the end of that corridor, the player and camera move back together, keeping the player's speed and position within the tile. At the last Star Coin, ground-pound both bricks on the right and slide left under the wall. Jump back out through the platform.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route maze --frames 8150 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-maze "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-maze "$rom" --scale 4 --compact
+```
+
+The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins. The last door and the final fight are unfinished, so the castle adds no clear to the 48-course sequence. The graphics checks compare incremental and full redraws within the port. Exact DS timing, visuals and sound cues still need comparison.
 
 ### World 8 second tower
 

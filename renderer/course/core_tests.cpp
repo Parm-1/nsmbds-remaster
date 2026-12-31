@@ -8596,6 +8596,107 @@ static void conveyorContacts() {
     }
 }
 
+static void castleMaze(const Cartridge &cart) {
+    constexpr int u = Body::unit;
+    Level level(cart, {8, 12, 1});
+    Stage s(level);
+    auto maze = level.destination(2, 0, true);
+    CHECK(maze && maze->finalMaze() && maze->regions.size() == 2);
+    CHECK(maze->checkpoint && maze->checkpoint->entry == 2 && maze->checkpoint->line == 112);
+    CHECK(maze->firebars.size() == 2 && maze->bubbles.size() == 1 && maze->lava == 496);
+    CHECK(maze->regions[0].gates.size() == 2 && maze->regions[1].gates.size() == 3);
+    CHECK(!maze->regions[0].panels.empty() && !maze->regions[1].panels.empty());
+    Resources gpu;
+    Models models(cart, gpu, level);
+    bool first = false, upper = false, middle = false, returning = false;
+    for (unsigned i = 0; i < Controls::mazeTicks; ++i) {
+        s.step(Controls::maze(i));
+        CHECK(!s.dying() && !s.deaths && !s.region.pending);
+        if (s.doors == 6 && s.room().burnerHall()) {
+            returning |= s.sandButtons.front().spent && s.lifts.front().active;
+        }
+        if (&s.room() == maze) {
+            CHECK(s.form == Form::Super && (s.starCoinMask & 3) == 3);
+            if (s.region.number == 1) {
+                first |= s.region.passed == 3;
+            } else if (s.region.number == 2) {
+                upper |= s.region.passed == 1;
+                middle |= s.region.passed == 7;
+            }
+        }
+        if (i >= Controls::burnerTicks) {
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+        }
+        s.dirty.clear();
+    }
+    CHECK(returning && first && upper && middle && s.atCheckpoint());
+    CHECK(&s.room() == maze && s.starCoinMask == 7 && s.doors == 8 && !s.cleared());
+    CHECK(s.player.column() == 2624 && s.player.row() == 416 && !s.player.vx);
+
+    // A death in the lava keeps the two coins collected before the
+    // checkpoint. The third coin must be available again on retry.
+    s.player.x = 2344 * u;
+    s.player.y = 505 * u;
+    s.player.grounded = false;
+    s.step({});
+    CHECK(s.dying());
+    for (unsigned i = 0; i < 300 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && s.deaths == 1 && s.starCoinMask == 3);
+    CHECK(&s.room() == maze && s.player.column() == 40 && s.starCoins.size() == 1);
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && !s.region.number && s.room().finalHall());
+}
+
+static void castleLoops(const Cartridge &cart) {
+    constexpr int u = Body::unit;
+    Level level(cart, {8, 12, 2});
+    Stage s(level);
+    auto original = std::make_unique<g3::Terrain>(s.room().terrain);
+    auto unchanged = [&] {
+        return !std::memcmp(s.room().terrain.cells, original->cells, sizeof(original->cells));
+    };
+    auto visit = [&](int x, int y) {
+        s.player.x = x * u + u / 4;
+        s.player.y = y * u;
+        s.player.grounded = true;
+        s.player.vx = s.player.vy = 0;
+        s.dirty.clear();
+        s.step({});
+        CHECK(!s.dying());
+    };
+    for (int i = 0; i < 2; ++i) {
+        visit(671, 416);
+        CHECK(s.region.number == 1 && !s.region.pending);
+        visit(672, 416);
+        CHECK(s.region.pending && !s.region.passed && !unchanged());
+        CHECK(s.dirty.size() == s.room().regions[0].panels.size());
+        visit(911, 432);
+        CHECK(s.region.pending && s.dirty.empty());
+        int offset = s.player.column() - int(s.camera().x);
+        visit(912, 432);
+        CHECK(s.player.x == 400 * u + u / 4 && s.player.column() - int(s.camera().x) == offset);
+        CHECK(!s.region.number && !s.region.pending && unchanged());
+    }
+    visit(672, 464);
+    CHECK(s.region.passed == 3 && !s.region.pending);
+    visit(912, 432);
+    CHECK(s.player.column() == 912 && !s.region.number);
+    visit(1488, 400);
+    CHECK(s.region.number == 2 && s.region.passed == 1);
+    visit(1840, 480);
+    CHECK(s.region.pending && !s.region.passed && !unchanged());
+    visit(2128, 432);
+    CHECK(s.player.x == 1104 * u + u / 4 && !s.region.number && unchanged());
+    visit(1488, 464);
+    CHECK(s.region.pending);
+    s.restart();
+    CHECK(!s.region.number && !s.region.pending && unchanged());
+}
+
 static void burnerCycle() {
     constexpr int u = Body::unit;
     Course::Burner jet{400, 80, -1, 0, true};
@@ -12059,6 +12160,8 @@ static void courseCoverage(const Cartridge &cart) {
     snakeRetry(cart);
     mirrorRoom(cart);
     burnerRoom(cart);
+    castleLoops(cart);
+    castleMaze(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;

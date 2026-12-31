@@ -546,6 +546,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bellows.reset();
     c.ironBalls.clear();
     c.skewers.clear();
+    c.regions.clear();
     c.burners.clear();
     c.firebars.clear();
     c.pendulum.reset();
@@ -923,7 +924,27 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 path.checkpoint = index;
             }
         }
-        if (c.firebarCourse() || c.snakeTower()) {
+        if (c.finalMaze() && (kind == 0x131 || kind == 0x132)) {
+            // RegionPartMarker and its entries have a +8 Y spawn offset.
+            // Each entry marks a wrong lane, one tile wide.
+            unsigned param = dword(entry, 8), index = param & 15;
+            require(index < 2 && !word(entry, 6), "Unknown final castle region");
+            if (c.regions.size() <= index) {
+                c.regions.resize(index + 1);
+            }
+            auto &part = c.regions[index];
+            int bottom = y + 8;
+            if (kind == 0x131) {
+                require(!(param & 0x800) && !part.right, "Unexpected region direction or duplicate");
+                part.left = x;
+                part.right = x + int(param & 0xff0);
+                part.top = bottom - int((param & 0xff000) >> 8);
+                part.bottom = bottom;
+            } else {
+                part.gates.push_back({x, bottom - int(param & 0xf0), bottom});
+            }
+        }
+        if (c.firebarCourse() || c.snakeTower() || c.finalMaze()) {
             unsigned param = dword(entry, 8);
             if (kind == 0x38 && !word(entry, 6) && !(param & ~0x111fu) && (param & 15)) {
                 // Firebar1 uses a pivot eight pixels above its origin.
@@ -1542,7 +1563,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
         if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.snakeArena() || c.tankHall() || rails ||
-             c.balanceHall() || (c.finalHall() && !c.viewId)) &&
+             c.balanceHall() || c.finalMaze() || (c.finalHall() && !c.viewId)) &&
             !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xea && settings == ((c.lavaArena() || c.snakeArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
@@ -2083,6 +2104,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         image(lookup(gTileImageFileIds, set), images.data(), images.size());
         bakeStairs(c, images, writer.used);
     }
+    if (c.finalMaze()) {
+        // A wrong choice redirects the columns beyond the right edge to
+        // the beginning of this corridor. Bake only the visible differences.
+        require(c.regions.size() == 2 && c.firebars.size() == 2 && c.firebars.back().x == 2168,
+                "Missing maze markers or firebars");
+        for (auto &part : c.regions) {
+            require(part.left >= c.left && part.right > part.left && part.right + 256 <= c.left + c.width &&
+                        part.top < part.bottom && !part.gates.empty() && part.gates.size() <= 8,
+                    "Invalid maze bounds");
+            for (int y = c.top / 16; y < (c.top + c.height) / 16; ++y) {
+                for (int i = 1; i < 16; ++i) {
+                    int x = part.right / 16 + i;
+                    auto normal = t.cells[y][x], loop = t.cells[y][part.left / 16 + i];
+                    if (normal != loop) {
+                        part.panels.push_back({x, y, normal, loop});
+                    }
+                }
+            }
+        }
+    }
     if (c.burnerHall()) {
         require(c.sandSwitches.size() == 1 && c.lifts.size() == 1, "Missing burner hall switch or lift");
         auto &button = c.sandSwitches.front();
@@ -2243,7 +2284,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&
                               e.targetArea == 2) ||
-                             (room.batteryHall() && e.targetArea == 3));
+                             (room.batteryHall() && e.targetArea == 3) ||
+                             (room.finalHall() && (room.viewId == 6 || room.viewId == 7) && e.targetArea == 2));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.
             bool stairwell = room.ghostHouse() && e.timed && e.targetArea == 2 && e.targetId == 0;

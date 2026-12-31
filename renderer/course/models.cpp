@@ -1424,7 +1424,7 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool hasBurners = false;
+    bool hasBurners = false, maze = false;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false, maskedFight = false;
     bool rollingShots = false;
@@ -1553,6 +1553,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             hasFirebars |= flames != 0;
             hasBurners |= !room->burners.empty();
+            maze |= room->finalMaze();
             hasPoison |= room->poison.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
@@ -3054,7 +3055,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     if (hasBurners) {
         burners = std::make_unique<BurnerSet>();
-        Model cannon(gpu, cart.file(FILE_ENEMY_FIRE_CANNON_NSBMD), 0, 0x48000, 0x6e40);
+        Model cannon(gpu, cart.file(FILE_ENEMY_FIRE_CANNON_NSBMD), 0, 0x48000, 0x7040);
         Pose barrel(Pose::View::Front);
         barrel.send(0x13, 0);
         cannon.shape(barrel, 0, 0, 0);
@@ -3065,7 +3066,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Resource longModel{cart.file(FILE_ENEMY_BURNER1X6_RIGHT_NSBMD)};
         auto root = longModel.at(longModel.word(16)).item(0).at(64).item(0, 0);
         burners->stretch = root.word(4) / 4096.f;
-        Model flame(gpu, cart.file(FILE_ENEMY_BURNER1X3_RIGHT_NSBMD), 0, 0x16000, 0x6e00);
+        Model flame(gpu, cart.file(FILE_ENEMY_BURNER1X3_RIGHT_NSBMD), 0, 0x49000, 0x7000);
         Pose pose(Pose::View::Front);
         pose.send(0x13, 0);
         flame.shape(pose, 0, 0, 0, 0x20000);
@@ -3745,7 +3746,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
         }
     }
-    if (hasBeetles || hasSnails || hasBurners) {
+    if (hasBeetles || hasSnails || hasBurners || maze) {
         poses(small, false, true);
         poses(large, true, true);
     }

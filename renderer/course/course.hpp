@@ -131,6 +131,9 @@ struct Course {
     bool finalHall() const {
         return address.world == 8 && address.course == 12 && address.area == 1;
     }
+    bool finalMaze() const {
+        return address.world == 8 && address.course == 12 && address.area == 2;
+    }
     bool burnerHall() const {
         return finalHall() && (viewId == 2 || viewId == 3);
     }
@@ -765,6 +768,19 @@ struct Course {
         }
     };
     std::vector<Firebar> firebars;
+    struct RegionPart {
+        struct Gate {
+            int x, top, bottom;
+        };
+        struct Panel {
+            int x, y;
+            std::uint16_t normal, loop;
+        };
+        int left = 0, right = 0, top = 0, bottom = 0;
+        std::vector<Gate> gates;
+        std::vector<Panel> panels;
+    };
+    std::vector<RegionPart> regions;
     struct Skewer {
         // Axis is the fixed transverse coordinate. Home and tip lie along the stroke.
         int axis, home;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "movement.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 
 namespace native {
@@ -129,6 +130,74 @@ bool BurnerMotion::touches(const Course::Burner &jet, int x, int y, int halfWidt
            std::abs(dy) < halfHeight + (jet.dy ? length : 5) * scale;
 }
 
+// The loop changes which columns are visible, not the saved contents
+// of the course. Repeated mistakes must not grow the tile undo history.
+void Stage::setRegionLoop(bool active) {
+    region.pending = active;
+    for (auto &panel : course->regions[region.number - 1].panels) {
+        if (active) {
+            // Preserve any coins or bricks changed during an earlier visit.
+            panel.normal = course->terrain.cells[panel.y][panel.x];
+        }
+        course->storeTile(panel.x, panel.y, active ? panel.loop : panel.normal);
+        dirty.push_back({panel.x, panel.y});
+    }
+}
+
+// TileMapView::ActivateRegionPartAtPlayer and UpdateActiveRegionPart.
+// Bounds are open, except that the left edge of each entry is inclusive.
+void Stage::advanceRegion() {
+    const int x = player.x, y = player.y;
+    auto inside = [&](const Course::RegionPart &part) {
+        return x > part.left * unit && x < part.right * unit && y > part.top * unit && y < part.bottom * unit;
+    };
+    if (!region.number) {
+        for (unsigned i = 0; i < course->regions.size(); ++i) {
+            if (inside(course->regions[i])) {
+                region.number = i + 1;
+                break;
+            }
+        }
+        if (!region.number) {
+            return;
+        }
+    }
+    const auto &part = course->regions[region.number - 1];
+    if (!inside(part)) {
+        if (region.pending) {
+            setRegionLoop(false);
+            if (x >= part.right * unit) {
+                // MovePlayerToRegionPart preserves sub-tile position,
+                // velocity and the player's offset from the camera.
+                int distance = part.right - part.left;
+                player.x -= distance * unit;
+                cameraX -= distance;
+                if (region.number == 2 && firebars.back().active) {
+                    firebars.front() = firebars.back();
+                    firebars.back() = {};
+                }
+            }
+        }
+        region = {};
+        return;
+    }
+    if (region.pending) {
+        return;
+    }
+    for (unsigned i = 0; i < part.gates.size(); ++i) {
+        const auto &gate = part.gates[i];
+        if ((region.passed & (1u << i)) || x < gate.x * unit || x >= (gate.x + 16) * unit) {
+            continue;
+        }
+        if (y > gate.top * unit && y < gate.bottom * unit) {
+            region.passed = 0;
+            setRegionLoop(true);
+            return;
+        }
+        region.passed |= 1u << i;
+    }
+}
+
 void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     int x = player.x, y = player.y - halfHeight;
     if (ledge.below()) {
@@ -148,6 +217,11 @@ void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfH
     for (size_t i = 0; i < firebars.size(); ++i) {
         const auto &bar = course->firebars[i];
         auto &motion = firebars[i];
+        // Firebar1::AdvanceOnExecute removes the far pivot after two passes.
+        if (region.number && bar.x == 2168 && std::popcount(region.passed) >= 2) {
+            motion = {};
+            continue;
+        }
         motion.advance(bar, view);
         if (!star && !contact) {
             contact = motion.touches(bar, x, y, halfWidth, halfHeight);
@@ -155,6 +229,9 @@ void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfH
     }
     if (contact) {
         hitHazard();
+    }
+    if (!course->regions.empty() && !deathTicks && !transform) {
+        advanceRegion();
     }
 }
 

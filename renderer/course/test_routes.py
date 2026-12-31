@@ -57,6 +57,20 @@ for changed in (dict(stomps='0'), dict(star_mask='0'), dict(cleared='1')):
         raise AssertionError('Accepted an incorrect burner replay result')
 
 
+# The last door is still closed. Reaching it with all three coins is
+# distinct from clearing the course.
+maze_result = dict(castle, player='2624,416', stomps='3', final_area='2', final_view='0', doors='8',
+                   star_mask='7', checkpoint='1', seconds='664')
+assert check_course_result('maze', maze_result)[-2:] == ('664', '0')
+for changed in (dict(star_mask='3'), dict(checkpoint='0'), dict(cleared='1')):
+    try:
+        check_course_result('maze', dict(maze_result, **changed))
+    except SystemExit as error:
+        assert 'Unexpected' in str(error)
+    else:
+        raise AssertionError('Accepted an incorrect maze result')
+
+
 # A ratio of medians would show a decrease here, even though most
 # pairs took longer. Keep the original pairings and exclude ties from wins.
 assert paired_times([1, 8, 16], [2, 12, 4]) == (0.5, 1)
@@ -599,6 +613,8 @@ assert len(eruption) == 3360 and eruption_run == brigade_run + eruption
 mirror = route('mirror')
 burner = route('burner')
 assert burner[:len(mirror)] == mirror
+maze = route('maze')
+assert maze[:len(burner)] == burner
 snake = route('snake')
 snake_run = route('snake-run')
 assert len(snake) == 9086 and snake_run == eruption_run + snake
@@ -748,6 +764,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('eruption', '8-8', 3360, eruption),
                                     ('mirror', '8-12', 1450, mirror),
                                     ('burner', '8-12', 5030, burner),
+                                    ('maze', '8-12', 8150, maze),
                                     ('snake', '8-10', 9086, snake),
                                     ('graveyard', '8-1', 1982, graveyard),
                                     ('graveyard-stars', '8-1', 2566, yard_stars),
@@ -840,7 +857,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
-                       (mirror, 0xd5eec401), (burner, 0x395bf2c9),
+                       (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
                        (snake, 0xa52fe3c2), (snake_run, 0x105573c1),
                        (eruption, 0xa43852bb), (eruption_run, 0x72fd0342),
                        (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),
