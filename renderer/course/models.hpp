@@ -95,6 +95,7 @@ class Models {
     std::unique_ptr<MorayModels> moray;
     std::vector<g3::Actor> kelp, whirlpool;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
+    std::vector<g3::Actor> spinyFish;
     std::array<std::vector<g3::Actor>, 2> fish;
     std::array<std::vector<g3::Actor>, 2> chomp;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};

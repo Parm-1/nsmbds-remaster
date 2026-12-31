@@ -439,9 +439,10 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
     roomRules.funnels = !course->whirlpools.empty();
-    roomRules.aquatic = course->morays || course->fishCapacity() || !course->bloopers.empty() ||
-                        !course->kelp.empty() || !course->chomps.empty() || !course->currents.empty() ||
-                        !course->angledCoins.empty() || roomRules.funnels;
+    roomRules.aquatic = !course->surfaceJumpers.empty() || !course->spinyFishZones.empty() || course->morays ||
+                        course->fishCapacity() || !course->bloopers.empty() || !course->kelp.empty() ||
+                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty() ||
+                        roomRules.funnels;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -558,6 +559,8 @@ void Stage::place(const Course::Entrance *entry) {
     }
     bloopers.clear();
     bloopers.reserve(course->bloopers.size());
+    surfaceFish.assign(course->surfaceJumpers.size() + course->spinyFishZones.size(), {});
+    fishView = -1;
     chomp = {};
     fish.reserve(course->fishCapacity());
     fishSchools.assign(course->fishZones.size(), {});
@@ -4076,6 +4079,11 @@ void Stage::advanceSchools(int left, int top) {
         child.school = id;
         child.body = {(left + 264) * unit, (top + 32 + int(row) * 16) * unit, slow ? -0x400 : -0x800};
     }
+}
+
+void SurfaceFish::aim(int step) {
+    const int pitch = ComputeAngleFromComponents(body.vy, std::abs(body.vx));
+    angle += std::clamp<int>(std::int16_t(pitch - angle), -step, step);
 }
 
 void Stage::advanceFish(int left, int top) {
@@ -11783,6 +11791,12 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.aquatic && !chomp.caught) {
+        if (!surfaceFish.empty()) {
+            advanceSurfaceFish(old.x, before, diving);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         if (course->morays) {
             advanceMorays(old.x, old.y);
             if (deathTicks || transform) {

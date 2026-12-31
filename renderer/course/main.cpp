@@ -125,6 +125,7 @@ constexpr Route routes[] = {
     {"lava-tower-run", Controls::lavaTowerRun, Controls::lavaTowerRunTicks, "1-1", 33},
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
+    {"jumping-fish", Controls::jumpingFish, Controls::jumpingFishTicks, "3-6"},
     {"pipe-maze", Controls::pipeMaze, Controls::pipeMazeTicks, "3-5"},
     {"warp-1", Controls::warp, Controls::warpTicks, "1-9"},
     {"warp-2", Controls::warp, Controls::warpTicks, "2-10"},
@@ -268,7 +269,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "pipe-maze, warp-1 through warp-5, mirror, burner, maze, rescue, rescue-run, snake, snake-run, "
+                        "jumping-fish, pipe-maze, warp-1 through warp-5, mirror, burner, maze, rescue, rescue-run, "
+                        "snake, snake-run, "
                         "eruption, "
                         "eruption-run, brigade, "
                         "brigade-run, "
@@ -446,7 +448,8 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|pipe-maze|warp-1|warp-2|warp-3|warp-4|warp-5|"
+                       "run|brigade|brigade-run|eruption|eruption-run|jumping-fish|pipe-maze|warp-1|warp-2|warp-3|warp-"
+                       "4|warp-5|"
                        "mirror|burner|"
                        "maze|rescue|rescue-run|snake|snake-"
                        "run|"

@@ -185,6 +185,9 @@ struct Course {
     bool pipeMaze() const {
         return address.world == 3 && address.course == 5;
     }
+    bool jumpingFishCourse() const {
+        return address.world == 3 && address.course == 6;
+    }
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
@@ -210,7 +213,7 @@ struct Course {
         return address.world == 8 && address.course == 3;
     }
     bool beachCourse() const {
-        return coastCourse() || reefCourse() || whirlpoolCourse() || morayCourse();
+        return jumpingFishCourse() || coastCourse() || reefCourse() || whirlpoolCourse() || morayCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -654,6 +657,8 @@ struct Course {
     };
     std::shared_ptr<const MorayRoom> morays;
     std::vector<SpawnZone> chaseZones;
+    std::vector<Spawn> surfaceJumpers;
+    std::vector<SpawnZone> spinyFishZones;
     std::vector<Spawn> chomps;
     std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers, crows;
     // Local mouth translation at each half frame of the bite clip.

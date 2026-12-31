@@ -1476,6 +1476,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
          hasBlueSwitch = false;
     bool hasMoray = false, hasWeb = false;
+    bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -1533,7 +1534,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasWhirlpools |= !room->whirlpools.empty();
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
-            fishPresent[0] |= !room->fishZones.empty() || !room->chaseZones.empty() || room->skipperRoom();
+            hasSpinyFish |= !room->spinyFishZones.empty();
+            fishPresent[0] |= !room->surfaceJumpers.empty() || !room->fishZones.empty() || !room->chaseZones.empty() ||
+                              room->skipperRoom();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
             }
@@ -1650,9 +1653,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             capacity = std::max(
                 capacity,
                 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
-                    !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
-                    room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
+                    room->surfaceJumpers.size() + room->spinyFishZones.size() + !room->chomps.empty() +
+                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->broozers.size() +
+                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->whirlpools.size() +
+                    room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
                     (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
                     room->mushrooms.size() + room->heightMushrooms.size() + room->launchers.size() +
                     12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
@@ -2070,6 +2074,20 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 frames.push_back(cache.append(p, 1.f));
             }
         }
+    }
+    if (hasSpinyFish) {
+        Model model(gpu, cart.file(FILE_ENEMY_TOGEPUKU_NSBMD), 0, 0x6f000, 0x17000);
+        auto clip = Resource{cart.file(FILE_ENEMY_TOGEPUKU_NSBCA)}.at(20).item(0);
+        constexpr unsigned parent[] = {0, 0};
+        spinyFish.resize(clip.u16(4));
+        bakeClip(spinyFish, clip, Pose::View::Flag, parent, true, [&](Pose &pose) {
+            model.shape(pose, 0, 2, 0, 0xf0000);
+            model.shape(pose, 1, 1, 1, 0xf0000);
+            model.shape(pose, 0, 0, 2, 0xf0000);
+            auto draw = cache.append(pose, 2.f);
+            draw.rotateZ = true;
+            return draw;
+        });
     }
     for (unsigned big : {0u, 1u}) {
         if (!fishPresent[big]) {
@@ -6031,6 +6049,24 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     draw.anchor = {x, y, -1.f, 0.41f};
                 }
             }
+        }
+        for (size_t i = 0; i < stage.surfaceFish.size(); ++i) {
+            const auto &f = stage.surfaceFish[i];
+            if (!f.visible()) {
+                continue;
+            }
+            bool spiny = i >= stage.room().surfaceJumpers.size();
+            int reach = spiny ? 32 : 16;
+            float x = float(f.body.x) / Body::unit - view.x;
+            float y = float(f.body.y) / Body::unit - view.y;
+            if (x < -reach || x > 256 + reach || y < -reach || y > 192 + reach) {
+                continue;
+            }
+            const auto &frames = spiny ? spinyFish : fish[0];
+            auto &draw = visible.emplace_back(frames[f.age / 2 % frames.size()]);
+            draw.anchor = {x, y, f.body.vx < 0 ? 1.f : -1.f, 0.44f};
+            draw.rotateZ = true;
+            draw.turn = fixedTurn(f.body.vx < 0 ? f.angle : -f.angle);
         }
         for (const auto &f : stage.fish) {
             float x = float(f.body.x) / Body::unit - view.x;

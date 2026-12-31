@@ -111,7 +111,8 @@ for path, actor, names in (
     ('ov015/boss_packun', '', ('TargetVelocityXByTierAndFacing', 'LeapVelocityXByTierAndFacing')),
     ('ov018/bosspuku', 'Bosspuku', ('MoveVelocityByLevel', 'ActionTimerMinimums', 'JumpVelocities', 'ActionOrders')),
     ('ov050/surface_jumper', 'SurfaceJumper', ('MoveVelocitiesByLevel', 'SpeedPerCallByLevel',
-                                             'AngleYStepByLevel', 'DiveAccelerations', 'JumpVelocities')),
+                                             'AngleYStepByLevel', 'DiveAccelerations', 'JumpVelocities', 'NonChildVelocities')),
+    ('ov058/togepuku', 'Togepuku', ('VelocityXByFacing',)),
 ):
     source = (root / f'src/{path}.cpp').read_text()
     for name in names:

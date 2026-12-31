@@ -4147,6 +4147,8 @@ struct Controls {
                                          {24, -1}};
         return sprint<inputs>(tick);
     }
+    static constexpr unsigned jumpingFishTicks = 3103;
+    static Controls jumpingFish(unsigned tick);
     static constexpr unsigned pipeMazeTicks = 1871;
     static Controls pipeMaze(unsigned tick);
     static constexpr unsigned warpTicks = 726;
@@ -4542,6 +4544,20 @@ struct FishSchool {
     unsigned timer = 8, previousRow = 0xff;
 };
 
+// One slot per placement or creator zone. Reuse it across emergence,
+// jumps and retirement without allocating in the update or draw loop.
+struct SurfaceFish {
+    enum Phase { Waiting, Swim, Dive, Rise, Jump, Gone };
+    Body body;
+    Phase phase = Waiting;
+    int target = 0, saved = 0, angle = 0;
+    unsigned age = 0, timer = 0, turns = 0;
+    bool leaving = false;
+    bool visible() const {
+        return phase != Waiting && phase != Gone;
+    }
+    void aim(int step);
+};
 struct Fish {
     Body body;
     unsigned age = 0;
@@ -5587,6 +5603,7 @@ class Stage {
     void advanceBloopers(Course::ViewOrigin view);
     void spawnFish(int left);
     void advanceFish(int left, int top);
+    void advanceSurfaceFish(int left, const Body &before, bool diving);
     void advanceChomp(int left);
     void advanceSchools(int left, int top);
     void advanceChaseSchools(int left, int top);
@@ -5978,6 +5995,8 @@ public:
     std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;
     size_t firstBlooper = 0;
+    std::vector<SurfaceFish> surfaceFish;
+    int fishView = -1;
     CheepChomp chomp;
     size_t nextChomp = 0;
     std::vector<FishSchool> fishSchools;

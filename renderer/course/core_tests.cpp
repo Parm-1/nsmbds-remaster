@@ -1077,6 +1077,40 @@ static void underwaterContacts() {
     CHECK(s.dying());
 }
 
+static void surfaceFishContacts() {
+    using F = SurfaceFish;
+    constexpr int unit = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->water = {160, 0, 0, 0, 31};
+    room->surfaceJumpers = {{216, 144}};
+    room->spinyFishZones = {{0, 0, 256, 192, 192}};
+    Stage s(*room);
+    CHECK(s.surfaceFish.size() == 2);
+    s.step({});
+    auto &jumper = s.surfaceFish[0];
+    auto &spiny = s.surfaceFish[1];
+    CHECK(jumper.phase == F::Swim && spiny.phase == F::Swim);
+    CHECK(spiny.body.column() == 288 && spiny.body.vx == -0x2800);
+    // A free jumper can be stomped during the arc.
+    jumper.phase = F::Jump;
+    jumper.body = {s.player.x, s.player.y + unit, -0x800, 0};
+    s.player.vy = unit;
+    s.step({});
+    CHECK(!s.dying() && s.stomps == 1 && jumper.phase == F::Gone && s.player.vy < 0);
+    // The much larger spiny fish hurts on the same contact.
+    spiny.phase = F::Jump;
+    spiny.body = {s.player.x, s.player.y + unit, 0x2000, 0};
+    s.player.vy = unit;
+    s.step({});
+    CHECK(s.dying() && s.stomps == 1);
+    s.restart();
+    CHECK(s.surfaceFish.size() == 2 && !s.surfaceFish[0].visible() && !s.surfaceFish[1].visible());
+}
+
 static void underwaterUpdates() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -12153,6 +12187,75 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address jumpingFishRoute(const Cartridge &cart) {
+    Level level(cart, {3, 6, 1});
+    Stage s(level);
+    CHECK(s.room().jumpingFishCourse() && s.room().surfaceJumpers.size() == 7 && s.room().spinyFishZones.size() == 2);
+    CHECK(s.room().water && s.waterLevel() == 480 && s.surfaceFish.size() == 9);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    auto step = [&](Controls input) {
+        s.step(input);
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying());
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    };
+    unsigned jumped = 0;
+    for (unsigned t = 1; t <= Controls::jumpingFishTicks; ++t) {
+        step(Controls::jumpingFish(t - 1));
+        CHECK(s.cleared() == (t == Controls::jumpingFishTicks));
+        for (unsigned i = 0; i < s.surfaceFish.size(); ++i) {
+            if (s.surfaceFish[i].phase == SurfaceFish::Jump) {
+                jumped |= 1u << i;
+            }
+        }
+        if (t == 1570) {
+            CHECK(s.starCoinMask == 3 && s.atCheckpoint() && !s.transfers);
+        }
+        if (t == 2198) {
+            CHECK(s.room().address.area == 2 && s.player.column() == 336 && s.surfaceFish.empty());
+            CHECK(s.room().water && s.waterLevel() == 336);
+        }
+    }
+    CHECK(jumped == 0x1ff);
+    CHECK(s.atCheckpoint() && s.transfers == 1 && s.starCoinMask == 7 && s.stomps == 6 && s.coins == 16);
+    CHECK(s.player.column() == 1048 && s.player.row() == 320 && s.form == Form::Small);
+
+    // Take the lower pipe and swim out of the submerged side exit.
+    static constexpr Controls::Run lower[] = {{56, 1, true},  {8, 1},         {16, 1, true},
+                                              {40, 1},        {208, 1, true}, {8, 0},
+                                              {8, 0, true},   {80, 1},        {128, 1, true},
+                                              {48, 1},        {176, 1, true}, {8, 1},
+                                              {48, 1, true},  {8, 1},         {48, 1, true},
+                                              {8, 1},         {72, 1, true},  {8, 1},
+                                              {48, 1, true},  {8, 1},         {16, 1, true},
+                                              {16, 1},        {24, 1, true},  {64, 1},
+                                              {88, 1, true},  {8, 1},         {8, 1, true},
+                                              {8, 1},         {96, 1, true},  {8, 1},
+                                              {16, 1, true},  {32, 1},        {16, 1, true},
+                                              {32, 1},        {64, 1, true},  {8, 1},
+                                              {112, 1, true}, {8, -1, true},  {260, 0, false, 1},
+                                              {16, 1, true},  {8, 1},         {48, 1, true},
+                                              {8, 1},         {8, -1, true},  {8, 0},
+                                              {40, 1, true},  {16, -1},       {24, 1, true},
+                                              {8, 1},         {16, 1, true},  {40, 1},
+                                              {496, 1, true}, {14, 1}};
+    Level lowerLevel(cart, {3, 6, 1});
+    Stage lowerRoute(lowerLevel);
+    for (unsigned t = 0; t < 2666; ++t) {
+        lowerRoute.step(Controls::sprint<lower>(t));
+        lowerRoute.dirty.clear();
+        CHECK(!lowerRoute.deaths && !lowerRoute.dying());
+        if (t == 1915) {
+            CHECK(lowerRoute.room().address.area == 2 && lowerRoute.player.column() == 328);
+        }
+    }
+    CHECK(lowerRoute.cleared() && lowerRoute.transfers == 1 && lowerRoute.coins == 29 && !lowerRoute.starCoinMask);
+    return s.room().address;
+}
+
 static Address pipeMazeRoute(const Cartridge &cart) {
     Level level(cart, {3, 5, 1});
     Stage s(level);
@@ -12381,6 +12484,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(jumpingFishRoute(cart));
     clears.push_back(pipeMazeRoute(cart));
     clears.push_back(worldCannon(cart, {1, 9, 1}, 5));
     clears.push_back(worldCannon(cart, {2, 10, 1}, 5));
@@ -12408,7 +12512,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=1 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=2 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -13906,6 +14010,7 @@ int main(int argc, char **argv) {
     cloudContacts();
     walkerActivation();
     underwaterContacts();
+    surfaceFishContacts();
     underwaterUpdates();
     booEncounters();
     reefActors();

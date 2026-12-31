@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-B](#world-3-b-pipe-maze) and five [Warp Cannon courses](#warp-cannons) bring the total to **55 of 86**. The other 31 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **56 of 86**. The other 30 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1405,6 +1405,24 @@ build/linux/course/g3_course_core_tests --coverage "$rom"
 The upper room has 29 pipe plants and the lower room has five. [Plant updates](cloud.cpp) and [drawing](models.cpp) share a list of nearby pipe mouths in placement order. The list changes when the camera crosses a 128-pixel boundary. Each plant still has its own activation and retirement checks. Pipe-only levels skip loading Lakitu, his cloud and Spiny models.
 
 The other two Star Coins remain unverified. Projectile timing, camera movement and pixels still need comparison with the DS version.
+
+### World 3-C jumping fish
+
+Use internal course slot `3-6` for World 3-C. Jump into the overhead pipe near the end while holding Up to reach the high entrance to the flag area. For the underwater entrance, continue right and press Down on the pipe at ground level.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-6
+build/linux/course/g3_course --rom "$rom" --play --route jumping-fish --frames 3103
+build/linux/course/g3_course_tests --verify-jumping-fish "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-jumping-fish "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --coverage "$rom"
+```
+
+The 3,103-update replay swims under the island for the second Star Coin, takes the overhead pipe and collects the last Star Coin below the landing. It reaches the flag with 16 regular coins, six stomps and zero deaths. A separate 2,666-update controller test clears the course via the lower pipe. The two paths count as one slot. Neither changes the linked `rescue-run` sequence.
+
+[Movement and contacts](skipper.cpp) use the [free-swimming jump rules](../../src/ov050/surface_jumper.cpp) for seven placements. The two [creator zones](../../src/ov058/togepuku_creator.cpp) each have a reusable slot for a [spiny fish](../../src/ov058/togepuku.cpp). The spiny fish moves with the camera until it jumps. Stomping an airborne ordinary fish is safe. Touching a spiny fish from above hurts. [Model loading](models.cpp) shares the ordinary fish animation with other water courses and prepares the spiny fish animation only when a level uses it.
+
+The blue switch and flying item blocks are still missing here. Spawn timing, contact reactions, swimming effects and visual parity need comparison with the DS version.
 
 ### Warp Cannons
 

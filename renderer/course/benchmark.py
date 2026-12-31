@@ -46,6 +46,7 @@ ROUTE_TICKS = {
     'whirlpool': 8357, 'whirlpool-run': 155558,
     'spin-cliffs': 6157, 'spin-cliffs-run': 161715,
     'tank-castle': 5615, 'tank-castle-run': 167330,
+    'jumping-fish': 3103,
     'pipe-maze': 1871,
     **{f'warp-{w}': 726 for w in range(1, 6)},
     'mirror': 1450, 'burner': 5030, 'maze': 8150, 'rescue': 10827, 'rescue-run': 227692, 'snake': 9086, 'snake-run': 216865,
@@ -73,7 +74,7 @@ ROUTE_TICKS = {
     'walls': 4540,
 }
 WARP_STARTS = {'warp-1': '1-9', 'warp-2': '2-10', 'warp-3': '3-10', 'warp-4': '4-11', 'warp-5': '5-11'}
-STARTS = {'pipe-maze': '3-5', **WARP_STARTS, 'mirror': '8-12', 'burner': '8-12', 'maze': '8-12', 'rescue': '8-12', 'snake': '8-10', 'eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
+STARTS = {'jumping-fish': '3-6', 'pipe-maze': '3-5', **WARP_STARTS, 'mirror': '8-12', 'burner': '8-12', 'maze': '8-12', 'rescue': '8-12', 'snake': '8-10', 'eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
 
 
 RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
@@ -461,6 +462,10 @@ def check_course_result(route, fields):
         'damage': ('2372,481', '17', '2', '0', 'small'),
         'triple': ('2372,481', '16', '1', '0', 'super'),
     }
+    if route == 'jumping-fish':
+        state += tuple(fields[k] for k in ('final_course', 'final_area', 'cleared', 'checkpoint', 'star_mask', 'pipes'))
+        if state != ('1048,320', '16', '6', '0', 'small', '0', '3-6', '2', '1', '1', '7', '1'):
+            raise SystemExit('Unexpected World 3-C result')
     if route == 'pipe-maze':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'cleared', 'checkpoint', 'star_mask', 'pipes'))
         if state != ('3352,480', '3', '0', '0', 'small', '0', '3-5', '1', '1', '1', '0', '0'):

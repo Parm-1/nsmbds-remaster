@@ -196,6 +196,189 @@ void Stage::skipperSequence() {
     }
 }
 
+namespace {
+using F = SurfaceFish;
+
+void surfaceSwim(Body &b, int depth) {
+    if (b.y > depth) {
+        b.vy = std::max(-0x400, b.vy - 0x200);
+    } else {
+        b.y = depth;
+        b.vy = 0;
+    }
+}
+
+// SurfaceJumper's free swimmers use the view speed to choose the first
+// dive. The children in the boss room instead follow the attack order.
+void moveJumper(F &f, int left, int speed, int surface) {
+    auto &b = f.body;
+    int depth = surface + 12 * unit;
+    int direction = b.vx < 0 ? -1 : 1;
+    if (f.phase == F::Swim) {
+        b.x += b.vx;
+        b.y += b.vy;
+        surfaceSwim(b, depth);
+        int margin = speed < 0x2800 ? -16 : 48;
+        if (f.turns ? ++f.turns == 20
+                    : (direction < 0 ? b.x <= left + (256 + margin) * unit : b.x >= left - margin * unit)) {
+            if (!f.turns) {
+                f.turns = 1;
+            }
+            f.phase = F::Dive;
+            int threshold = f.turns == 1 ? 0x1800 : 0x2800;
+            b.vx = direction * (speed < threshold ? 0x1000 : 0x800);
+        }
+    } else if (f.phase == F::Jump) {
+        b.x += b.vx;
+        b.y += b.vy;
+        b.vy = std::min(SurfaceJumperNonChildVelocities[0], b.vy + 0x300);
+        if (b.vy > 0 && b.y > depth) {
+            f.phase = F::Swim;
+            b.vy = 0x1800;
+            b.vx = SurfaceJumperMoveVelocitiesByLevel[0][direction < 0];
+        }
+    } else {
+        b.vy = f.phase == F::Dive ? std::min(0x2000, b.vy + 0x600) : std::max(-0x4e00, b.vy - 0x600);
+        b.x += b.vx;
+        b.y += b.vy;
+        if (b.y < depth) {
+            f.phase = F::Jump;
+            b.vy = -SurfaceJumperNonChildVelocities[0];
+        } else if (b.vy == 0x2000) {
+            f.phase = F::Rise;
+        }
+    }
+    f.aim(f.phase == F::Jump ? 0x1000 : 0x4000);
+}
+
+// Togepuku rides the camera while swimming and diving. During its jump
+// it travels in world space, then resumes its previous horizontal speed.
+void moveSpinyFish(F &f, int left, int scroll, int surface) {
+    auto &b = f.body;
+    int depth = surface + 16 * unit;
+    b.x += b.vx;
+    b.y += b.vy;
+    if (f.phase != F::Jump) {
+        b.x += scroll;
+    }
+    if (f.phase == F::Swim) {
+        int acceleration = b.y > depth ? 0x140 : 0x100;
+        b.vx += std::clamp(f.target - b.vx, -acceleration, acceleration);
+        surfaceSwim(b, depth);
+        if (!f.leaving && b.vx == f.target && (b.vx < 0 ? b.x < left + 64 * unit : b.x > left + 192 * unit)) {
+            f.target = -f.target;
+            if (!(++f.turns & 1)) {
+                f.timer = 0x42;
+            }
+        }
+        if (f.timer && !--f.timer) {
+            f.phase = F::Dive;
+        }
+        f.aim(0x180);
+    } else if (f.phase == F::Jump) {
+        b.vy = std::min(0x4e00, b.vy + 0x300);
+        f.aim(0x200);
+        if (b.vy > 0 && b.y > depth) {
+            b.vy = 0x1800;
+            b.vx = f.saved;
+            f.age = 0;
+            f.phase = F::Swim;
+        }
+    } else {
+        b.vy = f.phase == F::Dive ? std::min(0x2000, b.vy + 0x400) : std::max(-0x4e00, b.vy - 0x400);
+        if (b.y < depth) {
+            f.phase = F::Jump;
+            f.saved = b.vx;
+            b.vx = b.vx < 0 ? -0x2000 : 0x2000;
+            b.vy = -0x4e00;
+        } else if (b.vy == 0x2000) {
+            f.phase = F::Rise;
+        }
+        f.aim(0x400);
+    }
+}
+} // namespace
+
+void Stage::advanceSurfaceFish(int left, const Body &before, bool diving) {
+    int scroll = fishView < 0 ? 0 : (left - fishView) * unit;
+    fishView = left;
+    const int surface = waterLevel() * unit;
+    const auto count = course->surfaceJumpers.size();
+    for (size_t i = 0; i < surfaceFish.size(); ++i) {
+        auto &f = surfaceFish[i];
+        auto &b = f.body;
+        bool spiny = i >= count;
+        if (spiny) {
+            auto zone = course->spinyFishZones[i - count];
+            bool inside = player.column() >= zone.left && player.column() < zone.right && player.row() >= zone.top &&
+                          player.row() < zone.bottom;
+            if (!f.visible()) {
+                if (!inside) {
+                    continue;
+                }
+                if (f.timer) {
+                    --f.timer;
+                    continue;
+                }
+                int x = left + (scroll < 0 ? -32 : 288);
+                b = {x * unit, zone.altitude * unit, TogepukuVelocityXByFacing[x > player.column()]};
+                f.target = b.vx;
+                f.phase = F::Swim;
+                continue;
+            }
+            f.leaving |= !inside;
+            moveSpinyFish(f, left * unit, scroll, surface);
+        } else {
+            if (f.phase == F::Gone) {
+                continue;
+            }
+            if (!f.visible()) {
+                auto home = course->surfaceJumpers[i];
+                if (home.x < left - 64 || home.x > left + 320) {
+                    continue;
+                }
+                b = {home.x * unit, home.y * unit, home.x > player.column() ? -unit : unit};
+                f.phase = F::Swim;
+                continue;
+            }
+            moveJumper(f, left * unit, std::abs(scroll), surface);
+        }
+        ++f.age;
+        if (b.column() < left - 96 || b.column() > left + 352) {
+            f = {};
+            f.timer = spiny ? 128 : 0;
+            continue;
+        }
+        int radius = (spiny ? 16 : 4) * unit;
+        bool defeated = false;
+        for (auto it = shots.begin(); it != shots.end(); ++it) {
+            if (std::abs(it->x - b.x) < radius + 4 * unit && std::abs(it->y - b.y) < radius + 4 * unit) {
+                shots.erase(it);
+                defeated = true;
+                break;
+            }
+        }
+        if (!defeated && std::abs(player.x - b.x) < radius + 6 * unit && player.y >= b.y - radius &&
+            player.y - height() < b.y + radius) {
+            if (star) {
+                defeated = true;
+            } else if (!spiny && f.phase == F::Jump && (diving || (before.y <= b.y && player.vy >= 0))) {
+                bounceFromEnemy();
+                pound = {};
+                ++stomps;
+                defeated = true;
+            } else if (hitHazard()) {
+                return;
+            }
+        }
+        if (defeated) {
+            f = {};
+            f.phase = spiny ? F::Waiting : F::Gone;
+            f.timer = spiny ? 255 : 0;
+        }
+    }
+}
+
 void Stage::advanceSkipper(const Body &before, bool diving) {
     auto &s = skipper;
     auto &room = *course->skipperArena;
@@ -309,5 +492,96 @@ void Stage::advanceSkipper(const Body &before, bool diving) {
             }
         }
     }
+}
+
+Controls Controls::jumpingFish(unsigned tick) {
+    // Swim under the island for the second Star Coin. Enter the overhead
+    // pipe and step off the landing to reach the last coin from below.
+    static constexpr Run inputs[] = {{56, 1, true},
+                                     {8, 1},
+                                     {16, 1, true},
+                                     {40, 1},
+                                     {200, 1, true},
+                                     {8, 0},
+                                     {16, 0, true},
+                                     {80, 1},
+                                     {8, -1, true},
+                                     {48, 1},
+                                     {8, 1, true},
+                                     {8, 1},
+                                     {40, 1, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {8, -1},
+                                     {32, 1, true},
+                                     {8, -1},
+                                     {8, 1, true},
+                                     {32, 1},
+                                     {8, 1, true},
+                                     {32, 1},
+                                     {176, 1, true},
+                                     {8, 1},
+                                     {48, 1, true},
+                                     {8, 1},
+                                     {188, 1, true},
+                                     {18, 0, true},
+                                     {6, 1},
+                                     {18, 1, true},
+                                     {30, 1},
+                                     {6, 1, true},
+                                     {6, 1},
+                                     {72, 1, true},
+                                     {12, -1},
+                                     {12, 1, true},
+                                     {6, 1},
+                                     {12, 1, true},
+                                     {6, 1},
+                                     {66, 1, true},
+                                     {6, -1},
+                                     {6, -1, true},
+                                     {6, -1},
+                                     {48, 1, true},
+                                     {6, -1},
+                                     {24, 0, true},
+                                     {6, 1},
+                                     {18, 1, true},
+                                     {6, 1},
+                                     {36, 1, true},
+                                     {6, 1},
+                                     {18, 1, true},
+                                     {14, 0, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {8, 1},
+                                     {8, -1},
+                                     {16, 1, true},
+                                     {16, 1},
+                                     {64, 1, true},
+                                     {48, 1},
+                                     {64, 1, true},
+                                     {32, 1},
+                                     {192, 1, true},
+                                     {12, -1, false, -1},
+                                     {132, 1, true, -1},
+                                     {12, 1, false, -1},
+                                     {142, 0},
+                                     {16, 1},
+                                     {8, -1, true},
+                                     {8, 1},
+                                     {24, -1},
+                                     {4, 0},
+                                     {48, 1},
+                                     {6, 1, true},
+                                     {6, 1},
+                                     {48, 1, true},
+                                     {6, -1},
+                                     {6, 0, true},
+                                     {12, -1, true},
+                                     {18, 1},
+                                     {6, 1, true},
+                                     {18, 1},
+                                     {528, 1, true},
+                                     {1, 1}};
+    return sprint<inputs>(tick);
 }
 } // namespace native

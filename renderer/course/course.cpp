@@ -519,6 +519,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.chaseZones.clear();
     c.whirlpools.clear();
     c.drain.reset();
+    c.surfaceJumpers.clear();
+    c.spinyFishZones.clear();
     c.chomps.clear();
     c.bloopers.clear();
     c.boos.clear();
@@ -1074,6 +1076,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.rightSigns.push_back({x + 8, y + 16, settings == 0x10001});
             }
         }
+        if (c.jumpingFishCourse() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0x82 && !param) {
+                c.surfaceJumpers.push_back({x + 8, y - 16});
+            } else if (kind == 0x11b && !(param & ~0xff00u)) {
+                if (auto zone = spawnZone(param >> 8, y + 16)) {
+                    c.spinyFishZones.push_back(*zone);
+                }
+            }
+        }
         if (c.coastCourse() && address.area == 2 && kind == 0x71 && !word(entry, 6) && !dword(entry, 8)) {
             c.chomps.push_back({x + 8, y + 16});
         }
@@ -1473,8 +1485,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 && (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() ||
-                             c.skewerHall() || c.skipperRoom() || (c.beachCourse() && address.area == 1))) {
+        if (kind == 0xe7 &&
+            (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
+             c.skipperRoom() || c.jumpingFishCourse() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y,
                        int((param >> 8) & 255) * 16,
@@ -1780,11 +1793,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // and bit 8 set. It starts at rest halfway through the turn.
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
         bool faceRight = c.volcanoShaft() && dword(entry, 8) == 0x1010;
-        bool horizontal =
-            kind == 0x96 &&
-            (faceRight || accelerateLeft ||
-             ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
-              (dword(entry, 8) & ~1u) == 0x10));
+        bool horizontal = kind == 0x96 && (faceRight || accelerateLeft ||
+                                           ((c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
+                                             c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
+                                            (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
