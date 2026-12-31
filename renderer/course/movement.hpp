@@ -4152,6 +4152,8 @@ struct Controls {
     static Controls vineRoom(unsigned tick);
     static constexpr unsigned sandSpinTicks = 2971;
     static Controls sandSpin(unsigned tick);
+    static constexpr unsigned swampRideTicks = 3794;
+    static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;
     static Controls swingPath(unsigned tick);
     static constexpr unsigned brickRunTicks = 5120;
@@ -5690,6 +5692,7 @@ class Stage {
     void advanceEruption(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int viewX, int halfWidth, int halfHeight,
                         bool diving);
+    void advanceSwimmer(const Body &before);
     void advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceSnails(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceBeetles(int viewX, int halfWidth, int halfHeight);
@@ -6382,6 +6385,13 @@ public:
     void step(Controls input);
     g3::Camera camera(bool collision = false) const;
 
+    struct Dossy {
+        int x = 0, y = 0, baseY = 0, speed = 0, cosine = 0, sine = 0;
+        unsigned target = 0, clip = 0, frame = 0, boost = 0;
+        std::uint16_t bob = 0, sway = 0, yaw = 0x4000;
+        bool started = false, stopped = false, occupied = false;
+        void advance(const Course::SwampPath &path, bool rider, bool dive);
+    } swimmer;
     struct Scuttlebug {
         enum Phase { Waiting, Lowering, Hanging, Falling, Walking, Jump, Chase, Braking, Flattened };
         Body body;
@@ -6389,7 +6399,8 @@ public:
         Phase phase;
         unsigned age = 0, frame = 0;
         int length = 0, speed = 0, timer = 0, direction = 1;
-        bool fixed = false, retracting = false, cycled = false;
+        std::uint8_t reach = 0;
+        bool retracting = false, cycled = false;
     };
     struct WebState {
         struct Creator {

@@ -514,8 +514,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.fish.clear();
     c.fishZones.clear();
     c.webs.reset();
+    c.swamp.reset();
     std::shared_ptr<Course::WebRoom> webs;
-    if (c.scuttleCourse()) {
+    if (c.scuttleCourse() || c.swampCourse()) {
         webs = std::make_shared<Course::WebRoom>();
     }
     c.bumpers.clear();
@@ -825,7 +826,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x39 && !word(entry, 6) &&
             (((c.sewerRoom() || c.netTower() || c.iceCave()) &&
               (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) ||
-             ((c.firebarCourse() || c.spinCliffs()) && dword(entry, 8) && !(dword(entry, 8) & ~0x1100000u)))) {
+             ((c.firebarCourse() || c.spinCliffs() || c.swampCourse()) && dword(entry, 8) &&
+              !(dword(entry, 8) & ~0x1100000u)))) {
             require(placed < 32, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
             if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
@@ -1049,8 +1051,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (webs && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xe2) {
-                require(settings == 1 || settings == 0x40, "Unsupported Scuttlebug");
-                webs->nests.push_back({x + 8, y, settings == 0x40});
+                require(settings == 1 || settings == 0x40 ||
+                            (c.swampCourse() && (settings == 0x20 || settings == 0x30)),
+                        "Unsupported Scuttlebug");
+                int reach = settings == 1 ? 0 : (5 + int(settings >> 4)) * 16;
+                webs->nests.push_back({x + 8, y, reach});
             } else if (kind == 0x11d) {
                 auto zone = spawnZone(settings >> 8, 0);
                 require(zone.has_value(), "Missing Scuttlebug zone");
@@ -1481,6 +1486,31 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                             y / 16 + h <= std::size(t.cells),
                         "Invalid flag tile rectangle");
                 seq.steps.push_back({u16(x / 16), u16(y / 16), u8(w), u8(h), u8(handles)});
+            }
+        }
+        if (c.swampCourse() && !word(entry, 6)) {
+            if (kind == 0x103 && dword(entry, 8) == 0x190000) {
+                c.poison = y;
+            } else if (kind == 0x67 && dword(entry, 8) == 0xff) {
+                // Dossy uses the first point for an unrestricted start,
+                // including retries from the midpoint entrance.
+                auto paths = block(10);
+                require(paths.size() == 8 && !paths[0] && !word(paths, 6), "Invalid swamp path");
+                auto points = slice(block(12), word(paths, 2) * 16, word(paths, 4) * 16);
+                require(points.size() >= 32, "Missing swamp points");
+                auto path = std::make_shared<Course::SwampPath>();
+                path->points.reserve(points.size() / 16);
+                for (size_t j = 0; j < points.size(); j += 16) {
+                    int px = word(points, j), py = word(points, j + 2);
+                    auto speed = dword(points, j + 4), acceleration = dword(points, j + 8);
+                    bool last = j + 16 == points.size();
+                    require(px < c.width && py <= c.top + c.height && speed <= 4096 && acceleration <= 4096 &&
+                                (last || speed) && !word(points, j + 12) && word(points, j + 14) == unsigned(last),
+                            "Unsupported swamp waypoint");
+                    path->points.push_back({px << 12, py << 12, int(speed), int(acceleration)});
+                }
+                sampleSwimmer(*path);
+                c.swamp = std::move(path);
             }
         }
         if (c.pipeForest() && !word(entry, 6)) {

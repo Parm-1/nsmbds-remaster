@@ -267,6 +267,7 @@ class Models {
         g3::Actor thread;
     };
     std::unique_ptr<ScuttlePoses> web;
+    std::vector<g3::Actor> swimPoses;
     void drawScuttlebugs(const Stage &, g3::Camera);
 
 public:

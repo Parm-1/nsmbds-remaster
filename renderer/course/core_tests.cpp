@@ -12601,6 +12601,64 @@ static Address swingRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static Address swampRoute(const Cartridge &cart) {
+    Level level(cart, {4, 1, 1});
+    auto &room = level.start();
+    CHECK(room.swampCourse() && room.swamp && room.swamp->points.size() == 85 && room.poison == 752);
+    CHECK(room.webs && room.webs->nests.size() == 24 && room.koopas.size() == 9);
+    for (int length : {112, 128, 144}) {
+        CHECK(std::ranges::any_of(room.webs->nests, [=](auto &nest) { return nest.reach == length; }));
+    }
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned clips = 0, lastPoint = 0;
+    for (unsigned t = 1; t <= Controls::swampRideTicks; ++t) {
+        s.step(Controls::swampRide(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::swampRideTicks));
+        CHECK(s.atCheckpoint() == (t >= 704));
+        CHECK(s.starCoinMask == (t < 529 ? 0u : t < 1490 ? 1u : t < 3166 ? 3u : 7u));
+        auto &d = s.swimmer;
+        CHECK(d.started == (t >= 707) && d.stopped == (t >= 2887));
+        CHECK(d.target >= lastPoint && d.target <= lastPoint + 1);
+        lastPoint = d.target;
+        CHECK(d.boost == (t >= 1570 && t < 1870 ? 1870 - t : 0));
+        CHECK(d.clip < 4 && d.frame < 2 * Course::SwampPath::frames);
+        clips |= 1u << d.clip;
+        if (t == 707 || t == 1525 || t == 1570 || t == 2887) {
+            CHECK(d.occupied && s.player.grounded);
+        }
+        if (t == 1600 || t == 2000) {
+            CHECK(d.speed == (t == 1600 ? 4096 : 2048));
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(clips == 15 && lastPoint == 84 && s.swimmer.x / Body::unit == 3055);
+    CHECK(s.room().goal && !s.room().goal->secret && !s.transfers && !s.sideExits);
+    CHECK(s.coins == 7 && s.stomps == 7 && s.player.column() == 4584 && s.player.row() == 736);
+    // Running off the moving surface into the poison resets the path
+    // at the checkpoint and keeps only the first Star Coin.
+    s.restart();
+    for (unsigned t = 0; t < 707; ++t) {
+        s.step(Controls::swampRide(t));
+        s.dirty.clear();
+    }
+    CHECK(s.swimmer.occupied && s.atCheckpoint());
+    for (unsigned i = 0; i < 200 && (!s.deaths || s.dying()); ++i) {
+        s.step({1, true});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(!s.swimmer.started && !s.swimmer.boost && !s.swimmer.occupied);
+    CHECK(s.player.column() == 1880 && s.player.row() == 688);
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.swimmer.target && !s.starCoinMask);
+    return room.address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13293,6 +13351,7 @@ static void courseCoverage(const Cartridge &cart) {
     // Optional map exits have their own replays and never change rescue-run.
     clears.push_back(tornadoRoute(cart));
     clears.push_back(swingRoute(cart));
+    clears.push_back(swampRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13328,7 +13387,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=10 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=11 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

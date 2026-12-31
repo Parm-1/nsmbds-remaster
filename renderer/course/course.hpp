@@ -182,6 +182,9 @@ struct Course {
     bool crusherArena() const {
         return address.world == 8 && address.course == 9 && address.area == 2;
     }
+    bool swampCourse() const {
+        return address.world == 4 && address.course == 1 && address.area == 1;
+    }
     bool scuttleCourse() const {
         return address.world == 8 && address.course == 4 && address.area == 1;
     }
@@ -293,9 +296,9 @@ struct Course {
                frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() || brickCourse() ||
                winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() ||
                spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() ||
-               spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || netArena() ||
-               (sewerCourse() && address.area == 1 && goal);
+               brothersCourse() || eruptionCourse() || graveyard() || swampCourse() || scuttleCourse() || peteyRoom() ||
+               liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
+               netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -307,8 +310,8 @@ struct Course {
                snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() ||
                brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() ||
                spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() ||
-               crusherTower() || snakeTower() || finalHall() || peteyRoom();
+               brothersCourse() || eruptionCourse() || graveyard() || swampCourse() || scuttleCourse() ||
+               spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -696,12 +699,26 @@ struct Course {
     struct WebRoom {
         struct Nest {
             int x, y;
-            bool hanging;
+            int reach; // maximum thread length in pixels, zero for falling bugs
         };
         std::vector<Nest> nests;
         std::vector<SpawnZone> zones;
     };
     std::shared_ptr<const WebRoom> webs;
+    struct SwampPath {
+        struct Point {
+            int x, y, speed, acceleration;
+        };
+        struct Joint {
+            int x, y, z;
+        };
+        static constexpr int scale = 0xa00;
+        static constexpr unsigned frames = 60;
+        std::vector<Point> points;
+        // Joint 4 drives the moving head contact independently of drawing.
+        std::array<std::array<Joint, frames>, 4> head;
+    };
+    std::shared_ptr<const SwampPath> swamp;
     std::vector<Spawn> bumpers;
     std::vector<SpawnZone> sharkZones;
     std::vector<int> sharkAmbushes;
@@ -1050,6 +1067,7 @@ void decompress(Bytes source, std::span<std::uint8_t> output);
 
 class Cartridge {
     friend class Models;
+    void sampleSwimmer(Course::SwampPath &path) const;
     void sampleMorays(Course::MorayRoom &room) const;
     std::vector<std::uint8_t> rom;
     Bytes file(unsigned id) const;

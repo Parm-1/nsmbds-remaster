@@ -1280,6 +1280,28 @@ void Cartridge::readHangTracks(Course::HangTracks &tracks) const {
     read(tracks.grab, 42);
 }
 
+// Dossy::UpdateAngleLineFromNode uses node 4 after drawing. Sample
+// the root, neck and head in model space once, then apply the current
+// yaw in the simulation. The CPU-only player needs no draw callbacks.
+void Cartridge::sampleSwimmer(Course::SwampPath &path) const {
+    constexpr int scale = Course::SwampPath::scale;
+    auto clips = Resource{file(FILE_ENEMY_DOSSY_NSBCA)}.at(20);
+    for (unsigned i = 0; i < path.head.size(); ++i) {
+        auto clip = clips.item(i);
+        if (clip.u16(4) != path.frames || clip.u16(6) != 9) {
+            throw std::runtime_error("Invalid Dorrie animation");
+        }
+        for (unsigned t = 0; t < path.frames; ++t) {
+            ContactTransform m;
+            m.basis = {{{scale, 0, 0}, {0, scale, 0}, {0, 0, scale}}};
+            for (unsigned joint : {0, 3, 4}) {
+                m.apply(sampleJoint(clip, t, joint));
+            }
+            path.head[i][t] = {m.origin[0], m.origin[1], m.origin[2]};
+        }
+    }
+}
+
 // Keep BossPackun joint contacts independent of draw frequency. The root
 // and joint 4 are the only intermediate transforms on these two paths.
 void Cartridge::readPetey(Course::PeteyArena &room) const {
@@ -1511,7 +1533,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
-    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false;
+    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasSwimmer = false;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
@@ -1575,6 +1597,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasShark |= room->sharkCapacity() != 0;
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
+            hasSwimmer |= bool(room->swamp);
             hasSpinyFish |= !room->spinyFishZones.empty();
             fishPresent[0] |= !room->surfaceJumpers.empty() || !room->fishZones.empty() || !room->chaseZones.empty() ||
                               room->skipperRoom();
@@ -1708,7 +1731,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
                     flames + 2 * room->burners.size() + room->skewers.size() + 2 * room->tiltPlatform.has_value() +
-                    2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) +
+                    2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) + bool(room->swamp) +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
@@ -2087,6 +2110,24 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
     // at load time, so each visible fish only selects a resident pose.
+    if (hasSwimmer) {
+        using Path = Course::SwampPath;
+        Model dossy(gpu, cart.file(FILE_ENEMY_DOSSY_NSBMD), 0, 0x70000, 0x15000);
+        auto clips = Resource{cart.file(FILE_ENEMY_DOSSY_NSBCA)}.at(20);
+        constexpr unsigned parents[] = {0, 0, 0, 0, 3, 4, 0, 0, 0};
+        swimPoses.reserve(4 * Path::frames);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto clip = clips.item(i);
+            for (unsigned t = 0; t < Path::frames; ++t) {
+                Pose pose(Pose::View::Front);
+                pose.animate(clip, t, parents, true);
+                dossy.shape(pose, 4, 0, 0);
+                auto mesh = cache.append(pose, float(Path::scale) / Body::unit);
+                mesh.yaw = true;
+                swimPoses.push_back(mesh);
+            }
+        }
+    }
     if (hasWeb) {
         web = std::make_unique<ScuttlePoses>();
         web->thread = cache.texturedRect({0, 0}, 1, 1, -0.5f, 0);
@@ -6555,6 +6596,15 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(rollingLog);
             draw.anchor = {float(x), float(y) - view.y, 0, 0.62f};
             draw.turn = fixedTurn(stage.rollingLogs[i].angle);
+        }
+        if (auto &d = stage.swimmer; d.target) {
+            float x = d.x / float(Body::unit) - view.x;
+            float y = d.y / float(Body::unit) - view.y - 8;
+            if (x >= -80 && x <= 336 && y >= -48 && y <= 288) {
+                auto &mesh = visible.emplace_back(swimPoses[d.clip * Course::SwampPath::frames + d.frame / 2]);
+                mesh.anchor = {x, y, 1, 0.66f};
+                mesh.turn = fixedTurn(d.yaw);
+            }
         }
         int y = *stage.room().poison - 2 - int(view.y);
         if (y < 196 && y >= -waterDepth) {

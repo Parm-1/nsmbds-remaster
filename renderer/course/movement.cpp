@@ -522,6 +522,7 @@ void Stage::place(const Course::Entrance *entry) {
     suction = {};
     chaseSchools.assign(course->chaseZones.size(), {player.x});
     scuttlebugs.clear();
+    swimmer = {};
     if (course->webs) {
         webState = {};
         scuttlebugs.reserve(course->webs->nests.size() + 6);
@@ -7220,6 +7221,24 @@ Controls Controls::brickRun(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4-1. Ride across the poison, collect all three Star Coins
+// and use a ground pound to accelerate the crossing.
+Controls Controls::swampRide(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {60, 1, true}, {5, 1},         {25, 1, true}, {5, 1},        {15, 1, true},  {55, 1},       {5, 1, true},
+        {15, 1},       {70, 1, true},  {5, 1},        {15, 1, true}, {20, 1},        {15, 1, true}, {40, 1},
+        {20, 1, true}, {5, 1},         {5, 1, true},  {25, 1},       {50, 1, true},  {30, 1},       {90, 1, true},
+        {5, 1},        {5, 1, true},   {20, -1},      {5, 1},        {50, 1, true},  {5, 1},        {35, 1, true},
+        {10, -1},      {50, -1, true}, {10, 1},       {20, 1, true}, {10, 0, true},  {620, 0},      {16, 1},
+        {4, 1, true},  {24, 1},        {8, -1, true}, {4, 0, true},  {12, -1, true}, {4, 1},        {9, -1},
+        {3, 0},        {9, -1},        {6, 0, true},  {3, 0},        {3, 1},         {12, 0, true}, {34, 0, false, 1},
+        {1299, 0},     {24, 1},        {54, 1, true}, {24, 1},       {12, 1, true},  {36, 1},       {18, 1, true},
+        {6, -1},       {30, 1, true},  {6, 1},        {12, 1, true}, {30, 1},        {6, 1, true},  {48, 1},
+        {12, 1, true}, {18, -1},       {12, 1, true}, {30, 1},       {18, 1, true},  {60, 1},       {462, 1, true},
+        {6, 1}};
+    return sprint<inputs>(tick);
+}
+
 // World 6-B. Launch out of the two vertical pipes and transfer
 // between the two moving rods above the last wide gap.
 Controls Controls::swingPath(unsigned tick) {
@@ -7798,7 +7817,131 @@ bool RollingLog::advance(bool occupied) {
     return sum < 0x4000;
 }
 
+// Dossy::AdvanceFollowPath and SpeedScaledPathFollower. This path has
+// no delays or reversals. The last point stops translation but the
+// model keeps bobbing. Compute a new heading only when the target changes.
+void Stage::Dossy::advance(const Course::SwampPath &path, bool rider, bool dive) {
+    occupied = rider;
+    int offset = 2 * turnAt(bob)[1];
+    bob += 0x200;
+    if ((sway & 0x7fff) || (started && !stopped)) {
+        yaw = 0x4000 + scaled(0x800, turnAt(sway)[1]);
+        sway += 0x200;
+    }
+    bool refresh = !target;
+    if (!target) {
+        target = 1;
+        x = path.points.front().x;
+        baseY = path.points.front().y;
+    } else if (started && !stopped) {
+        x += scaled(speed, cosine);
+        baseY -= scaled(speed, sine);
+        auto &next = path.points[target];
+        std::int64_t dx = next.x - x, dy = next.y - baseY;
+        if (dx * dx + dy * dy < std::int64_t(speed) * speed) {
+            if (target + 1 == path.points.size()) {
+                stopped = true;
+            } else {
+                ++target;
+                refresh = true;
+            }
+        }
+    }
+    y = baseY - offset;
+    if (refresh) {
+        auto &next = path.points[target];
+        auto [c, sn] = turnAt(ComputeAngleFromComponents(baseY - next.y, next.x - x));
+        cosine = c;
+        sine = sn;
+    }
+    if (refresh || (started && !stopped)) {
+        auto &point = path.points[target - 1];
+        int goal = point.speed * (boost ? 2 : 1);
+        int accel = boost ? 0x100 : point.acceleration;
+        speed = accel ? speed + std::clamp(goal - speed, -accel, accel) : goal;
+    }
+    if (started) {
+        if (boost && !--boost) {
+            clip = 1; // head up
+            frame = 0;
+        }
+        if (rider && dive) {
+            if (!boost) {
+                clip = 2; // head down
+                frame = 0;
+            }
+            boost = 300;
+        }
+        if (++frame == 2 * path.frames) {
+            frame = 0;
+            if (clip == 1 || clip == 2) {
+                clip = boost ? 3 : 0;
+            }
+        }
+    }
+    started |= rider;
+}
+
+void Stage::advanceSwimmer(const Body &before) {
+    auto &p = player;
+    auto &d = swimmer;
+    const auto &path = *course->swamp;
+    if ((!d.target && viewOrigin().x + 320 < path.points.front().x / unit) ||
+        (d.stopped && !d.occupied && viewOrigin().x > d.x / unit + 128)) {
+        return;
+    }
+    constexpr int scale = Course::SwampPath::scale;
+    // The back and tail translate rigidly. The animated head also
+    // changes the slope and length of the neck joining it to the back.
+    auto surfaces = [&] {
+        auto [c, sn] = turnAt(d.yaw);
+        auto joint = path.head[d.clip][d.frame / 2];
+        int head = d.x + scaled(joint.x, c) + scaled(joint.z, sn) - 6 * scale;
+        int top = d.y - 8 * unit - joint.y - scaled(0x8f3b, scale);
+        int back = d.y - scaled(0x24800, scale);
+        int left = d.x - 16 * scale, right = d.x + 44 * scale;
+        auto [tx, ty] = turnAt(0x1800);
+        int dx = scaled(64 * scale, tx), dy = scaled(64 * scale, ty);
+        return std::array<Line, 4>{{{left, back, 60 * scale, 0, 0},
+                                    {head, top, 40 * scale, 0, 0},
+                                    {right, back, head - right, back - top, 0},
+                                    {left - dx, back + dy, dx, dy, 0}}};
+    };
+    int hit = -1, offset = 0;
+    if (d.target && !riding && p.vy >= 0 && std::abs(p.x - d.x) < 96 * unit) {
+        auto lines = surfaces();
+        for (int i = 0; i < 4; ++i) {
+            auto &line = lines[i];
+            int rise;
+            if (projectSloped(line, p, rise) && before.y <= line.top - rise + 3 * unit) {
+                hit = i;
+                offset = p.x - line.left;
+                if (i == 2) {
+                    offset = divideFixed(offset, line.dx);
+                }
+                break;
+            }
+        }
+    }
+    d.advance(path, hit >= 0, pound.phase == GroundPound::Phase::Dive);
+    if (hit >= 0) {
+        auto line = surfaces()[hit];
+        if (hit == 2) {
+            offset = scaled(offset, line.dx);
+        }
+        p.x = line.left + offset;
+        p.y = line.top - (line.dy && line.dx ? divideFixed(scaled(offset, line.dy), line.dx) : 0);
+        p.grounded = riding = true;
+        p.vy = 2 * unit;
+        groundTimer = 0;
+        floorShape = flat;
+    }
+}
+
 void Stage::advanceLogs(const Body &before) {
+    if (course->swamp) {
+        advanceSwimmer(before);
+    }
     auto &p = player;
     for (size_t i = 0; i < rollingLogs.size(); ++i) {
         auto [x, y] = course->rollingLogs[i];

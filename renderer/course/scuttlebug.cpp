@@ -13,7 +13,7 @@ constexpr int unit = Body::unit;
 // Gasagoso::TryAdvanceLengthOscillation. The initial descent and subsequent
 // extensions have different acceleration and speed limits.
 void oscillate(Bug &a) {
-    constexpr int limit = 144 * unit;
+    int limit = a.reach * unit;
     if (a.timer) {
         --a.timer;
     } else if (a.retracting) {
@@ -54,9 +54,9 @@ void lower(Bug &a) {
 
 void Stage::advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving) {
     const auto &room = *course->webs;
-    auto create = [&](int x, int y, bool waiting, bool fixed) {
+    auto create = [&](int x, int y, bool waiting, int reach) {
         auto &a = scuttlebugs.emplace_back(Scuttlebug{{x, y}, x, y, waiting ? Bug::Waiting : Bug::Lowering});
-        a.fixed = fixed;
+        a.reach = reach;
         lower(a);
     };
     int px = player.column(), py = player.row();
@@ -67,7 +67,7 @@ void Stage::advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfH
         }
         if (!(webState.spawned & (1u << i)) && at.x >= view.x - 32) {
             webState.spawned |= 1u << i;
-            create(at.x * unit, (at.y - 8) * unit, !at.hanging, at.hanging);
+            create(at.x * unit, (at.y - 8) * unit, !at.reach, at.reach);
         }
     }
     // GasagosoCreator::AdvanceCreateWhileInRect pauses each independent
@@ -109,12 +109,12 @@ void Stage::advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfH
         }
         if (a.phase == Bug::Lowering) {
             lower(a);
-            if (dx > gNearRangeByIndex[!a.fixed]) {
+            if (dx > gNearRangeByIndex[!a.reach]) {
                 a.age = 0;
             } else if (a.age >= 50) {
                 a.speed = 0;
                 a.age = 0;
-                if (a.fixed) {
+                if (a.reach) {
                     a.phase = Bug::Hanging;
                 } else {
                     a.phase = Bug::Falling;

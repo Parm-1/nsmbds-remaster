@@ -679,6 +679,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for swing-path')
 
+swamp_ride = route('swamp-ride')
+assert swamp_ride == route('swamp-ride', '--course', '4-1')
+result = dict(player='4584,736', coins='7', stomps='7', deaths='0', form='small', bonus_lives='0',
+              final_course='4-1', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7', pipes='0', side_exits='0')
+check_course_result('swamp-ride', result)
+for key in result:
+    try:
+        check_course_result('swamp-ride', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for swamp-ride')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1029,6 +1041,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
                        (swing_path, 0x9a03d9c2),
+                       (swamp_ride, 0xaf47acc1),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

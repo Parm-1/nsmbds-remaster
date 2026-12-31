@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **64 of 86**. The other 22 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **65 of 86**. The other 21 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -2167,6 +2167,20 @@ Both replays cross the checkpoint and take the normal flag with two stomps, zero
 | `frost-run` | 91,604 | World 1-1 | Super, 56 coins, 18 Star Coins |
 
 The two replays cover the normal flag. The secret exit, bonus room, hidden blocks, carrying the springboard and exact DS animation and collision timing still need work. The image checks compare incremental rendering with full native redraws.
+
+### World 4-1 Dorrie
+
+Use `--play --course 4-1` to enter the swamp. Jump onto Dorrie just after the checkpoint to start the crossing. A ground pound on Dorrie gives a five-second speed boost. Avoid the poison even when powered up. The normal flag replay collects all three Star Coins in 3,794 updates.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route swamp-ride --frames 3794
+build/linux/course/g3_course_tests --verify-swamp-ride "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-swamp-ride "$rom" --scale 4 --compact
+```
+
+The [course loader](course.cpp) reads the 85 path points and the three hanging thread lengths. [Movement](movement.cpp) follows [Dossy's speed and animation states](../../src/ov047/dossy.cpp) in fixed point. The [model loader](models.cpp) samples the head joint at load time so contact and rider movement work without GPU readback. Yaw and position change independently of the cached poses.
+
+The [replay checks](core_tests.cpp) cover boost expiry, the path stop and a separate fall into the poison followed by a checkpoint retry. The secret exit remains unverified. Animation blending, head and neck contact, poison effects and timing still need comparison with DS gameplay.
 
 ### World 5-1 snow
 
