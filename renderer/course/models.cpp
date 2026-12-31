@@ -1479,7 +1479,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
-    bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
+    bool desertActors = false, cloudActors = false, pipeActors = false, chute = false, stairs = false,
+         groundPlants = false;
     unsigned warpWorld = 0;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
@@ -1629,7 +1630,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (auto &hopper : room->hoppers) {
                 stackHeights |= 1u << hopper.heads;
             }
-            cloudActors |= room->cloudZone.has_value() || !room->pipePlants.empty();
+            cloudActors |= room->cloudZone.has_value();
+            pipeActors |= !room->pipePlants.empty();
             for (auto &platform : room->platforms) {
                 platformWidths |= 1u << (platform.halfWidth / 8);
             }
@@ -2968,20 +2970,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             desert->spiny[i] = cache.append(p, 1.f);
         }
     }
-    if (cloudActors) {
+    if (cloudActors || pipeActors) {
         sky = std::make_unique<CloudModels>();
-        // The four compressed banks follow the 640 bytes of height-band
-        // textures. Their selectors are uploaded once with the models.
-        Model rider(gpu, cart.file(FILE_ENEMY_JUGEM_BODY_NSBMD), 0, 0x5b280, 0x148a0);
-        Model cloud(gpu, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBMD), 0, 0x5b6a0, 0x14a40);
-        auto plantModel = unpack(cart.file(0x5f1).subspan(4));
-        Model plant(gpu, plantModel, 0, 0x5baa0, 0x14bc0);
-        auto data = unpack(cart.file(0x5b0).subspan(4));
-        Model egg(gpu, data, 0, 0x5bea0, 0x14cc0);
-        Pose ball(Pose::View::Front);
-        ball.send(0x13, 0);
-        egg.shape(ball, 0, 0, 0);
-        sky->egg = cache.append(ball, 0x1b00 / 4096.f);
         auto animate = [&](auto &poses, Bytes motion, unsigned index, auto draw) {
             auto clip = Resource{motion}.at(20).item(index);
             for (unsigned i = 0; i < poses.size(); ++i) {
@@ -2991,31 +2981,48 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 poses[i].yaw = true;
             }
         };
-        auto driver = [&](Pose &p, Resource clip, unsigned frame) {
-            constexpr unsigned parent[]{0, 0, 1, 0, 3, 0};
-            p.animate(clip, frame, parent, true);
-            rider.shape(p, 0, 1, 1);
-            rider.shape(p, 0, 0, 0);
-            return cache.append(p, 1.f);
-        };
-        animate(sky->idle, cart.file(FILE_ENEMY_JUGEM_NSBCA), 0, driver);
-        animate(sky->throwing, cart.file(FILE_ENEMY_JUGEM_NSBCA), 1, driver);
-        animate(sky->falling, cart.file(FILE_ENEMY_JUGEM_NSBCA), 2, driver);
-        animate(sky->cloud, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBCA), 0, [&](Pose &p, Resource clip, unsigned frame) {
-            constexpr unsigned parent[]{0};
-            p.animate(clip, frame, parent, true);
-            cloud.shape(p, 0, 0, 0);
-            return cache.append(p, 1.f);
-        });
-        auto motion = unpack(cart.file(0x5f0).subspan(4));
-        auto vertical = [&](Pose &p, Resource clip, unsigned frame) {
-            constexpr unsigned parent[]{0, 0, 1, 1, 1, 4, 5, 6, 6};
-            p.animate(clip, frame, parent, true);
-            plant.shape(p, 5, 0, 0);
-            return cache.append(p, 1.f);
-        };
-        animate(sky->plant, motion, 0, vertical);
-        animate(sky->emerge, motion, 1, vertical);
+        // Pipe plants share the pose builder with Lakitu. Only rooms
+        // with a cloud zone need the rider, egg and Spiny banks.
+        if (cloudActors) {
+            Model rider(gpu, cart.file(FILE_ENEMY_JUGEM_BODY_NSBMD), 0, 0x5b280, 0x148a0);
+            Model cloud(gpu, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBMD), 0, 0x5b6a0, 0x14a40);
+            auto data = unpack(cart.file(0x5b0).subspan(4));
+            Model egg(gpu, data, 0, 0x5bea0, 0x14cc0);
+            Pose ball(Pose::View::Front);
+            ball.send(0x13, 0);
+            egg.shape(ball, 0, 0, 0);
+            sky->egg = cache.append(ball, 0x1b00 / 4096.f);
+            auto driver = [&](Pose &p, Resource clip, unsigned frame) {
+                constexpr unsigned parent[]{0, 0, 1, 0, 3, 0};
+                p.animate(clip, frame, parent, true);
+                rider.shape(p, 0, 1, 1);
+                rider.shape(p, 0, 0, 0);
+                return cache.append(p, 1.f);
+            };
+            animate(sky->idle, cart.file(FILE_ENEMY_JUGEM_NSBCA), 0, driver);
+            animate(sky->throwing, cart.file(FILE_ENEMY_JUGEM_NSBCA), 1, driver);
+            animate(sky->falling, cart.file(FILE_ENEMY_JUGEM_NSBCA), 2, driver);
+            animate(sky->cloud, cart.file(FILE_ENEMY_JUGEM_CLOUD_NSBCA), 0,
+                    [&](Pose &p, Resource clip, unsigned frame) {
+                        constexpr unsigned parent[]{0};
+                        p.animate(clip, frame, parent, true);
+                        cloud.shape(p, 0, 0, 0);
+                        return cache.append(p, 1.f);
+                    });
+        }
+        if (pipeActors) {
+            auto plantModel = unpack(cart.file(0x5f1).subspan(4));
+            Model plant(gpu, plantModel, 0, 0x5baa0, 0x14bc0);
+            auto motion = unpack(cart.file(0x5f0).subspan(4));
+            auto vertical = [&](Pose &p, Resource clip, unsigned frame) {
+                constexpr unsigned parent[]{0, 0, 1, 1, 1, 4, 5, 6, 6};
+                p.animate(clip, frame, parent, true);
+                plant.shape(p, 5, 0, 0);
+                return cache.append(p, 1.f);
+            };
+            animate(sky->plant, motion, 0, vertical);
+            animate(sky->emerge, motion, 1, vertical);
+        }
     }
     if (platformWidths) {
         // ThreePartHeightBand. The middle repeats between the two 16px caps.
@@ -5344,7 +5351,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         drawMechanisms(stage, view);
     }
     if (sky && stage.hasSkyActors()) {
-        for (const auto &plant : stage.plants) {
+        for (unsigned index : stage.nearbyPlants) {
+            const auto &plant = stage.plants[index];
             // The four orientations share the posed model, textures
             // and yaw animation. Clip the retracting stem at the rim.
             const auto &rim = plant.rim;
@@ -5380,42 +5388,44 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose.turn = fixedTurn(plant.yaw);
             pose.anchor = {float(x), float(y), float(sign), 0.44f};
         }
-        auto egg = [&](Body b) {
-            b.y -= 6 * Body::unit;
-            add(sky->egg, b, 1, 0.39f);
-        };
-        const auto &r = stage.cloud;
-        if (r.phase != CloudRider::Absent) {
-            float scale = r.scale() / float(Body::unit);
-            auto part = [&](g3::Actor pose, float depth) {
-                float x = float(r.body.x) / Body::unit - view.x;
-                float y = float(r.body.y) / Body::unit - view.y;
-                if (x >= -20 && x <= 276 && y >= -16 && y <= 224) {
-                    pose.anchor = {x, y, scale, depth};
-                    pose.scaleY = scale;
-                    pose.turn = fixedTurn(r.yaw);
-                    visible.push_back(pose);
-                }
+        if (stage.room().cloudZone) {
+            auto egg = [&](Body b) {
+                b.y -= 6 * Body::unit;
+                add(sky->egg, b, 1, 0.39f);
             };
-            if (r.phase == CloudRider::Falling) {
-                part(sky->falling[std::min(size_t(r.animation / 5), sky->falling.size() - 1)], 0.41f);
-            } else {
-                part(sky->cloud[r.age / 20 % sky->cloud.size()], 0.43f);
-                if (r.throwing) {
-                    part(sky->throwing[std::min(size_t(r.animation / 10), sky->throwing.size() - 1)], 0.41f);
-                    if (r.animation < 119) {
-                        egg(r.held());
+            const auto &r = stage.cloud;
+            if (r.phase != CloudRider::Absent) {
+                float scale = r.scale() / float(Body::unit);
+                auto part = [&](g3::Actor pose, float depth) {
+                    float x = float(r.body.x) / Body::unit - view.x;
+                    float y = float(r.body.y) / Body::unit - view.y;
+                    if (x >= -20 && x <= 276 && y >= -16 && y <= 224) {
+                        pose.anchor = {x, y, scale, depth};
+                        pose.scaleY = scale;
+                        pose.turn = fixedTurn(r.yaw);
+                        visible.push_back(pose);
                     }
+                };
+                if (r.phase == CloudRider::Falling) {
+                    part(sky->falling[std::min(size_t(r.animation / 5), sky->falling.size() - 1)], 0.41f);
                 } else {
-                    part(sky->idle[r.animation / 20 % sky->idle.size()], 0.41f);
+                    part(sky->cloud[r.age / 20 % sky->cloud.size()], 0.43f);
+                    if (r.throwing) {
+                        part(sky->throwing[std::min(size_t(r.animation / 10), sky->throwing.size() - 1)], 0.41f);
+                        if (r.animation < 119) {
+                            egg(r.held());
+                        }
+                    } else {
+                        part(sky->idle[r.animation / 20 % sky->idle.size()], 0.41f);
+                    }
                 }
             }
-        }
-        for (auto &s : r.shells) {
-            if (s.state == CloudRider::Shell::Thrown) {
-                egg(s.body);
-            } else if (s.state == CloudRider::Shell::Walking) {
-                add(desert->spiny[s.age / 5 % desert->spiny.size()], s.body, s.body.vx < 0 ? -1 : 1, 0.42f);
+            for (auto &s : r.shells) {
+                if (s.state == CloudRider::Shell::Thrown) {
+                    egg(s.body);
+                } else if (s.state == CloudRider::Shell::Walking) {
+                    add(desert->spiny[s.age / 5 % desert->spiny.size()], s.body, s.body.vx < 0 ? -1 : 1, 0.42f);
+                }
             }
         }
     }

@@ -4147,6 +4147,8 @@ struct Controls {
                                          {24, -1}};
         return sprint<inputs>(tick);
     }
+    static constexpr unsigned pipeMazeTicks = 1871;
+    static Controls pipeMaze(unsigned tick);
     static constexpr unsigned warpTicks = 726;
     static Controls warp(unsigned tick);
     static constexpr unsigned rescueRunTicks = snakeRunTicks + rescueTicks;
@@ -5850,6 +5852,9 @@ public:
     std::vector<Blockhopper> hoppers;
     std::vector<SpikedEnemy> spiked;
     std::vector<PipePlant> plants;
+    // Indices in placement order, shared by the physics and draw passes.
+    std::vector<unsigned> nearbyPlants;
+    int plantBand = -1;
     std::vector<Snailicorn> snails;
     std::vector<SpikyBeetle> beetles;
     std::vector<bool> beetleSpawned;

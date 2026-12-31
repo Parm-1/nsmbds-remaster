@@ -12153,6 +12153,67 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address pipeMazeRoute(const Cartridge &cart) {
+    Level level(cart, {3, 5, 1});
+    Stage s(level);
+    CHECK(s.room().pipeMaze() && s.plants.size() == 29 && s.room().passages.size() == 2);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned visits = 0;
+    bool up = false, down = false;
+    for (unsigned t = 1; t <= Controls::pipeMazeTicks; ++t) {
+        s.step(Controls::pipeMaze(t - 1));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::pipeMazeTicks));
+        // The shared collision and draw list must preserve spawn order.
+        auto next = s.nearbyPlants.begin();
+        for (unsigned i = 0; i < s.plants.size(); ++i) {
+            const auto &plant = s.plants[i];
+            if (next != s.nearbyPlants.end() && *next == i) {
+                ++next;
+                ++visits;
+            } else {
+                CHECK(plant.cycle == -2);
+            }
+            if (plant.rim.shooting && plant.cycle == 88 && !s.plantShots.empty()) {
+                const auto &shot = s.plantShots.back();
+                if (shot.x == plant.rim.x * Body::unit + 9 * plant.yaw / 4) {
+                    bool inverted = plant.rim.direction == Pipe::Down;
+                    CHECK(shot.y == (plant.rim.y + (inverted ? 24 : -24)) * Body::unit);
+                    down |= inverted;
+                    up |= !inverted;
+                }
+            }
+        }
+        CHECK(next == s.nearbyPlants.end());
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(up && down && visits * 2 < s.plants.size() * Controls::pipeMazeTicks);
+    CHECK(s.atCheckpoint() && !s.transfers && s.coins == 3 && !s.starCoinMask && s.form == Form::Small);
+    CHECK(s.player.column() == 3352 && s.player.row() == 480);
+    // Take the red pipe into the lower room, jump into the overhead
+    // pipe on the left, then collect the first Star Coin on return.
+    static constexpr Controls::Run detour[] = {{258, 0, false, 1}, {90, -1, true}, {6, -1},
+                                               {18, 0, true},      {36, 1},        {6, -1},
+                                               {252, 0, true, -1}, {2, 0},         {40, 0, true}};
+    s.restart();
+    for (unsigned t = 0; t < 1500; ++t) {
+        s.step(t < 792 ? Controls::pipeMaze(t) : Controls::sprint<detour>(t - 792));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths);
+        if (t == 1049) {
+            CHECK(s.room().address.area == 2 && s.transfers == 1 && s.plants.size() == 5);
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(s.room().address.area == 1 && s.transfers == 2 && s.starCoinMask == 1);
+    return s.room().address;
+}
+
 static Address worldCannon(const Cartridge &cart, Address start, unsigned target) {
     using W = WorldCannon;
     Level level(cart, start);
@@ -12320,6 +12381,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(pipeMazeRoute(cart));
     clears.push_back(worldCannon(cart, {1, 9, 1}, 5));
     clears.push_back(worldCannon(cart, {2, 10, 1}, 5));
     clears.push_back(worldCannon(cart, {3, 10, 1}, 6));
@@ -12346,8 +12408,9 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 loaded_areas=" << loaded << " course_slots=" << slots
-              << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=1 loaded_areas=" << loaded
+              << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
+              << '\n';
 }
 
 static void wheelsRun(const Cartridge &cart) {

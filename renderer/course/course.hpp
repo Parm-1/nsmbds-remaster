@@ -182,6 +182,9 @@ struct Course {
     bool treetopsCourse() const {
         return address.world == 3 && address.course == 2;
     }
+    bool pipeMaze() const {
+        return address.world == 3 && address.course == 5;
+    }
     bool coastCourse() const {
         return address.world == 3 && address.course == 1;
     }
@@ -251,7 +254,7 @@ struct Course {
     bool usesCameraLead() const {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
-               beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
+               beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
@@ -264,7 +267,7 @@ struct Course {
     }
     bool usesWalkingBounds() const {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
-               mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
+               mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||

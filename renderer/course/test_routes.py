@@ -631,6 +631,18 @@ assert maze[:len(burner)] == burner
 snake = route('snake')
 snake_run = route('snake-run')
 assert len(snake) == 9086 and snake_run == eruption_run + snake
+pipe_maze = route('pipe-maze')
+assert pipe_maze == route('pipe-maze', '--course', '3-5')
+result = dict(player='3352,480', coins='3', stomps='0', deaths='0', form='small', bonus_lives='0',
+              final_course='3-5', final_area='1', cleared='1', checkpoint='1', star_mask='0', pipes='0')
+check_course_result('pipe-maze', result)
+for key in result:
+    try:
+        check_course_result('pipe-maze', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for pipe-maze')
+
 warp = route('warp-1')
 for world, slot, target in [(1, 9, 5), (2, 10, 5), (3, 10, 6), (4, 11, 7), (5, 11, 8)]:
     name = f'warp-{world}'
@@ -889,7 +901,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
-                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (warp, 0xb6b6e9bb),
+                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb),
                        (snake, 0xa52fe3c2), (snake_run, 0x105573c1),
                        (eruption, 0xa43852bb), (eruption_run, 0x72fd0342),
                        (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),

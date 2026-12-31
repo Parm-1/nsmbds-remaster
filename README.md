@@ -24,9 +24,9 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**54 of 86 main-world course slots have a verified clear.** The linked replay covers 49 slots. Five [Warp Cannon courses](renderer/course/README.md#warp-cannons) have separate replays. Jump onto the barrel and press Down to launch. Press Enter after the fade to start the first course in the destination world.
+**55 of 86 main-world course slots have a verified clear.** The linked replay covers 49 slots. [World 3-B](renderer/course/README.md#world-3-b-pipe-maze) has a separate flag clear and a test of the lower pipe room. Five [Warp Cannon courses](renderer/course/README.md#warp-cannons) have separate replays. Jump onto the barrel and press Down to launch. Press Enter after the fade to start the first course in the destination world.
 
-The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and all twelve in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 32 slots remain unverified.
+The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and all twelve in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 31 slots remain unverified.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
@@ -264,6 +264,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`snake`](renderer/course/README.md#world-8-second-tower) | Second World 8 tower with all three Star Coins | 9,086 |
 | [`snake-run`](renderer/course/README.md#world-8-second-tower) | World 1-1 through 48 native clears | 216,865 |
 | [`maze`](renderer/course/README.md#world-8-final-castle-opening) | Final castle through the third Star Coin | 8,150 |
+| [`pipe-maze`](renderer/course/README.md#world-3-b-pipe-maze) | World 3-B from the entrance to the normal flag | 1,871 |
 | [`warp-1` to `warp-5`](renderer/course/README.md#warp-cannons) | One Warp Cannon course through launch and fade | 726 each |
 | [`rescue`](renderer/course/README.md#world-8-final-bridge-and-rescue) | World 8 final castle through the bridge fight and rescue | 10,827 |
 | [`rescue-run`](renderer/course/README.md#world-8-final-bridge-and-rescue) | World 1-1 through 49 native clears | 227,692 |

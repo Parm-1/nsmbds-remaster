@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. Five [Warp Cannon courses](#warp-cannons) bring the total to **54 of 86**. The other 32 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-B](#world-3-b-pipe-maze) and five [Warp Cannon courses](#warp-cannons) bring the total to **55 of 86**. The other 31 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1389,6 +1389,22 @@ build/linux/course/g3_course_tests --verify-maze "$rom" --scale 4 --compact
 ```
 
 The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins.
+
+### World 3-B pipe maze
+
+World 3-B uses internal slot `3-5`. The `pipe-maze` replay crosses the checkpoint and reaches the normal flag in 1,871 updates with three coins and no deaths. The separate coverage test enters the red pipe before the checkpoint, jumps into the overhead pipe in the lower room and collects the first Star Coin back outside. Neither sequence changes the linked route.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-5
+build/linux/course/g3_course --rom "$rom" --play --route pipe-maze --frames 1871
+build/linux/course/g3_course_tests --verify-pipe-maze "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-pipe-maze "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --coverage "$rom"
+```
+
+The upper room has 29 pipe plants and the lower room has five. [Plant updates](cloud.cpp) and [drawing](models.cpp) share a list of nearby pipe mouths in placement order. The list changes when the camera crosses a 128-pixel boundary. Each plant still has its own activation and retirement checks. Pipe-only levels skip loading Lakitu, his cloud and Spiny models.
+
+The other two Star Coins remain unverified. Projectile timing, camera movement and pixels still need comparison with the DS version.
 
 ### Warp Cannons
 

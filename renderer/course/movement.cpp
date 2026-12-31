@@ -722,7 +722,11 @@ void Stage::place(const Course::Entrance *entry) {
     rollingLogs.assign(course->rollingLogs.size(), {});
     plants.clear();
     plants.reserve(course->pipePlants.size());
+    nearbyPlants.clear();
+    nearbyPlants.reserve(course->pipePlants.size());
+    plantBand = -1;
     for (auto rim : course->pipePlants) {
+        nearbyPlants.push_back(static_cast<unsigned>(plants.size()));
         auto &plant = plants.emplace_back(PipePlant{rim});
         // Horizontal and vertical mouths in the sand course use
         // different waits between emergence and retraction.
@@ -7671,8 +7675,8 @@ void Stage::followHall(int x, int oldX, int vx) {
     }
     int left = x + cameraLead - 128 * unit;
     if (course->leadRamp) {
-        // The low passage adds six pixels of look-ahead over 192
-        // whole columns. Keep the player's fractional position intact.
+        // Apply the room marker's look-ahead over whole columns.
+        // Keep the player's fractional position intact.
         auto ramp = *course->leadRamp;
         int progress = std::clamp((x >> 12) - ramp.start, 0, ramp.width - 1);
         left += (progress * ramp.offset * unit) / ramp.width;

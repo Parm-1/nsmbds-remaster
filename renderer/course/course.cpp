@@ -1184,9 +1184,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                                  (param >> 12) & mask, param & mask, negative, bool(param & 0x8000000), horizontal,
                                  bool(param & 0x10000000), lengths[length]});
         }
-        if (c.ironHall() && kind == 0x118 && !word(entry, 6)) {
+        if ((c.ironHall() || c.pipeMaze()) && kind == 0x118 && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if (settings == 0x00c0c006) {
+            if (settings == 0x00c0c006 || settings == 0x00c0ff18) {
                 c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
             }
         }
@@ -1424,8 +1424,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         if ((c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() || c.iceCastleHall() ||
-             c.pipeForest()) &&
-            !word(entry, 6) && (!dword(entry, 8) || (c.pipeForest() && kind == 0x17 && dword(entry, 8) == 1))) {
+             c.pipeForest() || c.pipeMaze()) &&
+            !word(entry, 6) &&
+            (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
+                                                           (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
             if (kind == 0x78 || kind == 0x7a || (kind == 0x7b && (c.skyLiftCourse() || c.iceCastleHall()))) {
                 bool giant = kind == 0x7a;
                 c.groundPlants.push_back({x + (giant ? 8 : 16), y + (giant ? 16 : 32), giant, kind == 0x7b});
@@ -1848,8 +1850,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
+        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

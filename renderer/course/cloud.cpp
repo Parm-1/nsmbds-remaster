@@ -241,8 +241,25 @@ int PipePlant::extension() const {
 
 void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     int viewX = view.x;
-    bool useMargins = roomRules.dune || course->pipeForest();
-    for (auto &plant : plants) {
+    // Every active rim lies within [viewX - 64, viewX + 416].
+    // The extra 32 on the right covers right-facing pipes. Rebuild the
+    // conservative list only on crossing a 128-pixel camera boundary.
+    int band = viewX & ~127;
+    if (plantBand != band) {
+        plantBand = band;
+        nearbyPlants.clear();
+        for (unsigned i = 0; i < plants.size(); ++i) {
+            int x = plants[i].rim.x;
+            if (x >= band - 64 && x <= band + 127 + 416) {
+                nearbyPlants.push_back(i);
+            } else {
+                plants[i].cycle = -2;
+            }
+        }
+    }
+    bool useMargins = roomRules.dune || course->pipeForest() || course->pipeMaze();
+    for (unsigned index : nearbyPlants) {
+        auto &plant = plants[index];
         int x = plant.rim.x;
         auto rim = plant.rim;
         bool side = rim.horizontal();
@@ -282,7 +299,8 @@ void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight
         if ((plant.cycle || rim.direction != Pipe::Up || std::abs(dx) >= 28 * unit) &&
             ((!fire && plant.cycle != rise + plant.exposed) || plant.yaw == target)) {
             if (fire && plantShots.size() < maxPlantShots) {
-                firePlantShot(x * unit + 9 * plant.yaw / 4, (rim.y - 24) * unit);
+                const int mouth = rim.y + (rim.direction == Pipe::Down ? 24 : -24);
+                firePlantShot(x * unit + 9 * plant.yaw / 4, mouth * unit);
             }
             ++plant.cycle;
             if (plant.cycle == 2 * rise + plant.exposed + wait) {
@@ -462,5 +480,16 @@ void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool divi
             hitHazard();
         }
     }
+}
+
+Controls Controls::pipeMaze(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {48, 1},       {32, 1, true}, {8, 0},         {16, 0, true}, {32, 1},       {96, 1, true}, {16, 0},
+        {72, 1, true}, {8, 1},        {88, 1, true},  {8, 1},        {8, -1, true}, {8, 1, true},  {24, 1},
+        {88, 1, true}, {8, -1},       {96, 1, true},  {8, 1},        {56, 1, true}, {8, -1, true}, {8, -1},
+        {16, 1, true}, {8, -1, true}, {24, 0, true},  {8, 0},        {16, 1, true}, {24, 1},       {16, 0, true},
+        {120, 1},      {32, -1},      {64, 1},        {8, 0, true},  {16, -1},      {48, 1, true}, {8, 1},
+        {64, 1, true}, {8, 0},        {48, -1, true}, {72, 1, true}, {8, -1, true}, {32, 1},       {495, 1, true}};
+    return sprint<inputs>(tick);
 }
 } // namespace native
