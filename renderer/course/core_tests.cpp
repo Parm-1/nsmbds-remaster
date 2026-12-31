@@ -10593,7 +10593,8 @@ static Address spinCliffsRoute(const Cartridge &cart, bool linked) {
     CHECK(s.cannon.phase == Stage::Cannon::Free && s.atCheckpoint() && s.transfers == 2);
     CHECK(s.form == Form::Small && s.stomps == 1 && s.goal.timeBonus == 14150 && s.goal.points == 400);
     CHECK(s.starCoinMask == 7 && s.extraLives == (linked ? 8u : 0u) && s.coins == (linked ? 27u : 48u));
-    CHECK(hash == (linked ? 0x47dd4ac6u : 0x79ab12b9u));
+    // The actor count includes partially visible pads past the left and top edges.
+    CHECK(hash == (linked ? 0x4dd3bddeu : 0x36762311u));
     return s.room().address;
 }
 
