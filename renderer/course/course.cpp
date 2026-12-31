@@ -466,6 +466,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.left = word(rect, 0);
     c.top = word(rect, 2);
     c.width = word(rect, 4);
+    c.wrapMask = (word(settings, 2) & 0x20) && !c.left && c.width == 256 ? 0xfffff : -1;
     c.height = word(rect, 6);
     c.viewId = rect[8];
     // ResolveEntryAtPositionForSlot probes the door's coordinates. The
@@ -486,6 +487,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
+    c.walkerPipe.reset();
     c.seesaws.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
@@ -561,6 +563,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
+    c.lavaSpeed = 0;
     c.poison.reset();
     c.rollingLogs.clear();
     c.shootingPipes = false;
@@ -789,7 +792,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The two overhead EntranceColliders and the two return zones
         // sit outside the actor filter. Width and height are stored minus one.
-        if (address.world == 8 && address.course == 1 && word(entry, 0) == 0x9b && !word(entry, 6)) {
+        if (((address.world == 8 && address.course == 1) || c.volcanoShaft()) && word(entry, 0) == 0x9b &&
+            !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
             int right = x + 16 * (1 + int((param >> 8) & 15));
@@ -827,6 +831,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if ((param & ~0xf0fu) == 0x10080000 && target && target->type == 10) {
                 c.drain = {x, x + 16 * (1 + int((param >> 8) & 15)), y, target->id};
             }
+        }
+        if (c.volcanoShaft() && kind == 0x11f && !word(entry, 6) && dword(entry, 8) == 2) {
+            c.walkerPipe = Course::Spawn{x, y};
+            continue;
+        }
+        // The controller is on the lower edge, outside the actor filter.
+        // Surface::InitSurface encodes the rise in sixteenths of a
+        // pixel. Exclude flag-controlled and oscillating variants.
+        if (c.volcanoShaft() && kind == 0xea && y == c.top + c.height && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if ((settings & ~0x7fu) == 0x10f000 && (settings & 0x7f)) {
+                c.lava = y;
+                c.lavaSpeed = (settings & 0x7f) << 8;
+            }
+            continue;
         }
         // Sky plants can start above the view and drop onto a lift.
         int margin = c.skyLiftCourse() && (kind == 0x78 || kind == 0x7b) ? 48 : 0;
@@ -1370,7 +1389,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.bulletZones.push_back({*zone, aimed});
             }
         }
-        if (c.cloudCourse() && !word(entry, 6)) {
+        if ((c.cloudCourse() || (c.volcanoShaft() && kind == 0x93)) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x93) {
                 c.platforms.push_back({x, y, (int(param & 15) + 1) * 8});
@@ -1387,8 +1406,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // variants of these objects can be event-controlled.
         bool hallLift = kind == 0x44 && ((c.ghostHouse() && dword(entry, 8) == 0xc03) ||
                                          (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
-        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() || (c.tideCourse() && kind == 0x25) ||
-             hallLift) &&
+        if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() ||
+             ((c.tideCourse() || c.volcanoShaft()) && kind == 0x25) || hallLift) &&
             !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             using L = Course::Lift;
@@ -1471,7 +1490,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
             if (variant == 4 || ((c.tideCourse() || c.spinCliffs()) && variant < 4) ||
-                (c.netTower() && (variant == 0 || variant == 3)) || (c.lavaTower() && variant == 3)) {
+                (c.netTower() && (variant == 0 || variant == 3)) ||
+                ((c.lavaTower() || c.volcanoShaft()) && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
             }
         }
@@ -1593,16 +1613,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // In 6-6 the last horizontal Paratroopa has direction 2 (left)
         // and bit 8 set. It starts at rest halfway through the turn.
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
+        bool faceRight = c.volcanoShaft() && dword(entry, 8) == 0x1010;
         bool horizontal =
-            kind == 0x96 && (accelerateLeft || ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs()) &&
-                                                (dword(entry, 8) & ~1u) == 0x10));
+            kind == 0x96 && (faceRight || accelerateLeft ||
+                             ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() || c.volcanoShaft()) &&
+                              (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
         if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
             (dword(entry, 8) <= 1 || walker || vertical || horizontal)) {
-            c.koopas.push_back(
-                {x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal, false, accelerateLeft});
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal, false,
+                                accelerateLeft, faceRight});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -1682,7 +1704,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
-    std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
+    if (c.volcanoShaft()) {
+        std::ranges::sort(c.koopas, std::greater{}, &Course::KoopaSpawn::y);
+    } else {
+        std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);
+    }
     // Several jets can share a column. Give simultaneous emissions a
     // deterministic order across standard library implementations.
     std::ranges::sort(c.currents, {}, [](const auto &p) { return std::pair{p.x, p.y}; });
@@ -1707,7 +1733,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         readBitePath(c);
     }
     std::ranges::sort(c.springs, {}, &Course::Mushroom::x);
-    std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
+    if (c.volcanoShaft()) {
+        std::ranges::sort(c.walkers, std::greater{}, &Course::WalkerSpawn::y);
+    } else {
+        std::sort(c.walkers.begin(), c.walkers.end(), [](auto a, auto b) { return a.x < b.x; });
+    }
     auto image = [&](unsigned id, void *dest, size_t capacity) {
         auto bytes = file(id);
         if (!bytes.empty()) {
@@ -2005,7 +2035,10 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
         if (room->address.area == area) {
             auto entry = room->find(id);
             if (entry && entry->view == room->viewId &&
-                (entry->acceptsPassage(door) || (!door && entry->type == 20 && !room->entranceZones.empty()))) {
+                (entry->acceptsPassage(door) ||
+                 (!door && entry->type == 20 &&
+                  (!room->entranceZones.empty() ||
+                   (room->address.world == 8 && room->address.course == 6 && room->address.area == 2))))) {
                 return room.get();
             }
         }
@@ -2044,7 +2077,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 cart.load({address.world, address.course, zone.area}, *target, zone.entry);
                 auto exit = target->find(zone.entry);
                 require(exit && exit->view == target->viewId && exit->type == (returning ? 0u : 20u),
-                        "Invalid graveyard entrance");
+                        "Invalid entrance zone destination");
                 rooms.push_back(std::move(target));
             }
         }

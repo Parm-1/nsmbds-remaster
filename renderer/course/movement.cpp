@@ -310,7 +310,7 @@ Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
     level = &rooms;
 }
 Stage::Stage(Course &room) : home(&room), course(&room) {
-    enemies.reserve(course->walkers.size());
+    enemies.reserve(course->walkers.size() + (course->walkerPipe ? 8 : 0));
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
@@ -626,6 +626,8 @@ void Stage::place(const Course::Entrance *entry) {
     stride = groundTimer = deathTicks = exitProtection = 0;
     submergedDeath = false;
     enemies.clear();
+    pipeTimer = 60;
+    pipeStep = 0;
     koopas.clear();
     koopas.reserve(boss.masked ? 11 : course->koopas.size());
     nextKoopa = recovery = 0;
@@ -740,6 +742,8 @@ void Stage::place(const Course::Entrance *entry) {
     }
     ropeJump = 0;
     bubbleRandom = 0;
+    lavaHeight = course->lava.value_or(0) * unit;
+    nextLavaHeight = lavaHeight - course->lavaSpeed;
     bubbles.clear();
     bubbles.reserve(course->bubbles.size());
     for (auto spawn : course->bubbles) {
@@ -875,6 +879,16 @@ void Stage::place(const Course::Entrance *entry) {
         scroll.y.pos = cameraY * unit;
         scroll.select(course->scrollPath);
     }
+    if (course->volcanoShaft()) {
+        upperFollow = course->walking.upper * unit;
+        lowerFollow = course->walking.lower * unit;
+        // Surface::TryInitLava places the remembered surface at the
+        // bottom of the checkpoint view after the initial update.
+        cameraY = entry && entry->id ? entry->cameraOrigin.y : course->top + course->height - 192;
+        if (entry && entry->id) {
+            nextLavaHeight = (cameraY + 192) * unit;
+        }
+    }
     if (roomRules.launchCamera) {
         cameraY = course->top + course->height - 192;
         upperFollow = course->walking.upper * unit;
@@ -962,6 +976,12 @@ void Stage::place(const Course::Entrance *entry) {
         player.grounded = false;
         cameraX = entry->cameraOrigin.x;
         cameraY = entry->cameraOrigin.y;
+        // A rise with no camera override can start several screens
+        // from the origin. Frame the exit before the iris reopens.
+        if (!cameraX && !cameraY && (at.x >= 256 || at.y > 192 + 64)) {
+            cameraX = at.x - 128;
+            cameraY = at.y - 96;
+        }
     } else if (entry && course->graveyard() && entry->y < course->top) {
         cameraX = entry->cameraOrigin.x;
         cameraY = entry->cameraOrigin.y;
@@ -1262,6 +1282,14 @@ void Stage::advanceCannon() {
             int tilt = cannon.bend();
             p.x = x + (tilt || cannon.frame <= 46 + settle ? 8 * unit : 0);
             p.y = top + 26 * unit;
+            if (course->wrapMask != -1 && shot.facing < 0) {
+                // PlaceAtOffsetFromPointWithAngles mirrors the eight-pixel
+                // carry offset for leftward shots. Rotating that offset
+                // keeps the launch clear of the overhang in 8-6.
+                auto [dx, dy] = turnAt(-tilt * 256);
+                p.x = x - 8 * dx;
+                p.y += 8 * dy;
+            }
             if (tilt) {
                 for (int i = 1; i <= 4; ++i) {
                     auto [dx, dy] = turnAt(0x4000 - tilt * 64 * i);
@@ -4047,6 +4075,12 @@ void Stage::spawn(Course::ViewOrigin view) {
     };
     // The opening course checks both edges of the previous view.
     // The fallback follow camera uses the player's approach from the left.
+    // The volcano spans one screen horizontally. Its spawn cursors
+    // advance up the shaft as the top of the camera reaches each row.
+    bool climb = course->volcanoShaft();
+    if (climb) {
+        nextClimbY = std::numeric_limits<int>::min();
+    }
     int left = roomRules.opening ? view.x - 56 : player.column() - 208;
     while (firstWalker && course->walkers[firstWalker - 1].x >= left) {
         walker(course->walkers[--firstWalker]);
@@ -4058,6 +4092,14 @@ void Stage::spawn(Course::ViewOrigin view) {
     int walkerReach = 256 + (roomRules.deferredSpawn ? 56 : (roomRules.dune ? 56 : 64) - 1);
     while (next < course->walkers.size()) {
         auto &at = course->walkers[next];
+        if (climb && at.y < view.y - 64) {
+            nextClimbY = at.y + 64;
+            break;
+        }
+        if (climb && at.y > view.y + 256) {
+            ++next;
+            continue;
+        }
         int edge = at.x - walkerReach + (at.winged ? 2 : 0);
         if (view.x < edge) {
             nextActorX = std::min(nextActorX, edge);
@@ -4072,6 +4114,14 @@ void Stage::spawn(Course::ViewOrigin view) {
         // In the dunes the red ledge patrols enter the active list
         // one tile closer to the viewport than the flying patrols.
         int margin = (roomRules.dune && p.red && !p.winged) ? 48 : 64;
+        if (climb && p.y < view.y - 64) {
+            nextClimbY = std::max(nextClimbY, p.y + 64);
+            break;
+        }
+        if (climb && p.y > view.y + 256) {
+            ++nextKoopa;
+            continue;
+        }
         if (p.buzzy && p.y < view.y - 64) {
             nextActorX = std::numeric_limits<int>::min();
             break;
@@ -4101,6 +4151,9 @@ void Stage::spawn(Course::ViewOrigin view) {
                 continue;
             }
             if (p.horizontal) {
+                if (p.faceRight) {
+                    left = false;
+                }
                 int vx = left ? -unit : unit;
                 koopas.push_back({{p.x * unit, p.y * unit, vx}, p.red, left ? -1 : 1, Koopa::Phase::Horizontal});
                 if (p.accelerateLeft) {
@@ -4157,6 +4210,7 @@ int Stage::height() const {
     return (form == Form::Small ? 16 : 27) * Body::unit;
 }
 unsigned Stage::flags(int x, int y) const {
+    x &= course->wrapMask;
     if (unsigned(x) >= 512 * tileSize || unsigned(y) >= 256 * tileSize) {
         return 0;
     }
@@ -4175,6 +4229,7 @@ unsigned Stage::flags(int x, int y) const {
     return info;
 }
 void Stage::replace(int x, int y, std::uint16_t value) {
+    x &= course->wrapMask;
     int column = x >> 16, row = y >> 16;
     changes.push_back({course, column, row, course->terrain.cells[row][column]});
     course->storeTile(column, row, value);
@@ -4871,7 +4926,9 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         }
         b.vx = controlled ? 0 : -b.vx;
     }
-    if (controlled) {
+    if (course->wrapMask != -1) {
+        x &= course->wrapMask;
+    } else if (controlled) {
         int left = course->left * unit + side;
         int right = std::max(left, (course->left + course->width) * unit - side - 1);
         if ((x < left || x > right) && level && !course->sideExits.empty()) {
@@ -5038,7 +5095,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             for (auto &platform : course->platforms) {
                 int top = platform.y * unit;
                 int reach = (platform.halfWidth - 2 + (centerFoot ? 0 : 4)) * unit;
-                if (b.y <= top && y >= top && std::abs(x - platform.x * unit) <= reach) {
+                if (b.y <= top && y >= top && course->horizontalDistance(x - platform.x * unit) <= reach) {
                     y = top;
                     b.vy = controlled ? 0x2000 : 0;
                     b.grounded = true;
@@ -7515,8 +7572,40 @@ void LavaBubble::advance(int surface, unsigned &random) {
     }
 }
 
-void Stage::advanceLava(int viewX) {
-    const int surface = (*course->lava + 3) * unit;
+// GoombaOrBombheiCreator::AdvanceCreateOnTimerOrEnd, facing 2.
+// Start the countdown inside the spawn margin. A player standing in
+// the mouth holds the timer. The lava eventually closes the pipe.
+void Stage::emitWalker(int viewY) {
+    auto [x, y] = *course->walkerPipe;
+    if (y < viewY - 64 || y > viewY + 256 || lavaHeight < (y + 24) * unit || !course->terrain.cells[y / 16][x / 16]) {
+        return;
+    }
+    int dx = player.column() - x, dy = y - player.row();
+    if ((dy < 24 && dy > -15 && dx >= -25 && dx <= -24) || --pipeTimer) {
+        return;
+    }
+    constexpr unsigned intervals[]{113, 113, 226};
+    pipeStep = (pipeStep + 1) % 3;
+    pipeTimer = intervals[pipeStep];
+    if (enemies.size() < 8) {
+        auto &e = enemies.emplace_back((x + 8) * unit, (y + 24) * unit, -0x800);
+        // AdvanceToTarget moves half a pixel per update for one tile.
+        e.emerging = 32;
+    }
+}
+
+void Stage::advanceLava(Course::ViewOrigin view) {
+    int viewX = view.x;
+    if (course->lavaSpeed) {
+        // AdvanceMoveClampedToView publishes the old offset before
+        // clamping the next one to 80 pixels below the viewport.
+        lavaHeight = nextLavaHeight;
+        nextLavaHeight = std::min(lavaHeight, (view.y + 192 + 80) * unit) - course->lavaSpeed;
+        if (view.y <= nextClimbY) {
+            spawn(view);
+        }
+    }
+    const int surface = lavaHeight + 3 * unit;
     auto &p = player;
     if (p.y > surface) {
         die();
@@ -8152,7 +8241,7 @@ void Stage::collectCoins(int contactX, int contactY) {
         }
     }
     for (auto cells = contacts[pixel]; cells; cells >>= 4) {
-        int column = (contactX >> 16) + int(cells & 3) - 2;
+        int column = ((contactX >> 16) + int(cells & 3) - 2) & (course->wrapMask >> 16);
         int row = (contactY >> 16) - int((cells >> 2) & 3);
         if (unsigned(column) >= 512 || unsigned(row) >= 256) {
             continue;
@@ -8173,6 +8262,7 @@ void Stage::collectCoins(int contactX, int contactY) {
 // ResolveTileStrike uses separate content tables for question blocks and
 // bricks. Preserve unsupported contents instead of silently consuming them.
 void Stage::strike(int x, int y, unsigned info) {
+    x &= course->wrapMask;
     int column = x & -tileSize, row = y & -tileSize;
     bool isBrick = info & brick;
     if (isBrick) {
@@ -8487,7 +8577,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             dx -= offset.x;
             dy += offset.y + body.halfHeight;
         }
-        if (k.grace || transform || deathTicks || std::abs(dx) >= box.halfWidth + width || dy <= 0 ||
+        if (k.grace || transform || deathTicks || course->horizontalDistance(dx) >= box.halfWidth + width || dy <= 0 ||
             dy >= reach + 2 * box.halfHeight) {
             return false;
         }
@@ -8730,7 +8820,7 @@ void Stage::updateRewards() {
         bool contact = false;
         if (stock && item.motion != Item::Motion::Hover && item.rise <= 8 * unit) {
             const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-            contact = std::abs(b.x - p.x) < bounds.halfWidth + 7 * unit &&
+            contact = course->horizontalDistance(b.x - p.x) < bounds.halfWidth + 7 * unit &&
                       std::abs((p.y - bounds.halfHeight) - (b.y - 8 * unit)) < bounds.halfHeight + 8 * unit;
         }
         if (stock && item.motion != Item::Motion::Active) {
@@ -8789,7 +8879,7 @@ void Stage::updateRewards() {
             return true;
         }
         if (!stock) {
-            contact = item.rise <= 8 * unit && std::abs(b.x - p.x) < (item.flung ? 12 : 13) * unit &&
+            contact = item.rise <= 8 * unit && course->horizontalDistance(b.x - p.x) < (item.flung ? 12 : 13) * unit &&
                       p.y - b.y < height() && b.y - p.y < 16 * unit;
         }
         if (!contact || transform || requested != form) {
@@ -8942,7 +9032,7 @@ void Stage::updateStarCoins() {
                 static_assert(gStarCoinRaisedColliderParams.x == gStarCoinColliderParams.x &&
                               gStarCoinRaisedColliderParams.halfWidth == gStarCoinColliderParams.halfWidth);
                 int dx = player.x + body.x - (s.x * unit + gStarCoinColliderParams.x);
-                if (std::abs(dx) > gStarCoinColliderParams.halfWidth + body.halfWidth) {
+                if (course->horizontalDistance(dx) > gStarCoinColliderParams.halfWidth + body.halfWidth) {
                     return false;
                 }
                 auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
@@ -10762,7 +10852,7 @@ void Stage::step(Controls input) {
         return;
     }
     if (course->lava) {
-        advanceLava(old.x);
+        advanceLava(old);
         if (deathTicks || transform) {
             return;
         }
@@ -11105,7 +11195,7 @@ void Stage::step(Controls input) {
             advanceBeetles(old.x, box.halfWidth, box.halfHeight);
         }
         if (!spiked.empty()) {
-            advanceSpiked(old.x, box.halfWidth, box.halfHeight);
+            advanceSpiked(old, box.halfWidth, box.halfHeight);
         }
         if (deathTicks || transform) {
             return;
@@ -11122,8 +11212,16 @@ void Stage::step(Controls input) {
             nextActorX = std::numeric_limits<int>::min();
             return true;
         }
+        if (e.emerging) {
+            e.x += e.vx;
+            --e.emerging;
+            return false;
+        }
         int previousX = e.x, previousY = e.y;
         advanceWalker(e);
+        if (course->lavaSpeed && e.y > lavaHeight) {
+            return true;
+        }
         // RequestEndIfOutOfBounds uses an 8-pixel half-width in
         // addition to the padded view. Deletion follows on the next tick.
         constexpr int margin = viewPaddingX + 8 * unit;
@@ -11147,7 +11245,7 @@ void Stage::step(Controls input) {
         int top = contactY - box.y - box.halfHeight;
         int width = roomRules.opening && form == Form::Small ? gPowerBoundsRectRow0.halfWidth
                                                              : gPowerBoundsRectRows1256.halfWidth;
-        if (std::abs(contactX + box.x - p.x) >= width + box.halfWidth || p.y <= top ||
+        if (course->horizontalDistance(contactX + box.x - p.x) >= width + box.halfWidth || p.y <= top ||
             p.y - contactY >= height() - unit) {
             return false;
         }
@@ -11197,6 +11295,9 @@ void Stage::step(Controls input) {
     };
     if (!enemies.empty()) {
         advanceAndErase(enemies, updateWalker);
+    }
+    if (course->walkerPipe) {
+        emitWalker(old.y);
     }
     // Newly visible actors stay at their spawn point for one update.
     if (roomRules.deferredSpawn &&

@@ -378,7 +378,8 @@ int SpikedEnemy::turn(int i) const {
     return i ? angle : angle / 2 + facing;
 }
 
-void Stage::advanceSpiked(int viewX, int halfWidth, int halfHeight) {
+void Stage::advanceSpiked(Course::ViewOrigin view, int halfWidth, int halfHeight) {
+    int viewX = view.x;
     for (auto &enemy : spiked) {
         const auto &a = enemy.origin;
         auto &b = enemy.body;
@@ -386,7 +387,8 @@ void Stage::advanceSpiked(int viewX, int halfWidth, int halfHeight) {
             continue;
         }
         if (!enemy.active) {
-            if (a.x - 8 > viewX + 304 || a.x < viewX - 48) {
+            if (a.x - 8 > viewX + 304 || a.x < viewX - 48 ||
+                (course->volcanoShaft() && (a.y < view.y - 64 || a.y > view.y + 256))) {
                 continue;
             }
             constexpr int speed[]{0, 0x800, 0x700, 0x600, 0x500, 0x400, 0x300, 0x200, 0x100, 0x80};
@@ -421,7 +423,7 @@ void Stage::advanceSpiked(int viewX, int halfWidth, int halfHeight) {
         enemy.facing += std::clamp(target - enemy.facing, -0x100, 0x100);
         // Sway never exceeds four pixels. Avoid per-segment tests
         // until the player can actually overlap the moving stack.
-        if (std::abs(player.x - b.x) >= 18 * unit || player.y <= b.y - a.segments * 16 * unit ||
+        if (course->horizontalDistance(player.x - b.x) >= 18 * unit || player.y <= b.y - a.segments * 16 * unit ||
             player.y - height() >= b.y) {
             continue;
         }

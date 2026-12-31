@@ -125,6 +125,8 @@ constexpr Route routes[] = {
     {"lava-tower-run", Controls::lavaTowerRun, Controls::lavaTowerRunTicks, "1-1", 33},
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
+    {"volcano", Controls::volcano, Controls::volcanoTicks, "8-6"},
+    {"volcano-run", Controls::volcanoRun, Controls::volcanoRunTicks, "1-1", 44},
     {"balance", Controls::balance, Controls::balanceTicks, "8-5"},
     {"balance-run", Controls::balanceRun, Controls::balanceRunTicks, "1-1", 43},
     {"dry-castle", Controls::dryCastle, Controls::dryCastleTicks, "8-11"},
@@ -249,7 +251,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "balance, balance-run, dry-castle, dry-castle-run, scuttle, scuttle-run, moray, moray-run, "
+                        "volcano, volcano-run, balance, balance-run, dry-castle, dry-castle-run, scuttle, scuttle-run, "
+                        "moray, moray-run, "
                         "ice-gate, "
                         "shaft, "
                         "shortcut "
@@ -417,7 +420,8 @@ struct Options {
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
-                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|"
+                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
+                       "run|"
                        "ice-"
                        "gate|shaft|"
                        "shortcut|"

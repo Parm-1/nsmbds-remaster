@@ -1600,7 +1600,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
                     !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->whirlpools.size() + room->walkers.size() + room->koopas.size() +
+                    room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
                     (room->crusherArena() ? 12 : 0) + room->mushrooms.size() + room->heightMushrooms.size() +
                     room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
@@ -4442,9 +4442,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (view.wipePhase() == g3::Camera::blackPhase) {
         return visible;
     }
-    auto add = [this, originX = float(view.x), originY = float(view.y)](const g3::Actor &pose, const Body &b,
-                                                                        float sign, float depth, float reach = 20,
-                                                                        unsigned palette = 0) {
+    auto add = [this, wrap = stage.room().wrapMask != -1, originX = float(view.x),
+                originY = float(view.y)](const g3::Actor &pose, const Body &b, float sign, float depth,
+                                         float reach = 20, unsigned palette = 0) {
         float x = float(b.x) / Body::unit - originX;
         if (x < -reach || x > 256 + reach) {
             return;
@@ -4454,6 +4454,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(pose);
             draw.anchor = {x, y, sign, depth};
             draw.paletteShift += palette;
+            // Repeat only poses intersecting an edge. Keep the terrain,
+            // camera, HUD and full-width lava in one screen's coordinates.
+            if (wrap && (x < reach || x > 256 - reach)) {
+                auto copy = draw;
+                copy.anchor[0] += x < reach ? 256 : -256;
+                visible.push_back(copy);
+            }
         }
     };
     auto &p = stage.player;
@@ -5248,7 +5255,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             visible.push_back(flap);
         }
     }
-    auto wave = [&](g3::Actor surface, const WaveParameters &params, int y, unsigned tick) {
+    auto wave = [&](g3::Actor surface, const WaveParameters &params, float y, unsigned tick) {
         int left = (int(view.x) - 1) & ~15;
         surface.anchor = {float(left - int(view.x)), float(y), 1, 0.08f};
         surface.turn = {std::int16_t(left * params.firstX - tick * params.firstRate),
@@ -5257,8 +5264,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         visible.push_back(surface);
     };
     if (stage.hasLavaOrSwitches()) {
-        if (auto lava = stage.room().lava) {
-            int y = *lava - 2 - int(view.y);
+        if (stage.room().lava) {
+            float y = stage.lavaHeight / float(Body::unit) - 2 - float(view.y);
             if (y < 196 && y >= -32) {
                 wave(castle->surface, lavaWave, y, stage.ticks + 1);
             }

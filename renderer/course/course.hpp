@@ -35,6 +35,16 @@ struct Course {
     g3::Terrain terrain{};
     int left, top, width, height, spawnX, spawnY;
     unsigned objects;
+    // CourseScene::InitWrapLevel. The one-screen case uses a single
+    // fixed12 mask for both directions, including fractional positions.
+    int wrapMask = -1;
+    int horizontalDistance(int delta) const {
+        if (wrapMask != -1) {
+            int half = (wrapMask + 1) / 2;
+            delta = ((delta + half) & wrapMask) - half;
+        }
+        return std::abs(delta);
+    }
     std::uint16_t startTime = 0;
     Address address{};
     bool openingCourse() const {
@@ -195,6 +205,9 @@ struct Course {
     }
     bool squareRoom() const {
         return secondTower() && address.area == 1 && viewId == 1;
+    }
+    bool volcanoShaft() const {
+        return address.world == 8 && address.course == 6 && address.area == 1;
     }
     bool balanceHall() const {
         return address.world == 8 && address.course == 5 && address.area == 1;
@@ -374,6 +387,7 @@ struct Course {
         bool winged = false;
     };
     std::vector<WalkerSpawn> walkers;
+    std::optional<Spawn> walkerPipe; // left-facing GoombaOrBombheiCreator
     std::vector<Spawn> seesaws, launchers, whomps, posts;
     struct BoneSpawn {
         int x, y;
@@ -403,7 +417,7 @@ struct Course {
     };
     Follow walking{96, 136}, launching{64, 128};
     bool towerShaft() const {
-        return width == 256 && height > 192 && !stones.empty();
+        return width == 256 && height > 192 && (!stones.empty() || volcanoShaft());
     }
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
@@ -775,6 +789,7 @@ struct Course {
     };
     std::vector<Rope> ropes;
     std::optional<int> lava, poison;
+    int lavaSpeed = 0; // Fixed12 rise per tick for ungated lava.
     std::vector<Spawn> rollingLogs;
     bool hasPlantShots() const {
         return !shootingPoses.empty() || shootingPipes;
@@ -804,7 +819,7 @@ struct Course {
         bool vertical = false;
         bool horizontal = false;
         bool buzzy = false;
-        bool accelerateLeft = false;
+        bool accelerateLeft = false, faceRight = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {

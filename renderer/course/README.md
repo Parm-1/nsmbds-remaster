@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-5-balancing-platforms) clears 44 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and seven in World 8. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 42 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-6-volcano) clears 45 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and eight in World 8. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 41 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -24,7 +24,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The normal castle exit leads to [World 8-1](#world-8-1-graveyard) at node 1, followed by [8-2](#world-8-2-cistern) at node 2, the [first tower](#world-8-first-tower) at node 3, [8-3](#world-8-3-moray) at node 4, [8-4](#world-8-4-scuttlebugs) at node 5, the [first castle](#world-8-first-castle) at node 6 and [8-5](#world-8-5-balancing-platforms) at node 7. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The normal castle exit leads to [World 8-1](#world-8-1-graveyard) at node 1, followed by [8-2](#world-8-2-cistern) at node 2, the [first tower](#world-8-first-tower) at node 3, [8-3](#world-8-3-moray) at node 4, [8-4](#world-8-4-scuttlebugs) at node 5, the [first castle](#world-8-first-castle) at node 6, [8-5](#world-8-5-balancing-platforms) at node 7 and [8-6](#world-8-6-volcano) at node 8. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1361,6 +1361,19 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 8-6 volcano
+
+Start with `--play --course 8-6`. Walk left through the edge of the starting alcove to appear on the right. Press Down on a pipe cannon to enter it. The first shot lands above the first Star Coin. Keep the mushroom near the checkpoint to ground-pound through the three rows of bricks over the second coin. Spin up the shaft, enter the third coin pocket from below and use the vertical cannon to reach the flag room.
+
+| Replay | Ticks | Coins | Total Star Coins | Time bonus |
+| --- | ---: | ---: | ---: | ---: |
+| `volcano` | 3,798 | 5 | 3 | 16,350 |
+| `volcano-run` | 200,801 | 70 | 41 | 16,350 |
+
+The [course wrap flag](../../src/ov052/course_scene_upper_file_setup.cpp) enables a 256-pixel horizontal mask in the shaft. The renderer repeats actors that cross an edge. The terrain, HUD and lava each draw once. [Rising lava](../../src/ov054/surface.cpp) moves one eighth of a pixel per tick and follows the camera when the player climbs faster. [The pipe below the checkpoint](../../src/ov022/goomba_or_bombhei_creator.cpp) emits walkers until the lava reaches it.
+
+[Core tests](core_tests.cpp) cover the climb, the overhead transfer and death before and after the checkpoint. The replay exercises the left-facing cannon offset in wrapping rooms. Other cannon rooms retain their previous alignment. The route excludes optional map encounters and does not establish frame-by-frame timing against a DS.
 
 ### World 8-5 balancing platforms
 
