@@ -3946,6 +3946,53 @@ static void irisDamage() {
     CHECK(transition(*terrain, 16, 15) == expected);
 }
 
+// A one-pixel pan seeds the foreground window. Compare the first
+// stationary animation at every alignment against a fresh cell scan.
+static void stationaryAfterPan() {
+    auto t = std::make_unique<g3::Terrain>();
+    t->panels[1][0] = 14; // coin
+    t->panels[1][1] = 6;  // brick
+    t->panels[1][2] = 2;  // question
+    t->panels[1][3] = 16;
+    for (unsigned y : {255u, 0u, 10u, 11u}) {
+        for (unsigned x : {495u, 496u, 497u, 511u, 0u, 1u, 15u}) {
+            t->cells[y][x] = 1;
+        }
+    }
+    FrameChanges moving(*t), scan(*t);
+    auto compare = [&](g3::Camera view) {
+        scan.updateScene(view, {}, true);
+        for (unsigned option : {2u, 10u, 42u}) {
+            view.options = option;
+            bool changed = moving.updateScene(view, {}, false);
+            CHECK(scan.updateScene(view, {}, false) == changed);
+            CHECK(scan.sceneryRows() == moving.sceneryRows());
+            CHECK(scan.sceneryDamage().tiles == moving.sceneryDamage().tiles);
+        }
+    };
+    // Start near both map seams and reach the last cell of a window.
+    for (unsigned x : {495u, 496u, 511u}) {
+        for (unsigned offset = 0; offset < 16; ++offset) {
+            g3::Camera view{x * 16 + offset, 255 * 16 + offset, 12, 0};
+            moving.updateScene({view.x - 1, view.y - 1, 12, 0}, {}, true);
+            moving.updateScene(view, {}, false);
+            compare(view);
+        }
+    }
+    // Change one former blank and one former animated cell under the camera.
+    t->cells[0][0] = 0;
+    t->cells[0][3] = 1;
+    g3::Camera view{511 * 16 + 15, 255 * 16 + 15, 12, 0};
+    moving.updateScene(view, {}, true);
+    compare(view);
+    --view.x;
+    moving.updateScene(view, {}, false);
+    compare(view);
+    view.x = 224;
+    moving.updateScene(view, {}, false);
+    compare(view);
+}
+
 static void animationEdges() {
     auto t = std::make_unique<g3::Terrain>();
     // Exercise both axes at the wrap, including the partial 17th
@@ -11964,6 +12011,7 @@ int main(int argc, char **argv) {
     coveredScroll();
     irisDamage();
     animationEdges();
+    stationaryAfterPan();
     counterDamage();
     floorProbes();
     pickupAreas();

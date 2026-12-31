@@ -5,6 +5,7 @@
 #include "models.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <optional>
 
@@ -166,6 +167,9 @@ class FrameChanges {
             // the first sixteen in groups unless the map wraps.
             int firstX = -int(next.x & 15);
             unsigned col = (next.x >> 4) & 511;
+            auto indexed = pan.animationRows(next.x, next.y);
+            // Two bits per panel, including the partial seventeenth column.
+            auto columns = (std::uint64_t{1} << (firstX ? 34 : 32)) - 1;
             for (int y = -int(next.y & 15); y < 192; y += 16) {
                 const auto &row = pan.source().cells[((next.y + y) >> 4) & 255];
                 auto visit = [&](int x, unsigned id) {
@@ -182,7 +186,14 @@ class FrameChanges {
                         }
                     }
                 };
-                if (col <= 496) {
+                if (indexed.row) {
+                    auto bits = (*indexed.row++ >> indexed.shift) & columns;
+                    while (bits) {
+                        unsigned i = std::countr_zero(bits) / 2;
+                        visit(firstX + int(i) * 16, row[(col + i) & 511]);
+                        bits &= bits - 1;
+                    }
+                } else if (col <= 496) {
                     for (unsigned i = 0; i < 16; i += 4) {
                         // Zero cells are safe to skip only when panel zero is static.
                         std::uint64_t cells;

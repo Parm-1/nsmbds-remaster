@@ -93,6 +93,9 @@ class PanDamage {
     Footprints<Window, false> occupancy;
     Footprints<Window, true> fillTiles;
     Window stripEdges, stripPair;
+    // One bit per cell in even positions. Keep the same two-bit
+    // stride as the four packed panel pairs used to build this window.
+    std::array<std::uint64_t, 17> animated;
     bool hasStrips = false;
 
     bool transparent(unsigned address) const {
@@ -669,7 +672,7 @@ class PanDamage {
                 }
                 mask |= stripBit << r;
             }
-            ink[id] = mask;
+            ink[id] = mask | (std::uint64_t(animations[id] != 0) << 48);
         }
         for (unsigned id = 0; id < ink.size(); ++id) {
             constexpr unsigned candidates = solidBit | stripBit | (stripBit << 1);
@@ -709,7 +712,7 @@ class PanDamage {
         for (unsigned y = 0; y < 17; ++y) {
             const auto &cells = terrain->cells[(row + y) & 255];
             std::uint64_t upper = 0, lower = 0, topFill = 0, bottomFill = 0;
-            std::uint64_t topStrip = 0, bottomStrip = 0;
+            std::uint64_t topStrip = 0, bottomStrip = 0, moving = 0;
             // The cache starts on a four-cell boundary, so a group
             // of four cannot straddle the right edge of the cell map.
             for (unsigned x = 0; x < 32; x += 4) {
@@ -725,9 +728,11 @@ class PanDamage {
                     topFill |= std::uint64_t(std::uint8_t(block >> 16)) << (2 * x);
                     bottomFill |= std::uint64_t(std::uint8_t(block >> 24)) << (2 * x);
                     topStrip |= std::uint64_t(std::uint8_t(block >> 32)) << (2 * x);
-                    bottomStrip |= (block >> 40) << (2 * x);
+                    bottomStrip |= std::uint64_t(std::uint8_t(block >> 40)) << (2 * x);
+                    moving |= (block >> 48) << (2 * x);
                 }
             }
+            animated[y] = moving;
             occupancy.single[2 * y] = upper;
             occupancy.single[2 * y + 1] = lower;
             fillTiles.single[2 * y] = topFill;
@@ -814,6 +819,18 @@ class PanDamage {
 public:
     const g3::Terrain &source() const {
         return *terrain;
+    }
+
+    struct AnimatedCells {
+        const std::uint64_t *row = nullptr;
+        unsigned shift = 0;
+    };
+    // A large step can leave the window. Any cell edit retires the index.
+    AnimatedCells animationRows(unsigned x, unsigned y) const {
+        if (!haveWindow || x - originX > 256 || y - originY > 80) {
+            return {};
+        }
+        return {animated.data() + (y - originY) / 16, 2 * ((x - originX) / 16)};
     }
 
     // Do a fresh classification on explicit re-entry to the same

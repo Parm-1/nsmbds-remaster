@@ -437,6 +437,17 @@ If only the distant layer scrolls while the camera rests, the tracker caches a 9
 
 The generated wall test holds a moving gradient behind an opaque wall for 32 frames, then exposes the rightmost eight tile columns for another 32 frames. It checks 31 retained images, two full submissions and 31 updates of 192 tiles. That totals 7,488 terrain workgroups against 49,152 for full redraws. The Vulkan test compares every RGBA byte at 1× and 4×. These counts describe this synthetic scene only. Gameplay timing and device power require separate measurements.
 
+#### Animated panels after the camera stops
+
+When the camera pans, the [foreground tracker](pan_damage.hpp) already reads the cells in a 32 × 17 window. It now records which cells contain animated coins, bricks or question blocks in 17 additional 64-bit words (136 bytes). On the first stationary animation change, [frame preparation](frame_changes.hpp) visits just those cells. The renderer still clips each 8 × 8 character separately. A cell edit invalidates the index. A view outside the window uses the original scan, as does a tileset with an animated panel zero.
+
+The [edge tests](core_tests.cpp) compare both paths across map seams, cell edits and camera jumps. The 37-course replay produced identical camera values, redraw decisions, masks, projections and actor lists with near-layer masking enabled and disabled. On Linux x86-64, GCC 14 Release and Callgrind measured the following instruction counts for simulation and CPU scene preparation, including the work to build the index. Loading and Vulkan were excluded.
+
+| Replay | [d51925f](https://github.com/Parm-1/nsmbds-remaster/commit/d51925fb904b5228b037afccb4279554afd7e1d4) | With index | Change |
+| --- | ---: | ---: | ---: |
+| `spin-cliffs-run` | 637,688,366 | 630,936,451 | −1.06% |
+| `tank-castle-run` | 657,857,098 | 650,927,250 | −1.05% |
+
 #### Skipping transparent near backgrounds
 
 The [terrain shader](../shaders/terrain.comp) can skip the near background on a tile even when the tile needs a redraw. For example, an actor moving over a gap in the near scenery can reveal the distant layer directly. A tile can skip both foreground and near-layer reads.
