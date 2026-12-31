@@ -118,6 +118,12 @@ struct Course {
     bool skipperRoom() const {
         return address.world == 3 && address.course == 9 && address.area == 2;
     }
+    bool tankHall() const {
+        return address.world == 6 && address.course == 11 && address.area == 1;
+    }
+    bool tankRoom() const {
+        return address.world == 6 && address.course == 11 && address.area == 2;
+    }
     bool ironHall() const {
         return address.world == 2 && address.course == 9 && address.area == 1;
     }
@@ -181,8 +187,8 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || peteyRoom() || liftTower() ||
+               spikeTower() || lavaTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -192,7 +198,8 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || spikeTower() || lavaTower() || peteyRoom();
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || spikeTower() || lavaTower() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -297,6 +304,7 @@ struct Course {
         std::array<std::vector<Contact>, 5> clips;
     };
     std::optional<SkipperArena> skipperArena;
+    std::optional<CastleArena> tankArena;
     struct Snowfield {
         struct Drift {
             int x, y;
@@ -405,7 +413,7 @@ struct Course {
     size_t bulletCapacity() const {
         // Cannons stop at ten active shots. A creator can fire again
         // after 240 ticks, before its previous shot leaves the view.
-        return (batteries.empty() ? 0 : 10) + 2 * bulletZones.size();
+        return (batteries.empty() && !tankArena ? 0 : 10) + 2 * bulletZones.size();
     }
     struct PlantRim {
         int x, y;
@@ -695,6 +703,8 @@ struct Course {
     std::optional<RedRing> ring;
     struct Stone {
         Stone(int x, int y, unsigned settings);
+        Stone(int x, int y, unsigned settings, bool vertical);
+        int maxSpeed = 0; // Fixed12. Zero selects the damaging edge mover's timed path.
         int x, y, width, height, dx, dy; // pixels, origin and full travel
         unsigned spikes, scan;
         enum Edge : unsigned { Top = 1, Bottom = 2, Right = 4, Left = 8 };

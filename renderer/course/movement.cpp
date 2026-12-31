@@ -319,8 +319,8 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
 }
 bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
-           (petey.phase == Petey::Victory || skipper.phase == Skipper::Victory || boss.phase == TowerBoss::Gone ||
-            castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
+           (tank.phase == Tank::Victory || petey.phase == Petey::Victory || skipper.phase == Skipper::Victory ||
+            boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
             (course->goal && !course->goal->secret));
 }
 
@@ -396,8 +396,8 @@ void Stage::place(const Course::Entrance *entry) {
     // including respawns and same-area transfers.
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
-    roomRules.encounter = course->towerBoss || course->bridge || course->peteyArena || course->skipperArena ||
-                          course->sandArena || !course->chomps.empty();
+    roomRules.encounter = course->towerBoss || course->bridge || course->tankArena || course->peteyArena ||
+                          course->skipperArena || course->sandArena || !course->chomps.empty();
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
@@ -442,6 +442,13 @@ void Stage::place(const Course::Entrance *entry) {
         snow.reset(*course->snow, retryRoom != nullptr);
     } else if (!snow.drifts.empty()) {
         snow = {};
+    }
+    tank = {};
+    if (const auto &room = course->tankArena) {
+        tank.phase = Tank::Approach;
+        tank.body = {room->home.x * unit, room->home.y * unit};
+        tank.left = room->left;
+        tank.bombs.reserve(4);
     }
     petey = {};
     if (const auto &room = course->peteyArena) {
@@ -872,7 +879,8 @@ void Stage::place(const Course::Entrance *entry) {
     if (!dryBones.empty()) {
         advanceBones(viewOrigin().y, false);
     }
-    if ((roomRules.sewer || roomRules.battery || course->mummyRoom() || course->skipperRoom() || course->peteyRoom()) &&
+    if ((roomRules.sewer || roomRules.battery || course->mummyRoom() || course->skipperRoom() || course->peteyRoom() ||
+         course->tankRoom()) &&
         entry && !entry->slideEntry()) {
         facing = at.x <= course->left + course->width / 2 ? 1 : -1;
         cameraX = at.x - 128;
@@ -1068,9 +1076,9 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
         door.entering = true;
         door.house =
             course->winterHouse() || course->ghostHouse() || course->ghostSideRoom() || course->ghostStairwell();
-        door.drop = (roomRules.battery && destination->mummyRoom()) ||
-                    (course->skewerHall() && destination->skipperRoom()) ||
-                    (course->iceCastleHall() && destination->peteyRoom());
+        door.drop =
+            (roomRules.battery && destination->mummyRoom()) || (course->skewerHall() && destination->skipperRoom()) ||
+            (course->iceCastleHall() && destination->peteyRoom()) || (course->tankHall() && destination->tankRoom());
         door.passage = door.drop || (course->ironHall() && destination->batteryHall());
         door.bridge = destination->bridge.has_value();
         door.arena = door.bridge || destination->towerBoss.has_value();
@@ -1868,7 +1876,8 @@ void Stage::advanceDoor() {
         door.passage = passage;
         door.house = house;
         door.paired = paired;
-        door.drop = passage && (course->mummyRoom() || course->skipperRoom() || course->peteyRoom());
+        door.drop =
+            passage && (course->mummyRoom() || course->skipperRoom() || course->peteyRoom() || course->tankRoom());
         door.bridge = course->bridge.has_value();
         door.arena = door.bridge || course->towerBoss.has_value();
         door.exitWait = door.arena ? 77 : door.passage ? 74 : Door::reveal;
@@ -5015,12 +5024,49 @@ Course::Stone::Stone(int x, int y, unsigned settings) : x(x), y(y) {
     cycle = 2 * duration + low + high;
 }
 
+// The ungated HorizontalMover and VerticalMover use the same nine-part
+// faces and bounds as an unspiked block, with a different velocity law.
+Course::Stone::Stone(int x, int y, unsigned settings, bool vertical)
+    : maxSpeed((vertical ? gVerticalMoverMaxSpeeds : gHorizontalMoverMaxSpeeds)[(settings >> 24) & 1]), x(x), y(y),
+      width(16 * std::max(2, int(settings & (vertical ? 7 : 15)) + 1)), height(16 << ((settings >> 12) & 3)), dx(0),
+      dy(0), spikes(0), scan(0), ramp(0), step(0), duration(0), reverse(0), cycle(0) {
+    int travel = (settings >> 8 & 15) * 16;
+    if (settings & 0x10000) {
+        travel = -travel;
+    }
+    (vertical ? dy : dx) = vertical ? -travel : travel;
+}
+
 bool Course::Stone::intersects(int left, int top, int right, int bottom) const {
     return x + std::min(0, dx) < right && x + std::max(0, dx) + width > left && y + std::min(0, dy) < bottom &&
            y + std::max(0, dy) + height > top;
 }
 
 void MovingStone::travel(const Course::Stone &s, unsigned tick) {
+    if (s.maxSpeed) {
+        // These platforms start at the placed endpoint when they enter
+        // the active window. Clamp before reversing, even on a short trip.
+        if (phase < 0) {
+            x = s.x * unit;
+            y = s.y * unit;
+            phase = 0;
+            return;
+        }
+        int &pos = s.dx ? x : y;
+        int start = (s.dx ? s.x : s.y) * unit;
+        int end = start + (s.dx + s.dy) * unit;
+        int target = phase ? start : end;
+        int remaining = std::abs(target - pos);
+        int edge = std::min(std::abs(start - pos), std::abs(end - pos));
+        int speed = std::min((edge >> 4) + 0x200, s.maxSpeed);
+        if (remaining <= speed) {
+            pos = target;
+            phase ^= 1;
+        } else {
+            pos += pos < target ? speed : -speed;
+        }
+        return;
+    }
     x = s.x * unit;
     y = s.y * unit;
     if (!s.dx && !s.dy) {
@@ -9037,6 +9083,15 @@ bool Stage::advanceEncounter(Controls input) {
         }
         return true;
     }
+    if (!deathTicks && tank.locksPlayer()) {
+        held = input.jump;
+        runHeld = input.run;
+        tankSequence();
+        if (tank.phase == Tank::Victory && tank.frame >= 20 && remaining) {
+            goal.timeBonus += drainTime(remaining);
+        }
+        return true;
+    }
     if (!deathTicks && petey.locksPlayer()) {
         held = input.jump;
         runHeld = input.run;
@@ -9167,8 +9222,9 @@ void Stage::step(Controls input) {
     }
     // CourseScene runs its clock during a model change, even while the
     // player and world animations are held. Zero at entry means untimed.
-    bool clockHeld = roomRules.encounter && (petey.holdsClock() || skipper.holdsClock() || worm.holdsClock() ||
-                                             boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
+    bool clockHeld =
+        roomRules.encounter && (tank.holdsClock() || petey.holdsClock() || skipper.holdsClock() || worm.holdsClock() ||
+                                boss.holdsClock() || (boss.phase == TowerBoss::Intro && player.grounded));
     if (!firstStep && !deathTicks && remaining && !clockHeld) {
         remaining = std::max(0, remaining - timerStep);
         if (!remaining) {
@@ -10169,9 +10225,15 @@ void Stage::step(Controls input) {
         cameraX = std::clamp(old.x, p.column() - 120, p.column() - 80);
         cameraY = std::clamp(old.y, p.row() - 105, p.row() - 75);
     }
-    // All three castle fights run after the camera step. Use the
+    // Castle fights run after the camera step. Use the
     // room flag first so ordinary rooms skip their phase checks.
     if (roomRules.encounter) {
+        if (tank.phase != Tank::Absent) {
+            advanceTank(before, diving);
+            if (deathTicks || transform || tank.locksPlayer()) {
+                return;
+            }
+        }
         if (petey.phase != Petey::Absent) {
             advancePetey(before, diving);
             if (deathTicks || transform || petey.locksPlayer()) {

@@ -28,6 +28,21 @@ for name, coins, form, lives, pipes, stars, mask, bonus in (
         raise AssertionError('Accepted the starting view as the flag room')
 
 
+# Only the coin and life counters carry over to the tank's local result.
+for name, coins, lives, stars in [('tank-castle', '26', '0', '1'), ('tank-castle-run', '53', '8', '29')]:
+    result = dict(player='941,496', coins=coins, stomps='11', deaths='0', form='small', bonus_lives=lives,
+                  cleared='1', final_course='6-11', final_area='2', final_view='0', pipes='0',
+                  total_star_coins=stars, star_mask='2', goal_points='0', goal_one_up='0',
+                  checkpoint='1', seconds='0', time_bonus='20400', doors='2', side_exits='0')
+    assert check_course_result(name, result)[-2:] == ('0', '20400')
+    try:
+        check_course_result(name, dict(result, stomps='1'))
+    except SystemExit as error:
+        assert 'Unexpected' in str(error)
+    else:
+        raise AssertionError('Accepted an incomplete castle stomp count')
+
+
 # A ratio of medians would show a decrease here, even though most
 # pairs took longer. Keep the original pairings and exclude ties from wins.
 assert paired_times([1, 8, 16], [2, 12, 4]) == (0.5, 1)
@@ -295,14 +310,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'spin-cliffs-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'tank-castle-run')
 except ValueError:
     pass
 else:
@@ -534,6 +549,9 @@ assert len(whirlpool) == 8357 and whirlpool_run == lava_tower_run + whirlpool
 spin_cliffs = route('spin-cliffs')
 spin_cliffs_run = route('spin-cliffs-run')
 assert len(spin_cliffs) == 6157 and spin_cliffs_run == whirlpool_run + spin_cliffs
+tank_castle = route('tank-castle')
+tank_castle_run = route('tank-castle-run')
+assert len(tank_castle) == 5615 and tank_castle_run == spin_cliffs_run + tank_castle
 assert tower6_run[127212 + 3129:127212 + 3938] == tower6[2687:3496]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
@@ -665,6 +683,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('lava-tower', '6-10', 6744, lava_tower),
                                     ('whirlpool', '6-5', 8357, whirlpool),
                                     ('spin-cliffs', '6-6', 6157, spin_cliffs),
+                                    ('tank-castle', '6-11', 5615, tank_castle),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -753,6 +772,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (lava_tower, 0x58f68f16), (lava_tower_run, 0x160d09c3),
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
+                       (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

@@ -377,7 +377,8 @@ struct Controls {
                tick == skipperRunTicks || tick == snowRunTicks || tick == frostRunTicks || tick == tower5RunTicks ||
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
-               tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks;
+               tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
+               tick == spinCliffsRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3156,6 +3157,13 @@ struct Controls {
     static Controls spinCliffsRun(unsigned t) {
         return t < whirlpoolRunTicks ? whirlpoolRun(t) : spinCliffs(t - whirlpoolRunTicks);
     }
+    // World 6 Castle. Cross the lava, climb the moving ledges, then
+    // bounce up the three-deck volley to hit the pilot and take the key.
+    static constexpr unsigned tankTicks = 5615, tankRunTicks = spinCliffsRunTicks + tankTicks;
+    static Controls tank(unsigned tick);
+    static Controls tankRun(unsigned t) {
+        return t < spinCliffsRunTicks ? spinCliffsRun(t) : tank(t - spinCliffsRunTicks);
+    }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -4094,6 +4102,38 @@ struct Snowfield {
     void control(Controls &, bool grounded);
 };
 
+struct Tank {
+    enum Phase { Absent, Approach, Intro, Fight, Sweep, Defeat, Key, Victory } phase = Absent;
+    enum Pilot { Hidden, Jump, Land, Aim, Throw, Hurt, Duck } pilot = Hidden;
+    struct Bomb : Body {
+        unsigned fuse;
+    };
+    Body body, mole, key;
+    std::vector<Bomb> bombs;
+    unsigned frame = 0, age = 0, damage = 0, tier = 0, reload = 0, cooldown = 0;
+    unsigned wheel = 0, random = 1, onTop = 0;
+    int left = 0, facing = 1, shotSide = 1;
+    std::array<unsigned, 3> firing{};
+    bool locksPlayer() const {
+        return phase == Intro || phase == Victory;
+    }
+    bool holdsClock() const {
+        return locksPlayer() || phase == Defeat || phase == Key;
+    }
+    bool exposed() const {
+        return pilot == Jump || pilot == Land || pilot == Aim || pilot == Throw;
+    }
+    int deck(unsigned index) const;
+    void start(Phase next) {
+        phase = next;
+        frame = 0;
+    }
+    void act(Pilot next) {
+        pilot = next;
+        age = 0;
+    }
+};
+
 struct Petey {
     enum Phase {
         Absent,
@@ -4331,6 +4371,8 @@ class Stage {
     void bridgeSequence();
     void wormSequence();
     void sealCastle(const Course::CastleArena &room, unsigned t);
+    void tankSequence();
+    void advanceTank(const Body &before, bool diving);
     void peteySequence();
     void advancePetey(const Body &, bool diving);
     void skipperSequence();
@@ -4553,6 +4595,7 @@ public:
     CastleBoss castle;
     SandWorm worm;
     Petey petey;
+    Tank tank;
     Skipper skipper;
     Snowfield snow;
     GoalState goal;

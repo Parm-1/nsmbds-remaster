@@ -1380,8 +1380,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     int maxBend = 0;
     bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
          ledges = false, missiles = false, nets = false;
-    bool wormFight = false, peteyFight = false, waterFight = false, hasSkewers = false, hasTilt = false,
-         hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
+    bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
+         hasTilt = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false;
@@ -1449,6 +1449,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
             peteyFight |= bool(room->peteyArena);
+            tankFight |= room->tankArena.has_value();
+            bossDoor |= room->tankHall();
             waterFight |= room->skipperArena.has_value();
             if (room->bridge) {
                 bridgeFight = true;
@@ -2046,7 +2048,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight) {
+    if (fight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight || tankFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -2069,7 +2071,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || wormFight || waterFight || peteyFight) {
+    if (fight || bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
         auto sample = [&](unsigned clip, unsigned key) {
@@ -2161,7 +2163,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (wormFight || waterFight || peteyFight) {
+    if (wormFight || waterFight || peteyFight || tankFight) {
         Model key(gpu, cart.file(FILE_ENEMY_KOOPA_KEY_NSBMD), 0, 0x5ce00, 0x17600);
         Pose drop(Pose::View::Front);
         drop.send(0x13, 0);
@@ -3178,6 +3180,89 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         for (unsigned i = 0; i < WhompPatrol::walkFrames; ++i) {
             bake(Whomp::poseCount + i, 3, i);
         }
+    }
+    if (tankFight) {
+        auto &set = *(tankModels = std::make_unique<TankModels>());
+        // All three body models have an identical TEX0. The tires use
+        // its second image and palette. Share those uploads and selectors.
+        constexpr unsigned files[]{FILE_ENEMY_BODY_1_NSBMD, FILE_ENEMY_BODY_2_NSBMD, FILE_ENEMY_BODY_3_NSBMD};
+        auto bank = Model::upload(gpu, cart.file(files[0]), 0xdc00, 0x2b00);
+        auto clips = Resource{cart.file(FILE_ENEMY_CHOROTANK_NSBCA)}.at(20);
+        constexpr unsigned parents[]{0, 0, 0};
+        for (unsigned i = 0; i < 3; ++i) {
+            Model model(cart.file(files[i]), 0, bank);
+            auto &frames = set.decks[i];
+            // One idle pose, then one frame for each firing key.
+            auto bake = [&](Pose &pose) {
+                unsigned first = i ? 0 : 1;
+                model.shape(pose, 1, first ^ 1, 1);
+                pose.environmentMap(16);
+                model.shape(pose, 1, first, 2, 0x80030000);
+                model.shape(pose, 2, 2, 1);
+                pose.environmentMap(16);
+                model.shape(pose, 2, 3, 0, 0x80030000);
+                return cache.append(pose, 1.f);
+            };
+            frames.resize(21);
+            auto poses = std::span(frames);
+            bakeClip(poses.first(1), clips.item(2 + i), Pose::View::Flag, parents, true, bake);
+            bakeClip(poses.subspan(1), clips.item(5 + i), Pose::View::Flag, parents, true, bake);
+        }
+        Model tire(cart.file(FILE_ENEMY_TIRE_NSBMD), 0, bank);
+        // The tire display list restores three joint slots inside one
+        // strip. Fill all three before drawing. Each cached pose combines
+        // the axle and wheels and shares the body texture bank.
+        for (unsigned step = 0; step < set.wheels.size(); ++step) {
+            Pose pose(Pose::View::Flag);
+            auto root = tire.mdl.at(64).item(0, 0);
+            for (unsigned offset : {4, 8, 12}) {
+                pose.send(0x1c, root.word(offset));
+            }
+            pose.send(0x13, 0);
+            auto [cosine, sine] = fixedTurn(step * 0x800);
+            for (unsigned i = 1; i <= 3; ++i) {
+                pose.send(0x14, 0);
+                auto node = tire.mdl.at(64).item(i, 0);
+                for (unsigned offset : {4, 8, 12}) {
+                    pose.send(0x1c, node.word(offset));
+                }
+                for (int v : {4096, 0, 0, 0, int(cosine), int(sine), 0, -int(sine), int(cosine)}) {
+                    pose.send(0x1a, v);
+                }
+                // Each wheel has an authored -90 degree Z pivot. Its
+                // axle lies on local Y. Turn it onto the tank's X axis
+                // before applying the drive rotation from ov019.
+                for (int v : {0, -4096, 0, 4096, 0, 0, 0, 0, 4096}) {
+                    pose.send(0x1a, v);
+                }
+                pose.send(0x13, i);
+            }
+            tire.shape(pose, 0, 0, 1);
+            tire.shape(pose, 1, 1, 1);
+            set.wheels[step] = cache.append(pose, 1.f);
+        }
+        Model pilot(gpu, cart.file(FILE_ENEMY_CHOROPU_NSBMD), 0, 0xe500, 0x3060);
+        auto actions = Resource{cart.file(FILE_ENEMY_CHOROPU_NSBCA)}.at(20);
+        constexpr unsigned joints[]{0, 0, 0, 0, 3, 4, 0};
+        for (unsigned i : {0u, 1u, 4u, 6u, 7u}) {
+            auto clip = actions.item(i);
+            auto &frames = set.pilot[i];
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Walker, joints, true, [&](Pose &p) {
+                pilot.shape(p, 0, 0, 0);
+                return cache.append(p, 1.f);
+            });
+        }
+        auto raw = unpack(cart.file(0x4d1).subspan(4));
+        auto motion = unpack(cart.file(0x4d0).subspan(4));
+        Model bomb(gpu, raw, 0, 0xe900, 0x3230);
+        constexpr unsigned feet[]{0, 0, 0, 0, 0, 0};
+        bakeClip(set.bomb, Resource{motion}.at(20).item(0), Pose::View::Walker, feet, true, [&](Pose &p) {
+            bomb.shape(p, 0, 0, 0);
+            bomb.shape(p, 0, 1, 0);
+            bomb.shape(p, 1, 2, 0);
+            return cache.append(p, 1.f);
+        });
     }
     if (peteyFight) {
         // 4x4 selectors occupy 0x23000..0x237ff in slot 1.
@@ -4205,6 +4290,55 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
             return true;
         };
+        if (const auto &room = stage.room().tankArena) {
+            const auto &s = stage.tank;
+            if (!castleScene(s, room->marker) && s.phase != Tank::Approach &&
+                !(s.phase == Tank::Intro && s.frame < 183)) {
+                const auto &set = *tankModels;
+                bool defeat = s.phase == Tank::Defeat;
+                if (!defeat || s.frame < 96) {
+                    add(set.wheels[(s.wheel >> 11) & 31], s.body, 1, 0.52f, 40);
+                    for (unsigned i = 0; i <= s.tier; ++i) {
+                        int dir = i == 1 && s.phase == Tank::Sweep ? -s.shotSide : s.shotSide;
+                        unsigned f = s.firing[i] ? 1 + (40 - s.firing[i]) / 2 : 0;
+                        auto deck = set.decks[i][f];
+                        Body pos{s.body.x, s.deck(i)};
+                        if (defeat) {
+                            int t = s.frame;
+                            pos.x += (int(i) - 1) * t * Body::unit;
+                            pos.y += t * (t * 0x100 - 0x4000);
+                            deck.rotateZ = true;
+                            deck.turn = fixedTurn(t * (i == 1 ? -0x300 : 0x380));
+                        }
+                        add(deck, pos, -dir, 0.5f, 52);
+                    }
+                }
+                if (s.pilot != Tank::Hidden && (!defeat || s.frame < 92)) {
+                    unsigned clip = s.pilot == Tank::Jump    ? 0
+                                    : s.pilot == Tank::Land  ? 1
+                                    : s.pilot == Tank::Aim   ? 4
+                                    : s.pilot == Tank::Throw ? 6
+                                                             : 7;
+                    auto &frames = set.pilot[clip];
+                    unsigned t = s.age / 2;
+                    add(frames[clip == 4 ? t % frames.size() : std::min<size_t>(t, frames.size() - 1)], s.mole,
+                        s.facing, 0.42f, 30);
+                    if (s.pilot == Tank::Throw && s.age < 48) {
+                        add(set.bomb[0], {s.mole.x, s.mole.y - 16 * Body::unit}, -s.facing, 0.41f);
+                    }
+                }
+                for (const auto &b : s.bombs) {
+                    if (b.fuse <= 12) {
+                        for (int dir : {-1, 1}) {
+                            add(shot[(b.fuse >> 1) & 3],
+                                {b.x + dir * int(12 - b.fuse) * Body::unit, b.y - 8 * Body::unit}, dir, 0.4f);
+                        }
+                    } else {
+                        add(set.bomb[(b.fuse / 2) % set.bomb.size()], b, b.vx > 0 ? -1 : 1, 0.4f);
+                    }
+                }
+            }
+        }
         if (const auto &room = stage.room().peteyArena) {
             auto &s = stage.petey;
             if (!castleScene(s, room->marker) && !(s.immune && (s.immune & 4))) {

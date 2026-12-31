@@ -23,6 +23,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov000/reactive_object.cpp" "${root}/src/ov000/sub_screen_panel.cpp" "${root}/src/ov010/projectile.cpp"
         "${root}/src/ov090/rocking_mushroom.cpp" "${root}/src/ov090/ride_height_mushroom.cpp"
         "${root}/src/ov010/rotating_platform.cpp" "${root}/src/ov090/spring_mushroom.cpp"
+        "${root}/src/ov010/horizontal_mover.cpp" "${root}/src/ov010/vertical_mover.cpp"
         "${root}/src/ov020/damaging_edge_mover.cpp" "${root}/src/ov024/karon.cpp"
         "${root}/src/ov010/coin.cpp"
         "${root}/src/ov034/battan.cpp"
@@ -32,6 +33,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
         "${root}/src/ov036/donketu.cpp" "${root}/src/ov116/sinking_surface.cpp" "${root}/src/ov082/gabon.cpp"
         "${root}/src/ov111/growing_block.cpp" "${root}/src/ov054/flying_block.cpp"
+        "${root}/src/ov019/chorotank.cpp"
         "${root}/src/ov018/bosspuku.cpp" "${root}/src/ov050/surface_jumper.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"
         "${root}/src/autoload_2/arctangent_table.cpp" "${root}/src/ov097/suna_surface.cpp" "${root}/src/ov088/a_jiku.cpp"
@@ -41,7 +43,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp snail.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

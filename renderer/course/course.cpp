@@ -592,11 +592,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     require(zone->right - zone->left == 288, "Invalid castle width");
                     arena.left = zone->left + 16; // centre the 256-pixel view
                 }
-                arena.trigger = x - (demo == 2 ? 0x60 : 0x70) + 1;
+                arena.trigger = x - (demo == 2 ? 0x60 : demo == 5 ? 0x80 : 0x70) + 1;
                 signal = word(entry, 6);
             } else if (word(entry, 0) == 0x81) {
                 arena.marker = {x - 8, y + 16};
             }
+        }
+        // The tank has no fixed arena. Its door demo moves the tank back
+        // 0x160 pixels and the scroll limit then follows the chassis.
+        if (demo == 5) {
+            arena.home.x -= 0x160;
+            arena.left = arena.marker.x - 232;
         }
         require(signal && signal == listener && arena.left && arena.marker.x == arena.left + 232,
                 "Missing castle actors");
@@ -613,6 +619,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         castle(*arena, 0xe5, 2, 0);
         readPetey(*arena);
         c.peteyArena = std::move(arena);
+    }
+    c.tankArena.reset();
+    if (c.tankRoom()) {
+        castle(c.tankArena.emplace(), 0x1e, 5, 0);
     }
     c.skipperArena.reset();
     if (c.skipperRoom()) {
@@ -709,6 +719,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             Course::Stone stone(x, y, dword(entry, 8));
             if (stone.intersects(c.left, c.top, c.left + c.width, c.top + c.height)) {
                 c.stones.push_back(stone);
+            }
+        }
+        if (c.tankHall() && !word(entry, 6)) {
+            auto kind = word(entry, 0);
+            if (kind == 0x47 || kind == 0x48 || kind == 0x129) {
+                auto settings = dword(entry, 8);
+                require(!(settings & 0x10000000), "Unexpected gated castle platform");
+                Course::Stone mover(x, y, settings, kind == 0x47);
+                if (mover.intersects(c.left, c.top, c.left + c.width, c.top + c.height)) {
+                    c.stones.push_back(mover);
+                }
             }
         }
         bool flying = c.duneCourse() && word(entry, 0) == 0xba;
@@ -1260,9 +1281,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
-        if (((address.world == 1 && address.course == 8) || c.lavaArena()) && !word(entry, 6)) {
+        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall()) && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
-            if (kind == 0xea && settings == (c.lavaArena() ? 0u : 0x1f0000u)) {
+            if (kind == 0xea && settings == ((c.lavaArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
                 c.lava = y;
             } else if (kind == 0x36 && !settings) {
                 c.bubbles.push_back({x + 8, y + 16});
@@ -1491,7 +1512,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || !c.ropes.empty()) {
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
+        c.tankRoom() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1861,7 +1883,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                  (room.secondTower() && e.targetArea == 3) ||
                  ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower()) && e.targetArea == 2));
             bool passage =
-                e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall()) && e.targetArea == 2) ||
+                e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&
+                              e.targetArea == 2) ||
                              (room.batteryHall() && e.targetArea == 3));
             // The side rooms share an area but use separate views. Match
             // the return link before making a cross-area door traversable.

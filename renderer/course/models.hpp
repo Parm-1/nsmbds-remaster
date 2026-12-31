@@ -160,6 +160,13 @@ class Models {
     g3::Actor castleKey{};
     std::array<std::vector<g3::Actor>, std::size(Course::PeteyArena::lengths)> peteyClips;
     std::array<std::vector<g3::Actor>, 5> skipperClips;
+    struct TankModels {
+        std::array<g3::Actor, 32> wheels;
+        std::array<std::vector<g3::Actor>, 3> decks;
+        std::array<std::vector<g3::Actor>, 8> pilot;
+        std::array<g3::Actor, 16> bomb;
+    };
+    std::unique_ptr<TankModels> tankModels;
     std::array<g3::Actor, 8> springs{};
     struct RoomPoses {
         const Course *room;

@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 6)):
+for world, slot, node in normal_course_order(last=(6, 11)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -117,6 +117,11 @@ for path, actor, names in (
     for name in names:
         row = select(source, rf'^const [su]\d+ g({actor}{name}\[\d+\].*?);')
         tracks.append(f'constexpr int {row};')
+tank = (root / 'src/ov019/chorotank.cpp').read_text()
+for name in ('ChoropuVelocitiesY','ChoropuOffsetsY','BodyOffsetsY','VelocityXBySide',
+             'ScrollOffsetsX','ChoropuFacingOffsetX','FuseTimers'):
+    table = select(tank, rf'^const (?:s32|u16) gChorotank({name}\[\d+\] = .*?;)')
+    tracks.append(f'constexpr int {table}')
 Path(sys.argv[1]).with_name('castle.inc').write_text('\n'.join(tracks) + '\n')
 
 # Donketu uses different acceleration on ice, with the same charge
@@ -533,6 +538,9 @@ launch = select(player, r'^BOOL SlotPlayer::TryStartSpinJumpWithSound\(.*?^\}')
 parts.append('constexpr int spinLaunch = ' + select(launch, r'record\.mJumpSpeed = ([^;]+);') + ';')
 parts.append('constexpr int spinSpeed = ' + select(launch, r'record\.mSpinAnglePerCall = ([^;]+);') + ';')
 spring = (root / 'src/ov090/spring_mushroom.cpp').read_text()
+for direction in ('Horizontal', 'Vertical'):
+    mover = (root / f'src/ov010/{direction.lower()}_mover.cpp').read_text()
+    parts.append('constexpr ' + select(mover, rf'^const (s16 g{direction}MoverMaxSpeeds\[2\] = .*?;)'))
 stone = (root / 'src/ov020/damaging_edge_mover.cpp').read_text()
 parts.append('struct TravelSpeedRow { int cruise, step, ramp, frames; };')
 parts.append('constexpr ' + select(stone, r'^const (TravelSpeedRow gDamagingEdgeSpeedRows\[\] = .*?;)'))
