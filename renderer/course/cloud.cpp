@@ -66,7 +66,70 @@ bool FirebarMotion::touches(const Course::Firebar &bar, int x, int y, int halfWi
     return false;
 }
 
-void Stage::advanceFirebars(Course::ViewOrigin view, int halfWidth, int halfHeight) {
+void BurnerMotion::advance(const Course::Burner &jet, Course::ViewOrigin view) {
+    // The long burner has a seven-tile spawn box. Once created, the
+    // two sizes use different retirement bounds in TryInitOnCreate.
+    int x = jet.x - view.x, y = jet.y - view.y;
+    if (active) {
+        int margin = jet.cycling ? 176 : 80;
+        if (x < -margin || x >= 256 + margin || y < -margin || y >= 192 + margin) {
+            active = false;
+            return;
+        }
+    } else {
+        // ReactiveObject expands the spawn viewport asymmetrically.
+        int radius = jet.cycling ? 56 : 8;
+        if (x < -32 - radius || x > 256 + 48 + radius || y < -16 - radius || y > 192 + 32 + radius) {
+            return;
+        }
+        active = shown = true;
+        frame = 0;
+        scale = unit;
+        timer = 90;
+        return;
+    }
+    if (++frame == frames) {
+        frame = 0;
+    }
+    if (!jet.cycling) {
+        return;
+    }
+    // AdvanceBurnerShown starts at full size on creation. On subsequent
+    // cycles growth overlaps the first eight updates of the 90-tick timer.
+    if (!shown) {
+        if (!--timer) {
+            shown = true;
+            timer = 90;
+        }
+    } else if (timer && --timer) {
+        scale = std::min(unit, scale + 0x1e0);
+    } else {
+        scale -= 0x1e0;
+        if (scale < 0x100) {
+            scale = 0x100;
+            shown = false;
+            timer = 120;
+        }
+    }
+}
+
+bool BurnerMotion::touches(const Course::Burner &jet, int x, int y, int halfWidth, int halfHeight) const {
+    // AdvanceBurnerShown records contacts after scaling, including its
+    // last update. Entering the shown state only sets the timer.
+    if (!active || (jet.cycling && (shown ? timer == 90 : timer != 120))) {
+        return false;
+    }
+    // The short downward flame has four extra pixels on each side
+    // of its center. Long burners shrink their offset and both extents.
+    int length = jet.cycling ? 48 : jet.dy > 0 ? 24 : 20;
+    int offset = (length + 8) * scale;
+    int dx = x - jet.x * unit - jet.dx * offset;
+    int dy = y - jet.y * unit - jet.dy * offset;
+    return std::abs(dx) < halfWidth + (jet.dx ? length : 5) * scale &&
+           std::abs(dy) < halfHeight + (jet.dy ? length : 5) * scale;
+}
+
+void Stage::advanceFireHazards(Course::ViewOrigin view, int halfWidth, int halfHeight) {
     int x = player.x, y = player.y - halfHeight;
     if (ledge.below()) {
         auto offset = hangOffset();
@@ -74,6 +137,14 @@ void Stage::advanceFirebars(Course::ViewOrigin view, int halfWidth, int halfHeig
         y = player.y + offset.y;
     }
     bool contact = false;
+    for (size_t i = 0; i < burners.size(); ++i) {
+        auto &motion = burners[i];
+        const auto &jet = course->burners[i];
+        motion.advance(jet, view);
+        if (!star && !contact) {
+            contact = motion.touches(jet, x, y, halfWidth, halfHeight);
+        }
+    }
     for (size_t i = 0; i < firebars.size(); ++i) {
         const auto &bar = course->firebars[i];
         auto &motion = firebars[i];

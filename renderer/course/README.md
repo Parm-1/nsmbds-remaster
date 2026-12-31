@@ -1364,17 +1364,21 @@ The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignor
 
 ### World 8 final castle opening
 
-Start the opening hall with `--play --course 8-12`. Cross the lava and press Up at the first door. In the next room, hit the middle brick from below, jump onto the switch and wait for the room to rotate. Enter the door on the right. The `mirror` replay stops in view 2, before the first burner. Later hazards, the maze and the boss fight remain unfinished. This segment adds no clear to the 48-course sequence.
+Start with `--play --course 8-12`. Cross the lava and press Up at the first door. Hit the middle brick from below, land on the switch and wait for the room to turn. Take the right door. The short `mirror` replay stops here at (1344, 240) after 1,450 updates.
 
-The two scroll markers keep the first switch room centered. The switch sets flag 36 in the original game. The native port uses that event to freeze play and turn the foreground for 128 updates in the Vulkan terrain shader. Actors remain upright. The final collision map comes from the second layout stored one room width to the right. The renderer uploads changed cells once at the end. Re-entering the room keeps the rotated map until restart.
+The `burner` replay continues through both burner halls. It starts the lift in the first hall, turns the second mirror room, then carries enough speed to slide under the low flame in the second hall. Hold Down while running to duck under it. The replay turns the third mirror room and collects the first Star Coin. It ends at (40, 1744) in view 5 after 5,030 updates, five doors, six ordinary coins and no deaths.
+
+The [burners](cloud.cpp) use the course's direction and type. Short flames stay on. Long flames retract after 90 updates and stay hidden for 120. The [renderer](models.cpp) reads the model and its texture animation once and shares the 60 sets of texture coordinates across both halls. The simulation tracks the scale and active animation frame for each visible or nearby burner.
+
+The first mirror chamber has two camera stops. The three switches correspond to flags 36–38. Each freezes gameplay while the Vulkan terrain shader turns the foreground over 128 updates. Actors stay upright. The ROM stores the two layouts side by side, and the second chamber starts on the right-hand layout. Only changed cells are uploaded when the turn finishes. Returning through a door keeps the switch state until restart.
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --route mirror --frames 1450 --window-height 720 --scale 4
-build/linux/course/g3_course_tests --verify-mirror "$rom" --scale 1 --compact
-build/linux/course/g3_course_tests --verify-mirror "$rom" --scale 4 --compact
+build/linux/course/g3_course --rom "$rom" --play --route burner --frames 5030 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-burner "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-burner "$rom" --scale 4 --compact
 ```
 
-The replay ends at (1344, 240) with five coins, two door transfers and no deaths. These checks compare incremental and full redraws within the port. The exact DS switch animation, camera timing and route through the later rooms still need comparison.
+These checks compare incremental and full redraws within the port. Exact camera and hazard timing still need comparison with the DS. The path out of the third mirror chamber, the maze and the final fight remain unverified. The castle adds no clear to the 48-course sequence.
 
 ### World 8 second tower
 

@@ -46,7 +46,7 @@ ROUTE_TICKS = {
     'whirlpool': 8357, 'whirlpool-run': 155558,
     'spin-cliffs': 6157, 'spin-cliffs-run': 161715,
     'tank-castle': 5615, 'tank-castle-run': 167330,
-    'mirror': 1450, 'snake': 9086, 'snake-run': 216865,
+    'mirror': 1450, 'burner': 5030, 'snake': 9086, 'snake-run': 216865,
     'eruption': 3360, 'eruption-run': 207779,
     'brigade': 3618, 'brigade-run': 204419,
     'volcano': 3798, 'volcano-run': 200801,
@@ -70,7 +70,7 @@ ROUTE_TICKS = {
     'skyway': 2899, 'skyway-run': 64897,
     'walls': 4540,
 }
-STARTS = {'mirror': '8-12', 'snake': '8-10', 'eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
+STARTS = {'mirror': '8-12', 'burner': '8-12', 'snake': '8-10', 'eruption': '8-8', 'brigade': '8-7', 'volcano': '8-6', 'balance': '8-5', 'dry-castle': '8-11', 'scuttle': '8-4', 'moray': '8-3', 'crusher-tower': '8-9', 'cistern': '8-2', 'graveyard-stars': '8-1', 'graveyard': '8-1', 'tank-castle': '6-11', 'spin-cliffs': '6-6', 'whirlpool': '6-5', 'lava-tower': '6-10', 'firebars': '6-4', 'forest': '6-3', 'tower6': '6-9', 'tide': '6-2', 'cliff': '6-1', 'petey': '5-10', 'ice-gate': '5-10', 'caps': '5-4', 'manor': '5-8', 'shaft': '5-8-2', 'tower5': '5-9', 'glide': '5-3', 'frost': '5-2', 'snow': '5-1', 'skipper': '3-9', 'castle-gate': '3-9', 'whomps': '3-9', 'skewers': '3-9', 'hall': '1-8', 'castle-stars': '1-8', 'bridge': '1-8', 'walls': '1-7', 'desert': '2-1', 'cloud': '2-2', 'chute': '2-3', 'sewer': '2-3', 'flood': '2-3', 'drain': '2-3', 'oasis': '2-4', 'wheels': '2-8', 'blocks': '2-5', 'drift': '2-6', 'iron': '2-9', 'barrage': '2-9', 'tomb': '2-9', 'mummy': '2-9', 'shore': '3-1', 'shoal': '3-1', 'jets': '3-1', 'coast': '3-1', 'treetops': '3-2', 'skyway': '3-2', 'fence': '3-8', 'dodge': '3-8', 'doorway': '3-8', 'loft': '3-8', 'tower3': '3-8', 'reef': '3-3', 'coral': '3-3', 'surge': '3-3', 'lagoon': '3-3', 'foyer': '3-7', 'stairs': '3-7', 'parlor': '3-7', 'pumpkin': '3-7', 'gallery': '3-7', 'stairwell': '3-7', 'haunt': '3-7', 'shortcut': '3-7'}
 
 
 RECTANGLE_CLEARS = ('rectangles', 'retained-rectangles')
@@ -458,6 +458,10 @@ def check_course_result(route, fields):
         'damage': ('2372,481', '17', '2', '0', 'small'),
         'triple': ('2372,481', '16', '1', '0', 'super'),
     }
+    if route == 'burner':
+        state += tuple(fields[k] for k in ('doors', 'final_course', 'final_area', 'final_view', 'cleared', 'star_mask'))
+        if state != ('40,1744', '6', '0', '0', 'super', '0', '5', '8-12', '1', '5', '0', '1'):
+            raise SystemExit('Unexpected final castle burner hall result')
     if route == 'mirror':
         state += tuple(fields[k] for k in ('doors', 'final_course', 'final_area', 'final_view', 'cleared'))
         if state != ('1344,240', '5', '0', '0', 'super', '0', '2', '8-12', '1', '2', '0'):

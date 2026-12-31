@@ -100,6 +100,12 @@ class Models {
     std::array<g3::Actor, 2> toggle{};
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{}, shaftLift{};
     std::array<g3::Actor, 2> ironBalls{};
+    struct BurnerSet {
+        g3::Actor cannon{};
+        std::array<g3::Actor, BurnerMotion::frames> flames{};
+        float stretch = 1;
+    };
+    std::unique_ptr<BurnerSet> burners;
     std::array<g3::Actor, 4> firebar{};
     g3::Actor skewer{}, tiltDeck{}, tiltChain{}, balanceIslet{}, rollingLog{}, poison{};
     using WhompPoses = std::array<g3::Actor, Whomp::poseCount + WhompPatrol::walkFrames>;

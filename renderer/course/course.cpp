@@ -546,6 +546,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bellows.reset();
     c.ironBalls.clear();
     c.skewers.clear();
+    c.burners.clear();
     c.firebars.clear();
     c.pendulum.reset();
     auto rails = c.dryHall() ? std::make_shared<Course::RailHall>() : nullptr;
@@ -1312,10 +1313,24 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.stairs.event = word(entry, 6);
             c.sandSwitches.push_back({{x, y, c.stairs.event}, false, false});
         }
+        if (c.burnerHall()) {
+            unsigned event = word(entry, 6), param = dword(entry, 8);
+            if ((kind == 0x72 || kind == 0x76) && !event && param < 4) {
+                // Both kind rows place the cannon at the center of a solid cell.
+                constexpr std::int8_t dx[] = {1, -1, 0, 0}, dy[] = {0, 0, -1, 1};
+                c.burners.push_back({x + 8, y + 8, dx[param], dy[param], kind == 0x76});
+            } else if (event == 1 && kind == 0x44 && param == 0x10000503) {
+                c.lifts.push_back({Course::Lift::Vertical, x, y, 64, 80, -1, 0x1000});
+            } else if (event == 1 && kind == 0x123 && param == 0x10100000) {
+                c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            }
+        }
         // A permanent TileBlock releases the switch above the spent brick.
-        // Flag 36 is the low bit watched by StartMirrorTransitionIfChanged.
-        if (c.mirrorChamber() && kind == 0x123 && word(entry, 6) == 36 && dword(entry, 8) == 0x10100000) {
-            c.sandSwitches.push_back({{x, y - 16, 36}, false, true});
+        // StartMirrorTransitionIfChanged tracks flags starting at 36.
+        if (c.mirrorChamber() && kind == 0x123 && dword(entry, 8) == 0x10100000) {
+            unsigned event = word(entry, 6);
+            require(event == (c.viewId == 1 ? 36u : 33u + c.viewId), "Unexpected mirror switch");
+            c.sandSwitches.push_back({{x, y - 16, event}, false, true});
         }
         if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
@@ -2068,16 +2083,36 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         image(lookup(gTileImageFileIds, set), images.data(), images.size());
         bakeStairs(c, images, writer.used);
     }
-    if (c.mirrorChamber()) {
-        require(c.width == 512 && c.height == 192 && c.left + 2 * c.width <= 8192 && c.top + c.height <= 4096 &&
-                    c.sandSwitches.size() == 1,
-                "Invalid mirror room");
+    if (c.burnerHall()) {
+        require(c.sandSwitches.size() == 1 && c.lifts.size() == 1, "Missing burner hall switch or lift");
         auto &button = c.sandSwitches.front();
         t.cells[(button.y + 16) / 16][button.x / 16] = 0x50;
-        // ScrollEdgeMarker fixes the left and right columns at 128 and
-        // 384. Narrow the camera bounds once, after decoding the full map.
-        c.left += 128;
-        c.width = 256;
+        // The 16x16 BoundsRecord is fixed. Reuse the ordinary wall and
+        // floor probes and let the cannon mesh cover the collision cell.
+        static_assert(gTileFlagsBelow100[0x28] == 0x10000);
+        for (auto &jet : c.burners) {
+            t.cells[jet.y / 16][jet.x / 16] = 0x28;
+        }
+    }
+    if (c.mirrorChamber()) {
+        require(c.width == 512 && c.height == (c.viewId == 5 ? 512 : 192) && c.left + 2 * c.width <= 8192 &&
+                    c.top + c.height <= 4096 && c.sandSwitches.size() == 1,
+                "Invalid mirror room");
+        // The previous flip leaves the second chamber on its right-hand
+        // map. Always keep the destination half immediately after the source.
+        if (c.viewId == 4) {
+            for (int y = c.top / 16; y < (c.top + c.height) / 16; ++y) {
+                auto row = t.cells[y] + c.left / 16;
+                std::swap_ranges(row, row + 32, row + 32);
+            }
+        }
+        auto &button = c.sandSwitches.front();
+        t.cells[(button.y + 16) / 16][button.x / 16] = 0x50;
+        if (c.viewId == 1) {
+            // The first chamber alone has two ScrollEdgeMarker stops.
+            c.left += 128;
+            c.width = 256;
+        }
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
@@ -2230,13 +2265,9 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             }
             if (door && !arena && !passage && !house && !stairwell && !outside) {
                 auto exit = room.find(e.targetId);
-                // The opening hall, mirror chamber and first burner hall have
-                // reciprocal door entries. Do not follow later puzzle doors yet.
-                if (room.finalHall() && exit && exit->view > 2) {
-                    continue;
-                }
-                bool pair = exit && room.finalHall() && room.viewId <= 2 && exit->door() &&
-                            exit->targetArea == room.address.area && exit->targetId == e.id;
+                // The two burner halls are linked by reciprocal puzzle doors.
+                bool pair = exit && room.finalHall() && exit->door() && exit->targetArea == room.address.area &&
+                            exit->targetId == e.id;
                 if (!exit || (exit->type != 0 && !pair && !(room.netTower() && exit->door()))) {
                     continue;
                 }

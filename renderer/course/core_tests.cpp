@@ -8596,6 +8596,87 @@ static void conveyorContacts() {
     }
 }
 
+static void burnerCycle() {
+    constexpr int u = Body::unit;
+    Course::Burner jet{400, 80, -1, 0, true};
+    BurnerMotion m;
+    m.advance(jet, {39, 0});
+    CHECK(!m.active);
+    m.advance(jet, {40, 0});
+    CHECK(m.active && m.shown && m.scale == u && m.timer == 90);
+    CHECK(!m.touches(jet, 320 * u, 80 * u, 0, 0));
+    m.advance(jet, {40, 0});
+    CHECK(m.touches(jet, 296 * u + 1, 85 * u - 1, 0, 0));
+    CHECK(!m.touches(jet, 296 * u, 80 * u, 0, 0));
+    CHECK(!m.touches(jet, 360 * u, 86 * u, 0, 0));
+    for (int i = 2; i <= 89; ++i) {
+        m.advance(jet, {40, 0});
+    }
+    CHECK(m.frame == 29 && m.scale == u && m.timer == 1);
+    for (int i = 1; i <= 8; ++i) {
+        m.advance(jet, {40, 0});
+        CHECK(m.shown && m.scale == u - i * 0x1e0);
+        CHECK(!m.touches(jet, 297 * u, 80 * u, 0, 0));
+    }
+    for (int i = 0; i < 120; ++i) {
+        m.advance(jet, {40, 0});
+        CHECK(!m.shown && m.timer == 120 - i);
+        CHECK(m.touches(jet, 400 * u, 80 * u, 8 * u, 14 * u) == (i == 0));
+    }
+    m.advance(jet, {40, 0});
+    CHECK(m.shown && m.scale == 0x100 && m.timer == 90);
+    for (int i = 0; i < 8; ++i) {
+        m.advance(jet, {40, 0});
+    }
+    CHECK(m.scale == u && m.timer == 82);
+    m.advance(jet, {600, 0});
+    CHECK(!m.active && !m.touches(jet, 350 * u, 80 * u, 0, 0));
+
+    jet = {152, 80, 0, 1, false};
+    for (int i = 0; i < 240; ++i) {
+        m.advance(jet, {0, 0});
+        CHECK(m.shown && m.touches(jet, 152 * u, 136 * u - 1, 0, 0));
+        CHECK(!m.touches(jet, 152 * u, 136 * u, 0, 0));
+    }
+}
+
+static void burnerRoom(const Cartridge &cart) {
+    Level level(cart, {8, 12, 1});
+    Stage s(level);
+    auto first = level.destination(1, 4, true);
+    auto second = level.destination(1, 9, true);
+    CHECK(first && first->burnerHall() && first->burners.size() == 11);
+    CHECK(second && second->burnerHall() && second->burners.size() == 11);
+    CHECK(first->lifts.size() == 1 && first->sandSwitches.size() == 1);
+    CHECK(first->terrain.cells[5][149] == 0x50);
+    unsigned rotations = 0;
+    bool revealed = false, moving = false, ducked = false;
+    for (unsigned i = 0; i < Controls::burnerTicks; ++i) {
+        s.step(Controls::burner(i));
+        CHECK(!s.dying() && !s.deaths);
+        CHECK(i < Controls::mirrorTicks || s.form == Form::Super);
+        rotations += s.camera().rotationStep() != 0;
+        if (&s.room() == first) {
+            const auto &button = s.sandButtons.front();
+            if (!button.spent) {
+                revealed |= button.revealed;
+                CHECK(!s.lifts.front().active);
+            } else if (s.lifts.front().active) {
+                moving |= s.lifts.front().top() < 176 * Body::unit;
+            }
+        } else if (&s.room() == second && s.player.column() >= 2404 && s.player.column() <= 2412) {
+            ducked |= s.crouched;
+        }
+        s.dirty.clear();
+    }
+    CHECK(revealed && moving && ducked);
+    CHECK(rotations == 3 * 128 && !s.cleared() && s.doors == 5 && s.starCoinMask == 1);
+    CHECK(s.room().viewId == 5 && !s.door.exitWait);
+    s.restart();
+    CHECK(!s.castleSwitches && !s.starCoinMask && !s.doors && s.room().viewId == 0);
+    CHECK(first->terrain.cells[5][149] == 0x50);
+}
+
 static void mirrorRoom(const Cartridge &cart) {
     Level level(cart, {8, 12, 1});
     Stage s(level);
@@ -11971,6 +12052,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(snakeRoute(cart, true));
     snakeRetry(cart);
     mirrorRoom(cart);
+    burnerRoom(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -13555,6 +13637,7 @@ int main(int argc, char **argv) {
     chainChompMotion();
     whirlpoolMotion();
     firebarMotion();
+    burnerCycle();
     logMotion();
     skewerMotion();
     whompMotion();

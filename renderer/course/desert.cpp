@@ -244,6 +244,9 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
 }
 
 void Stage::advanceLifts(int viewX, int oldY) {
+    if (course->burnerHall() && !sandButtons.front().spent) {
+        return;
+    }
     // Keep only the live window on a forward path. Player contact,
     // falling plants and the draw pass all use this same short list.
     bool forward = !course->scrollPath.empty();

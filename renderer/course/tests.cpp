@@ -2859,7 +2859,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
-    bool mirror = mode == "--verify-mirror";
+    bool burner = mode == "--verify-burner";
+    bool mirror = burner || mode == "--verify-mirror";
     bool snake = mode == "--verify-snake" || mode == "--verify-snake-run";
     bool eruption = mode == "--verify-eruption" || mode == "--verify-eruption-run";
     bool brigade = mode == "--verify-brigade" || mode == "--verify-brigade-run";
@@ -3318,8 +3319,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
     if (mirror) {
-        ticks = Controls::mirrorTicks;
-        controls = Controls::mirror;
+        ticks = burner ? Controls::burnerTicks : Controls::mirrorTicks;
+        controls = burner ? Controls::burner : Controls::mirror;
     }
     if (reserve) {
         ticks = ReserveRoute::ticks;
@@ -3422,6 +3423,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (burner) {
+        CHECK(!stage.cleared() && !stage.deaths && stage.doors == 5 && !stage.door.exitWait);
+        CHECK(stage.room().finalHall() && stage.room().viewId == 5 && stage.form == Form::Super);
+        CHECK(stage.starCoinMask == 1 && stage.player.column() == 40 && stage.player.row() == 1744);
     } else if (mirror) {
         CHECK(!stage.cleared() && !stage.deaths && stage.doors == 2 && !stage.door.exitWait);
         CHECK(stage.room().finalHall() && stage.room().viewId == 2);
@@ -4070,6 +4075,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-caps",
     "--verify-caps-run",
     "--verify-mirror",
+    "--verify-burner",
     "--verify-snake",
     "--verify-snake-run",
     "--verify-eruption",

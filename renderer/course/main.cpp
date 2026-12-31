@@ -126,6 +126,7 @@ constexpr Route routes[] = {
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
     {"mirror", Controls::mirror, Controls::mirrorTicks, "8-12"},
+    {"burner", Controls::burner, Controls::burnerTicks, "8-12"},
     {"snake", Controls::snake, Controls::snakeTicks, "8-10"},
     {"snake-run", Controls::snakeRun, Controls::snakeRunTicks, "1-1", 47},
     {"eruption", Controls::eruption, Controls::eruptionTicks, "8-8"},
@@ -258,7 +259,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "mirror, snake, snake-run, eruption, eruption-run, brigade, brigade-run, volcano, volcano-run, "
+                        "mirror, burner, snake, snake-run, eruption, eruption-run, brigade, brigade-run, volcano, "
+                        "volcano-run, "
                         "balance, balance-run, "
                         "dry-castle, dry-castle-run, "
                         "scuttle, scuttle-run, "
@@ -431,7 +433,7 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|mirror|snake|snake-"
+                       "run|brigade|brigade-run|eruption|eruption-run|mirror|burner|snake|snake-"
                        "run|"
                        "ice-"
                        "gate|shaft|"

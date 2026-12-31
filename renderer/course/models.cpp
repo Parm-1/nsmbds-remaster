@@ -1424,6 +1424,7 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
+    bool hasBurners = false;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false, maskedFight = false;
     bool rollingShots = false;
@@ -1551,6 +1552,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 flames += bar.flames();
             }
             hasFirebars |= flames != 0;
+            hasBurners |= !room->burners.empty();
             hasPoison |= room->poison.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
@@ -1611,8 +1613,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + 2 * room->islets.size() +
-                    room->rollingLogs.size() + bool(room->poison) +
+                    flames + 2 * room->burners.size() + room->skewers.size() + 2 * room->tiltPlatform.has_value() +
+                    2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
@@ -3050,6 +3052,47 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
         swingSpan = cache.swing(rope.material(0, 0x10000));
     }
+    if (hasBurners) {
+        burners = std::make_unique<BurnerSet>();
+        Model cannon(gpu, cart.file(FILE_ENEMY_FIRE_CANNON_NSBMD), 0, 0x48000, 0x6e40);
+        Pose barrel(Pose::View::Front);
+        barrel.send(0x13, 0);
+        cannon.shape(barrel, 0, 0, 0);
+        burners->cannon = cache.append(barrel, 1.f);
+
+        // The two models share their mesh and TEX0. The long version
+        // stretches the root node along the nozzle's local X axis.
+        Resource longModel{cart.file(FILE_ENEMY_BURNER1X6_RIGHT_NSBMD)};
+        auto root = longModel.at(longModel.word(16)).item(0).at(64).item(0, 0);
+        burners->stretch = root.word(4) / 4096.f;
+        Model flame(gpu, cart.file(FILE_ENEMY_BURNER1X3_RIGHT_NSBMD), 0, 0x16000, 0x6e00);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        flame.shape(pose, 0, 0, 0, 0x20000);
+        auto mesh = pose.geometry.frame();
+        auto clip = Resource{cart.file(FILE_ENEMY_BURNER_ALL_NSBTA)}.at(20).item(0);
+        auto track = clip.at(8).entry(0);
+        if (clip.u16(4) != BurnerMotion::frames || (root.u16(0) & 7) != 3) {
+            throw std::runtime_error("Unexpected burner animation");
+        }
+        // SRT0 has three animated Q12 tracks on a 64x64 texture.
+        // Share one index range and select the precomputed UVs at draw time.
+        for (unsigned i = 0; i < BurnerMotion::frames; ++i) {
+            auto key = [&](unsigned channel) {
+                return std::int16_t(clip.u16(track.word(channel * 8 + 4) + i * 2)) / 4096.f;
+            };
+            float scale = key(0), ds = -64 * key(3), dt = 64 * key(4);
+            unsigned base = cache.vertices.size();
+            g3::Actor actor{unsigned(cache.indices.size()), 0, {}};
+            for (auto v : mesh.vertices) {
+                v.s = v.s * scale + ds;
+                v.t += dt;
+                cache.vertices.push_back(v);
+            }
+            cache.indices.insert(cache.indices.end(), mesh.indices.begin(), mesh.indices.end());
+            burners->flames[i] = cache.finish(actor, base);
+        }
+    }
     if (hasFirebars) {
         auto data = unpack(cart.file(FILE_ENEMY_FIREBAR1_NSBMD).subspan(4));
         Model model(gpu, data, 0, 0x16000, 0x6e00);
@@ -4064,6 +4107,42 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 draw.anchor = {x + 8, y + 16, 1, 0.44f};
                 draw.paletteShift += stage.room().paletteIndex * (Cache::paletteStride / 16);
             }
+        }
+    }
+    if (stage.hasMechanisms(Stage::Burners)) {
+        for (size_t i = 0; i < stage.burners.size(); ++i) {
+            const auto &state = stage.burners[i];
+            if (!state.active) {
+                continue;
+            }
+            auto jet = stage.room().burners[i];
+            int x = jet.x - int(view.x), y = jet.y - int(view.y);
+            if (x > -8 && x < 264 && y > -8 && y < 200) {
+                auto &draw = visible.emplace_back(burners->cannon);
+                draw.anchor = {float(x), float(y), 1, 0.42f};
+                if (jet.dy) {
+                    draw.rotateZ = true;
+                    draw.turn = {0, 4096};
+                }
+            }
+            if (!state.shown) {
+                continue;
+            }
+            x += 8 * jet.dx;
+            y += 8 * jet.dy;
+            int reach = jet.cycling ? 112 : 51;
+            int endX = x + jet.dx * reach, endY = y + jet.dy * reach;
+            if (std::max(x, endX) < -10 || std::min(x, endX) >= 266 || std::max(y, endY) < -10 ||
+                std::min(y, endY) >= 202) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(burners->flames[state.frame]);
+            float scale = state.scale / 4096.f;
+            float length = jet.cycling ? burners->stretch * scale : scale;
+            draw.anchor = {float(x), float(y), jet.dx ? length : scale, 0.41f};
+            draw.scaleY = jet.dy ? length : scale;
+            draw.rotateZ = true;
+            draw.turn = {std::int16_t(jet.dx * 4096), std::int16_t(-jet.dy * 4096)};
         }
     }
     if (stage.hasMechanisms(Stage::Firebars)) {

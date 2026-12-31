@@ -131,8 +131,11 @@ struct Course {
     bool finalHall() const {
         return address.world == 8 && address.course == 12 && address.area == 1;
     }
+    bool burnerHall() const {
+        return finalHall() && (viewId == 2 || viewId == 3);
+    }
     bool mirrorChamber() const {
-        return finalHall() && viewId == 1;
+        return finalHall() && (viewId == 1 || viewId == 4 || viewId == 5);
     }
     bool snakeTower() const {
         return address.world == 8 && address.course == 10 && address.area == 1;
@@ -742,6 +745,12 @@ struct Course {
         }
     };
     std::vector<IronBall> ironBalls;
+    struct Burner {
+        int x, y;
+        std::int8_t dx, dy;
+        bool cycling;
+    };
+    std::vector<Burner> burners;
     struct Firebar {
         int x, y;
         std::int16_t step;

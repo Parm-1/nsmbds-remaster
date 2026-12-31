@@ -374,6 +374,7 @@ void Stage::respawn(Form initial) {
     }
     course = start;
     changes.clear();
+    castleSwitches = 0;
     outlines.clear();
     coinBlocks.clear();
     reserveBox = {reserveBox.power};
@@ -417,7 +418,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
     roomRules.spikeFloor = course->crusherTower() || course->crusherArena() || course->snakeTower() ||
-                           course->secondTower() || course->tiltPlatform.has_value();
+                           course->secondTower() || course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera =
@@ -600,10 +601,11 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
-    if (course->mirrorChamber()) {
-        // A return through the right-hand door keeps the completed flip.
-        auto &at = course->sandSwitches.front();
-        sandButtons.front().spent = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
+    if (course->mirrorChamber() || course->burnerHall()) {
+        // Opening a brick and pressing its switch are separate events.
+        const auto &at = course->sandSwitches.front();
+        sandButtons.front().revealed = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
+        sandButtons.front().spent = castleSwitches & (1u << course->viewId);
     }
     blueActive = false;
     stairs = {};
@@ -837,11 +839,12 @@ void Stage::place(const Course::Entrance *entry) {
             replace(at.x * unit, at.y * unit, path.tile);
         }
     }
+    burners.assign(course->burners.size(), {});
     firebars.assign(course->firebars.size(), {});
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms =
         (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
-        (!firebars.empty() ? Firebars : 0u) |
+        (!firebars.empty() ? Firebars : 0u) | (!burners.empty() ? Burners : 0u) |
         (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || course->pendulum ? SnowAndLifts
                                                                                                         : 0u) |
         (!batteries.empty() ? CannonMounts : 0u) |
@@ -850,9 +853,10 @@ void Stage::place(const Course::Entrance *entry) {
         (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
              ? WheelsAndLaunchers
              : 0u);
-    roomRules.contactEnemies = course->webs || !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
-                               course->boomerangBro || !brothers.empty() || !kabombs.empty() || !spiked.empty() ||
-                               course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
+    roomRules.contactEnemies = course->webs || hasMechanisms(Firebars | Burners) || !snails.empty() ||
+                               !course->beetles.empty() || course->boomerangBro || !brothers.empty() ||
+                               !kabombs.empty() || !spiked.empty() || course->cloudZone || !plants.empty() ||
+                               !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -1510,9 +1514,12 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         }
         bool pressed = state.contacts >= 2;
         if (pressed && state.contacts < 5 && ++state.contacts == 5) {
-            if (at.event == 36 && course->mirrorChamber()) {
+            if (course->mirrorChamber() || course->burnerHall()) {
+                castleSwitches |= 1u << course->viewId;
                 state.spent = true;
-                door.mirror = 1;
+                if (course->mirrorChamber()) {
+                    door.mirror = 1;
+                }
                 continue;
             }
             state.remaining = duration;
@@ -1948,8 +1955,8 @@ void Stage::followTower(int previous, bool guided) {
 }
 
 // TileMapView uses two preparation states, 0x100 angle units per update
-// and a final layout switch. Actors retain screen coordinates in this
-// fixed camera. The ROM supplies the rotated tiles to the right of the view.
+// and a final layout switch. The ROM supplies both sets of tiles.
+// Only copy the changed cells at the end of the half-turn.
 void Stage::advanceMirror() {
     if (++door.mirror <= 130) {
         return;
@@ -5233,7 +5240,8 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             b.vy = 0;
             // The inverted spike strips over the moving blocks hurt
             // only on contact with the underside (TileContact damage kind 3).
-            if (controlled && info == 0x10010003 && course->snakeTower() && !star && hitHazard()) {
+            if (controlled && info == 0x10010003 && (course->snakeTower() || course->burnerHall()) && !star &&
+                hitHazard()) {
                 // Report an interrupted move through the exceptional contact
                 // path. Ordinary steps need no second damage-state probe.
                 b.y = y;
@@ -10865,6 +10873,8 @@ void Stage::step(Controls input) {
             facing = slopeSteps[floorShape].sine < 0 ? 1 : -1;
             skidding = false;
         }
+    }
+    if (roomRules.icy || hasMechanisms(Burners)) {
         // Probe pipe entrances first. Once inside a low passage the
         // standing side and head probes must clear before rising.
         if (crouched && input.vertical <= 0) {
@@ -11775,8 +11785,8 @@ void Stage::step(Controls input) {
                 return;
             }
         }
-        if (!firebars.empty()) {
-            advanceFirebars(old, box.halfWidth, box.halfHeight);
+        if (hasMechanisms(Firebars | Burners)) {
+            advanceFireHazards(old, box.halfWidth, box.halfHeight);
             if (deathTicks || transform) {
                 return;
             }
