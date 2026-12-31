@@ -577,10 +577,16 @@ void Stage::place(const Course::Entrance *entry) {
     if (!course->stairs.cells.empty()) {
         dirty.reserve(course->stairs.cells.size() + 12 + 8);
     }
-    currentPause = 0;
+    waterTimer = currentPause = 0;
     waterTicks = switchContacts = redTicks = submergedTicks = strokeTicks = 0;
     swimming = swimRebound = false;
     waterRise = 0;
+    growingBlocks.assign(course->growingBlocks.size(), {});
+    barrels.clear();
+    barrels.reserve(course->barrelCenters.size());
+    for (int x : course->barrelCenters) {
+        barrels.push_back({x * unit, course->water->level * unit});
+    }
     if (course->water && course->water->holds) {
         tide = {};
         tide.speed = course->water->speed;
@@ -2511,7 +2517,14 @@ void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int cen
         // WaterCurrent advances existing bubbles even when its event
         // is off. Freeze the emission phase and age out the last three
         // bubbles without sampling the random stream or applying force.
-        if (pausedEvent && jet.origin.event == pausedEvent) {
+        // The reef switch suppresses its currents. In the cistern the
+        // switch enables the matching jet while its flag is set.
+        bool off = pausedEvent && jet.origin.event == pausedEvent;
+        if (jet.origin.event && course->water) {
+            off = !course->waterSwitch || jet.origin.event != course->waterSwitch->event ||
+                  waterTimer <= course->waterSwitch->resetDelay;
+        }
+        if (off) {
             if (!jet.ready) {
                 jet.age = 0;
             } else if (jet.age >= 16 && ++jet.driftTicks >= 40) {
@@ -10041,6 +10054,9 @@ void Stage::step(Controls input) {
     }
     if (course->water) {
         advanceWater(before);
+        if (!growingBlocks.empty()) {
+            advanceBlocks(before, old.x, diving);
+        }
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
     }

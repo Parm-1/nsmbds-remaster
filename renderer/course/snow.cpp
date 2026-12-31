@@ -170,7 +170,8 @@ void Snowfield::Growing::advance() {
     }
 }
 
-void Stage::advanceSnowBlocks(const Course::Snowfield &field, const Body &before, int view, bool diving) {
+void Stage::advanceBlocks(const Body &before, int view, bool diving) {
+    const auto &field = course->snow;
     auto &p = player;
     // Resolve crossings against the previous bounds. A rider follows
     // the moving top until jumping or walking off the edge.
@@ -205,11 +206,11 @@ void Stage::advanceSnowBlocks(const Course::Snowfield &field, const Body &before
         }
         return false;
     };
-    if (field.flyingCoin) {
+    if (field && field->flyingCoin) {
         using Flying = Snowfield::FlyingCoin;
         auto &f = snow.flying;
         auto &b = f.body;
-        auto at = *field.flyingCoin;
+        auto at = *field->flyingCoin;
         if (f.phase == Flying::Waiting && at.x >= view - 24 && at.x <= view + 280) {
             b = {at.x * unit, at.y * unit, -0xa00, 0};
             f.base = b.y;
@@ -229,9 +230,7 @@ void Stage::advanceSnowBlocks(const Course::Snowfield &field, const Body &before
             }
         }
     }
-    if (field.growing) {
-        auto &g = snow.growing;
-        auto at = *field.growing;
+    auto grow = [&](Course::Spawn at, Snowfield::Growing &g) {
         if (!g.height && !g.velocity && !g.rider && std::abs(p.column() - at.x) > 16) {
             return;
         }
@@ -242,6 +241,12 @@ void Stage::advanceSnowBlocks(const Course::Snowfield &field, const Body &before
         if (contact(at.x * unit, at.x * unit, next - 16 * unit - g.height, top, next, bottom, g.rider, false)) {
             g.strike();
         }
+    };
+    if (field && field->growing) {
+        grow(*field->growing, snow.growing);
+    }
+    for (size_t i = 0; i < growingBlocks.size(); ++i) {
+        grow(course->growingBlocks[i], growingBlocks[i]);
     }
 }
 
@@ -273,7 +278,7 @@ void Stage::advanceSnow(const Body &before, int view, bool diving) {
             p.y = at.y * unit - d.height(segment, x & 0x7fff);
         }
     }
-    advanceSnowBlocks(field, before, view, diving);
+    advanceBlocks(before, view, diving);
     advanceBranches(field, view);
     advanceSpikes(field, view, before, diving);
     if (!snow.brothers.empty() && !deathTicks && !transform) {

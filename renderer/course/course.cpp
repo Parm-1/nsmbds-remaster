@@ -698,6 +698,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.cameraFence.reset();
     c.leftStops.clear();
     c.water.reset();
+    c.barrelCenters.clear();
+    c.growingBlocks.clear();
     c.underwater = false;
     c.waterSwitch.reset();
     c.dunes.clear();
@@ -1191,23 +1193,39 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.shootingPipes |= c.pipePlants.back().shooting;
             }
         }
+        // World 8-2 uses repeatable flag switches. Decode orientation and
+        // the delay before the button can be pressed again once per view.
+        const bool cistern = address.world == 8 && address.course == 2 && address.area == 2;
+        if (cistern && kind == 0x121 && !word(entry, 6) && !dword(entry, 8)) {
+            c.growingBlocks.push_back({x + 8, y + 16});
+        }
+        if (cistern && kind == 0xf6 && !word(entry, 6) && dword(entry, 8) == 1) {
+            // Barrel::TryInitOnCreate keeps all five barrels active offscreen.
+            c.barrelCenters.push_back(x + 8);
+        }
+        if (cistern && kind == 0x6b && word(entry, 6) && word(entry, 6) <= 64) {
+            auto param = dword(entry, 8);
+            if ((param & ~0x07000001u) == 0x100) {
+                c.waterSwitch = {{x, y, word(entry, 6)}, gHoldTimerStartValues[param >> 24], bool(param & 1)};
+            }
+        }
         // Upright, unshifted floor switch with no prerequisite flag.
         if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
-            c.waterSwitch = {x, y, word(entry, 6)};
+            c.waterSwitch = {{x, y, word(entry, 6)}};
         }
         // The reef's repeatable blue switch clears an initially set
         // current flag for the standard timed interval.
         if (c.reefCourse() && address.area == 2 && kind == 0x6b && dword(entry, 8) == 0x1100 && word(entry, 6) &&
             word(entry, 6) <= 16) {
-            c.waterSwitch = {x, y, word(entry, 6)};
+            c.waterSwitch = {{x, y, word(entry, 6)}};
         }
         // ScrollingQuadGrid sets both surface heights to zero on
         // creation of either sea layer. Resolve it once per view.
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 && (c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
-                             c.skipperRoom() || (c.beachCourse() && address.area == 1))) {
+        if (kind == 0xe7 && (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() ||
+                             c.skewerHall() || c.skipperRoom() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y,
                        int((param >> 8) & 255) * 16,
@@ -1428,12 +1446,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
         // WaterCurrent starts at the centre of a two-tile pipe rim.
-        if (c.beachCourse() && address.area == 2 && kind >= 0x30 && kind <= (c.reefCourse() ? 0x33 : 0x31) &&
+        if (((c.beachCourse() && address.area == 2 && kind >= 0x30 && kind <= (c.reefCourse() ? 0x33 : 0x31)) ||
+             (cistern && kind == 0x32)) &&
             !dword(entry, 8)) {
             // CourseTableRecord::mCourseFlags enables the first group
             // of pipe jets on entry to the reef. Later switches are separate.
             unsigned event = word(entry, 6);
-            if (!event || (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
+            if (!event || (cistern && event == 48) ||
+                (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
                 static constexpr int dx[] = {16, 16, 32, 0}, dy[] = {0, 32, 16, 16};
                 auto direction = static_cast<Course::Current::Direction>(kind - 0x30);
                 c.currents.push_back({x + dx[direction], y + dy[direction], direction, std::uint8_t(event)});
@@ -1501,6 +1521,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
+    require(c.barrelCenters.empty() || (c.water && c.waterSwitch && c.waterSwitch->event == c.water->event),
+            "Missing barrel surface or switch");
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
     std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);

@@ -261,6 +261,88 @@ void Stage::advanceTide(const Course::Water &water) {
     }
 }
 
+void Stage::advanceBarrels(const Body &before) {
+    // Barrel's AngleLine is 56 pixels wide, 16 above the cylinder's
+    // centre. Keep both the old and new height for the crossing test.
+    int surface = course->water->level * unit - waterRise;
+    auto &p = player;
+    for (auto &b : barrels) {
+        int oldTop = b.y - 16 * unit;
+        bool attached = b.ridden && before.grounded && p.vy >= 0 && std::abs(p.x - b.x) <= 28 * unit;
+        if (!attached && b.ridden) {
+            b.spin = 20;
+            if (b.phase == Barrel::Sink) {
+                b.phase = Barrel::Recover;
+            } else {
+                b.phase = Barrel::Rise;
+                b.velocity = 0;
+            }
+        }
+        switch (b.phase) {
+            case Barrel::Float:
+                b.y = surface;
+                break;
+            case Barrel::Lower:
+                // AdvanceLowerState settles four pixels before sinking.
+                if (b.y > surface + 4 * unit) {
+                    b.phase = Barrel::Sink;
+                    b.y = surface + 4 * unit;
+                    b.velocity = 0;
+                } else {
+                    b.velocity += 0xc0;
+                }
+                break;
+            case Barrel::Sink:
+                // AdvanceSinkWithRiderState halves the first downward
+                // step within 20 pixels of the surface.
+                if (!b.velocity && b.y < surface + 20 * unit) {
+                    b.velocity = 0x80;
+                } else if (b.velocity <= 0x2000) {
+                    b.velocity += 0x100;
+                }
+                if (b.y > surface + 64 * unit) {
+                    b.phase = Barrel::Recover;
+                    p.vy = -unit;
+                    p.grounded = attached = false;
+                    b.spin = 20;
+                }
+                break;
+            case Barrel::Recover:
+            case Barrel::Rise:
+                b.velocity = std::max(-0x4000, b.velocity - (b.phase == Barrel::Recover ? 0x100
+                                                             : form == Form::Small      ? 0x800
+                                                                                        : 0x1000));
+                if (b.y < surface) {
+                    b.y = surface;
+                    b.velocity = 0;
+                    b.phase = Barrel::Float;
+                    b.spin = 20;
+                }
+                break;
+        }
+        b.y += b.velocity;
+        if (b.spin) {
+            --b.spin;
+            b.turn += 0x400;
+        }
+        int top = b.y - 16 * unit;
+        bool landing = !b.ridden && p.vy >= 0 && before.y <= oldTop && p.y >= top && std::abs(p.x - b.x) <= 28 * unit;
+        if (attached || landing) {
+            if (!b.ridden) {
+                b.phase = Barrel::Lower;
+                b.velocity = 0;
+            }
+            p.y = top;
+            p.vy = 2 * unit;
+            p.grounded = true;
+            pound = {};
+            groundTimer = 4;
+            startFall = false;
+        }
+        b.ridden = attached || landing;
+    }
+}
+
 void Stage::advanceWater(const Body &before) {
     ++waterTicks;
     const auto &water = *course->water;
@@ -274,17 +356,49 @@ void Stage::advanceWater(const Body &before) {
     // Block::AdvanceActivate lowers the top to four pixels above
     // the floor after two contacts. Its two animation steps set the
     // event, then Surface::AdvanceMoveByFlags arms the rising edge.
+    const auto &button = *course->waterSwitch;
+    if (waterTimer) {
+        --waterTimer;
+        // The falling edge arms the drain. The button stays down while
+        // the surface returns to its starting height.
+        if (waterTimer < button.resetDelay) {
+            waterRise = std::max(0, waterRise - water.speed);
+            if (!waterTimer) {
+                switchContacts = 0;
+            }
+        }
+    }
     bool pressed = switchContacts >= 2;
     if (pressed) {
         if (switchContacts < 5) {
-            ++switchContacts;
-        } else {
+            if (++switchContacts == 5 && button.resetDelay) {
+                // WriteFlagAndFlagTimer counts in tens of gameplay ticks.
+                waterTimer = 0x36 * 10 + button.resetDelay;
+            }
+        } else if (!button.resetDelay || waterTimer > button.resetDelay) {
             waterRise = std::min(waterRise + water.speed, water.rise * unit);
         }
     }
+    if (!barrels.empty()) {
+        advanceBarrels(before);
+    }
     auto &p = player;
-    auto button = *course->waterSwitch;
-    int x = button.x * unit, top = (button.y + (pressed ? 12 : 0)) * unit;
+    int x = button.x * unit;
+    if (button.inverted) {
+        // The switch is on the ceiling. A single underside hit starts
+        // the animation, even when the player is swimming.
+        int bottom = (button.y + (pressed ? 4 : 16)) * unit;
+        if (p.vy < 0 && p.x >= x - 5 * unit && p.x < x + 21 * unit && before.y - height() >= bottom &&
+            p.y - height() <= bottom) {
+            p.y = bottom + height();
+            p.vy = 0;
+            if (!pressed) {
+                switchContacts = 2;
+            }
+        }
+        return;
+    }
+    int top = (button.y + (pressed ? 12 : 0)) * unit;
     if (p.vy >= 0 && before.y <= top && p.y >= top && p.x >= x - 5 * unit && p.x < x + 21 * unit) {
         p.y = top;
         p.vy = 2 * unit;

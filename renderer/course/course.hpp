@@ -476,6 +476,8 @@ struct Course {
         }
     };
     std::optional<Water> water;
+    std::vector<int> barrelCenters;
+    std::vector<Spawn> growingBlocks;
     // Sea grids put the entire view below the surface. They have no
     // moving waterline, switch or foreground wave strip.
     bool underwater = false;
@@ -483,7 +485,11 @@ struct Course {
         int x, y;
         unsigned event;
     };
-    std::optional<Switch> waterSwitch;
+    struct WaterSwitch : Switch {
+        unsigned short resetDelay = 0; // Block::AdvanceHoldThenReset after the flag expires.
+        bool inverted = false;
+    };
+    std::optional<WaterSwitch> waterSwitch;
     // SunaSurface and its controlling switch share a course event.
     std::vector<Switch> dunes;
     struct SandSwitch : Switch {

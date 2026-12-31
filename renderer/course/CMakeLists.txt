@@ -32,7 +32,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov120/i_test_kui.cpp"
         "${root}/src/ov028/koopa_jr.cpp" "${root}/src/ov016/sand_worm.cpp"
         "${root}/src/ov036/donketu.cpp" "${root}/src/ov116/sinking_surface.cpp" "${root}/src/ov082/gabon.cpp"
-        "${root}/src/ov111/growing_block.cpp" "${root}/src/ov054/flying_block.cpp"
+        "${root}/src/ov111/growing_block.cpp" "${root}/src/ov054/flying_block.cpp" "${root}/src/ov054/block.cpp"
         "${root}/src/ov019/chorotank.cpp"
         "${root}/src/ov018/bosspuku.cpp" "${root}/src/ov050/surface_jumper.cpp"
         "${root}/src/autoload_2/approach_target_values.cpp" "${root}/src/ov048/surface_rebounder.cpp"

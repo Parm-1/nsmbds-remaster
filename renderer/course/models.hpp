@@ -58,15 +58,17 @@ class Models {
         std::array<g3::Actor, 2> branches, caps;
         std::array<g3::Actor, 8> brothers;
         std::vector<g3::Actor> flight;
-        std::array<g3::Actor, 2> growing;
         g3::Actor used;
         g3::Actor patch, landed, ball, hammer;
         std::array<g3::Actor, 33> strips;
         g3::Actor bend;
     };
     std::unique_ptr<Winter> winter;
+    std::array<g3::Actor, 2> growing;
+    void drawGrowing(Course::Spawn, const Snowfield::Growing &, g3::Camera);
     void drawSnow(const Stage &, g3::Camera);
     struct Sewer {
+        g3::Actor barrel{};
         std::array<g3::Actor, Course::Water::banks> surface{}, submerged{};
         std::array<g3::Actor, 4> dune{};
         std::array<g3::Actor, 3> button{}, redButton{}, blueButton{};

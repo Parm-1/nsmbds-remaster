@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 1)):
+for world, slot, node in normal_course_order(last=(8, 2)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -155,6 +155,8 @@ Path(sys.argv[1]).with_name('snow.inc').write_text('\n'.join(tracks) + '\n')
 entries = (root / 'src/main/course_entries.cpp').read_text()
 scene = (root / 'src/ov000/course_scene.cpp').read_text()
 parts.append('constexpr ' + select(scene, r'^(u32 gExtendedPaletteFileIds\[2\]\[4\] = .*?;)'))
+switch = (root / 'src/ov054/block.cpp').read_text()
+parts.append('constexpr ' + select(switch, r'^extern "C" const (u16 gHoldTimerStartValues\[10\] = .*?;)$'))
 tables(layers, ['gBg1ScreenPaletteIndices'])
 parts.append('constexpr ' + select(entries, r'^extern "C" (s32 gEntranceTypeOffsets\[22\]\[4\] = .*?;)$'))
 tables(course, ['gSubgroupCounts', 'gItemCounts', 'gCourseTableFileIds', 'gIndexedFileIds'])

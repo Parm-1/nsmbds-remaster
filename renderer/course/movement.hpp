@@ -378,7 +378,7 @@ struct Controls {
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
-               tick == spinCliffsRunTicks || tick == tankRunTicks;
+               tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3204,6 +3204,88 @@ struct Controls {
     static Controls graveyardStarsRun(unsigned tick) {
         return tick < tankRunTicks ? tankRun(tick) : graveyardStars(tick - tankRunTicks);
     }
+    // Water switches and sinking barrels. Split at the checkpoint
+    // pipe to keep the constant-time input index at one byte per tick.
+    static constexpr unsigned cisternTicks = 5492, cisternRunTicks = graveyardRunTicks + cisternTicks;
+    static Controls cistern(unsigned tick) {
+        static constexpr Run descent[] = {{70, 1, true},  {55, 1},        {205, 0, false, 1},
+                                          {24, 1},        {16, 1, true},  {8, 1},
+                                          {8, 1, true},   {8, 0},         {8, 1, true},
+                                          {8, 1},         {40, 0, true},  {8, 1},
+                                          {8, 0, true},   {67, -1},       {6, 0, true},
+                                          {6, 0},         {6, -1, true},  {6, -1},
+                                          {6, -1, true},  {6, -1},        {6, -1, true},
+                                          {6, -1},        {6, -1, true},  {6, -1},
+                                          {6, -1, true},  {6, 0},         {6, 0, true},
+                                          {6, 1},         {6, 1, true},   {6, 0},
+                                          {6, -1, true},  {6, 1},         {6, 1, true},
+                                          {6, 1},         {6, 1, true},   {6, 1},
+                                          {6, 1, true},   {6, 1},         {6, 1, true},
+                                          {6, 0},         {6, 1, true},   {6, 1},
+                                          {6, 1, true},   {6, 1},         {6, 1, true},
+                                          {6, 1},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, -1},        {6, -1, true},
+                                          {6, -1},        {6, -1, true},  {6, 0},
+                                          {6, 0, true},   {6, 0},         {6, 0, true},
+                                          {6, 0},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, 0},         {6, 0, true},
+                                          {6, 0},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, 0},         {6, 0, true},
+                                          {6, 0},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, 0},         {6, 0, true},
+                                          {6, 0},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, 0},         {6, 0, true},
+                                          {6, 0},         {6, 0, true},   {6, 0},
+                                          {6, 0, true},   {6, 0},         {12, 0, true},
+                                          {6, 0},         {12, 0, true},  {337, -1},
+                                          {10, -1, true}, {10, 0},        {10, 0, true},
+                                          {50, -1},       {10, -1, true}, {30, 0},
+                                          {10, -1, true}, {40, 0},        {10, 0, true},
+                                          {30, -1},       {10, 0, true},  {30, 0},
+                                          {10, 1},        {40, 1, true},  {10, 1},
+                                          {10, 1, true},  {10, 1},        {10, 1, true},
+                                          {10, 1},        {10, 1, true},  {10, 1},
+                                          {50, 1, true},  {10, 1},        {10, 1, true},
+                                          {10, 1},        {50, 1, true},  {10, 1},
+                                          {10, 1, true},  {10, 1},        {50, 1, true},
+                                          {10, 1},        {10, 1, true},  {10, 1},
+                                          {50, 1, true},  {4, 1},         {176, 1, true},
+                                          {145, 1},       {66, -1},       {6, 1},
+                                          {18, -1},       {54, 0},        {6, 1, true},
+                                          {12, 0},        {12, 1, true},  {18, 1},
+                                          {18, -1},       {12, 1, true},  {24, -1, true},
+                                          {66, 1, true},  {126, 0},       {6, 1, true},
+                                          {108, -1},      {18, 0, true},  {8, 0},
+                                          {4, -1, true},  {4, 1, true},   {4, 0, true},
+                                          {4, -1, true},  {4, -1},        {4, -1, true},
+                                          {4, 1, true},   {12, -1, true}, {4, 1, true},
+                                          {4, 1},         {4, 1, true},   {4, 1},
+                                          {8, 1, true},   {4, 1},         {16, 1, true},
+                                          {20, -1, true}, {4, 0, true},   {4, 0},
+                                          {4, 1},         {4, 1, true},   {36, -1},
+                                          {12, 0},        {24, 1, true}};
+        static constexpr Run ascent[] = {
+            {223, 1},         {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},        {48, 1, true}, {6, 1},
+            {42, 1, true},    {12, 1},       {6, 1, true},  {6, 1},        {6, 1, true},  {80, -1},      {6, -1, true},
+            {6, 1},           {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},
+            {6, 1, true},     {6, 1},        {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},        {6, 1, true},
+            {6, 1},           {6, 1, true},  {6, 0},        {6, 0, true},  {6, 0},        {12, 0, true}, {6, 0},
+            {54, -1, true},   {18, 1, true}, {12, 1},       {18, 1, true}, {12, 0},       {6, -1, true}, {12, 1},
+            {42, 1, true},    {238, 1},      {6, 1, true},  {6, 1},        {6, -1, true}, {6, 0},        {6, 1, true},
+            {6, -1},          {6, 0, true},  {6, 1},        {6, 0, true},  {6, 0},        {30, 1, true}, {24, 0},
+            {18, 1},          {6, -1, true}, {6, 0},        {6, 0, true},  {70, -1},      {6, -1, true}, {6, -1},
+            {6, -1, true},    {6, 0},        {6, 1, true},  {6, -1},       {6, 0, true},  {6, -1},       {6, 0, true},
+            {6, 0},           {6, 1, true},  {6, 0},        {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},
+            {6, 1, true},     {6, 1},        {6, 1, true},  {6, 1},        {6, 1, true},  {6, 1},        {6, 1, true},
+            {6, 1},           {6, 0, true},  {6, -1},       {6, -1, true}, {6, -1},       {6, 0, true},  {6, 1},
+            {6, 0, true},     {6, 0},        {6, 0, true},  {6, 0},        {30, 0, true}, {6, 1},        {120, 0},
+            {8, 1, true, -1}, {249, 1},      {35, 1, true}, {4, -1},       {2, 0},        {6, -1},       {4, 0},
+            {514, 1, true}};
+        return tick < 3087 ? sprint<descent>(tick) : sprint<ascent>(tick - 3087);
+    }
+    static Controls cisternRun(unsigned tick) {
+        return tick < graveyardRunTicks ? graveyardRun(tick) : cistern(tick - graveyardRunTicks);
+    }
     static Controls graveyardRun(unsigned tick) {
         return tick < tankRunTicks ? tankRun(tick) : graveyard(tick - tankRunTicks);
     }
@@ -4422,7 +4504,7 @@ class Stage {
     void advancePetey(const Body &, bool diving);
     void skipperSequence();
     void advanceSnow(const Body &, int view, bool diving);
-    void advanceSnowBlocks(const Course::Snowfield &, const Body &, int view, bool diving);
+    void advanceBlocks(const Body &before, int view, bool diving);
     void advanceBranches(const Course::Snowfield &, int view);
     void advanceSpikes(const Course::Snowfield &, int view, const Body &, bool diving);
     void advanceBrothers(int view, const Body &, bool diving);
@@ -4939,6 +5021,7 @@ public:
         bool raised = false;
     } stairs;
     bool timedDoors = false;
+    unsigned short waterTimer = 0;
     unsigned waterTicks = 0, switchContacts = 0, submergedTicks = 0;
     static constexpr unsigned currentPauseTicks = 0x36 * 10;
     unsigned currentPause = 0;
@@ -4998,6 +5081,16 @@ public:
     bool stroking() const {
         return swimming && held;
     }
+    struct Barrel {
+        int x, y, velocity = 0;
+        enum Phase : unsigned char { Float, Lower, Sink, Rise, Recover } phase = Float;
+        bool ridden = false;
+        unsigned short turn = 0x4000;
+        unsigned spin = 0;
+    };
+    std::vector<Barrel> barrels;
+    std::vector<Snowfield::Growing> growingBlocks;
+    void advanceBarrels(const Body &before);
     struct Tide {
         enum Phase : unsigned char { Cycle, Move, Damp, Hold } phase = Cycle;
         bool falling = false;
