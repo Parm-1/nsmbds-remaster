@@ -8,6 +8,7 @@
 #include <bitset>
 #include <cstring>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -1872,6 +1873,14 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         // Check the full list before narrowing it to damaged actors.
         bool blend = !actors.empty() && (actors.back().effect == Actor::Effect::Water || actors.back().translucent);
         TerrainView view{*camera};
+        if (wiping && camera->rotationStep()) {
+            // Only the upload copy carries the inverse transform. Integer
+            // camera coordinates use at most 13 bits. The high halves hold
+            // signed 12-bit-fraction coefficients shared by the whole view.
+            double angle = camera->rotationStep() * (std::numbers::pi / 128);
+            view.camera.x |= std::uint32_t(std::lround(4096 * std::cos(angle))) << 16;
+            view.camera.y |= std::uint32_t(std::lround(4096 * std::sin(angle))) << 16;
+        }
         if (blend) {
             view.camera.options |= 1u << 7;
         }

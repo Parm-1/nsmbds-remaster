@@ -1312,6 +1312,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.stairs.event = word(entry, 6);
             c.sandSwitches.push_back({{x, y, c.stairs.event}, false, false});
         }
+        // A permanent TileBlock releases the switch above the spent brick.
+        // Flag 36 is the low bit watched by StartMirrorTransitionIfChanged.
+        if (c.mirrorChamber() && kind == 0x123 && word(entry, 6) == 36 && dword(entry, 8) == 0x10100000) {
+            c.sandSwitches.push_back({{x, y - 16, 36}, false, true});
+        }
         if (c.duneCourse() || c.batteryHall() || c.ghostHouse()) {
             unsigned event = word(entry, 6), settings = dword(entry, 8);
             // Both relays drive the same stairs. Only the switch hidden
@@ -1522,7 +1527,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
         if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.snakeArena() || c.tankHall() || rails ||
-             c.balanceHall()) &&
+             c.balanceHall() || (c.finalHall() && !c.viewId)) &&
             !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xea && settings == ((c.lavaArena() || c.snakeArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
@@ -2063,6 +2068,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         image(lookup(gTileImageFileIds, set), images.data(), images.size());
         bakeStairs(c, images, writer.used);
     }
+    if (c.mirrorChamber()) {
+        require(c.width == 512 && c.height == 192 && c.left + 2 * c.width <= 8192 && c.top + c.height <= 4096 &&
+                    c.sandSwitches.size() == 1,
+                "Invalid mirror room");
+        auto &button = c.sandSwitches.front();
+        t.cells[(button.y + 16) / 16][button.x / 16] = 0x50;
+        // ScrollEdgeMarker fixes the left and right columns at 128 and
+        // 384. Narrow the camera bounds once, after decoding the full map.
+        c.left += 128;
+        c.width = 256;
+    }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
     // Each patrol follows one fixed strip. Resolve both probes once
@@ -2214,7 +2230,14 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             }
             if (door && !arena && !passage && !house && !stairwell && !outside) {
                 auto exit = room.find(e.targetId);
-                if (!exit || (exit->type != 0 && !(room.netTower() && exit->door()))) {
+                // The opening hall, mirror chamber and first burner hall have
+                // reciprocal door entries. Do not follow later puzzle doors yet.
+                if (room.finalHall() && exit && exit->view > 2) {
+                    continue;
+                }
+                bool pair = exit && room.finalHall() && room.viewId <= 2 && exit->door() &&
+                            exit->targetArea == room.address.area && exit->targetId == e.id;
+                if (!exit || (exit->type != 0 && !pair && !(room.netTower() && exit->door()))) {
                     continue;
                 }
             }

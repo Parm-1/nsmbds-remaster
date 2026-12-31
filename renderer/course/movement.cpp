@@ -600,6 +600,11 @@ void Stage::place(const Course::Entrance *entry) {
     jumpStage = jumpChain = turnTicks = turned = 0;
     dunes.assign(course->dunes.size(), Dune{roomRules.battery});
     sandButtons.assign(course->sandSwitches.size(), {});
+    if (course->mirrorChamber()) {
+        // A return through the right-hand door keeps the completed flip.
+        auto &at = course->sandSwitches.front();
+        sandButtons.front().spent = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
+    }
     blueActive = false;
     stairs = {};
     if (!course->stairs.cells.empty()) {
@@ -1505,6 +1510,11 @@ void Stage::advanceSand(const Body &before, bool lowering) {
         }
         bool pressed = state.contacts >= 2;
         if (pressed && state.contacts < 5 && ++state.contacts == 5) {
+            if (at.event == 36 && course->mirrorChamber()) {
+                state.spent = true;
+                door.mirror = 1;
+                continue;
+            }
             state.remaining = duration;
         }
         // The lowering surface switches states on the event tick.
@@ -1937,6 +1947,28 @@ void Stage::followTower(int previous, bool guided) {
     cameraY = std::clamp(previous, (target - lowerFollow) >> 12, (target - upperFollow) >> 12);
 }
 
+// TileMapView uses two preparation states, 0x100 angle units per update
+// and a final layout switch. Actors retain screen coordinates in this
+// fixed camera. The ROM supplies the rotated tiles to the right of the view.
+void Stage::advanceMirror() {
+    if (++door.mirror <= 130) {
+        return;
+    }
+    door.mirror = 0;
+    const auto &tiles = course->terrain.cells;
+    constexpr int stride = 512 / 16; // full view before the scroll stops
+    for (int y = course->top / 16; y < (course->top + course->height) / 16; ++y) {
+        for (int x = course->left / 16; x < (course->left + course->width) / 16; ++x) {
+            if (tiles[y][x] != tiles[y][x + stride]) {
+                replace(x * tileSize, y * tileSize, tiles[y][x + stride]);
+            }
+        }
+    }
+    player.grounded = false;
+    groundTimer = 0;
+    startFall = true;
+}
+
 void Stage::advanceDoor() {
     if (door.exitWait) {
         // The scroll and player arrive one update before the destination
@@ -2220,6 +2252,10 @@ g3::Camera Stage::camera(bool collision) const {
     view.y += worm.shakeY;
     // Counters share their word with the wipe and iris. Most frames
     // have neither a door animation nor a pending pipe transition.
+    if (door.mirror > 2) {
+        view.setRotation(door.mirror - 2);
+        return view;
+    }
     if (!door.entering && !door.exitWait && !transit.wait) {
         view.setCounters(coins, seconds());
         return view;
@@ -5197,8 +5233,11 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             b.vy = 0;
             // The inverted spike strips over the moving blocks hurt
             // only on contact with the underside (TileContact damage kind 3).
-            if (controlled && info == 0x10010003 && course->snakeTower() && !star) {
-                hitHazard();
+            if (controlled && info == 0x10010003 && course->snakeTower() && !star && hitHazard()) {
+                // Report an interrupted move through the exceptional contact
+                // path. Ordinary steps need no second damage-state probe.
+                b.y = y;
+                return true;
             }
             if (controlled && course->wheelRoom() && (info & 0xf000) == 0x6000 &&
                 pound.phase == GroundPound::Phase::None) {
@@ -10530,9 +10569,13 @@ void Stage::step(Controls input) {
     bool firstStep = entranceStep || (door.exitWait == 1 && (door.bridge || door.passage || course->ghostStairwell() ||
                                                              (roomRules.nets && !door.paired)));
     entranceStep = false;
-    if (door.entering || door.exitWait) {
+    if (door.entering || door.exitWait || door.mirror) {
         held = input.jump;
         runHeld = input.run;
+        if (door.mirror) {
+            advanceMirror();
+            return;
+        }
         advanceDoor();
         if (!firstStep) {
             return;
@@ -11123,11 +11166,11 @@ void Stage::step(Controls input) {
         int belt = roomRules.conveyors ? beltSpeed(p) : 0;
         p.vx += belt;
         if (move<Probes::Player>(p)) {
+            if (deathTicks || transform) {
+                return;
+            }
             // Resolving a fractional side overlap doesn't start a hard landing.
             falling = false;
-        }
-        if (deathTicks || transform) {
-            return;
         }
         if (roomRules.conveyors) {
             if (belt && before.vy >= 0 && p.vx == before.vx + belt) {

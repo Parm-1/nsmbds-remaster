@@ -1362,6 +1362,20 @@ Both replays stop with 454 seconds remaining and zero deaths. The player holds t
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
 
+### World 8 final castle opening
+
+Start the opening hall with `--play --course 8-12`. Cross the lava and press Up at the first door. In the next room, hit the middle brick from below, jump onto the switch and wait for the room to rotate. Enter the door on the right. The `mirror` replay stops in view 2, before the first burner. Later hazards, the maze and the boss fight remain unfinished. This segment adds no clear to the 48-course sequence.
+
+The two scroll markers keep the first switch room centered. The switch sets flag 36 in the original game. The native port uses that event to freeze play and turn the foreground for 128 updates in the Vulkan terrain shader. Actors remain upright. The final collision map comes from the second layout stored one room width to the right. The renderer uploads changed cells once at the end. Re-entering the room keeps the rotated map until restart.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mirror --frames 1450 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-mirror "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-mirror "$rom" --scale 4 --compact
+```
+
+The replay ends at (1344, 240) with five coins, two door transfers and no deaths. These checks compare incremental and full redraws within the port. The exact DS switch animation, camera timing and route through the later rooms still need comparison.
+
 ### World 8 second tower
 
 Use `--play --course 8-10` for the tower after 8-8. Jump onto the green Snake Block to start it, then walk along it. The middle tiles stay in place while the ends move. Jump into the narrow gap above the spikes for the first Star Coin. Touch the checkpoint flag and follow the block through the firebars. Jump onto the platform below the iron ball for the second coin. On the last leftward stretch, jump across to the bricks on the left for the third coin and return to the moving block. Press Up at the door.

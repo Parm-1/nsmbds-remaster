@@ -3754,6 +3754,20 @@ struct Controls {
     static Controls eruptionRun(unsigned tick) {
         return tick < brigadeRunTicks ? brigadeRun(tick) : eruption(tick - brigadeRunTicks);
     }
+    // Opening of the final castle through the first rotating room.
+    // Stop after the second door, before the first burner.
+    static constexpr unsigned mirrorTicks = 1450;
+    static Controls mirror(unsigned tick) {
+        static constexpr Run inputs[] = {{150, 1}, {25, 1, true}, {55, 1},
+                                         {20, 1, true}, {40, 1}, {25, 1, true},
+                                         {19, 1}, {16, 0, false, -1}, {230, 0},
+                                         {40, 1}, {62, 0}, {24, 0, true},
+                                         {16, 0}, {38, 1}, {24, 1, true},
+                                         {6, -1}, {46, -1, true}, {8, -1},
+                                         {36, -1}, {20, -1, true}, {148, 0},
+                                         {92, 1}, {50, 0, false, -1}, {260, 0}};
+        return sprint<inputs>(tick);
+    }
     // Second World 8 tower. Follow the Snake Block past the firebars
     // and land three stomps in the masked boss fight.
     static constexpr unsigned snakeTicks = 9086, snakeRunTicks = eruptionRunTicks + snakeTicks;
@@ -5144,6 +5158,7 @@ class Stage {
     bool touchSparks();
     bool advanceNetKoopas(Course::ViewOrigin view, bool diving);
     void advanceDoor();
+    void advanceMirror();
     void advanceBridge(const Body &before);
     void bridgeSequence();
     void wormSequence();
@@ -5824,6 +5839,7 @@ public:
         static constexpr unsigned emerge = 2 * opening + fade + 11;
         bool entering = false, arena = false, bridge = false, passage = false, drop = false, paired = false,
              house = false;
+        std::uint8_t mirror = 0;
         unsigned age = 0, closeAt = 0, transferAt = 0, exitWait = 0;
         // The Ghost House reveals the room before the door starts to open.
         unsigned revealHold() const {

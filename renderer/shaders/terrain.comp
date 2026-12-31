@@ -162,6 +162,20 @@ uint counterPixel(uvec2 p) {
     uint entry=((column>>4)&0xf0u)+idx;
     return rgba555(halfAt(counterPalette[entry>>1],entry));
 }
+// Phase 32 starts a half turn. Normal terrain pipelines specialize
+// wiping to false, eliminating the transform and its camera decoding.
+bool rotating() {
+    return wiping && ((view.options>>8)&255u)>=32u;
+}
+uvec2 panelPosition(uvec2 p) {
+    if (!rotating()) return view.origin+p;
+    // Inverse map pixel centers in Q12 around the center of the LCD.
+    // Only the foreground rotates. Actors and parallax remain independent.
+    ivec2 cs=ivec2(view.origin)>>16;
+    ivec2 d=2*ivec2(p)-ivec2(255,191);
+    ivec2 q=ivec2(cs.x*d.x+cs.y*d.y,cs.x*d.y-cs.y*d.x);
+    return (view.origin&65535u)+uvec2(ivec2(128,96)+(q>>13));
+}
 uint rowOrigin(uint layer, uvec2 p) {
     // A tagged origin covers the whole view. Advance by scanlines
     // and wrap Y at 512 while preserving all nine bits of X.
@@ -177,7 +191,8 @@ uint rowOrigin(uint layer, uvec2 p) {
         return line*512u+projected-1u;
     }
     ivec4 a = layers[layer].params;
-    int v = a.w + (((int(view.origin.y)-a.y)*a.z)>>12);
+    uvec2 camera=rotating() ? view.origin&65535u : view.origin;
+    int v = a.w + (((int(camera.y)-a.y)*a.z)>>12);
     // Mode 4 copies the sky page over the lower half on tall climbs.
     // Signed lines above the origin retain the first HBlank rate.
     const int repeatUpperPage=1<<20;
@@ -186,7 +201,7 @@ uint rowOrigin(uint layer, uvec2 p) {
     // A horizontal-blank update takes effect on the following scanline.
     ivec2 rate = layers[layer].rates[folded?0u:(line-uint(p.y!=0u))&511u];
     uint tick = view.frame+uint(p.y!=0u);
-    uint dx = (view.origin.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
+    uint dx = (camera.x-uint(a.x))*uint(rate.x)+tick*uint(rate.y);
     return line*512u+((dx>>12)&511u);
 }
 // The DS moves the edge by eight pixels a tick and mirrors the texture
@@ -225,7 +240,7 @@ struct Pixel {
 Pixel sampleSurface(uvec2 p, bool foreground, uint previous) {
     uint fade=255u;
     uint ink=counterPixel(p);
-    if (wiping) {
+    if (wiping && !rotating()) {
         fade=transmission(p);
         if (fade==0u) ink=0xff000000u;
     }
@@ -233,10 +248,10 @@ Pixel sampleSurface(uvec2 p, bool foreground, uint previous) {
     if (ink!=0u) return Pixel(ink,noPanel,fade);
     uint color=0u, address=0u;
     if (foreground) {
-        if ((previous&15u)<12u) {
+        if (!rotating() && (previous&15u)<12u) {
             address=previous+4u;
         } else {
-            uvec2 world=(view.origin+p)&uvec2(8191,4095);
+            uvec2 world=panelPosition(p)&uvec2(8191,4095);
             uint index=(world.y>>4)*512u+(world.x>>4);
             uint id=min(halfAt(cells[index>>1],index),1535u);
             address=id*256u+(world.y&15u)*16u+(world.x&15u);

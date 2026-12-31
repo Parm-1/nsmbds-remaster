@@ -1547,6 +1547,28 @@ static void atlasPixels(g3::TerrainThreads threads) {
             CHECK(unsigned(pixel[3]) == 255);
         }
     }
+    // A single off-center panel has an unambiguous quarter- and
+    // half-turn image. Verify the inverse transform independently of
+    // damage tracking, including both lanes of the paired shader.
+    t.cells[0][0] = 0;
+    t.cells[5][6] = 1535;
+    gpu.loadTerrain(t);
+    for (unsigned step : {64u, 128u}) {
+        g3::Camera turn{};
+        turn.setRotation(step);
+        CHECK(turn.rotationStep() == step && !turn.iris());
+        gpu.submitTerrain(turn, true);
+        auto result = gpu.pixels();
+        for (unsigned y = 0; y < 16; ++y) {
+            for (unsigned x = 0; x < 16; ++x) {
+                unsigned px = step == 64 ? 143 - y : 159 - x;
+                unsigned py = step == 64 ? 64 + x : 111 - y;
+                unsigned key = index(std::min(y, 15 - y) * 8 + std::min(x, 15 - x));
+                unsigned color = key ? 1 + key % 31 : 0;
+                CHECK(unsigned(result[(py * 256 + px) * 4]) == color * 8 + color / 8);
+            }
+        }
+    }
     terrainRows(gpu);
     panelEdges(gpu);
     backdropPairs(gpu);
@@ -2837,6 +2859,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool mirror = mode == "--verify-mirror";
     bool snake = mode == "--verify-snake" || mode == "--verify-snake-run";
     bool eruption = mode == "--verify-eruption" || mode == "--verify-eruption-run";
     bool brigade = mode == "--verify-brigade" || mode == "--verify-brigade-run";
@@ -2952,7 +2975,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = iceGate || shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud ||
+    bool isolated = mirror || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud ||
                     chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
@@ -2971,7 +2994,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     Cartridge cart(path);
     Level level(
         cart,
-        {(snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher || cistern ||
+        {(mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher || cistern ||
           graveyard) &&
                  !fenceRun
              ? 8u
@@ -2981,7 +3004,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
          : shore || (treetops && !treetopsRun)                                      ? 3u
          : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                     : 1u,
-         snake && !fenceRun                       ? 10u
+         mirror                                   ? 12u
+         : snake && !fenceRun                     ? 10u
          : eruption && !fenceRun                  ? 8u
          : brigade && !fenceRun                   ? 7u
          : volcano && !fenceRun                   ? 6u
@@ -3293,6 +3317,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
+    if (mirror) {
+        ticks = Controls::mirrorTicks;
+        controls = Controls::mirror;
+    }
     if (reserve) {
         ticks = ReserveRoute::ticks;
         controls = ReserveRoute::input;
@@ -3394,6 +3422,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (mirror) {
+        CHECK(!stage.cleared() && !stage.deaths && stage.doors == 2 && !stage.door.exitWait);
+        CHECK(stage.room().finalHall() && stage.room().viewId == 2);
+        CHECK(stage.player.column() == 1344 && stage.player.row() == 240);
     } else if (snake) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 2 && !stage.transfers && !stage.sideExits && stage.doors == 1);
@@ -4037,6 +4069,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-manor-run",
     "--verify-caps",
     "--verify-caps-run",
+    "--verify-mirror",
     "--verify-snake",
     "--verify-snake-run",
     "--verify-eruption",

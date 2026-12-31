@@ -8596,6 +8596,44 @@ static void conveyorContacts() {
     }
 }
 
+static void mirrorRoom(const Cartridge &cart) {
+    Level level(cart, {8, 12, 1});
+    Stage s(level);
+    CHECK(s.room().finalHall() && !s.room().viewId && s.room().lava == 240 && s.room().bubbles.size() == 10);
+    auto chamber = level.destination(1, 2, true);
+    CHECK(chamber && chamber->mirrorChamber() && chamber->sandSwitches.size() == 1);
+    CHECK(level.destination(1, 1, true) == &s.room());
+    CHECK(level.destination(1, 3, true) == chamber && level.destination(1, 4, true));
+    auto &tiles = chamber->terrain.cells;
+    auto original = std::make_unique<g3::Terrain>(chamber->terrain);
+    unsigned rotations = 0, frozen = 0;
+    for (unsigned i = 0; i < Controls::mirrorTicks; ++i) {
+        s.step(Controls::mirror(i));
+        CHECK(!s.dying() && !s.deaths);
+        auto camera = s.camera();
+        if (unsigned angle = camera.rotationStep()) {
+            CHECK(&s.room() == chamber && camera.x == 128 && camera.y == 576);
+            CHECK(s.sandButtons.front().spent && angle == rotations + 1);
+            if (!rotations++) {
+                frozen = s.ticks;
+            }
+            CHECK(s.ticks == frozen && s.dirty.empty());
+        }
+        s.dirty.clear();
+    }
+    CHECK(rotations == 128 && s.doors == 2 && s.room().viewId == 2 && !s.door.exitWait);
+    CHECK(!s.cleared() && s.player.column() == 1344 && s.player.row() == 240);
+    CHECK(tiles[46][20] != original->cells[46][20]); // newly usable right door
+    for (int row = 36; row < 48; ++row) {
+        for (int column = 8; column < 24; ++column) {
+            CHECK(tiles[row][column] == original->cells[row][column + 32]);
+        }
+    }
+    s.restart();
+    CHECK(!s.room().viewId && !s.doors && !s.door.mirror);
+    CHECK(!std::memcmp(tiles, original->cells, sizeof(original->cells)));
+}
+
 static Address snakeRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 10, 1});
     if (linked) {
@@ -11932,6 +11970,7 @@ static void courseCoverage(const Cartridge &cart) {
     snakeRoute(cart, false);
     clears.push_back(snakeRoute(cart, true));
     snakeRetry(cart);
+    mirrorRoom(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;

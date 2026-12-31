@@ -399,7 +399,13 @@ private:
             scenery = std::max(scenery, animationRows(next));
             if ((next.options ^ last.options) & g3::Camera::counterMask) {
                 unsigned bottom = 16;
-                if (next.iris()) {
+                if (next.rotationStep()) {
+                    // Every sample can cross a panel boundary, even with a
+                    // stationary camera. Disable the unrotated empty mask.
+                    damage = g3::TerrainDamage::full();
+                    empty = {};
+                    bottom = 192;
+                } else if (next.iris()) {
                     int r = std::max(last.irisRadius(), next.irisRadius());
                     if (!next.wipePhase() || !last.wipePhase()) {
                         // Phase zero disables the transition pipeline.

@@ -271,6 +271,16 @@ struct Camera {
     unsigned wipePhase() const {
         return (options & wipeMask) ? (options >> 8) & 255u : 0;
     }
+    // Wipes end at phase 29. Reserve 32..159 in the transition pipeline
+    // for a foreground half turn, in steps of 1/256 revolution.
+    static constexpr unsigned rotationBase = 31;
+    unsigned rotationStep() const {
+        unsigned phase = wipePhase();
+        return phase > rotationBase ? phase - rotationBase : 0;
+    }
+    void setRotation(unsigned step) {
+        setWipe(false, rotationBase + step);
+    }
     void setWipe(bool bottom, unsigned phase) {
         options = (options & ~(counterMask | wipeMask)) | (bottom ? bottomWipe : topWipe) | (phase << 8);
     }
