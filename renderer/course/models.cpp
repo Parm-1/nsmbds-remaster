@@ -1447,7 +1447,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
-         hasHammer = false, hasThrower = false, hasBellows = false, shootingPlants = false;
+         hasHammer = false, hasThrower = false, hasBrothers = false, hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
          bossDoor = false;
     size_t capacity = 0;
@@ -1573,7 +1573,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 liftWidths |= 1u << 4;
             }
             desertActors |= !room->spiked.empty();
-            hasThrower |= room->boomerangBro.has_value();
+            hasBrothers |= !room->brothers.empty();
+            hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
             hasHammer |= room->snow && room->snow->hammerHere;
             for (auto &hopper : room->hoppers) {
@@ -1615,12 +1616,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
                     7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    3 * room->boomerangBro.has_value() + 3 * room->lifts.size() + room->platforms.size() +
-                    room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() + room->manholes.size() +
-                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
-                    room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
-                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
-                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
+                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
+                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
+                    room->snails.size() + room->groundPlants.size() +
+                    (room->hasPlantShots() ? Stage::maxPlantShots : 0) + 3 * room->bellows.has_value() +
+                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
+                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -2675,9 +2677,31 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         winterBro.emplace(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
         auto &bro = *winterBro;
         if (hasThrower) {
-            // ThrowingBros::NotifyBeforeDraw selects the blue palette.
-            // This room has only the boomerang variant. Bake it into the
-            // 4-bit material so the vertex shader needs no variant test.
+            // Bake the two ThrowingBros::NotifyBeforeDraw palettes into
+            // the shared material once, without a per-vertex variant test.
+            if (hasBrothers) {
+                bro.textures.palette += 2 * 16;
+                bakeBro(bro, desert->fireBro);
+                bro.textures.palette -= 2 * 16;
+                Model heavy(gpu, cart.file(FILE_ENEMY_HIMAN_NSBMD), 0, 0x2c000, 0xd800);
+                auto clip = Resource{cart.file(FILE_ENEMY_HIMAN_NSBCA)}.at(20).item(0);
+                constexpr unsigned parents[]{0, 0, 1, 0, 3, 0, 0, 0};
+                auto &frames = desert->sledge;
+                for (unsigned i = 0; i < frames.size(); ++i) {
+                    Pose p(Pose::View::Walker);
+                    p.animate(clip, clip.u16(4) * i / frames.size(), parents, true);
+                    heavy.shape(p, 0, 0, 0, 0xf0000);
+                    frames[i] = cache.append(p, 1.f);
+                }
+                if (!hasHammer) {
+                    Model hammer(gpu, cart.file(FILE_ENEMY_M_HAMMER_NSBMD), 0, 0x2400, 0xa00);
+                    Pose p(Pose::View::Flag);
+                    p.send(0x13, 0);
+                    hammer.shape(p, 0, 0, 0, 0x70000);
+                    desert->hammer = cache.append(p, 1.f);
+                    desert->hammer.rotateZ = true;
+                }
+            }
             bro.textures.palette += 4 * 16;
             bakeBro(bro, desert->thrower);
             bro.textures.palette -= 4 * 16;
@@ -4994,7 +5018,28 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 }
             }
         }
-        if (auto &r = stage.thrower; r.age > 3) {
+        auto drawBro = [&](const BoomerangBro &r, Course::BrotherSpawn::Kind kind) {
+            using B = Course::BrotherSpawn;
+            if (r.age <= 3) {
+                return;
+            }
+            if (kind != B::Boomerang) {
+                if (!r.defeated) {
+                    auto &frames = kind == B::Sledge ? desert->sledge : desert->fireBro;
+                    add(frames[(r.age % 25) * frames.size() / 25], r.body, r.facing, 0.42f);
+                }
+                if (kind == B::Sledge) {
+                    for (auto &s : r.shots) {
+                        if (!s.direction) {
+                            continue;
+                        }
+                        auto hammer = winter && winter->hammer.count ? winter->hammer : desert->hammer;
+                        hammer.turn = fixedTurn(s.angle());
+                        add(hammer, s.body, s.direction, 0.34f);
+                    }
+                }
+                return;
+            }
             if (!r.defeated) {
                 add(desert->thrower[(r.age % 25) * desert->thrower.size() / 25], r.body, r.facing, 0.42f);
                 unsigned cycle = (r.age - 3) % 320;
@@ -5011,6 +5056,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     add(blade, s.body, 1, 0.4f);
                 }
             }
+        };
+        drawBro(stage.thrower, Course::BrotherSpawn::Boomerang);
+        for (size_t i = 0; i < stage.brothers.size(); ++i) {
+            drawBro(stage.brothers[i], stage.room().brothers[i].kind);
         }
         for (const auto &hopper : stage.hoppers) {
             if (!hopper.active || hopper.removed) {
@@ -5378,6 +5427,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         auto &icon = visible.emplace_back(stage.storedPower() == Reward::Flower ? flower.back() : mushroom.back());
         icon.anchor = {128, 16, 1, 0.01f};
         icon.paletteShift += shift;
+    }
+    for (size_t i = 0; i < stage.brothers.size(); ++i) {
+        if (stage.room().brothers[i].kind != Course::BrotherSpawn::Fire) {
+            continue;
+        }
+        for (auto &s : stage.brothers[i].shots) {
+            if (!s.direction) {
+                continue;
+            }
+            auto b = s.body;
+            b.y += 8 * Body::unit;
+            sprite(shot[(stage.ticks / 2) % 4], b, s.direction, 0.2f);
+        }
     }
     for (auto b : stage.plantShots) {
         b.y += 8 * Body::unit;

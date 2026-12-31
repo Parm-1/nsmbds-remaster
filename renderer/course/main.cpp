@@ -125,6 +125,8 @@ constexpr Route routes[] = {
     {"lava-tower-run", Controls::lavaTowerRun, Controls::lavaTowerRunTicks, "1-1", 33},
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
+    {"brigade", Controls::brigade, Controls::brigadeTicks, "8-7"},
+    {"brigade-run", Controls::brigadeRun, Controls::brigadeRunTicks, "1-1", 45},
     {"volcano", Controls::volcano, Controls::volcanoTicks, "8-6"},
     {"volcano-run", Controls::volcanoRun, Controls::volcanoRunTicks, "1-1", 44},
     {"balance", Controls::balance, Controls::balanceTicks, "8-5"},
@@ -251,7 +253,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "volcano, volcano-run, balance, balance-run, dry-castle, dry-castle-run, scuttle, scuttle-run, "
+                        "brigade, brigade-run, volcano, volcano-run, balance, balance-run, dry-castle, dry-castle-run, "
+                        "scuttle, scuttle-run, "
                         "moray, moray-run, "
                         "ice-gate, "
                         "shaft, "
@@ -421,6 +424,7 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
+                       "run|brigade|brigade-"
                        "run|"
                        "ice-"
                        "gate|shaft|"

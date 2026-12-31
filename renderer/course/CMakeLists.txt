@@ -40,6 +40,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov010/curve_weight.cpp" "${root}/src/ov118/flag_entrance.cpp"
         "${root}/src/ov121/big_iron_ball.cpp" "${root}/src/ov121/iron_ball.cpp"
         "${root}/src/ov118/savage_lift.cpp" "${root}/src/ov100/lift.cpp" "${root}/src/ov069/gorem.cpp" "${root}/src/ov010/model_projectile.cpp"
+        "${root}/src/ov010/model_projectile_third_kind_model.cpp" "${root}/src/ov056/sledge_bros.cpp"
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"

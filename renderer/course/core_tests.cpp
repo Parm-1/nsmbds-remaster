@@ -8596,6 +8596,118 @@ static void conveyorContacts() {
     }
 }
 
+static Address brigadeRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{8, 7, 1});
+    if (linked) {
+        level.preloadNext(cart, 45);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::volcanoRunTicks; ++t) {
+            if (Controls::startsNextCourse(t)) {
+                CHECK(s.cleared() && s.advance());
+            }
+            s.step(Controls::brigadeRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.advance());
+    }
+    const auto &r = s.room();
+    CHECK(r.brothersCourse() && r.hangTracks && r.koopas.size() == 23 && r.brothers.size() == 6);
+    CHECK(r.lifts.size() == 4 && r.cannons.size() == 1 && r.starCoins.size() == 3);
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, skipped = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    bool ledge = false, launch = false, hammer = false, fire = false, boomerang = false;
+    for (unsigned t = 0; t < Controls::brigadeTicks; ++t) {
+        s.step(linked ? Controls::brigadeRun(Controls::volcanoRunTicks + t) : Controls::brigade(t));
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::brigadeTicks));
+        if (room != &s.room()) {
+            room = &s.room();
+            FrameChanges::enter(changes, room->terrain);
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+
+        mix(s.stomps);
+        mix(s.cannon.phase);
+        mix(s.cannon.frame);
+        mix(s.sledgeHold);
+        mix(s.ring.collected);
+        mix(s.camera().y);
+        mix(s.camera().x);
+        for (auto &e : s.brothers) {
+            mix(e.age);
+            mix(e.body.x);
+            mix(e.body.y);
+            mix(e.defeated);
+            for (auto &shot : e.shots) {
+                mix(shot.direction);
+                if (shot.direction) {
+                    mix(shot.body.x);
+                    mix(shot.body.y);
+                }
+            }
+        }
+        mix(s.starCoinMask);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+        ledge |= s.ledge.attached();
+        launch |= s.cannon.phase == Stage::Cannon::Launch;
+        for (size_t i = 0; i < r.brothers.size(); ++i) {
+            for (auto &shot : s.brothers[i].shots) {
+                if (shot.direction) {
+                    using B = Course::BrotherSpawn;
+                    hammer |= r.brothers[i].kind == B::Sledge;
+                    fire |= r.brothers[i].kind == B::Fire;
+                    boomerang |= r.brothers[i].kind == B::Boomerang;
+                }
+            }
+        }
+    }
+    CHECK(ledge && launch && hammer && fire && boomerang);
+    CHECK(s.ring.collected == 255);
+    CHECK(s.starCoinMask == 7 && s.completedStars == (linked ? 41u : 0u));
+    CHECK(s.room().address.area == 1 && !s.transfers && !s.doors && !s.sideExits);
+    CHECK(s.form == Form::Super && s.stomps == 10 && s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
+    CHECK(s.goal.points == 800 && s.goal.timeBonus == 16450 && !s.goal.oneUp);
+    CHECK(s.coins == (linked ? 79u : 9u) && s.extraLives == (linked ? 9u : 0u));
+    CHECK(skipped == (linked ? 23u : 53u) && hash == (linked ? 0x178dbcc2u : 0x7e82d821u));
+    return s.room().address;
+}
+static void brigadeRetry(const Cartridge &cart) {
+    Level level(cart, {8, 7, 1});
+    Stage s(level);
+    for (unsigned i = 0; i < 2528; ++i) {
+        s.step(Controls::brigade(i));
+    }
+    CHECK(s.atCheckpoint() && s.starCoinMask == 7 && s.sledgeHold && s.brothers.size() == 6);
+    s.player.y = (s.room().top + s.room().height + 100) * Body::unit;
+    for (unsigned i = 0; i < 15 && !s.deaths; ++i) {
+        s.step({});
+    }
+    CHECK(s.deaths == 1);
+    for (unsigned i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(!s.dying() && s.atCheckpoint() && s.starCoinMask == 1 && !s.sledgeHold);
+    CHECK(s.form == Form::Small && s.player.column() == 1816 && s.player.row() == 720);
+    CHECK(std::ranges::none_of(s.brothers, [](auto &enemy) { return enemy.defeated; }));
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && s.player.column() == 56);
+    CHECK(!s.ring.age && !s.sledgeHold && !s.stomps);
+    auto room = std::make_unique<Course>();
+    cart.load({8, 7, 1}, *room);
+    CHECK(room->brothers.size() == 6 && room->hangTracks);
+    cart.load({8, 6, 2}, *room);
+    CHECK(room->brothers.empty() && !room->hangTracks);
+}
+
 static Address volcanoRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 6, 1});
     if (linked) {
@@ -11486,6 +11598,9 @@ static void courseCoverage(const Cartridge &cart) {
     volcanoRoute(cart, false);
     clears.push_back(volcanoRoute(cart, true));
     volcanoRetry(cart);
+    brigadeRoute(cart, false);
+    clears.push_back(brigadeRoute(cart, true));
+    brigadeRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -11511,7 +11626,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=volcano-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=brigade-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -12180,14 +12295,15 @@ constexpr unsigned boundaries[]{0,
                                 Controls::scuttleRunTicks,
                                 Controls::dryCastleRunTicks,
                                 Controls::balanceRunTicks,
-                                Controls::volcanoRunTicks};
+                                Controls::volcanoRunTicks,
+                                Controls::brigadeRunTicks};
 constexpr std::string_view sections[]{
     "1-1",      "1-2",        "1-3",        "tower",       "1-4",         "1-5",       "castle",  "2-1",
     "2-2",      "2-3",        "2-4",        "wheels",      "blocks",      "drift",     "mummy",   "coast",
     "skyway",   "tower3",     "lagoon",     "haunt",       "skipper",     "snow",      "frost",   "tower5",
     "glide",    "manor",      "caps",       "petey",       "cliff",       "tide",      "tower6",  "forest",
     "firebars", "lava-tower", "whirlpool",  "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower",
-    "moray",    "scuttle",    "dry-castle", "balance",     "volcano"};
+    "moray",    "scuttle",    "dry-castle", "balance",     "volcano",     "brigade"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -12250,7 +12366,8 @@ constexpr CpuRoute scuttleReplay{"scuttle-run", houseSections + 22, Controls::sc
 constexpr CpuRoute dryCastleReplay{"dry-castle-run", houseSections + 23, Controls::dryCastleRun};
 constexpr CpuRoute balanceReplay{"balance-run", houseSections + 24, Controls::balanceRun};
 constexpr CpuRoute volcanoReplay{"volcano-run", houseSections + 25, Controls::volcanoRun};
-static_assert(volcanoReplay.count == std::size(sections));
+constexpr CpuRoute brigadeReplay{"brigade-run", houseSections + 26, Controls::brigadeRun};
+static_assert(brigadeReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -12336,6 +12453,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-dry-castle", dryCastleReplay},
     {"--benchmark-balance", balanceReplay},
     {"--benchmark-volcano", volcanoReplay},
+    {"--benchmark-brigade", brigadeReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -12415,7 +12533,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "volcano-run") {
+    if (route.name == "brigade-run") {
+        CHECK(skipped == (prepare ? 18342u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().address.area == 1 && !stage.transfers && !stage.sideExits && stage.completedStars == 41 &&
+              stage.starCoinMask == 7);
+        CHECK(stage.coins == 79 && stage.extraLives == 9 && stage.stomps == 10 && stage.goal.timeBonus == 16450);
+    } else if (route.name == "volcano-run") {
         CHECK(skipped == (prepare ? 18319u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 2 && !stage.transfers && stage.sideExits == 1 &&
@@ -12913,7 +13037,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 45);
+    CHECK(progression.size() == 46);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -12938,7 +13062,8 @@ int main(int argc, char **argv) {
     CHECK(progression[41].world == 8 && progression[41].course == 4 && progression[41].node == 5);
     CHECK(progression[42].world == 8 && progression[42].course == 11 && progression[42].node == 6);
     CHECK(progression[43].world == 8 && progression[43].course == 5 && progression[43].node == 7);
-    CHECK(progression.back().world == 8 && progression.back().course == 6 && progression.back().node == 8);
+    CHECK(progression[44].world == 8 && progression[44].course == 6 && progression[44].node == 8);
+    CHECK(progression.back().world == 8 && progression.back().course == 7 && progression.back().node == 9);
     pacing();
     actorVertexTable();
     packedTiles();

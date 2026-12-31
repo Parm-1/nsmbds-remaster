@@ -720,6 +720,8 @@ void Stage::place(const Course::Entrance *entry) {
         }
     }
     thrower = {};
+    brothers.assign(course->brothers.size(), {});
+    sledgeHold = 0;
     hoppers.clear();
     hoppers.reserve(course->hoppers.size());
     for (auto spawn : course->hoppers) {
@@ -806,7 +808,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.sewerActors = roomRules.chute || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
                             roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
-                       !hoppers.empty() || !spiked.empty();
+                       !brothers.empty() || !hoppers.empty() || !spiked.empty();
     chainChomps.clear();
     chainChomps.reserve(course->posts.size());
     for (auto post : course->posts) {
@@ -825,8 +827,8 @@ void Stage::place(const Course::Entrance *entry) {
              ? WheelsAndLaunchers
              : 0u);
     roomRules.contactEnemies = course->webs || !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
-                               course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
-                               !swoopers.empty() || !groundPlants.empty();
+                               course->boomerangBro || !brothers.empty() || !spiked.empty() || course->cloudZone ||
+                               !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -1311,6 +1313,12 @@ void Stage::advanceCannon() {
         case Cannon::Launch:
             if (++cannon.frame >= unsigned(launchPipes[cannon.pipe->variant].hold)) {
                 p.vy -= gVerticalAccelerationTables[0][2];
+                // The default chain launches use the fall target from
+                // SlotPlayer::UpdateTargetVerticalSpeed. The four legacy
+                // chain routes still use their original uncapped descent.
+                if (cannon.pipe->variant >= 4) {
+                    p.vy = std::min(p.vy, -gVerticalTargetTables[0][0]);
+                }
             }
             // Only quarter-turn launches release at the apex.
             if (cannon.pipe->bend() ? p.grounded || (!p.vx && cannon.frame >= 4) : p.vy >= 0) {
@@ -7733,9 +7741,10 @@ void BoomerangBro::Shot::advance() {
 
 // The free-running Boomerang Bro patrols the ledge in two 64-step
 // passes separated by 16-step rests. Use the leftward opening cycle.
-void Stage::advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving) {
-    auto &r = thrower;
-    auto at = *course->boomerangBro;
+void Stage::advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int viewX, int halfWidth, int halfHeight,
+                           bool diving) {
+    using B = Course::BrotherSpawn;
+    auto at = spawn.at;
     if (!r.age) {
         if (at.x < viewX - 64 || at.x > viewX + 312) {
             return;
@@ -7753,6 +7762,54 @@ void Stage::advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving
     };
     for (auto &s : r.shots) {
         if (!s.direction) {
+            continue;
+        }
+        if (spawn.kind != B::Boomerang) {
+            auto &p = s.body;
+            ++s.age;
+            if (spawn.kind == B::Fire) {
+                // Projectile::AdvanceKindThree advances before gravity.
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy = std::min(p.vy + 0x700, 4 * unit);
+                int nextY = p.y + 3 * unit;
+                if (flags(p.x + s.direction * 3 * unit, p.y) & solid) {
+                    s = {};
+                    continue;
+                }
+                if (p.vy > 0 && (flags(p.x, nextY) & (solid | 0x80000000u))) {
+                    p.y = (nextY & -tileSize) - 3 * unit;
+                    p.vy = -gKindThreeSlopeVelocityYs[0][0];
+                    p.vx = s.direction * gKindThreeSlopeVelocityXs[0][0];
+                }
+            } else {
+                // ThirdKindModel::AdvanceThirdKind rotates by 1/32 turn.
+                p.vy = std::min(p.vy + 0x200, 8 * unit);
+                p.x += p.vx;
+                p.y += p.vy;
+            }
+            if (p.column() < viewX - 64 || p.column() > viewX + 320 || p.row() > course->top + course->height + 32 ||
+                s.age >= 256) {
+                s = {};
+                continue;
+            }
+            bool fire = spawn.kind == B::Fire;
+            int a = std::abs(int(s.angle()));
+            bool tall = a >= 0x2000 && a <= 0x6000;
+            if (!star && overlaps(p.x, p.y - (fire ? 0 : 16 * unit),
+                                  (fire   ? 3
+                                   : tall ? 4
+                                          : 8) *
+                                      unit,
+                                  (fire   ? 3
+                                   : tall ? 8
+                                          : 4) *
+                                      unit)) {
+                thrower.contact = true;
+                if (fire) {
+                    s = {};
+                }
+            }
             continue;
         }
         s.advance();
@@ -7773,30 +7830,82 @@ void Stage::advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving
     if (r.defeated) {
         return;
     }
-    unsigned step = (timer - 1) % 160;
-    if (!(timer % 16)) {
+    if (spawn.kind != B::Boomerang) {
+        // Use a repeatable opening cycle until the scene RNG is shared
+        // with the map. The Sledge Bro starts on the walk/throw cycle.
+        const bool heavy = spawn.kind == B::Sledge;
         r.facing = player.x < b.x ? -1 : 1;
-    }
-    b.vx = step % 80 < 64 ? (step < 80 ? -0x800 : 0x800) : 0;
-    if (!(timer % 256) && b.grounded) {
-        b.vy = -0x3000;
-        b.grounded = false;
-    }
-    if (b.grounded) {
-        b.x += b.vx;
-    } else {
-        b.vy = std::min(4 * unit, b.vy + 0x300);
+        unsigned cycle = heavy ? timer % SLEDGE_BROS_FIRST_TIMER_RELOAD : timer % 128;
+        bool jump = heavy ? cycle == 112 : cycle == 48;
+        bool release = heavy ? cycle == 2 || cycle == 74 : cycle == 57 || cycle == 105;
+        if (b.grounded) {
+            if (heavy) {
+                constexpr unsigned pass = SLEDGE_BROS_CYCLE_WALK_FRAMES + SLEDGE_BROS_CYCLE_PAUSE_FRAMES;
+                unsigned step = timer % (2 * pass);
+                b.vx = step % pass < SLEDGE_BROS_CYCLE_WALK_FRAMES ? (step < pass ? -0x400 : 0x400) : 0;
+            } else {
+                b.vx = timer & 64 ? 0x300 : -0x300;
+            }
+            if (jump) {
+                b.vx = 0;
+                b.vy = heavy ? -0x5800 : -0x3800;
+                b.grounded = false;
+            }
+        }
+        bool landing = heavy && !b.grounded && b.vy > 0;
+        if (!heavy || b.grounded) {
+            b.vy = std::min(b.vy + 0x300, 4 * unit);
+        }
         move<Probes::CenterFoot>(b);
+        if (heavy && !b.grounded && b.vy < 0x7000) {
+            int drop = (-std::abs(b.vy)) >> (b.vy < 0 ? 4 : 2);
+            b.vy += 0x100 - drop;
+        }
+        if (landing && b.grounded && player.grounded && !star && !protection &&
+            std::abs(player.column() - b.column()) < 256) {
+            sledgeHold = SLEDGE_BROS_CAPTURE_FRAMES;
+        }
+        if (release) {
+            auto slot = std::ranges::find(r.shots, 0, &BoomerangBro::Shot::direction);
+            if (slot != r.shots.end()) {
+                *slot = {{b.x + r.facing * (heavy ? 14 : 9) * unit, b.y - (heavy ? 31 : 23) * unit,
+                          (heavy ? gThirdKindVelocityXs : gKindThreeVelocityXs)[r.facing < 0],
+                          heavy ? -0x2800 : 0x1800},
+                         r.facing};
+            }
+        }
+    } else {
+        unsigned step = (timer - 1) % 160;
+        if (!(timer % 16)) {
+            r.facing = player.x < b.x ? -1 : 1;
+        }
+        b.vx = step % 80 < 64 ? (step < 80 ? -0x800 : 0x800) : 0;
+        if (!(timer % 256) && b.grounded) {
+            b.vy = -0x3000;
+            b.grounded = false;
+        }
+        if (b.grounded && brothers.empty()) {
+            b.x += b.vx;
+        } else {
+            int oldY = b.y;
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            move<Probes::CenterFoot>(b);
+            if (!b.grounded && !lifts.empty()) {
+                landOnLift(b, oldY, false);
+            }
+        }
+        if (timer % 320 == 50 || timer % 320 == 130) {
+            unsigned hand = timer % 320 == 130;
+            // Approximate the two release points of the waving arm.
+            int x = b.x + r.facing * (hand ? 14 * unit : 17 * unit / 2);
+            int speed = gFirstKindVelocityXs[r.facing < 0];
+            r.shots[hand] = {{x, b.y - 24 * unit, speed, -0x1400}, r.facing};
+        }
     }
-    if (timer % 320 == 50 || timer % 320 == 130) {
-        unsigned hand = timer % 320 == 130;
-        // Approximate the two release points of the waving arm.
-        int x = b.x + r.facing * (hand ? 14 * unit : 17 * unit / 2);
-        int speed = gFirstKindVelocityXs[r.facing < 0];
-        r.shots[hand] = {{x, b.y - 24 * unit, speed, -0x1400}, r.facing};
-    }
-    if (overlaps(b.x, b.y - 14 * unit, 8 * unit, 14 * unit)) {
-        if (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - 20 * unit)) {
+    bool heavy = spawn.kind == B::Sledge;
+    int half = (heavy ? 20 : 14) * unit;
+    if (overlaps(b.x, b.y - half, (heavy ? 14 : 8) * unit, half)) {
+        if (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - (heavy ? 32 : 20) * unit)) {
             if (!star && !diving) {
                 ++stomps;
                 bounceFromEnemy();
@@ -10143,6 +10252,11 @@ void Stage::step(Controls input) {
             input = {};
         }
     }
+    if (sledgeHold) {
+        --sledgeHold;
+        input = {};
+        p.vx = 0;
+    }
     if (transit.rising) {
         // AdvanceRiseUntilFalling ignores steering and jump release.
         p.vy = gravity(p.vy, true);
@@ -11186,7 +11300,15 @@ void Stage::step(Controls input) {
             advancePlants(old, box.halfWidth, box.halfHeight);
         }
         if (course->boomerangBro) {
-            advanceThrower(old.x, box.halfWidth, box.halfHeight, diving);
+            advanceThrower(thrower, {*course->boomerangBro, Course::BrotherSpawn::Boomerang}, old.x, box.halfWidth,
+                           box.halfHeight, diving);
+        }
+        for (size_t i = 0; i < brothers.size(); ++i) {
+            int x = course->brothers[i].at.x;
+            if (x < old.x - 384 || x > old.x + 672) {
+                continue;
+            }
+            advanceThrower(brothers[i], course->brothers[i], old.x, box.halfWidth, box.halfHeight, diving);
         }
         if (!snails.empty()) {
             advanceSnails(old, box.halfWidth, box.halfHeight, diving);

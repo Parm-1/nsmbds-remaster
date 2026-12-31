@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 6)):
+for world, slot, node in normal_course_order(last=(8, 7)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -311,7 +311,9 @@ for source, names in [(reactive,
                                 'gKoopaJrRunVelocityXKind03Level1', 'gKoopaJrRunVelocityXKind03Level2',
                                 'gKoopaJrGuardSpeedPerCallKind03', 'gKoopaJrThrowFrameSpeeds', 'gKoopaJrJumpVelocityXKind03', 'gKoopaJrJumpVelocityY']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide', 'gFastRunSpeedByFacing']),
-                      ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
+                      ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs',
+                         'gKindThreeVelocityXs', 'gKindThreeSlopeVelocityXs', 'gKindThreeSlopeVelocityYs']),
+                      ((root / 'src/ov010/model_projectile_third_kind_model.cpp').read_text(), ['gThirdKindVelocityXs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       ((root / 'src/ov087/water_current.cpp').read_text(),
@@ -472,11 +474,11 @@ parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_REPEAT_FRAME
 parts.append(select(player_header, r'^#define SLOT_PLAYER_SPEED_LIMIT_FRAMES \w+$'))
 parts.append(select(player_header, r'^#define SLOT_PLAYER_WALL_JUMP_FRAMES \w+$'))
 chain = (root / 'src/ov010/slot_shakes.cpp').read_text()
-speed, hold = re.search(r'gDefaultChainParams\[2\] = \{\{(\w+), 0x4000, 0x4000, (\w+),', chain).groups()
+defaults = select(chain, r'^const ChainParams gDefaultChainParams\[2\] = \{(.*?)\};')
 angled = (root / 'src/ov010/carrying_segment_chain.cpp').read_text()
 params = select(angled, r'^const ChainParams gChainParams\[4\] = \{(.*?)\};')
 parts.append('constexpr struct { int speed, angle, facing, hold, unused; } launchPipes[] = {' +
-             params + f', {{{speed}, 0x4000, 0x4000, {hold}, 0}}}};')
+             params + ', ' + defaults + '};')
 for name in ['ProbePipeEntranceBelow', 'ProbePipeEntranceAbove', 'ProbePipeEntranceSide', 'ProbeDoorEntrance']:
     method = select(contact, rf'^u32 TileContact::{name}\(.*?^\}}')
     method = method.replace('((u32(*)(u16, u16)) GetTileValueAt)', 'GetTileValueAt')
@@ -619,6 +621,9 @@ for file, kind, velocity in [('iron_ball', 'IronBall', 'gVelocityXByIndexAndSide
     ball = (root / f'src/ov121/{file}.cpp').read_text()
     for name in [velocity, f'g{kind}SpeedPerCallTable', f'g{kind}TopBounds', f'g{kind}SideBounds']:
         parts.append('constexpr ' + select(ball, rf'^const (\w+ {name}\b.*?;)'))
+sledge = (root / 'src/ov056/sledge_bros.cpp').read_text()
+for name in ('CYCLE_WALK_FRAMES', 'CYCLE_PAUSE_FRAMES', 'CAPTURE_FRAMES', 'FIRST_TIMER_RELOAD'):
+    parts.append(select(sledge, rf'^#define SLEDGE_BROS_{name} [^\n]+'))
 projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
 for name in ('Xs', 'XPerCall', 'YPerCall'):
     parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))

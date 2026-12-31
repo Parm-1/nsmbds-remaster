@@ -206,6 +206,9 @@ struct Course {
     bool squareRoom() const {
         return secondTower() && address.area == 1 && viewId == 1;
     }
+    bool brothersCourse() const {
+        return address.world == 8 && address.course == 7 && address.area == 1;
+    }
     bool volcanoShaft() const {
         return address.world == 8 && address.course == 6 && address.area == 1;
     }
@@ -225,8 +228,8 @@ struct Course {
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               graveyard() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
-               crusherTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               brothersCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() ||
+               lavaTower() || crusherTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -237,7 +240,8 @@ struct Course {
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               graveyard() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || peteyRoom();
+               brothersCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -779,6 +783,12 @@ struct Course {
     };
     std::vector<Hopper> hoppers;
     std::optional<Spawn> boomerangBro;
+    struct BrotherSpawn {
+        enum Kind { Boomerang, Fire, Sledge };
+        Spawn at;
+        Kind kind;
+    };
+    std::vector<BrotherSpawn> brothers;
     struct SpikedSpawn {
         int x, y;
         int segments; // one for a Spiny, two to nine for a Pokey

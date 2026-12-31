@@ -560,6 +560,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.jumpBoard.reset();
     c.hoppers.clear();
     c.boomerangBro.reset();
+    c.brothers.clear();
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
@@ -626,7 +627,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 "Missing castle actors");
     };
     c.hangTracks.reset();
-    if (c.cliffCourse() || (c.firebarCourse() && c.viewId != 2)) {
+    if (c.cliffCourse() || c.brothersCourse() || (c.firebarCourse() && c.viewId != 2)) {
         auto tracks = std::make_shared<Course::HangTracks>();
         readHangTracks(*tracks);
         c.hangTracks = std::move(tracks);
@@ -1404,8 +1405,29 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Reuse the unlinked vertical lift in the Ghost House. Other
         // variants of these objects can be event-controlled.
-        bool hallLift = kind == 0x44 && ((c.ghostHouse() && dword(entry, 8) == 0xc03) ||
-                                         (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
+        if (c.brothersCourse() && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            if (!param && (kind == 0xd1 || kind == 0x9d || kind == 0x9e)) {
+                using B = Course::BrotherSpawn;
+                c.brothers.push_back({{x + 8, y + 16},
+                                      kind == 0xd1   ? B::Sledge
+                                      : kind == 0x9d ? B::Fire
+                                                     : B::Boomerang});
+                continue;
+            }
+            // These two hidden coin blocks monitor empty cells. The
+            // second also requires the adjacent cell to be empty.
+            if (kind == 0x2d && (param == 0 || param == 0x1000) && !t.cells[y / 16][x / 16] &&
+                (!param || (x >= 16 && !t.cells[y / 16][x / 16 - 1]))) {
+                static_assert(gTileFlagsBelow100[0xb3] == 0x20040033);
+                c.storeTile(x / 16, y / 16, 0xb3);
+                continue;
+            }
+        }
+        bool hallLift =
+            kind == 0x44 && ((c.brothersCourse() && (dword(entry, 8) == 0x802 || dword(entry, 8) == 0x804)) ||
+                             (c.ghostHouse() && dword(entry, 8) == 0xc03) ||
+                             (c.firebarCourse() && (dword(entry, 8) & ~0x10f00u) == 0x1000003));
         if ((c.firstDesertCourse() || c.blockCourse() || c.skyLiftCourse() ||
              ((c.tideCourse() || c.volcanoShaft()) && kind == 0x25) || hallLift) &&
             !word(entry, 6)) {
@@ -1489,7 +1511,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
-            if (variant == 4 || ((c.tideCourse() || c.spinCliffs()) && variant < 4) ||
+            if (variant == 4 || (c.brothersCourse() && variant == 5) ||
+                ((c.tideCourse() || c.spinCliffs()) && variant < 4) ||
                 (c.netTower() && (variant == 0 || variant == 3)) ||
                 ((c.lavaTower() || c.volcanoShaft()) && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
@@ -1615,9 +1638,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
         bool faceRight = c.volcanoShaft() && dword(entry, 8) == 0x1010;
         bool horizontal =
-            kind == 0x96 && (faceRight || accelerateLeft ||
-                             ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() || c.volcanoShaft()) &&
-                              (dword(entry, 8) & ~1u) == 0x10));
+            kind == 0x96 &&
+            (faceRight || accelerateLeft ||
+             ((c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
+              (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;

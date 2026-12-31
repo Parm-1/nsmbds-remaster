@@ -310,14 +310,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798), ('brigade', 3618)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'volcano-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'brigade-run')
 except ValueError:
     pass
 else:
@@ -576,6 +576,9 @@ assert len(balance) == 2370 and balance_run == dry_castle_run + balance
 volcano = route('volcano')
 volcano_run = route('volcano-run')
 assert len(volcano) == 3798 and volcano_run == balance_run + volcano
+brigade = route('brigade')
+brigade_run = route('brigade-run')
+assert len(brigade) == 3618 and brigade_run == volcano_run + brigade
 yard_stars = route('graveyard-stars')
 yard_stars_run = route('graveyard-stars-run')
 assert yard_stars[:600] == graveyard[:600] and yard_stars_run == tank_castle_run + yard_stars
@@ -718,6 +721,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('dry-castle', '8-11', 4361, dry_castle),
                                     ('balance', '8-5', 2370, balance),
                                     ('volcano', '8-6', 3798, volcano),
+                                    ('brigade', '8-7', 3618, brigade),
                                     ('graveyard', '8-1', 1982, graveyard),
                                     ('graveyard-stars', '8-1', 2566, yard_stars),
                                     ('ice-gate', '5-10', 1750, ice_gate),
@@ -735,7 +739,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
     for options in (['--course', '1-1'], ['--course', start + '-2'], ['--entrance', '0']):
         result = subprocess.run([*player, '--route', name, '--print-inputs', *options], capture_output=True, text=True)
         # For single-area courses the address parser rejects area 2 before the route check.
-        invalid_area = start in ('5-1', '5-4', '6-4') and options == ['--course', start + '-2']
+        invalid_area = start in ('5-1', '5-4', '6-4', '8-7') and options == ['--course', start + '-2']
         expected = 'No such course area' if invalid_area else 'World ' + start
         assert result.returncode != 0 and expected in result.stderr
 assert len(sky) == 19161 and sky[:len(ridge)] == ridge
@@ -809,6 +813,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
+                       (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),
                        (volcano, 0xe71ddd86), (volcano_run, 0x57ab3a54),
                        (balance, 0x121a420c), (balance_run, 0x48fd5d03),
                        (dry_castle, 0xb1acd89e), (dry_castle_run, 0xdafad46),
