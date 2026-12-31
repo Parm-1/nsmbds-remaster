@@ -507,6 +507,11 @@ void Stage::place(const Course::Entrance *entry) {
     firstWhirlpool = lastWhirlpool = 0;
     suction = {};
     chaseSchools.assign(course->chaseZones.size(), {player.x});
+    scuttlebugs.clear();
+    if (course->webs) {
+        webState = {};
+        scuttlebugs.reserve(course->webs->nests.size() + 6);
+    }
     morays.clear();
     bumpers.clear();
     pursuit = {};
@@ -802,7 +807,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
              ? WheelsAndLaunchers
              : 0u);
-    roomRules.contactEnemies = !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
+    roomRules.contactEnemies = course->webs || !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
                                course->boomerangBro || !spiked.empty() || course->cloudZone || !plants.empty() ||
                                !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
@@ -10741,6 +10746,9 @@ void Stage::step(Controls input) {
         }
         if (!swoopers.empty() || !groundPlants.empty()) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
+        }
+        if (course->webs) {
+            advanceScuttlebugs(old, box.halfWidth, box.halfHeight, diving);
         }
         if (course->cloudZone) {
             advanceCloud(cloudView, box.halfWidth, box.halfHeight, diving);

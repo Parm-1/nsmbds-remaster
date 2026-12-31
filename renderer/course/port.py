@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 3)):
+for world, slot, node in normal_course_order(last=(8, 4)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -329,6 +329,16 @@ for source, names in [(reactive,
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
 # Ov079 is isolated from the main movement translation unit. Only
 # the two player contact rectangles are shared with that unit.
+scuttle = []
+for source, actor_tables in [('gasagoso', ('NearRangeByIndex', 'FastTargetSpeedByFacing', 'LengthAccelPerCall',
+                                     'MaxLengthSpeed', 'MoveTargetSpeedByFacing')),
+                       ('gasagoso_creator', ('GasagosoCreatorFirstChildY', 'GasagosoCreatorSecondChildY',
+                                              'GasagosoCreatorCreateTimers'))]:
+    actor = (root / f'src/ov080/{source}.cpp').read_text()
+    for table in actor_tables:
+        scuttle.append('constexpr ' + select(actor, rf'^const ((?:s32|u16) g{table}\[\d+\] = [^;]+;)'))
+Path(sys.argv[1]).with_name('scuttlebug.inc').write_text('\n'.join(scuttle) + '\n')
+
 moray = (root / 'src/ov079/moray.cpp').read_text()
 motion = [line for line in parts if line.startswith('constexpr BoundsRect gPowerBoundsRect')]
 for name in ('StartOffsetX', 'MoveVelocity', 'ChaseVelocitySpeedKindZero',

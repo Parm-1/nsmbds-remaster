@@ -124,6 +124,9 @@ struct Course {
     bool crusherArena() const {
         return address.world == 8 && address.course == 9 && address.area == 2;
     }
+    bool scuttleCourse() const {
+        return address.world == 8 && address.course == 4 && address.area == 1;
+    }
     bool graveyard() const {
         return address.world == 8 && address.course == 1 && address.area == 1;
     }
@@ -199,8 +202,8 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || peteyRoom() ||
-               liftTower() || spikeTower() || lavaTower() || crusherTower() || netArena() ||
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || scuttleCourse() ||
+               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -211,8 +214,8 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || spikeTower() ||
-               lavaTower() || crusherTower() || peteyRoom();
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || scuttleCourse() ||
+               spikeTower() || lavaTower() || crusherTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -550,6 +553,15 @@ struct Course {
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     // Sample the animation joints on load. Collision needs no GPU readback.
+    struct WebRoom {
+        struct Nest {
+            int x, y;
+            bool hanging;
+        };
+        std::vector<Nest> nests;
+        std::vector<SpawnZone> zones;
+    };
+    std::shared_ptr<const WebRoom> webs;
     struct MorayRoom {
         struct Eel {
             int x, y;

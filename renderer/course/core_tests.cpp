@@ -8596,6 +8596,93 @@ static void conveyorContacts() {
     }
 }
 
+static Address scuttleRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{8, 4, 1});
+    if (linked) {
+        level.preloadNext(cart, 41);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::morayRunTicks; ++t) {
+            if (Controls::startsNextCourse(t)) {
+                CHECK(s.cleared() && s.advance());
+            }
+            s.step(Controls::scuttleRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.advance());
+    }
+    const auto &r = s.room();
+    CHECK(r.scuttleCourse() && r.stones.size() == 16 && r.webs && r.webs->nests.size() == 7 &&
+          r.webs->zones.size() == 3);
+    std::optional<FrameChanges> changes;
+    FrameChanges::enter(changes, r.terrain);
+    unsigned phases = 0, platforms = 0, peak = 0, skipped = 0, hash = 2166136261u;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::scuttleTicks; ++t) {
+        s.step(linked ? Controls::scuttleRun(t + Controls::morayRunTicks) : Controls::scuttle(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::scuttleTicks));
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        mix(s.activeStones.size());
+        mix(s.scuttlebugs.size());
+        mix(s.stomps);
+        peak = std::max(peak, unsigned(s.scuttlebugs.size()));
+        for (auto &a : s.scuttlebugs) {
+            mix(a.phase);
+            mix(a.body.x);
+            mix(a.body.y);
+            if (a.phase == Stage::Scuttlebug::Hanging) {
+                // The 144-pixel thread exceeds a signed fixed12 product at full extension.
+                CHECK(a.body.y >= a.anchorY && a.body.y <= a.anchorY + a.length);
+            }
+            phases |= 1u << a.phase;
+        }
+        for (auto z : s.webState.creators) {
+            mix(z.count);
+        }
+        for (auto i : s.activeStones) {
+            mix(s.stones[i].x);
+            mix(s.stones[i].y);
+            platforms |= 1u << i;
+        }
+        mix(s.starCoinMask);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+        CHECK(s.starCoinMask == (t < 712 ? 0u : t < 1327 ? 1u : 3u));
+    }
+    CHECK(phases == 0x1ff && platforms == 0xffff && peak == 5 && skipped == 77 && hash == 0x64a6761fu);
+    for (auto z : s.webState.creators) {
+        CHECK(z.count == 2);
+    }
+    CHECK(s.atCheckpoint() && !s.transfers && !s.doors && s.stomps == 4);
+    CHECK(s.coins == (linked ? 34u : 26u) && s.extraLives == (linked ? 9u : 0u));
+    CHECK(s.completedStars == (linked ? 33u : 0u) && s.goal.points == 800 && s.goal.timeBonus == 12800);
+    return r.address;
+}
+
+static void scuttleRetry(const Cartridge &cart) {
+    Level level(cart, {8, 4, 1});
+    Stage s(level);
+    // Jump early from the horizontal movers and miss the longer platform.
+    for (unsigned t = 0; t < 1649; ++t) {
+        s.step(t < 1521 ? Controls::scuttle(t) : Controls{1, true, t >= 1561});
+    }
+    CHECK(!s.deaths && s.starCoinMask == 3 && s.atCheckpoint());
+    s.step({1, true});
+    CHECK(s.deaths == 1 && s.player.column() == 1688 && s.player.row() == 752);
+    CHECK(s.starCoinMask == 1 && !s.stomps && s.scuttlebugs.empty() && !s.webState.spawned);
+    for (auto z : s.webState.creators) {
+        CHECK(!z.count && !z.delay);
+    }
+    s.step({1, true});
+    CHECK(s.scuttlebugs.size() == 6 && s.webState.spawned == 0x3f);
+}
+
 static Address morayRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 3, 1});
     if (linked) {
@@ -11033,6 +11120,9 @@ static void courseCoverage(const Cartridge &cart) {
     morayRoute(cart, false);
     clears.push_back(morayRoute(cart, true));
     morayRetry(cart);
+    scuttleRoute(cart, false);
+    clears.push_back(scuttleRoute(cart, true));
+    scuttleRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -11058,7 +11148,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=moray-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=scuttle-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -11723,14 +11813,15 @@ constexpr unsigned boundaries[]{0,
                                 Controls::graveyardRunTicks,
                                 Controls::cisternRunTicks,
                                 Controls::crusherTowerRunTicks,
-                                Controls::morayRunTicks};
+                                Controls::morayRunTicks,
+                                Controls::scuttleRunTicks};
 constexpr std::string_view sections[]{
     "1-1",         "1-2",         "1-3",       "tower",   "1-4",           "1-5",        "castle",
     "2-1",         "2-2",         "2-3",       "2-4",     "wheels",        "blocks",     "drift",
     "mummy",       "coast",       "skyway",    "tower3",  "lagoon",        "haunt",      "skipper",
     "snow",        "frost",       "tower5",    "glide",   "manor",         "caps",       "petey",
     "cliff",       "tide",        "tower6",    "forest",  "firebars",      "lava-tower", "whirlpool",
-    "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower", "moray"};
+    "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower", "moray",      "scuttle"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -11789,7 +11880,8 @@ constexpr CpuRoute graveyardReplay{"graveyard-run", houseSections + 18, Controls
 constexpr CpuRoute cisternReplay{"cistern-run", houseSections + 19, Controls::cisternRun};
 constexpr CpuRoute crusherTowerReplay{"crusher-tower-run", houseSections + 20, Controls::crusherTowerRun};
 constexpr CpuRoute morayReplay{"moray-run", houseSections + 21, Controls::morayRun};
-static_assert(morayReplay.count == std::size(sections));
+constexpr CpuRoute scuttleReplay{"scuttle-run", houseSections + 22, Controls::scuttleRun};
+static_assert(scuttleReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -11871,6 +11963,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-cistern", cisternReplay},
     {"--benchmark-crusher-tower", crusherTowerReplay},
     {"--benchmark-moray", morayReplay},
+    {"--benchmark-scuttle", scuttleReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -11950,7 +12043,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "moray-run") {
+    if (route.name == "scuttle-run") {
+        CHECK(skipped == (prepare ? 17054u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().scuttleCourse() && !stage.transfers && stage.completedStars == 33 &&
+              stage.starCoinMask == 3);
+        CHECK(stage.coins == 34 && stage.extraLives == 9 && stage.stomps == 4 && stage.goal.timeBonus == 12800);
+    } else if (route.name == "moray-run") {
         CHECK(skipped == (prepare ? 16977u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().morayCourse() && stage.transfers == 2 && stage.completedStars == 31 &&
@@ -12425,7 +12524,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 41);
+    CHECK(progression.size() == 42);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -12446,7 +12545,8 @@ int main(int argc, char **argv) {
     CHECK(progression[37].world == 8 && progression[37].course == 1 && progression[37].node == 1);
     CHECK(progression[38].world == 8 && progression[38].course == 2 && progression[38].node == 2);
     CHECK(progression[39].world == 8 && progression[39].course == 9 && progression[39].node == 3);
-    CHECK(progression.back().world == 8 && progression.back().course == 3 && progression.back().node == 4);
+    CHECK(progression[40].world == 8 && progression[40].course == 3 && progression[40].node == 4);
+    CHECK(progression.back().world == 8 && progression.back().course == 4 && progression.back().node == 5);
     pacing();
     actorVertexTable();
     packedTiles();

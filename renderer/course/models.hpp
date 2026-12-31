@@ -210,6 +210,12 @@ class Models {
     void drawMushrooms(const Stage &, g3::Camera);
     void drawNets(const Stage &, g3::Camera);
     void drawMechanisms(const Stage &, g3::Camera);
+    struct ScuttlePoses {
+        std::array<std::vector<g3::Actor>, 2> clips;
+        g3::Actor thread;
+    };
+    std::unique_ptr<ScuttlePoses> web;
+    void drawScuttlebugs(const Stage &, g3::Camera);
 
 public:
     Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level);

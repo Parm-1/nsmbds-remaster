@@ -379,7 +379,7 @@ struct Controls {
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
-               tick == cisternRunTicks || tick == crusherTowerRunTicks;
+               tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3423,6 +3423,25 @@ struct Controls {
                                        {404, 1}};
         return sprint<reef>(tick - 4830);
     }
+    // Use the hanging Scuttlebugs to reach the first Star Coin, then
+    // wait for the narrow lift under the second coin to rise.
+    static constexpr unsigned scuttleTicks = 2436, scuttleRunTicks = morayRunTicks + scuttleTicks;
+    static Controls scuttle(unsigned tick) {
+        static constexpr Run inputs[] = {
+            {60, 1},       {70, 1, true}, {10, 1},       {36, 1, true}, {6, 1},         {78, 1, true},  {12, -1},
+            {24, 1, true}, {12, -1},      {12, 1},       {36, 1, true}, {6, 1},         {66, 1, true},  {6, 1},
+            {78, 1, true}, {8, 0},        {48, 1, true}, {32, 1},       {8, -1, true},  {32, 1, true},  {72, 1},
+            {64, 0},       {8, -1, true}, {64, 1, true}, {72, 1},       {64, 1, true},  {8, 1},         {64, 1, true},
+            {8, 1},        {64, 1, true}, {8, 1},        {8, 1, true},  {56, -1, true}, {20, 0},        {76, 0, true},
+            {5, 0},        {36, 0, true}, {24, 1},       {16, 1, true}, {24, 1},        {8, -1},        {8, 1},
+            {8, 1, true},  {24, 1},       {16, 1, true}, {32, 1},       {58, 1, true},  {25, -1, true}, {50, 0, true},
+            {18, 1},       {36, 1, true}, {6, -1},       {54, 1, true}, {6, -1, true},  {12, 1},        {24, 1, true},
+            {66, 1},       {12, 1, true}, {45, 1},       {55, 1, true}, {5, 1},         {190, -1, true}};
+        return sprint<inputs>(tick);
+    }
+    static Controls scuttleRun(unsigned tick) {
+        return tick < morayRunTicks ? morayRun(tick) : scuttle(tick - morayRunTicks);
+    }
     static Controls morayRun(unsigned tick) {
         return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
     }
@@ -4785,6 +4804,7 @@ class Stage {
     void advanceSquares(int viewX, int viewY);
     void advanceHoppers(int viewX, const Body &before);
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
+    void advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceSnails(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceBeetles(int viewX, int halfWidth, int halfHeight);
     void advanceSpiked(int viewX, int halfWidth, int halfHeight);
@@ -5389,5 +5409,23 @@ public:
     }
     void step(Controls input);
     g3::Camera camera(bool collision = false) const;
+
+    struct Scuttlebug {
+        enum Phase { Waiting, Lowering, Hanging, Falling, Walking, Jump, Chase, Braking, Flattened };
+        Body body;
+        int anchorX, anchorY;
+        Phase phase;
+        unsigned age = 0, frame = 0;
+        int length = 0, speed = 0, timer = 0, direction = 1;
+        bool fixed = false, retracting = false, cycled = false;
+    };
+    struct WebState {
+        struct Creator {
+            unsigned delay = 0, count = 0;
+        };
+        std::array<Creator, 3> creators{};
+        unsigned spawned = 0;
+    } webState;
+    std::vector<Scuttlebug> scuttlebugs;
 };
 } // namespace native

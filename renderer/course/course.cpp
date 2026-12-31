@@ -507,6 +507,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.webs.reset();
+    std::shared_ptr<Course::WebRoom> webs;
+    if (c.scuttleCourse()) {
+        webs = std::make_shared<Course::WebRoom>();
+    }
     c.morays.reset();
     std::shared_ptr<Course::MorayRoom> morays;
     c.chaseZones.clear();
@@ -727,7 +732,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.stones.push_back(stone);
             }
         }
-        if ((c.tankHall() || c.crusherTower() || c.crusherArena()) && !word(entry, 6)) {
+        if ((webs || c.tankHall() || c.crusherTower() || c.crusherArena()) && !word(entry, 6)) {
             auto kind = word(entry, 0);
             if (kind == 0x47 || kind == 0x48 || kind == 0x129) {
                 auto settings = dword(entry, 8);
@@ -869,7 +874,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     break;
             }
         }
-        // Unscaled Yajirusi, pointing right without a pivot offset.
+        if (webs && !word(entry, 6)) {
+            unsigned settings = dword(entry, 8);
+            if (kind == 0xe2) {
+                require(settings == 1 || settings == 0x40, "Unsupported Scuttlebug");
+                webs->nests.push_back({x + 8, y, settings == 0x40});
+            } else if (kind == 0x11d) {
+                auto zone = spawnZone(settings >> 8, 0);
+                require(zone.has_value(), "Missing Scuttlebug zone");
+                webs->zones.push_back(*zone);
+            }
+        }
         if (c.morayCourse() && address.area == 2 && !word(entry, 6) &&
             (kind == 0xfb || kind == 0x5c || kind == 0x10c)) {
             if (!morays) {
@@ -1587,7 +1602,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || c.crusherTower() || !c.ropes.empty()) {
+        c.tankRoom() || c.graveyard() || c.crusherTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1612,6 +1627,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // deterministic order across standard library implementations.
     std::ranges::sort(c.currents, {}, [](const auto &p) { return std::pair{p.x, p.y}; });
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
+    if (webs) {
+        require(webs->zones.size() <= 3 && webs->nests.size() <= 32, "Too many Scuttlebug records");
+        std::ranges::sort(webs->nests, {}, &Course::WebRoom::Nest::x);
+        c.webs = std::move(webs);
+    }
     if (morays) {
         require(morays->zone.right > morays->zone.left && morays->eels.size() <= 32, "Invalid moray room");
         std::ranges::sort(morays->bumpers, {}, &Course::Spawn::x);
