@@ -1447,7 +1447,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
-         hasHammer = false, hasThrower = false, hasBrothers = false, hasBellows = false, shootingPlants = false;
+         hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasBellows = false,
+         shootingPlants = false;
     bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
          bossDoor = false;
     size_t capacity = 0;
@@ -1573,6 +1574,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 liftWidths |= 1u << 4;
             }
             desertActors |= !room->spiked.empty();
+            hasVolcano |= !room->kabombs.empty();
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
             winterRoom |= room->snow.has_value();
@@ -1616,6 +1618,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
                     7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
+                    room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
                     3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
                     room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
@@ -2673,6 +2676,51 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             frames[i] = cache.append(p, 1.f);
         }
     };
+    if (hasVolcano) {
+        volcano = std::make_unique<Volcano>();
+        Model bomb(gpu, cart.file(FILE_ENEMY_HANABI_NSBMD), 0, 0x39000, 0xda00);
+        auto clips = Resource{cart.file(FILE_ENEMY_HANABI_NSBCA)}.at(20);
+        auto bind = bomb.mdl.at(bomb.mdl.word(16));
+        constexpr unsigned parents[]{0, 0, 0, 0, 3, 0, 0};
+        for (unsigned color = 0; color < 2; ++color) {
+            for (unsigned kind = 0; kind < 3; ++kind) {
+                auto sequence = clips.item(kind);
+                auto &frames = volcano->bombs[color][kind];
+                for (unsigned i = 0; i < frames.size(); ++i) {
+                    Pose pose(Pose::View::Walker);
+                    pose.animate(sequence, i * sequence.u16(4) / frames.size(), parents, true);
+                    // The parts use joint 1. The bill restores an envelope
+                    // from SBC NODEMIX slot 7 with five inverse binds.
+                    constexpr unsigned weights[]{3, 0, 0, 105, 102, 44, 3};
+                    std::array<float, 12> matrix{};
+                    for (unsigned j : {3u, 4u, 5u, 0u, 6u}) {
+                        pose.send(0x14, j);
+                        for (unsigned n = 0; n < matrix.size(); ++n) {
+                            pose.send(0x19, bind.word(4 * (21 * j + n)));
+                        }
+                        const auto &m = pose.geometry.modelMatrix();
+                        for (unsigned n = 0; n < matrix.size(); ++n) {
+                            matrix[n] += m[n / 3][n % 3] * (weights[j] / 256.f);
+                        }
+                    }
+                    for (float v : matrix) {
+                        pose.send(0x17, int(v * Body::unit));
+                    }
+                    pose.send(0x13, 7);
+                    bomb.shape(pose, 1, 1, color);
+                    bomb.shape(pose, 0, 0, color);
+                    frames[i] = cache.append(pose, 1.f);
+                }
+            }
+        }
+        Model rock(gpu, cart.file(FILE_ENEMY_W_YOUGAN_NSBMD), 0, 0x42c00, 0xdc00);
+        Pose p(Pose::View::Front);
+        p.send(0x13, 0);
+        rock.shape(p, 0, 0, 0);
+        rock.shape(p, 0, 1, 0);
+        volcano->rock = cache.append(p, 1.f);
+        volcano->rock.rotateZ = true;
+    }
     if (hasThrower || hasHammer) {
         winterBro.emplace(gpu, cart.file(FILE_ENEMY_HAMMER_BROS_NSBMD), 0, 0x11a00, 0x7620);
         auto &bro = *winterBro;
@@ -4992,6 +5040,52 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 egg(s.body);
             } else if (s.state == CloudRider::Shell::Walking) {
                 add(desert->spiny[s.age / 5 % desert->spiny.size()], s.body, s.body.vx < 0 ? -1 : 1, 0.42f);
+            }
+        }
+    }
+    if (stage.eruption) {
+        using K = Kabomb;
+        for (const auto &k : stage.kabombs) {
+            if (k.phase == K::Waiting || k.phase == K::Gone) {
+                continue;
+            }
+            if (k.phase == K::Burst) {
+                // Keep the whole blast visible through the last damaging tick.
+                const auto &flame = shot[(k.age >> 1) & 3];
+                add(flame, k.body, 1, 0.4f);
+                int spread = std::min(11u, 5 + 2 * k.age) * Body::unit;
+                for (int dir : {-1, 1}) {
+                    add(flame, {k.body.x + dir * spread, k.body.y}, dir, 0.4f);
+                    add(flame, {k.body.x, k.body.y + dir * spread}, dir, 0.4f);
+                }
+                continue;
+            }
+            bool hot = k.lit() && (k.fuse > 0xe0 ? stage.ticks & 4 : k.fuse > 0x30 ? true : bool(stage.ticks & 2));
+            unsigned kind = k.phase == K::Walk || (!k.lit() && k.phase == K::Turn) ? 0
+                            : k.phase == K::Run || k.phase == K::Turn              ? 1
+                                                                                   : 2;
+            auto &frames = volcano->bombs[hot][kind];
+            unsigned frame = kind == 0 ? k.age * 3 / 8 : k.age / 2;
+            float facing = k.facing;
+            if (k.phase == K::Turn) {
+                facing *= std::clamp((float(k.age) / (k.lit() ? 2.f : 8.f)) - 1.f, -1.f, 1.f);
+            }
+            add(frames[frame % frames.size()], k.body, facing, 0.42f);
+        }
+        const auto &e = *stage.eruption;
+        bool spray = e.phase == Eruption::Spray;
+        int dx = 0, dy = 0;
+        if (spray) {
+            auto bg = Eruption::background(stage.room(), {int(view.x), int(view.y)});
+            dx = (bg.x - e.launch.x) * Body::unit;
+            dy = (bg.y - e.launch.y) * Body::unit;
+        }
+        for (const auto &r : e.rocks) {
+            if (r.active) {
+                auto rock = volcano->rock;
+                rock.turn = fixedTurn(r.turn);
+                rock.scaleY = r.scale / 4096.f;
+                add(rock, {r.body.x + dx, r.body.y + dy}, rock.scaleY, spray ? 0.85f : 0.35f);
             }
         }
     }

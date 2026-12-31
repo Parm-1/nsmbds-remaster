@@ -206,6 +206,9 @@ struct Course {
     bool squareRoom() const {
         return secondTower() && address.area == 1 && viewId == 1;
     }
+    bool eruptionCourse() const {
+        return address.world == 8 && address.course == 8 && address.area == 1;
+    }
     bool brothersCourse() const {
         return address.world == 8 && address.course == 7 && address.area == 1;
     }
@@ -228,8 +231,9 @@ struct Course {
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() ||
-               lavaTower() || crusherTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() ||
+               spikeTower() || lavaTower() || crusherTower() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -240,8 +244,8 @@ struct Course {
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() ||
-               peteyRoom();
+               brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() ||
+               crusherTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -789,6 +793,7 @@ struct Course {
         Kind kind;
     };
     std::vector<BrotherSpawn> brothers;
+    std::vector<Spawn> kabombs;
     struct SpikedSpawn {
         int x, y;
         int segments; // one for a Spiny, two to nine for a Pokey

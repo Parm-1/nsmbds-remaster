@@ -561,6 +561,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.hoppers.clear();
     c.boomerangBro.reset();
     c.brothers.clear();
+    c.kabombs.clear();
     c.spiked.clear();
     c.ropes.clear();
     c.lava.reset();
@@ -1405,6 +1406,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Reuse the unlinked vertical lift in the Ghost House. Other
         // variants of these objects can be event-controlled.
+        if (c.eruptionCourse() && kind == 0xfe && !word(entry, 6) && dword(entry, 8) == 1) {
+            c.kabombs.push_back({x + 8, y + 16});
+            continue;
+        }
         if (c.brothersCourse() && !word(entry, 6)) {
             auto param = dword(entry, 8);
             if (!param && (kind == 0xd1 || kind == 0x9d || kind == 0x9e)) {

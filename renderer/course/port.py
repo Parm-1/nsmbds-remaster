@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 7)):
+for world, slot, node in normal_course_order(last=(8, 8)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -314,6 +314,10 @@ for source, names in [(reactive,
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs',
                          'gKindThreeVelocityXs', 'gKindThreeSlopeVelocityXs', 'gKindThreeSlopeVelocityYs']),
                       ((root / 'src/ov010/model_projectile_third_kind_model.cpp').read_text(), ['gThirdKindVelocityXs']),
+                      ((root / 'src/ov026/hanabi.cpp').read_text(),
+                       ['gHanabiMoveVelocityXByFacing', 'gHanabiIgnitedVelocityXByFacing']),
+                      ((root / 'src/ov054/w_yougan.cpp').read_text().replace(' __attribute__((aligned(4)))', ''),
+                       ['gSlotKinds', 'gSlotVelocityY', 'gSlotVelocityX', 'gSlotVelocityIndices', 'gSlotOffsetX']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       ((root / 'src/ov087/water_current.cpp').read_text(),
@@ -329,6 +333,11 @@ for source, names in [(reactive,
                                  'gSlopeRunScales', 'gSlopeAccelerationScales', 'gSlopeBrakeScales'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
+# The volcano uses the two-frame sequences from TileMapView. Its initial
+# position 0x110 is the last interval before the eruption pair starts.
+volcanic_bg = (root / 'src/ov000/tile_map_view_ov000.cpp').read_text()
+for table in ['Lengths', 'FrameTable0', 'FrameTable1', 'FrameTable2']:
+    parts.append('constexpr ' + select(volcanic_bg, rf'^u16 gBg3Sequence{table}\[\d+\] = [^;]+;'))
 # Ov079 is isolated from the main movement translation unit. Only
 # the two player contact rectangles are shared with that unit.
 scuttle = []

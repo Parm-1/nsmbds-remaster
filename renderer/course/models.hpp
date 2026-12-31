@@ -123,6 +123,11 @@ class Models {
         std::vector<std::array<g3::Actor, 2>> ropes;
     };
     std::unique_ptr<Castle> castle;
+    struct Volcano {
+        std::array<std::array<std::array<g3::Actor, 10>, 3>, 2> bombs{};
+        g3::Actor rock{};
+    };
+    std::unique_ptr<Volcano> volcano;
     struct Desert {
         g3::Actor head{}, body{};
         std::array<g3::Actor, 6> spiny{};

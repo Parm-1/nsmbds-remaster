@@ -310,14 +310,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798), ('brigade', 3618)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798), ('brigade', 3618), ('eruption', 3360)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'brigade-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'eruption-run')
 except ValueError:
     pass
 else:
@@ -579,6 +579,9 @@ assert len(volcano) == 3798 and volcano_run == balance_run + volcano
 brigade = route('brigade')
 brigade_run = route('brigade-run')
 assert len(brigade) == 3618 and brigade_run == volcano_run + brigade
+eruption = route('eruption')
+eruption_run = route('eruption-run')
+assert len(eruption) == 3360 and eruption_run == brigade_run + eruption
 yard_stars = route('graveyard-stars')
 yard_stars_run = route('graveyard-stars-run')
 assert yard_stars[:600] == graveyard[:600] and yard_stars_run == tank_castle_run + yard_stars
@@ -722,6 +725,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('balance', '8-5', 2370, balance),
                                     ('volcano', '8-6', 3798, volcano),
                                     ('brigade', '8-7', 3618, brigade),
+                                    ('eruption', '8-8', 3360, eruption),
                                     ('graveyard', '8-1', 1982, graveyard),
                                     ('graveyard-stars', '8-1', 2566, yard_stars),
                                     ('ice-gate', '5-10', 1750, ice_gate),
@@ -813,6 +817,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
+                       (eruption, 0xa43852bb), (eruption_run, 0x72fd0342),
                        (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),
                        (volcano, 0xe71ddd86), (volcano_run, 0x57ab3a54),
                        (balance, 0x121a420c), (balance_run, 0x48fd5d03),

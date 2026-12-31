@@ -721,6 +721,11 @@ void Stage::place(const Course::Entrance *entry) {
     }
     thrower = {};
     brothers.assign(course->brothers.size(), {});
+    kabombs.assign(course->kabombs.size(), {});
+    eruption.reset();
+    if (!kabombs.empty()) {
+        eruption.emplace();
+    }
     sledgeHold = 0;
     hoppers.clear();
     hoppers.reserve(course->hoppers.size());
@@ -827,8 +832,8 @@ void Stage::place(const Course::Entrance *entry) {
              ? WheelsAndLaunchers
              : 0u);
     roomRules.contactEnemies = course->webs || !firebars.empty() || !snails.empty() || !course->beetles.empty() ||
-                               course->boomerangBro || !brothers.empty() || !spiked.empty() || course->cloudZone ||
-                               !plants.empty() || !swoopers.empty() || !groundPlants.empty();
+                               course->boomerangBro || !brothers.empty() || !kabombs.empty() || !spiked.empty() ||
+                               course->cloudZone || !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -7739,6 +7744,287 @@ void BoomerangBro::Shot::advance() {
     body.y += body.vy;
 }
 
+void Kabomb::ignite() {
+    if (phase == Walk || (phase == Turn && !fuse)) {
+        phase = Jump;
+        age = 0;
+        fuse = 0x120;
+        body.vx = 0;
+        body.vy = -0x2000;
+        body.grounded = false;
+    }
+}
+
+// TileMapView::AdvanceBg3ImageSequence starts at 0x110. The change
+// to image five starts a spray, followed by WYougan's delayed drops.
+void Stage::advanceEruption(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving) {
+    auto &e = *eruption;
+    using E = Eruption;
+    using K = Kabomb;
+    auto touches = [&](const Body &body, int size) {
+        return std::abs(player.x - body.x) < halfWidth + size &&
+               std::abs(player.y - halfHeight - body.y) < halfHeight + size;
+    };
+    constexpr unsigned first = gBg3SequenceFrameTable1[0] + gBg3SequenceFrameTable2[0];
+    constexpr unsigned period = gBg3SequenceLengths[0] / 2 * (gBg3SequenceFrameTable0[0] + gBg3SequenceFrameTable0[1]) +
+                                gBg3SequenceLengths[1] / 2 * (gBg3SequenceFrameTable1[0] + gBg3SequenceFrameTable1[1]) +
+                                gBg3SequenceFrameTable2[0] + gBg3SequenceFrameTable2[1];
+    if (++e.sequence == first) {
+        if (e.phase == E::Quiet) {
+            e.launch = E::background(*course, view);
+            int sourceX = 42 - ((view.x - e.launch.x) & 255);
+            int sourceY = 336 - ((view.y - e.launch.y) & 511);
+            if (sourceX < -8) {
+                sourceX += 256;
+            }
+            if (sourceY >= -8 && sourceY <= 200) {
+                e.phase = E::Spray;
+                e.pattern = e.random.choose(3);
+                e.count = e.timer = 0;
+                for (auto &rock : e.rocks) {
+                    rock = {{(view.x + sourceX) * unit, (view.y + sourceY) * unit}};
+                }
+            }
+        }
+    } else if (e.sequence == period) {
+        e.sequence = 0;
+    }
+    if (e.phase == E::Spray) {
+        if (e.timer) {
+            --e.timer;
+        } else {
+            e.timer = e.random.choose(4) + 2;
+            if (e.count < e.rocks.size()) {
+                auto &r = e.rocks[e.count];
+                r.active = true;
+                r.scale = e.random.choose(3) ? 0x200 : 0x400;
+                r.body.vx = gSlotVelocityX[gSlotVelocityIndices[e.pattern][e.count++]];
+                r.body.vy = -(0x2000 + int(e.random.choose(4)) * 0x200);
+                r.turn = int(e.random.choose(16)) << 12;
+            }
+        }
+        bool visible = false;
+        for (auto &r : e.rocks) {
+            if (r.active) {
+                r.body.x += r.body.vx;
+                r.body.y += r.body.vy;
+                r.turn += r.body.vx >> 2;
+                r.scale = std::min(0x800, r.scale + 16);
+                r.active = r.body.row() >= view.y - 32;
+                visible |= r.active;
+            }
+        }
+        if (!visible) {
+            e.phase = E::Delay;
+            e.timer = 0x20;
+        }
+    } else if (e.phase == E::Delay) {
+        if (!--e.timer) {
+            e.phase = E::Rain;
+            e.remaining = 7 + e.random.choose(4);
+            e.pattern = e.random.choose(6);
+            e.kinds = e.random.choose(10);
+            e.fast = true;
+            e.count = 0;
+        }
+    } else if (e.phase == E::Rain) {
+        if (e.remaining) {
+            if (e.timer) {
+                --e.timer;
+            } else {
+                e.timer = 16 + e.random.choose(8);
+                // Select the first unoccupied slot. A blocked spawn near
+                // the flag still consumes one of this wave's attempts.
+                for (unsigned i = 0; i < e.rocks.size(); ++i) {
+                    auto &r = e.rocks[i];
+                    if (r.active || r.scale < 0) {
+                        continue;
+                    }
+                    --e.remaining;
+                    bool large = gSlotKinds[e.kinds * 10 + i];
+                    int x = (view.x + gSlotOffsetX[e.pattern * 10 + i]) * unit + player.vx * 32;
+                    if (course->goal && x > (course->goal->x - 32) * unit) {
+                        r.scale = -1;
+                        break;
+                    }
+                    unsigned speed = e.random.choose(3);
+                    if (large && speed == 2) {
+                        if (e.fast) {
+                            e.fast = false;
+                        } else {
+                            speed = e.random.choose(4) != 0;
+                        }
+                    }
+                    e.random.advance();
+                    e.random.advance();
+                    r = {{x, (view.y - (large ? 16 : 8)) * unit, 0, -gSlotVelocityY[speed]},
+                         int(e.random.choose(16)) << 12,
+                         large ? unit : unit / 2,
+                         true};
+                    ++e.count;
+                    break;
+                }
+            }
+        }
+        bool any = false;
+        for (auto &r : e.rocks) {
+            if (r.active) {
+                auto &p = r.body;
+                p.y += p.vy;
+                r.turn += 0x700;
+                int half = 8 * r.scale;
+                int bottom = p.y + 8 * unit;
+                bool hit = false;
+                int left = p.x - (r.scale == unit ? 12 * unit : 0), right = p.x + (r.scale == unit ? 11 * unit : 0);
+                for (int x = left & -tileSize; x <= right; x += tileSize) {
+                    auto tile = flags(x, bottom);
+                    if (tile & 0x1c0000 && !(tile & 0x20000000)) {
+                        replace(x, bottom, 0);
+                        hit = true;
+                    } else if (tile & (solid | 0x80000000u)) {
+                        hit = true;
+                    }
+                }
+                r.active = !hit && p.row() < view.y + 288;
+                if (!r.active) {
+                    continue;
+                }
+                if (touches(p, half)) {
+                    if (star) {
+                        r.active = false;
+                    } else {
+                        hitHazard();
+                    }
+                }
+                for (auto &k : kabombs) {
+                    if (k.phase == K::Waiting || k.phase >= K::Burst) {
+                        continue;
+                    }
+                    if (std::abs(k.body.x - p.x) < half + 8 * unit &&
+                        std::abs(k.body.y - 8 * unit - p.y) < half + 8 * unit) {
+                        k.ignite();
+                        r.active = false;
+                        break;
+                    }
+                }
+                any |= r.active;
+            }
+        }
+        if (!any && (e.count || !e.remaining)) {
+            e.phase = E::Quiet;
+        }
+    }
+
+    for (size_t i = 0; i < kabombs.size(); ++i) {
+        auto &k = kabombs[i];
+        if (k.phase == K::Gone) {
+            continue;
+        }
+        auto &b = k.body;
+        if (k.phase == K::Waiting) {
+            auto spawn = course->kabombs[i];
+            if (spawn.x < view.x - 64 || spawn.x > view.x + 320) {
+                continue;
+            }
+            b = {spawn.x * unit, spawn.y * unit};
+            k.facing = b.x < player.x ? 1 : -1;
+            k.phase = K::Walk;
+        }
+        if (b.column() < view.x - 96 || b.column() > view.x + 352 || b.row() > course->top + course->height + 32) {
+            if (k.phase == K::Defeated || k.phase == K::Burst) {
+                k.phase = K::Gone;
+            } else {
+                k = {};
+            }
+            continue;
+        }
+        ++k.age;
+        if (k.fuse) {
+            --k.fuse;
+        }
+        auto enter = [&](K::Phase phase) {
+            k.phase = phase;
+            k.age = 0;
+        };
+        auto turn = [&]() {
+            k.facing = -k.facing;
+            enter(K::Turn);
+        };
+        if (k.phase == K::Defeated) {
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            b.y += b.vy;
+            if (b.row() > view.y + 208) {
+                enter(K::Gone);
+            }
+            continue;
+        }
+        if (k.phase == K::Rise) {
+            b.y -= 4 * unit;
+            if (!k.fuse) {
+                enter(K::Burst);
+            }
+        } else if (k.phase == K::Burst) {
+            if (k.age >= 16) {
+                enter(K::Gone);
+                continue;
+            }
+        } else {
+            Body prior = b;
+            b.vx = k.phase == K::Walk  ? gHanabiMoveVelocityXByFacing[k.facing < 0]
+                   : k.phase == K::Run ? gHanabiIgnitedVelocityXByFacing[k.facing < 0]
+                                       : 0;
+            bool walking = b.vx != 0;
+            b.vy = std::min(4 * unit, b.vy + 0x300);
+            move<Probes::CenterFoot>(b);
+            if (b.grounded) {
+                b.vy = 0;
+            }
+            if (k.phase == K::Walk && prior.grounded && !b.grounded) {
+                b = prior;
+                turn();
+            } else if (k.phase == K::Jump && b.grounded) {
+                if ((player.x < b.x) != (k.facing < 0)) {
+                    turn();
+                } else {
+                    enter(K::Run);
+                }
+            } else if (k.phase == K::Stand) {
+                if (!k.fuse) {
+                    enter(K::Rise);
+                    k.fuse = 16 + 4 * e.random.choose(3);
+                }
+            } else if (k.fuse && k.fuse < 0x30) {
+                enter(K::Stand);
+            } else if (walking && !b.vx) {
+                turn();
+                k.cooldown = 32;
+            } else if (k.phase == K::Turn && k.age >= (k.fuse ? 4u : 16u)) {
+                enter(k.fuse ? K::Run : K::Walk);
+            } else if (k.phase == K::Run && std::abs(player.x - b.x) >= 48 * unit) {
+                if (k.cooldown) {
+                    --k.cooldown;
+                } else if ((player.x < b.x) != (k.facing < 0)) {
+                    turn();
+                }
+            }
+        }
+        bool burst = k.phase == K::Burst;
+        if (!touches({b.x, b.y - 8 * unit}, (burst ? 18 : 8) * unit)) {
+            continue;
+        }
+        if (!burst && (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - 10 * unit))) {
+            if (!star && !diving) {
+                ++stomps;
+                bounceFromEnemy();
+            }
+            enter(K::Defeated);
+            b.vy = -0xc00;
+        } else if (!star) {
+            hitHazard();
+        }
+    }
+}
+
 // The free-running Boomerang Bro patrols the ledge in two 64-step
 // passes separated by 16-step rests. Use the leftward opening cycle.
 void Stage::advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int viewX, int halfWidth, int halfHeight,
@@ -9099,6 +9385,13 @@ void Stage::updateShots(bool fire) {
             if (hit != enemies.end()) {
                 enemies.erase(hit);
                 return true;
+            }
+            for (auto &k : kabombs) {
+                if (k.phase != Kabomb::Waiting && k.phase < Kabomb::Burst && std::abs(k.body.x - b.x) < 12 * unit &&
+                    std::abs(k.body.y - b.y - 4 * unit) < 12 * unit) {
+                    k.ignite();
+                    return true;
+                }
             }
             auto koopa = std::find_if(koopas.begin(), koopas.end(), [&](const Koopa &k) {
                 return k.phase != Koopa::Phase::Flipped && std::abs(k.body.x - b.x) < 12 * unit &&
@@ -11281,6 +11574,12 @@ void Stage::step(Controls input) {
     }
     if (roomRules.contactEnemies) {
         const auto &box = crouched || form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (eruption) {
+            advanceEruption(old, box.halfWidth, box.halfHeight, diving);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         if (!firebars.empty()) {
             advanceFirebars(old, box.halfWidth, box.halfHeight);
             if (deathTicks || transform) {

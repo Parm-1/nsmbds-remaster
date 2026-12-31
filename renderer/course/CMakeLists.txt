@@ -14,6 +14,7 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov010/slot_player_value_tables.cpp" "${root}/src/ov010/goomba.cpp" "${root}/src/ov071/kabochan.cpp" "${root}/src/ov010/koopa_troopa.cpp"
         "${root}/src/ov108/crasher.cpp" "${root}/src/ov038/crow.cpp" "${root}/src/ov042/killer.cpp"
         "${root}/src/ov087/water_current.cpp"
+        "${root}/src/ov026/hanabi.cpp" "${root}/src/ov054/w_yougan.cpp"
         "${root}/src/ov010/content_object.cpp" "${root}/src/ov010/countdown_timer.cpp" "${root}/src/ov011/file_table_slot_oam_entries.cpp"
         "${root}/src/ov000/tile_contact.cpp" "${root}/include/ov000/tile_contact.h" "${root}/include/main/text_reader_and_canvas.h"
         "${root}/src/ov000/tile_contact_tile_pairs.cpp" "${root}/src/ov010/slot_shakes.cpp"

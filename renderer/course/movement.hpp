@@ -381,7 +381,7 @@ struct Controls {
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
                tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks ||
                tick == scuttleRunTicks || tick == dryCastleRunTicks || tick == balanceRunTicks ||
-               tick == volcanoRunTicks;
+               tick == volcanoRunTicks || tick == brigadeRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3730,6 +3730,30 @@ struct Controls {
     static Controls brigadeRun(unsigned tick) {
         return tick < volcanoRunTicks ? volcanoRun(tick) : brigade(tick - volcanoRunTicks);
     }
+    // World 8-8. Dodge the falling rocks, bounce off the Kab-ombs
+    // and break into the final Star Coin enclosure.
+    static constexpr unsigned eruptionTicks = 3360, eruptionRunTicks = brigadeRunTicks + eruptionTicks;
+    static Controls eruption(unsigned tick) {
+        static constexpr Run inputs[] = {
+            {112, 1},       {16, 1, true},  {44, 1},        {20, 1, true},  {40, -1, true}, {45, 0},
+            {21, -1},       {63, -1, true}, {7, 0},         {175, 1, true}, {15, -1},       {25, -1, true},
+            {100, 0, true}, {130, 1},       {36, 1, true},  {9, 0},         {18, 0, true},  {18, 1, true},
+            {18, -1},       {108, 1, true}, {9, 1},         {9, 1, true},   {27, 1},        {36, 1, true},
+            {9, 1},         {45, 1, true},  {9, 1},         {81, 1, true},  {9, 1},         {117, 1, true},
+            {9, 1},         {72, 1, true},  {24, 1},        {24, -1},       {156, 0, true}, {194, 0},
+            {36, -1},       {24, -1, true}, {30, -1},       {48, 1},        {24, 0},        {60, 1, true},
+            {5, 1},         {35, 1, true},  {70, 0, true},  {4, 0},         {39, 1, true},  {5, 0, false, 1},
+            {20, -1},       {60, 0},        {69, 1, true},  {6, 1},         {18, 0, true},  {30, 1},
+            {12, 1, true},  {6, -1, true},  {24, -1},       {6, 1},         {6, 1, true},   {24, 1},
+            {42, 1, true},  {18, -1},       {6, -1, true},  {18, -1},       {6, 1},         {6, 1, true},
+            {12, -1},       {6, 0},         {12, -1, true}, {6, -1},        {6, -1, true},  {30, 1},
+            {6, 1, true},   {42, 1},        {24, 1, true},  {12, 0, true},  {30, 1},        {60, 1, true},
+            {33, 1},        {40, 1, true}};
+        return sprint<inputs>(tick);
+    }
+    static Controls eruptionRun(unsigned tick) {
+        return tick < brigadeRunTicks ? brigadeRun(tick) : eruption(tick - brigadeRunTicks);
+    }
     static Controls morayRun(unsigned tick) {
         return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
     }
@@ -4163,6 +4187,40 @@ struct GroundPlant {
     void advance(int column, int centerRow);
 };
 
+struct Kabomb {
+    enum Phase { Waiting, Walk, Turn, Jump, Run, Stand, Rise, Burst, Defeated, Gone };
+    Body body{};
+    Phase phase = Waiting;
+    int facing = -1;
+    unsigned age = 0, fuse = 0, cooldown = 0;
+    bool lit() const {
+        return fuse || phase == Rise || phase == Burst;
+    }
+    void ignite();
+};
+
+// WYougan reuses its ten slots for the background spray and the
+// falling rocks. No per-frame allocations or unbounded projectiles.
+struct Eruption {
+    enum Phase { Quiet, Spray, Delay, Rain } phase = Quiet;
+    struct Rock {
+        Body body{};
+        int turn = 0, scale = 0;
+        bool active = false;
+    };
+    std::array<Rock, 10> rocks{};
+    CourseRandom random{};
+    unsigned sequence = 0, timer = 0, count = 0, remaining = 0, pattern = 0, kinds = 0;
+    bool fast = true;
+    // The decorative spray follows BG3. Rain collides in world space.
+    Course::ViewOrigin launch{};
+    static Course::ViewOrigin background(const Course &course, Course::ViewOrigin view) {
+        const auto &layer = course.terrain.layers[1];
+        int line = layer.offset + (((view.y - int(layer.bottomCameraY)) * int(layer.verticalRate)) >> 12);
+        int scroll = ((view.x - int(layer.left)) * int(layer.rows[line & 511].horizontalRate)) >> 12;
+        return {view.x - scroll, view.y - line};
+    }
+};
 struct BoomerangBro {
     struct Shot {
         Body body{};
@@ -5113,6 +5171,7 @@ class Stage {
     void advanceRails(int viewX);
     void advancePolygon(SquareLift &lift);
     void advanceHoppers(int viewX, const Body &before);
+    void advanceEruption(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     void advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int viewX, int halfWidth, int halfHeight,
                         bool diving);
     void advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
@@ -5337,6 +5396,8 @@ public:
     } boardMotion;
     BoomerangBro thrower;
     std::vector<BoomerangBro> brothers;
+    std::vector<Kabomb> kabombs;
+    std::optional<Eruption> eruption;
     unsigned sledgeHold = 0;
     struct CueClock {
         unsigned frame = 0, next = 0, index = 0, offset = 0;
