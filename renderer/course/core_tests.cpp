@@ -9567,7 +9567,8 @@ static Address volcanoRoute(const Cartridge &cart, bool linked) {
     CHECK(s.form == Form::Super && s.stomps == 2 && s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
     CHECK(s.goal.points == 800 && s.goal.timeBonus == 16350 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 70u : 5u) && s.extraLives == (linked ? 9u : 0u));
-    CHECK(skipped == 106 && hash == 0x2750890cu);
+    // Count the edge of the pad before its center enters the camera.
+    CHECK(skipped == 106 && hash == 0x58c52c38u);
     return s.room().address;
 }
 static void volcanoRetry(const Cartridge &cart) {
