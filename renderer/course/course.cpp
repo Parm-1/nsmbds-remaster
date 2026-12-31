@@ -739,8 +739,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
         if ((c.wheelRoom() || c.ghostHouse() || rails) && word(entry, 0) == 0x114 && !word(entry, 6) &&
             !(dword(entry, 8) & 1)) {
-            // Right-hand camera stop, extending up from the lower shaft.
-            c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
+            // ScrollEdgeMarker ends at y. In the single-height hall its
+            // top coincides with the viewport top. Keep the lower edge
+            // for the passage underneath it. The shafts use the top.
+            c.cameraFence = {x + 16, rails ? y : y - int(dword(entry, 8) & 0xff0)};
         } else if (c.ghostHouse() && word(entry, 0) == 0x114 && !word(entry, 6) && dword(entry, 8) == 0x101) {
             // The upper landing has a left stop, ending at this marker.
             c.leftStops.push_back({x - 1, c.top, y});

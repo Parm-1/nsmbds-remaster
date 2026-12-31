@@ -7288,8 +7288,13 @@ void Stage::followHall(int x, int oldX, int vx) {
     int right = course->left + course->width;
     // A vertical camera stop releases as the centre of the view
     // rises clear of its top, before the bottom of the screen does.
-    if (roomRules.rightStop && cameraX + 256 <= course->cameraFence->x && cameraY + 96 > course->cameraFence->y) {
-        right = course->cameraFence->x;
+    if (roomRules.rightStop && cameraX + 256 <= course->cameraFence->x) {
+        auto fence = *course->cameraFence;
+        // The door and the hidden track share the same camera height.
+        // Release the right edge once the rider fits below the marker.
+        if (course->rails ? player.y - height() < fence.y * unit : cameraY + 96 > fence.y) {
+            right = fence.x;
+        }
     }
     int minimum = course->left;
     for (auto stop : course->leftStops) {

@@ -1373,9 +1373,9 @@ Press Enter after 8-4 or start with `--play --course 8-11`. Hit a toggle block t
 
 [Course loading](course.cpp) reads the starting flags and resolves the boss, visitor and switch links. [Movement](movement.cpp) follows [tile attributes](../../src/ov010/tile_follower.cpp) for the fourteen platform starts. The two ropes share one simulation because their activation windows do not overlap. Triangle and rectangle lifts use the stop lines from [TriLift](../../src/ov100/tri_lift.cpp) and [RectLift](../../src/ov100/rect_lift.cpp). [Models](models.cpp) caches poses once, including the separate skeleton animation bank for this fight.
 
-[The bridge sequence](bridge.cpp) follows the second [KoopaNew](../../src/ov013/koopa_new.cpp) entrance, three throws and defeat timers. The switch drops the bridge over a pit. [Core tests](core_tests.cpp) check the checkpoint after a missed jump and compare movement, actor counts and bridge states from fresh and linked starts. Both runs skip 1,051 unchanged frames during the castle.
+[The bridge sequence](bridge.cpp) follows the second [KoopaNew](../../src/ov013/koopa_new.cpp) entrance, three throws and defeat timers. The switch drops the bridge over a pit. [Core tests](core_tests.cpp) check the checkpoint after a missed jump, take a separate detour to the third Star Coin and back to the boss door, and compare movement, actor counts and bridge states from fresh and linked starts. Both runs skip 1,051 unchanged frames during the castle.
 
-This replay takes the direct exit and collects none of the three castle Star Coins. The hidden return path, alternative attacks, projectile contacts, camera timing and breakup effects still need comparison with DS gameplay. The rail code covers the track shapes used here. Other track types and event combinations remain outside this test.
+This replay takes the direct exit and collects none of the three castle Star Coins. The first two Star Coins, alternative attacks, projectile contacts, camera timing and breakup effects still need comparison with DS gameplay. The rail code covers the track shapes used here. Other track types and event combinations remain outside this test.
 
 ### World 8-4 Scuttlebugs
 

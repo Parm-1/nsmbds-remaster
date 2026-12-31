@@ -8699,6 +8699,36 @@ static void dryCastleRetry(const Cartridge &cart) {
     }
     CHECK(s.deaths == 1 && s.player.column() == 2280 && s.player.row() == 432);
     CHECK(s.liftFlags == 2 && !s.pendulum.grip && s.rails.size() == 14);
+
+    // Release the second rope four ticks later to board the lower
+    // platform. The door must stay off this route and the camera
+    // must follow the player past the right edge of the doorway.
+    s.restart();
+    for (unsigned t = 0; t < 1660; ++t) {
+        if (t < 1411) {
+            s.step(Controls::dryCastle(t));
+        } else {
+            s.step({t < 1473 ? 1 : t < 1513 ? -1 : 0, true, t >= 1445 && t < 1513});
+        }
+        CHECK(!s.dying() && s.room().dryHall());
+    }
+    CHECK(s.player.column() == 3178 && s.player.row() == 456 && s.player.grounded);
+    CHECK(s.camera().x > 2928 && s.player.column() - int(s.camera().x) < 224 && !s.doors);
+
+    // Cross the hidden lifts, latch the return platform, collect the
+    // third Star Coin and ride back underneath the same scroll marker.
+    static constexpr Controls::Run detour[] = {
+        {30, 1, true}, {6, 1},        {12, 1, true}, {54, 1}, {6, 1, true},  {30, -1, true}, {24, 1},
+        {26, 1, true}, {24, -1},      {8, -1, true}, {32, 1}, {104, 0},      {24, -1},       {48, -1, true},
+        {40, 0},       {24, 1, true}, {70, 0, true}, {6, 0},  {18, 0, true}, {18, 0},        {12, 0, true},
+        {30, 0},       {12, 0, true}, {6, 0},        {24, 1}, {36, 1, true}, {36, -1},       {250, 0, false, -1}};
+    for (auto run : detour) {
+        for (unsigned t = 0; t < run.length; ++t) {
+            s.step({run.direction, true, run.jump, run.vertical});
+            CHECK(!s.dying());
+        }
+    }
+    CHECK(s.starCoinMask == 4 && s.doors == 1 && s.room().dryBridge());
 }
 
 static Address scuttleRoute(const Cartridge &cart, bool linked) {
