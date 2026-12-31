@@ -4729,8 +4729,10 @@ class Stage {
             contactEnemies;
         std::uint8_t mechanisms;
         bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
-            lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop,
-            skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute, zones;
+            lowLanding, launchCamera, mushroomPlatforms, skyActors;
+        bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1;
+        bool pushRight, timedTerrain, rightStop, skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute,
+            zones;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
@@ -5128,6 +5130,15 @@ public:
     }
     bool hasHousePatrols() const {
         return roomRules.housePatrols;
+    }
+    bool hasPipeModels() const {
+        return roomRules.pipeModels;
+    }
+    bool hasCourseSprites() const {
+        return roomRules.courseSprites;
+    }
+    bool hasLavaOrSwitches() const {
+        return roomRules.lavaOrSwitches;
     }
     bool hasSewerActors() const {
         return roomRules.sewerActors;

@@ -4568,44 +4568,46 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.sliding()) {
         pose = character.wall;
     }
-    if (stage.cannon.phase == Stage::Cannon::Launch) {
-        pose = character.shoot;
-    }
-    // Once the shot descends it can pass below the launch rim,
-    // for example on the long diagonal to the 6-6 flagpole.
-    if (stage.cannon.phase != Stage::Cannon::Free && !(stage.cannon.phase == Stage::Cannon::Launch && p.vy >= 0)) {
-        pose.clip.bottom = std::clamp(stage.cannon.pipe->y - int(view.y), 0, 192);
-    }
-    if (auto &pipe = stage.room().bellows; pipe && pipe->pump.x < int(view.x) + 272) {
-        const auto &b = stage.pump();
-        float x = pipe->base.x - int(view.x);
-        float y = pipe->base.y - int(view.y);
-        if (x < 272) {
-            auto &shaft = visible.emplace_back(cannon);
-            float height = float(b.rim()) / Body::unit;
-            shaft.anchor = {x, y - height, 1.f, .4f};
-            shaft.scaleY = height / 48.f;
-            float cap = y - 48 - float(b.corkRise) / Body::unit;
-            if (cap > -24 && cap < 216) {
-                auto &stopper = visible.emplace_back(cork);
-                stopper.anchor = {x + 1, cap, 1.f, .65f};
-                stopper.scaleY = 3.f;
-                stopper.turn = fixedTurn(b.flight * 0x1000);
+    if (stage.hasPipeModels()) {
+        if (stage.cannon.phase == Stage::Cannon::Launch) {
+            pose = character.shoot;
+        }
+        // Once the shot descends it can pass below the launch rim,
+        // for example on the long diagonal to the 6-6 flagpole.
+        if (stage.cannon.phase != Stage::Cannon::Free && !(stage.cannon.phase == Stage::Cannon::Launch && p.vy >= 0)) {
+            pose.clip.bottom = std::clamp(stage.cannon.pipe->y - int(view.y), 0, 192);
+        }
+        if (auto &pipe = stage.room().bellows; pipe && pipe->pump.x < int(view.x) + 272) {
+            const auto &b = stage.pump();
+            float x = pipe->base.x - int(view.x);
+            float y = pipe->base.y - int(view.y);
+            if (x < 272) {
+                auto &shaft = visible.emplace_back(cannon);
+                float height = float(b.rim()) / Body::unit;
+                shaft.anchor = {x, y - height, 1.f, .4f};
+                shaft.scaleY = height / 48.f;
+                float cap = y - 48 - float(b.corkRise) / Body::unit;
+                if (cap > -24 && cap < 216) {
+                    auto &stopper = visible.emplace_back(cork);
+                    stopper.anchor = {x + 1, cap, 1.f, .65f};
+                    stopper.scaleY = 3.f;
+                    stopper.turn = fixedTurn(b.flight * 0x1000);
+                }
+            }
+            if (b.flight < 2) {
+                auto &draw = visible.emplace_back(pump);
+                draw.anchor = {float(pipe->pump.x - int(view.x)), float(pipe->pump.y - int(view.y)), 1.f, .45f};
+                draw.scaleY = float(b.height) / Body::unit - 32.f;
             }
         }
-        if (b.flight < 2) {
-            auto &draw = visible.emplace_back(pump);
-            draw.anchor = {float(pipe->pump.x - int(view.x)), float(pipe->pump.y - int(view.y)), 1.f, .45f};
-            draw.scaleY = float(b.height) / Body::unit - 32.f;
-        }
-    }
-    for (const auto &rim : stage.room().cannons) {
-        int x = rim.x - int(view.x), y = rim.y - int(view.y);
-        int bend = stage.cannon.pipe == &rim ? stage.cannon.bend() : 0;
-        if (bend || (x > -16 && x < 272 && y > -64 && y < 192)) {
-            auto draw = bentPipes[std::abs(bend)];
-            draw.anchor = {float(x), float(y), bend < 0 ? -1.f : 1.f, 0.4f};
-            visible.push_back(draw);
+        for (const auto &rim : stage.room().cannons) {
+            int x = rim.x - int(view.x), y = rim.y - int(view.y);
+            int bend = stage.cannon.pipe == &rim ? stage.cannon.bend() : 0;
+            if (bend || (x > -16 && x < 272 && y > -64 && y < 192)) {
+                auto draw = bentPipes[std::abs(bend)];
+                draw.anchor = {float(x), float(y), bend < 0 ? -1.f : 1.f, 0.4f};
+                visible.push_back(draw);
+            }
         }
     }
     auto &door = stage.door;
@@ -5083,30 +5085,32 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         draw.anchor = {float(x), float(y), float(sign), 0.65f};
         draw.paletteShift += shift;
     }
-    // Placed coins share the ordinary tile animation and atlas.
-    // Put the near row in front of the mesh and the far row behind it.
-    for (auto at : stage.room().placedCoins) {
-        if (stage.placedCoinMask & at.bit) {
-            continue;
+    if (stage.hasCourseSprites()) {
+        // Placed coins share the ordinary tile animation and atlas.
+        // Put the near row in front of the mesh and the far row behind it.
+        for (auto at : stage.room().placedCoins) {
+            if (stage.placedCoinMask & at.bit) {
+                continue;
+            }
+            int y = at.row * 16 + 16 + at.halfY * 8;
+            if (y <= int(view.y) || y >= int(view.y) + 208) {
+                continue;
+            }
+            float depth = stage.hasNets() && !at.behind ? 0.38f : 0.7f;
+            sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8 + at.halfX * 8) * Body::unit, y * Body::unit}, 1,
+                   depth);
         }
-        int y = at.row * 16 + 16 + at.halfY * 8;
-        if (y <= int(view.y) || y >= int(view.y) + 208) {
-            continue;
+        for (const auto &a : stage.snails) {
+            if (a.phase == Snailicorn::Dormant || a.phase == Snailicorn::Gone) {
+                continue;
+            }
+            auto mesh = snailFrames[a.clip][a.animation / 2];
+            mesh.turn = fixedTurn(a.yaw);
+            add(mesh, a.body, 1, 0.44f, 32);
         }
-        float depth = stage.hasNets() && !at.behind ? 0.38f : 0.7f;
-        sprite(coin[(stage.ticks >> 3) & 3], {(at.column * 16 + 8 + at.halfX * 8) * Body::unit, y * Body::unit}, 1,
-               depth);
-    }
-    for (const auto &a : stage.snails) {
-        if (a.phase == Snailicorn::Dormant || a.phase == Snailicorn::Gone) {
-            continue;
+        if (!stage.scuttlebugs.empty()) {
+            drawScuttlebugs(stage, view);
         }
-        auto mesh = snailFrames[a.clip][a.animation / 2];
-        mesh.turn = fixedTurn(a.yaw);
-        add(mesh, a.body, 1, 0.44f, 32);
-    }
-    if (!stage.scuttlebugs.empty()) {
-        drawScuttlebugs(stage, view);
     }
     if (stage.hasSewerActors()) {
         for (const auto &a : stage.beetles) {
@@ -5252,76 +5256,79 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         surface.paletteShift += (tick / params.delay % WaveTexture::frames) * WaveTexture::stride;
         visible.push_back(surface);
     };
-    if (auto lava = stage.room().lava) {
-        int y = *lava - 2 - int(view.y);
-        if (y < 196 && y >= -32) {
-            wave(castle->surface, lavaWave, y, stage.ticks + 1);
-        }
-        for (size_t i = 0; i < stage.ropes.size(); ++i) {
-            const auto &line = stage.ropes[i];
-            auto r = line.origin;
-            int x = r.x - int(view.x), y = r.y - int(view.y);
-            if (x >= 264 || x + r.length <= -8) {
-                continue;
+    if (stage.hasLavaOrSwitches()) {
+        if (auto lava = stage.room().lava) {
+            int y = *lava - 2 - int(view.y);
+            if (y < 196 && y >= -32) {
+                wave(castle->surface, lavaWave, y, stage.ticks + 1);
             }
-            auto cord = castle->ropes[i][line.loaded];
-            cord.anchor = {float(x), float(y + 2), 1, 0.62f};
-            cord.turn = {std::int16_t((line.along >> 5) - r.length * 64), std::int16_t((line.rise >> 5) - r.rise * 64)};
-            visible.push_back(cord);
-            for (int side : {0, 1}) {
-                auto pin = castle->pin;
-                pin.anchor = {float(x + r.length * side), float(y + 5 - r.rise * side), 1, 0.51f};
-                visible.push_back(pin);
+            for (size_t i = 0; i < stage.ropes.size(); ++i) {
+                const auto &line = stage.ropes[i];
+                auto r = line.origin;
+                int x = r.x - int(view.x), y = r.y - int(view.y);
+                if (x >= 264 || x + r.length <= -8) {
+                    continue;
+                }
+                auto cord = castle->ropes[i][line.loaded];
+                cord.anchor = {float(x), float(y + 2), 1, 0.62f};
+                cord.turn = {std::int16_t((line.along >> 5) - r.length * 64),
+                             std::int16_t((line.rise >> 5) - r.rise * 64)};
+                visible.push_back(cord);
+                for (int side : {0, 1}) {
+                    auto pin = castle->pin;
+                    pin.anchor = {float(x + r.length * side), float(y + 5 - r.rise * side), 1, 0.51f};
+                    visible.push_back(pin);
+                }
             }
-        }
-        for (const auto &bubble : stage.bubbles) {
-            if (!bubble.active) {
-                continue;
-            }
-            if (!bubble.wait) {
-                sprite(castle->bubbles[bubble.image], {bubble.origin.x * Body::unit, bubble.y}, 1, 0.32f);
-            }
-            for (const auto &spark : bubble.trail) {
-                if (spark.age < 12) {
-                    sprite(castle->bubbles[7 + spark.age / 3], {spark.x * Body::unit, (spark.y + 8) * Body::unit}, 1,
-                           0.35f);
+            for (const auto &bubble : stage.bubbles) {
+                if (!bubble.active) {
+                    continue;
+                }
+                if (!bubble.wait) {
+                    sprite(castle->bubbles[bubble.image], {bubble.origin.x * Body::unit, bubble.y}, 1, 0.32f);
+                }
+                for (const auto &spark : bubble.trail) {
+                    if (spark.age < 12) {
+                        sprite(castle->bubbles[7 + spark.age / 3], {spark.x * Body::unit, (spark.y + 8) * Body::unit},
+                               1, 0.35f);
+                    }
                 }
             }
         }
-    }
-    if (const auto &group = stage.room().ring) {
-        int x = group->center.x - int(view.x);
-        if (stage.ring.age <= 29 && x >= -28 && x <= 284) {
-            auto draw = ring;
-            int age = std::max(0, int(stage.ring.age) - 1);
-            float scale = (0x2000 - 0x120 * age) / 8192.f;
-            draw.anchor = {float(x), group->center.y - float(view.y), scale, 0.38f};
-            draw.scaleY = scale;
-            draw.turn = fixedTurn(-0x2000 + age * 0xd00);
-            visible.push_back(draw);
-        }
-        if (stage.ring.active() && stage.ring.collected != 0xff) {
-            // Slot 9 uses the normal coin frames with OBJ palette 1.
-            auto red = coin[(stage.ticks >> 3) & 3];
-            red.paletteShift += 64;
-            for (unsigned i = 0; i < group->coins.size(); ++i) {
-                if (!(stage.ring.collected & (1u << i))) {
-                    auto at = group->coins[i];
-                    sprite(red, {at.x * Body::unit, at.y * Body::unit}, 1, 0.38f);
+        if (const auto &group = stage.room().ring) {
+            int x = group->center.x - int(view.x);
+            if (stage.ring.age <= 29 && x >= -28 && x <= 284) {
+                auto draw = ring;
+                int age = std::max(0, int(stage.ring.age) - 1);
+                float scale = (0x2000 - 0x120 * age) / 8192.f;
+                draw.anchor = {float(x), group->center.y - float(view.y), scale, 0.38f};
+                draw.scaleY = scale;
+                draw.turn = fixedTurn(-0x2000 + age * 0xd00);
+                visible.push_back(draw);
+            }
+            if (stage.ring.active() && stage.ring.collected != 0xff) {
+                // Slot 9 uses the normal coin frames with OBJ palette 1.
+                auto red = coin[(stage.ticks >> 3) & 3];
+                red.paletteShift += 64;
+                for (unsigned i = 0; i < group->coins.size(); ++i) {
+                    if (!(stage.ring.collected & (1u << i))) {
+                        auto at = group->coins[i];
+                        sprite(red, {at.x * Body::unit, at.y * Body::unit}, 1, 0.38f);
+                    }
                 }
             }
         }
-    }
-    for (const auto &block : stage.toggles) {
-        int x = block.origin.x - int(view.x), y = block.origin.y - int(view.y);
-        if (x < -10 || x > 266 || y < -10 || y > 220) {
-            continue;
+        for (const auto &block : stage.toggles) {
+            int x = block.origin.x - int(view.x), y = block.origin.y - int(view.y);
+            if (x < -10 || x > 266 || y < -10 || y > 220) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(toggle[block.velocity != 0 || block.offset != 0]);
+            float shiftY = (block.down ? block.offset : -block.offset) / float(Body::unit);
+            draw.scaleY = block.scale / float(Body::unit);
+            draw.anchor = {float(x), y + shiftY + 8 * (draw.scaleY - 1), draw.scaleY, 0.45f};
+            draw.paletteShift += shift;
         }
-        auto &draw = visible.emplace_back(toggle[block.velocity != 0 || block.offset != 0]);
-        float shiftY = (block.down ? block.offset : -block.offset) / float(Body::unit);
-        draw.scaleY = block.scale / float(Body::unit);
-        draw.anchor = {float(x), y + shiftY + 8 * (draw.scaleY - 1), draw.scaleY, 0.45f};
-        draw.paletteShift += shift;
     }
     for (auto &b : stage.bumps) {
         auto draw = b.brick ? brick : question[(view.options >> 5) & 3];

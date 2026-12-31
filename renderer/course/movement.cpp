@@ -790,6 +790,11 @@ void Stage::place(const Course::Entrance *entry) {
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms =
         !pulleys.empty() || !springs.empty() || !mushrooms.empty() || !heightMushrooms.empty();
+    // Cache adjacent room-specific draws together. Keep live projectiles,
+    // spawned coins and emerging ghosts independent of the room's spawns.
+    roomRules.pipeModels = course->bellows || !course->cannons.empty();
+    roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs;
+    roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
