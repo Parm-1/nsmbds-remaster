@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **59 of 86**. The other 27 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-B](#world-5-b-ice-fields) and five [Warp Cannon courses](#warp-cannons) bring the total to **60 of 86**. The other 26 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1943,6 +1943,23 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 The standalone replay reaches the checkpoint at tick 1,112 and the door at tick 1,750 with 21 coins, the first Star Coin, ten stomps and no damage. All 1,750 ticks change the image. The `ice-gate` replay stops here. Use `petey` to continue through the door. The roulette block, remaining Star Coins and exact DS timing need further work.
 
 The build extracts both belt speeds in each direction from [TileContact](../../src/ov000/tile_contact.cpp) and the landing speed adjustment from [SlotPlayer](../../src/ov010/slot_player.cpp). Movement is relative to the belt while grounded. Takeoff carries its velocity into the jump. The player, Dry Bones and plants share the same terrain lookup. [Karon](../../src/ov024/karon.cpp) supplies the two collider sizes and the head motion. The renderer reuses the walking and collapse poses for both sizes, scales each instance in the vertex shader and prepares the reachable rotations of joint 3 when loading the room.
+
+### World 5-B ice fields
+
+Use `--play --course 5-6` for World 5-B. Drop below the first Star Coin and jump back toward it. After the checkpoint, climb to the P Switch and run left while the bricks are coins. Collect the second Star Coin before the switch expires. The third is below the upper path. Backtrack to climb out, then wall kick up the narrow shaft and head right for the normal flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-6
+build/linux/course/g3_course --rom "$rom" --play --route ice-fields --frames 3678
+build/linux/course/g3_course_tests --verify-ice-fields "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-ice-fields "$rom" --scale 4 --compact
+```
+
+The [ice-fields replay](snail.cpp) clears in 3,678 updates with three Star Coins, 13 ordinary coins, seven stomps and no deaths. It exercises three Snailicorns and a single-use P Switch. The switch changes 38 tiles for 540 updates. Collected coins stay gone when the switch expires.
+
+The [pickup filter](course.hpp) records one bit per eight columns on each tile row. The simulation skips the detailed contact test when the player's feet are outside every possible pickup row. The filter costs 2 KiB per loaded room. Tile edits can add candidates immediately, and a removed coin can leave a harmless extra check.
+
+The secret flag remains unverified. The native player currently supports Small, Super and Fire forms. The Vulkan checks compare incremental and full redraws within the port. DS timing and pixel accuracy still need reference checks.
 
 ### World 5-4 moving mushrooms
 

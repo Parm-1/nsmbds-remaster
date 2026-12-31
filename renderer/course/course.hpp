@@ -113,6 +113,9 @@ struct Course {
     bool liftArena() const {
         return address.world == 5 && address.course == 9 && address.area == 2;
     }
+    bool iceFields() const {
+        return address.world == 5 && address.course == 6 && address.area == 1;
+    }
     bool iceHills() const {
         return address.world == 5 && address.course == 3 && address.area == 1;
     }
@@ -269,11 +272,11 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || peteyRoom() ||
-               liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+               iceHills() || iceFields() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() ||
+               pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
+               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() ||
+               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
+               finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -282,9 +285,9 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() ||
+               frostCourse() || iceHills() || iceFields() || winterHouse() || cliffCourse() || tideCourse() ||
+               pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
+               dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() ||
                spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
@@ -945,29 +948,31 @@ struct Course {
         bool raised, behind = false;
     };
     std::vector<StarCoin> starCoins;
-    // One bit per 8 x 4 tiles. A set bit proves that none of the
+    // One bit per eight columns of a tile row. A set bit proves that none of the
     // player's sensors can reach a tile coin, sprite coin or outline block. Rooms
     // built without the cartridge decoder default to the full test.
     struct PickupAreas {
-        std::array<std::uint64_t, 64> empty{};
+        std::array<std::uint64_t, 256> empty{};
         void beginDecode() {
             empty.fill(~std::uint64_t{0});
         }
         // coinContacts reaches one column either side and up to three
         // rows above the feet. Expand the tile to include every possible
-        // foot position. The two endpoints cover at most two bands per
-        // axis. Wrap both mark and query so probes just outside the map
-        // still see edge tiles. The exact test rejects out-of-range cells.
+        // foot position. Keep one mask per foot row to reject probes
+        // above or below a coin without scanning the contact pattern.
+        // Wrap both mark and query so probes just outside the map still
+        // see edge tiles. The exact test rejects out-of-range cells.
         static constexpr std::uint64_t bit(unsigned column) {
             return std::uint64_t{1} << ((column & 511) / 8);
         }
         void include(unsigned column, unsigned row) {
             auto columns = bit(column - 1) | bit(column + 1);
-            empty[row / 4] &= ~columns;
-            empty[((row + 3) & 255) / 4] &= ~columns;
+            for (unsigned dy = 0; dy <= 3; ++dy) {
+                empty[(row + dy) & 255] &= ~columns;
+            }
         }
         bool possible(unsigned column, unsigned row) const {
-            return !(empty[(row & 255) / 4] & bit(column));
+            return !(empty[row & 255] & bit(column));
         }
     } pickups;
     static constexpr unsigned coinFlags = 0x20000;

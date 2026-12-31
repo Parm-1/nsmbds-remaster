@@ -125,6 +125,7 @@ constexpr Route routes[] = {
     {"lava-tower-run", Controls::lavaTowerRun, Controls::lavaTowerRunTicks, "1-1", 33},
     {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
     {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
+    {"ice-fields", Controls::iceFields, Controls::iceFieldsTicks, "5-6"},
     {"spin-river", Controls::spinRiver, Controls::spinRiverTicks, "2-7"},
     {"spin-river-secret", Controls::spinRiverSecret, Controls::spinRiverSecretTicks, "2-7"},
     {"sharks", Controls::sharks, Controls::sharkTicks, "1-6"},
@@ -273,7 +274,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "spin-river, spin-river-secret, sharks, striders, jumping-fish, pipe-maze, warp-1 through "
+                        "ice-fields, spin-river, spin-river-secret, sharks, striders, jumping-fish, pipe-maze, warp-1 "
+                        "through "
                         "warp-5, mirror, burner, maze, "
                         "rescue, "
                         "rescue-run, "
@@ -455,7 +457,8 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|spin-river|spin-river-secret|sharks|striders|"
+                       "run|brigade|brigade-run|eruption|eruption-run|ice-fields|spin-river|spin-river-secret|sharks|"
+                       "striders|"
                        "jumping-fish|pipe-maze|warp-1|"
                        "warp-2|"
                        "warp-3|warp-"

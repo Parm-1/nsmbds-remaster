@@ -4148,6 +4148,8 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned iceFieldsTicks = 3678;
+    static Controls iceFields(unsigned tick);
     static constexpr unsigned spinRiverTicks = 2877, spinRiverSecretTicks = 2943;
     static Controls spinRiver(unsigned tick);
     static Controls spinRiverSecret(unsigned tick);

@@ -1293,7 +1293,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                                      gLiftPauseFrameCounts[speed], word(entry, 6) ? 1u << (word(entry, 6) - 1) : 0});
             }
         }
-        if (c.iceHills() && kind == 0x59 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.iceFields() || c.iceHills()) && kind == 0x59 && !word(entry, 6) && !dword(entry, 8)) {
             c.snails.push_back({x + 8, y + 16});
         }
         if ((c.iceCave() || c.lavaTower() || c.crusherTower()) && !word(entry, 6)) {
@@ -1323,7 +1323,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (((c.duneCourse() || c.iceHills() || c.spinCliffs()) && !settings) ||
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
-                (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
+                ((c.ironHall() || c.iceFields()) && (settings == 0x10000000 || settings == 0x10001000)) ||
                 (c.balanceHall() && settings == 0x10000000u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
@@ -1755,6 +1755,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
+        // The upright P Switch in 5-B is single-use. Both the brick
+        // conversion and the switch timer use the shared blue event.
+        if (c.iceFields() && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
+            c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
+        }
         // The two underwater caps are inverted, single-use P Switches.
         if (c.sharkCourse() && address.area == 2 && kind == 0x42 && !word(entry, 6) && dword(entry, 8) == 1) {
             c.sandSwitches.push_back({{x, y, 0}, true, false, true, true});
@@ -1899,10 +1904,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
-        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
-        !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.iceFields() || c.cliffCourse() ||
+        c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
+        c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
+        c.snakeTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

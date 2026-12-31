@@ -4350,7 +4350,8 @@ static void pickupAreas() {
                 }
             }
             CHECK(!areas.possible(x + 16, y));
-            CHECK(!areas.possible(x, y + 8));
+            CHECK(!areas.possible(x, y - 1));
+            CHECK(!areas.possible(x, y + 4));
             room->storeTile(x, y, 0);
         }
     }
@@ -12317,6 +12318,46 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address iceFieldsRoute(const Cartridge &cart) {
+    Level level(cart, {5, 6, 1});
+    Stage s(level);
+    CHECK(s.room().iceFields() && s.room().viewId == 0 && s.snails.size() == 3);
+    CHECK(s.room().blueTiles.size() == 38 && s.sandButtons.size() == 1 && !s.blueActive);
+    CHECK(s.room().starCoins.size() == 3 && s.room().koopas.size() == 17);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned active = 0, seen = 0;
+    bool second = false;
+    for (unsigned t = 0; t < Controls::iceFieldsTicks; ++t) {
+        s.step(Controls::iceFields(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::iceFieldsTicks));
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        for (unsigned i = 0; i < s.snails.size(); ++i) {
+            if (s.snails[i].phase != Snailicorn::Dormant) {
+                seen |= 1u << i;
+            }
+        }
+        // The barrier to the left of the switch turns into coins.
+        // A collected cell must stay empty when the timer expires.
+        if (s.blueActive) {
+            if (!active) {
+                CHECK(s.starCoinMask == 1 && s.room().terrain.cells[18][155] == 0x22);
+            }
+            ++active;
+            second |= s.starCoinMask == 3;
+        }
+    }
+    CHECK(seen == 7 && active == 540 && second && !s.blueActive && s.sandButtons[0].spent);
+    CHECK(!s.room().terrain.cells[18][155] || !s.room().terrain.cells[19][155]);
+    CHECK(s.room().goal && !s.room().goal->secret && !s.transfers && s.atCheckpoint());
+    CHECK(s.starCoinMask == 7 && s.coins == 13 && s.stomps == 7 && s.form == Form::Small);
+    CHECK(s.player.column() == 4328 && s.player.row() == 448);
+    return s.room().address;
+}
+
 static Address spinRiverRoute(const Cartridge &cart, bool secret) {
     Level level(cart, {2, 7, 1});
     Stage s(level);
@@ -12823,6 +12864,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(iceFieldsRoute(cart));
     clears.push_back(spinRiverRoute(cart, false));
     spinRiverRoute(cart, true);
     clears.push_back(sharkRoute(cart));
@@ -12855,7 +12897,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=5 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=6 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

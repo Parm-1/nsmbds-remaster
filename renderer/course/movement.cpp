@@ -415,7 +415,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
-    roomRules.icy = course->iceCave() || course->iceHills() || course->iceCastleHall() || course->peteyRoom();
+    roomRules.icy = course->iceCave() || course->iceHills() || course->iceFields() || course->iceCastleHall() ||
+                    course->peteyRoom();
     roomRules.canCrouch = roomRules.icy || course->burnerHall() || course->finalMaze();
     roomRules.sewer = course->sewerRoom();
     roomRules.dune = course->duneCourse();

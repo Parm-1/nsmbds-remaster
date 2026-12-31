@@ -631,6 +631,18 @@ assert maze[:len(burner)] == burner
 snake = route('snake')
 snake_run = route('snake-run')
 assert len(snake) == 9086 and snake_run == eruption_run + snake
+ice_fields = route('ice-fields')
+assert ice_fields == route('ice-fields', '--course', '5-6')
+result = dict(player='4328,448', coins='13', stomps='7', deaths='0', form='small', bonus_lives='0',
+              final_course='5-6', final_area='1', final_view='0', cleared='1', checkpoint='1', star_mask='7', pipes='0')
+check_course_result('ice-fields', result)
+for key in result:
+    try:
+        check_course_result('ice-fields', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for ice-fields')
+
 spin_river = route('spin-river')
 spin_river_secret = route('spin-river-secret')
 for name, replay, position, stomps, area, mask, pipes in (
@@ -953,7 +965,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
-                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (spin_river, 0x225814ec),
+                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (ice_fields, 0xeebd4fcc),
+                       (spin_river, 0x225814ec),
                        (spin_river_secret, 0xdd98d3ea), (sharks, 0xea5ae577),
                        (striders, 0xc0c02657),
                        (jumping_fish, 0xb8529036),

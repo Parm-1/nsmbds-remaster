@@ -206,4 +206,28 @@ void Stage::advanceSnails(Course::ViewOrigin view, int halfWidth, int halfHeight
         }
     }
 }
+
+Controls Controls::iceFields(unsigned tick) {
+    // Return across the ice after pressing the P Switch for the second
+    // Star Coin. Double back again after the third, then climb the shaft.
+    static constexpr Run inputs[] = {
+        {180, 1, true}, {10, 1},        {50, 1, true},  {10, 1},        {50, 1, true}, {10, 1},        {90, 1, true},
+        {90, 1},        {40, 1, true},  {10, 0},        {90, 1, true},  {16, 1},       {24, -1, true}, {18, 1},
+        {30, -1},       {90, 1, true},  {4, 1},         {4, 0, true},   {16, -1},      {4, 0},         {24, -1},
+        {8, 0},         {48, 1, true},  {4, 0},         {12, -1, true}, {12, 0},       {16, 1, true},  {8, 1},
+        {16, 1, true},  {24, 1},        {48, 1, true},  {8, -1, true},  {8, 0},        {16, 1, true},  {16, 1},
+        {16, 1, true},  {80, 1},        {16, 1, true},  {40, 1},        {16, 1, true}, {38, 1},        {60, 1, true},
+        {35, 1},        {40, 1, true},  {15, 0},        {25, -1, true}, {20, 1},       {30, -1, true}, {5, -1},
+        {15, 0, true},  {10, -1, true}, {15, 0, true},  {95, 1},        {5, 0, true},  {20, -1},       {12, 1},
+        {6, -1},        {54, -1, true}, {6, -1},        {6, -1, true},  {6, 0},        {36, -1},       {12, 0, true},
+        {36, 0},        {6, -1},        {8, 1, true},   {8, 0},         {32, 1},       {8, 1, true},   {32, 1},
+        {128, 1, true}, {8, 0},         {8, 0, true},   {32, 1},        {8, -1, true}, {8, 0},         {48, 1, true},
+        {40, 0, true},  {62, 1},        {48, -1, true}, {36, 1, true},  {18, 0, true}, {5, 0},         {5, -1, true},
+        {15, -1},       {5, 0, true},   {5, -1},        {15, -1, true}, {25, 0, true}, {10, -1},       {20, 0, true},
+        {5, -1, true},  {15, 1, true},  {25, 0, true},  {155, 1},       {10, -1},      {107, 1},       {12, 1, true},
+        {28, 1},        {24, 1, true},  {4, -1},        {24, 1, true},  {8, -1},       {4, 1},         {4, -1, true},
+        {28, -1},       {64, 1},        {8, 1, true},   {24, -1},       {64, 1, true}, {4, 1},         {532, 1, true},
+        {12, 1}};
+    return sprint<inputs>(tick);
+}
 } // namespace native
