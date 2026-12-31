@@ -438,6 +438,11 @@ struct Course {
         int bend() const; // signed steps of 1/256 turn, positive to the right
     };
     std::vector<LaunchPipe> cannons;
+    struct Warp {
+        int x, y;
+        unsigned world;
+    };
+    std::optional<Warp> warp;
     struct Spark {
         int x, y;
         unsigned panel = 0; // bit of the panel that carries this spark

@@ -323,7 +323,7 @@ bool Stage::canAdvance() const {
     return cleared() && level && level->nextCourse() &&
            (tank.phase == Tank::Victory || petey.phase == Petey::Victory || skipper.phase == Skipper::Victory ||
             boss.phase == TowerBoss::Gone || castle.phase == CastleBoss::Victory || worm.phase == SandWorm::Victory ||
-            (course->goal && !course->goal->secret));
+            course->warp || (course->goal && !course->goal->secret));
 }
 
 bool Stage::advance() {
@@ -403,7 +403,7 @@ void Stage::place(const Course::Entrance *entry) {
     // Boss sequences and swallowed players can take over the course
     // clock. A waiting pursuer may activate much later in the room.
     roomRules.encounter = course->towerBoss || course->bridge || course->tankArena || course->peteyArena ||
-                          course->skipperArena || course->sandArena || !course->chomps.empty();
+                          course->skipperArena || course->sandArena || course->warp || !course->chomps.empty();
     // A side pipe can be tried every grounded tick. Only a source
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
@@ -486,6 +486,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     door = {};
     cannon = {};
+    warp = {};
     downHeld = slipping = slideFall = crouched = false;
     slipDelay = 0;
     slideDrop = 0;
@@ -2267,6 +2268,10 @@ g3::Camera Stage::camera(bool collision) const {
     view.y += worm.shakeY;
     // Counters share their word with the wipe and iris. Most frames
     // have neither a door animation nor a pending pipe transition.
+    if (warp.phase == WorldCannon::Hidden && warp.age >= 2) {
+        view.setWipe(false, std::min(warp.age - 1, g3::Camera::blackPhase));
+        return view;
+    }
     if (door.mirror > 2) {
         view.setRotation(door.mirror - 2);
         return view;
@@ -10469,6 +10474,10 @@ void Stage::swim(Controls input, bool pressed) {
 
 // Return true when a scripted sequence consumes this entire update.
 bool Stage::advanceEncounter(Controls input) {
+    if (warp.phase != WorldCannon::Free) {
+        advanceWarp();
+        return true;
+    }
     if (boss.phase >= TowerBoss::Rest && boss.phase <= TowerBoss::Gone) {
         finishTower();
         return true;
@@ -11666,6 +11675,9 @@ void Stage::step(Controls input) {
     // Castle fights run after the camera step. Use the
     // room flag first so ordinary rooms skip their phase checks.
     if (roomRules.encounter) {
+        if (course->warp) {
+            touchWarp(before, input);
+        }
         if (tank.phase != Tank::Absent) {
             advanceTank(before, diving);
             if (deathTicks || transform || tank.locksPlayer()) {

@@ -252,7 +252,7 @@ struct Pose {
         bool pitch = false;
     };
     void animate(Resource clip, unsigned frame, std::span<const unsigned> parent, bool animateRoot = false,
-                 unsigned *step = nullptr, std::optional<JointRoll> roll = {}) {
+                 unsigned *step = nullptr, std::optional<JointRoll> roll = {}, std::optional<unsigned> warpPose = {}) {
         if (frame >= clip.u16(4) || parent.size() != clip.u16(6)) {
             throw std::runtime_error("Invalid pose");
         }
@@ -260,6 +260,12 @@ struct Pose {
         for (unsigned i = animateRoot ? 0 : 1; i < parent.size(); ++i) {
             send(0x14, parent[i]);
             auto key = sampleJoint(clip, frame, i, step);
+            if (warpPose && i == 2) {
+                key.translation = {{WorldCannon::extension(*warpPose) * Body::unit, 0, 0}};
+                roll = JointRoll{2, WorldCannon::pitch(*warpPose), true};
+            } else if (warpPose && i == 4) {
+                roll = JointRoll{4, WorldCannon::tilt(*warpPose)};
+            }
             if (roll && i == roll->index) {
                 auto [cosine, sine] = fixedTurn(roll->angle);
                 if (roll->pitch) {
@@ -375,6 +381,32 @@ struct TextureBank {
         // second halves of slot 1 for their 4x4 palette selectors.
         upload(0x20000 + ((packedBase & 0x40000) >> 2) + ((packedBase & 0x1ffff) >> 1), tex.word(40), packed / 2);
         gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), tex.u16(48) * 8)));
+    }
+
+    // WCannon's NSBTP selects one destination for the entire course.
+    // Keep only that sign and its selectors in the resident texture bank.
+    TextureBank(g3::ActorUpload &gpu, Resource tex, unsigned world)
+        : tex(tex), base(0x63000), packedBase(0x42d00), palette(0x55c0) {
+        if (world < 5 || world > 8 || tex.u16(12) * 8 != 0x2000 || tex.u16(28) * 8 != 0x2300 ||
+            tex.u16(48) * 8 != 0x1510) {
+            throw std::runtime_error("Unexpected world cannon textures");
+        }
+        gpu.writeTexture(base, std::as_bytes(tex.range(tex.word(20), 0x2000)));
+        auto packed = [&](unsigned dst, unsigned src, unsigned length) {
+            gpu.writeTexture(packedBase + dst, std::as_bytes(tex.range(tex.word(36) + src, length)));
+            gpu.writeTexture(0x30000 + ((packedBase - 0x40000) + dst) / 2,
+                             std::as_bytes(tex.range(tex.word(40) + src / 2, length / 2)));
+        };
+        packed(0, 0, 0x300);
+        packed(0x300, 0x300 + (world - 5) * 0x800, 0x800);
+        auto entries = tex.at(tex.word(52));
+        unsigned begin = entries.entry(world - 1).u16(0) * 8;
+        unsigned end = world == 8 ? 0x1510 : entries.entry(world).u16(0) * 8;
+        if (begin >= end || end > 0x1510 || end - begin > 0x600) {
+            throw std::runtime_error("Unexpected world cannon palette");
+        }
+        gpu.writePalette(palette, std::as_bytes(tex.range(tex.word(56), 0xe0)));
+        gpu.writePalette(palette + 0xe0, std::as_bytes(tex.range(tex.word(56) + begin, end - begin)));
     }
 
     Material material(unsigned texture, Word wrap = 0x30000, unsigned paletteIndex = ~0u) const {
@@ -1448,6 +1480,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
     bool desertActors = false, cloudActors = false, chute = false, stairs = false, groundPlants = false;
+    unsigned warpWorld = 0;
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
@@ -1459,6 +1492,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
             launches |= !room->launchers.empty();
+            if (room->warp) {
+                warpWorld = room->warp->world;
+            }
             cannons |= !room->cannons.empty();
             for (const auto &pipe : room->cannons) {
                 maxBend = std::max(maxBend, std::abs(pipe.bend()));
@@ -1747,7 +1783,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 character.punch[i] = player(finishing, 37, 3 * i, Pose::View::Front);
             }
         }
-        if (cannons) {
+        if (cannons || warpWorld) {
             character.shoot = player(motion, 34, 0, Pose::View::Front);
         }
         if (launches) {
@@ -1785,6 +1821,42 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     };
     poses(small, false);
     poses(large, true);
+    if (warpWorld) {
+        auto bytes = cart.file(FILE_ENEMY_W_CANNON_NSBMD);
+        Resource data{bytes};
+        Model model(bytes, 0, TextureBank(gpu, data.at(data.word(20)), warpWorld));
+        auto clip = Resource{cart.file(FILE_ENEMY_W_CANNON_NSBCA)}.at(20).item(0);
+        constexpr unsigned parent[] = {0, 0, 1, 2, 2, 4, 4, 6, 6, 1};
+        warpPoses.reserve(WorldCannon::frames);
+        for (unsigned i = 0; i < WorldCannon::frames; ++i) {
+            Pose p(Pose::View::Front);
+            p.animate(clip, i > WorldCannon::aimed ? i - WorldCannon::aimed : 0, parent, true, nullptr, {}, i);
+            // The sign clamps outside its UV rectangle. The metal bands
+            // reflect the environment map in each joint's orientation.
+            p.send(0x14, 3);
+            p.environmentMap(32);
+            model.shape(p, 3, 2, 3, 0x80030000, 1);
+            model.shape(p, 3, 0, 1, 0xf0000, 0);
+            p.send(0x14, 3);
+            p.environmentMap(32);
+            model.shape(p, 3, 1, 2, 0x80030000, 3);
+            model.shape(p, 5, 3, 1, 0xf0000, 0);
+            p.send(0x14, 5);
+            p.environmentMap(32);
+            model.shape(p, 5, 5, 4, 0x80030000, 2);
+            p.send(0x14, 5);
+            p.environmentMap(32);
+            model.shape(p, 5, 4, 2, 0x80030000, 3);
+            model.shape(p, 7, 8, 0, 0xf0000, 0);
+            p.send(0x14, 7);
+            p.environmentMap(32);
+            model.shape(p, 7, 7, 3, 0x80030000, 1);
+            model.shape(p, 7, 6, 1, 0xf0000, 0);
+            model.shape(p, 9, 10, 5, 0, 4);
+            model.shape(p, 9, 9, 1, 0xf0000, 0);
+            warpPoses.push_back(cache.append(p, 1.f));
+        }
+    }
     auto walking = Resource{cart.file(FILE_ENEMY_KURIBO_NSBCA)}.at(20).item(0);
     for (unsigned i = 0; i < walk.size(); ++i) {
         Pose p(Pose::View::Walker);
@@ -5199,6 +5271,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
         }
     }
+    if (const auto &gate = stage.room().warp) {
+        using W = WorldCannon;
+        auto &warp = stage.warp;
+        add(warpPoses[warp.pose()], {gate->x * Body::unit, gate->y * Body::unit}, 1, 0.4f, 80);
+        hidden = warp.phase == W::Carry || warp.phase == W::Hidden;
+        if (warp.phase == W::Center || warp.phase == W::Lower) {
+            pose.clip.bottom = std::clamp(gate->y - 24 - int(view.y), 0, 192);
+        }
+        if (warp.phase == W::Flight) {
+            pose = character.shoot;
+        }
+    }
     pose.scaleY = stage.transform ? stage.verticalScale() : 1.f;
     bool fire = stage.transform ? stage.firePalette() : stage.form == Form::Fire;
     pose.paletteShift = (stage.star ? (stage.star / 4) % 2 : unsigned(fire)) * 32;
@@ -5221,7 +5305,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     }
     if (!hidden &&
         (stage.pipe() != Pipe::None || !stage.protection || stage.transform || (stage.protection & 4) == 0)) {
-        if (auto tick = stage.swimDeathTick()) {
+        if (stage.warp.phase == WorldCannon::Flight) {
+            int z = -int(stage.warp.age) * p.vx;
+            pose.scaleY = std::max(0, Body::unit + (z >> 8)) / float(Body::unit);
+            if (pose.scaleY > 0) {
+                add(pose, p, pose.scaleY, 0.25f);
+            }
+        } else if (auto tick = stage.swimDeathTick()) {
             unsigned key = tick <= Stage::deathPause ? std::min(tick, deathPoseKeys) - 1
                                                      : deathPoseKeys + (tick - Stage::deathPause - 1) / swimDeathStep;
             add(swimDeath.at(key), p, 1, 0.25f);

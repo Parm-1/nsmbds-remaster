@@ -2859,6 +2859,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool warp = mode == "--verify-warp";
     bool rescueRun = mode == "--verify-rescue-run";
     bool rescue = rescueRun || mode == "--verify-rescue";
     bool maze = rescue || mode == "--verify-maze";
@@ -2980,8 +2981,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall ||
-                    walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = warp || (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) ||
+                    hall || walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3009,7 +3010,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
          : shore || (treetops && !treetopsRun)                                      ? 3u
          : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                     : 1u,
-         mirror && !rescueRun                     ? 12u
+         warp                                     ? 9u
+         : mirror && !rescueRun                   ? 12u
          : snake && !fenceRun                     ? 10u
          : eruption && !fenceRun                  ? 8u
          : brigade && !fenceRun                   ? 7u
@@ -3323,7 +3325,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (rescue) {
+    if (warp) {
+        ticks = Controls::warpTicks;
+        controls = Controls::warp;
+    } else if (rescue) {
         ticks = rescueRun ? Controls::rescueRunTicks : Controls::rescueTicks;
         controls = rescueRun ? Controls::rescueRun : Controls::rescue;
     } else if (maze) {
@@ -3434,6 +3439,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (warp) {
+        CHECK(stage.cleared() && !stage.deaths && stage.room().warp && stage.room().warp->world == 5);
+        CHECK(stage.warp.phase == WorldCannon::Hidden && stage.camera().wipePhase() == g3::Camera::blackPhase);
     } else if (rescue) {
         CHECK(stage.room().finalArena() && stage.cleared() && !stage.deaths && stage.doors == 9);
         CHECK(stage.starCoinMask == 7 && stage.castle.clearedTiles == 20 && stage.player.row() == 416);
@@ -4095,6 +4103,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mirror",
     "--verify-burner",
     "--verify-maze",
+    "--verify-warp",
     "--verify-rescue",
     "--verify-rescue-run",
     "--verify-snake",

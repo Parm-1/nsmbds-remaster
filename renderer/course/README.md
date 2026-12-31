@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-second-tower) clears 48 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and eleven in World 8. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 38 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. Five [Warp Cannon courses](#warp-cannons) bring the total to **54 of 86**. The other 32 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1390,7 +1390,31 @@ build/linux/course/g3_course_tests --verify-maze "$rom" --scale 4 --compact
 
 The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins.
 
-### World 8 final bridge and rescue
+### Warp Cannons
+
+Start a course by its internal slot. Jump onto the center of the cannon rim and press Down. After the launch and fade, press Enter to play the first course in the destination world. Home restarts the current course. The native player goes directly to the destination entrance. World map travel and unlocks are still pending.
+
+| Origin | Interactive | Replay | Destination |
+|---|---|---|---|
+| World 1 | `--course 1-9` | `--route warp-1` | 5-1 |
+| World 2 | `--course 2-10` | `--route warp-2` | 5-1 |
+| World 3 | `--course 3-10` | `--route warp-3` | 6-1 |
+| World 4 | `--course 4-11` | `--route warp-4` | 7-1 |
+| World 5 | `--course 5-11` | `--route warp-5` | 8-1 |
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-9
+build/linux/course/g3_course --rom "$rom" --play --route warp-1 --frames 726
+build/linux/course/g3_course_tests --verify-warp "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-warp "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --coverage "$rom"
+```
+
+Each replay uses the same 726 controller ticks. The coverage test also checks destination loading and state transfer. The count includes the five cannon exits. Arriving at 7-1 does not establish a clear there. World 6's extra placement lacks the map course flag and is excluded.
+
+[WorldCannon](world_cannon.cpp) follows the [original actor](../../src/ov089/w_cannon.cpp) for centering, lowering, extension, spin, aim and launch. The simulation computes the barrel pivot in fixed point. It can run headlessly without a render callback or GPU readback. When a cannon room loads, [Models](models.cpp) prepares the barrel poses, recoil and one destination sign from the cartridge. Hold frames reuse the same pose. The Vulkan checks compare incremental and full redraws. Exact DS camera motion, contact timing, launch particles and audio still need work.
+
+## World 8 final bridge and rescue
 
 Press Up at the red door at the end of the maze. Run down the hall, jump onto the higher floor and approach the pot. When control returns, move left to make space. Run right, jump over Bowser Jr., then take a longer jump over Bowser and land on top of the switch. A side contact stops the player. After the bridge falls, the ledge above the switch breaks and Peach descends.
 

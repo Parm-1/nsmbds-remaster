@@ -12153,6 +12153,72 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address worldCannon(const Cartridge &cart, Address start, unsigned target) {
+    using W = WorldCannon;
+    Level level(cart, start);
+    level.preloadNext(cart, normalCourseOrder().size());
+    Stage s(level);
+    CHECK(s.room().warp && s.room().warp->world == target && !s.canAdvance());
+    Resources gpu;
+    Models models(cart, gpu, level);
+    auto checkDraw = [&] {
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    };
+    // The rim supports a landing without claiming a player who released Down.
+    for (unsigned i = 0; i < 180; ++i) {
+        auto input = Controls::warp(i);
+        input.vertical = 0;
+        s.step(input);
+        s.dirty.clear();
+    }
+    CHECK(s.warp.phase == W::Free && !s.cleared());
+    s.restart();
+    unsigned clock = 0;
+    for (unsigned t = 1; t <= Controls::warpTicks; ++t) {
+        s.step(Controls::warp(t - 1));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::warpTicks));
+        if (t == 169) {
+            CHECK(s.warp.phase == W::Center && s.player.row() == 408);
+            clock = s.remainingFixed();
+        }
+        if (t >= 169) {
+            CHECK(clock && clock == s.remainingFixed());
+        }
+        if (t == 237) {
+            CHECK(s.warp.phase == W::Carry && s.player.column() == 408 && s.player.row() == 440);
+        }
+        if (t == 290) {
+            CHECK(W::extension(s.warp.pose()) == 48);
+        }
+        if (t == 415) {
+            CHECK(W::pitch(s.warp.pose()) == 0x11c00 && W::tilt(s.warp.pose()) == -0x4000);
+        }
+        if (t == 462) {
+            CHECK(W::tilt(s.warp.pose()) == -0x2000);
+        }
+        if (t == 478) {
+            CHECK(s.warp.phase == W::Flight && s.player.vx == 8190 && s.player.vy == -11584);
+        }
+        if (t == 604) {
+            CHECK(s.warp.phase == W::Hidden && s.player.column() == 659 && s.player.row() == 236);
+        }
+        checkDraw();
+    }
+    CHECK(s.canAdvance() && s.camera().wipePhase() == g3::Camera::blackPhase);
+    s.form = Form::Fire;
+    s.coins = 48;
+    s.extraLives = 2;
+    CHECK(s.advance() && s.warp.phase == W::Free && !s.cleared() && !s.room().warp);
+    const auto &dest = s.room().address;
+    CHECK(dest.world == target && dest.course == 1 && dest.area == 1);
+    CHECK(s.form == Form::Fire && s.coins == 48 && s.extraLives == 2 && !s.camera().wipePhase());
+    checkDraw();
+    return start;
+}
+
 static void courseCoverage(const Cartridge &cart) {
     skewerRetry(cart);
     reserveRoute(cart);
@@ -12253,6 +12319,12 @@ static void courseCoverage(const Cartridge &cart) {
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
+    // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(worldCannon(cart, {1, 9, 1}, 5));
+    clears.push_back(worldCannon(cart, {2, 10, 1}, 5));
+    clears.push_back(worldCannon(cart, {3, 10, 1}, 6));
+    clears.push_back(worldCannon(cart, {4, 11, 1}, 7));
+    clears.push_back(worldCannon(cart, {5, 11, 1}, 8));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -12274,7 +12346,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=rescue-run warp_courses=5 loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 

@@ -586,6 +586,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.islets.clear();
     c.tiltPlatform.reset();
     c.bridge.reset();
+    c.warp.reset();
     auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
         auto zones = block(8);
         for (size_t i = 0; i + 12 <= zones.size(); i += 12) {
@@ -951,6 +952,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (param & 0x100) {
                 path.checkpoint = index;
             }
+        }
+        // Only Worlds 1 through 5 have a cannon node with the course flag.
+        // The spare World 6 slot references the actor but has no course node.
+        if (kind == 0x80 && address.world <= 5) {
+            unsigned target = dword(entry, 8) >> 28;
+            require(target >= 5 && target <= 8 && !c.warp, "Unexpected world cannon");
+            c.warp = Course::Warp{x + 24, y, target};
         }
         if (c.finalMaze() && (kind == 0x131 || kind == 0x132)) {
             // RegionPartMarker and its entries have a +8 Y spawn offset.
@@ -2219,6 +2227,13 @@ std::span<const MapCourse> normalCourseOrder() {
 
 void Level::preloadNext(const Cartridge &cart, unsigned count) {
     if (!count) {
+        return;
+    }
+    if (auto gate = start().warp) {
+        if (!following) {
+            following = std::make_unique<Level>(cart, Address{gate->world, 1, 1});
+        }
+        following->preloadNext(cart, count - 1);
         return;
     }
     const auto address = start().address;

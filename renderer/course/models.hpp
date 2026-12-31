@@ -47,6 +47,7 @@ class Models {
     std::array<g3::Actor, 6> boo{};
     g3::Actor snakeBlock{}, brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
+    std::vector<g3::Actor> warpPoses;
     std::vector<g3::Actor> bentPipes;
     g3::Actor panel{}, spark{};
     std::array<std::vector<g3::Actor>, std::size(Stage::NetKoopa::frames)> netKoopa;

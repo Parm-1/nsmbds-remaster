@@ -1,5 +1,6 @@
 #pragma once
 #include "course.hpp"
+#include "world_cannon.hpp"
 
 namespace native {
 struct Controls {
@@ -4146,6 +4147,8 @@ struct Controls {
                                          {24, -1}};
         return sprint<inputs>(tick);
     }
+    static constexpr unsigned warpTicks = 726;
+    static Controls warp(unsigned tick);
     static constexpr unsigned rescueRunTicks = snakeRunTicks + rescueTicks;
     static Controls rescueRun(unsigned tick) {
         return tick < snakeRunTicks ? snakeRun(tick) : rescue(tick - snakeRunTicks);
@@ -5497,6 +5500,8 @@ class Stage {
     unsigned doorStartup = 0;
     int touchCannon(int oldX, int oldY, Controls);
     void advanceCannon();
+    void touchWarp(const Body &before, Controls input);
+    void advanceWarp();
     unsigned wallGrace = 0, wallCooldown = 0;
     bool wallLaunch = false, wallRising = false;
     int slideSide = 0;
@@ -6188,6 +6193,7 @@ public:
         int bend() const;
         unsigned frame = 0;
     } cannon;
+    WorldCannon warp;
     std::array<std::int16_t, 2> slideTurn() const;
     bool slipping = false, crouched = false;
     unsigned slideHits = 0;
