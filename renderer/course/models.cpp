@@ -3745,7 +3745,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
         }
     }
-    if (hasBeetles || hasSnails) {
+    if (hasBeetles || hasSnails || hasBurners) {
         poses(small, false, true);
         poses(large, true, true);
     }

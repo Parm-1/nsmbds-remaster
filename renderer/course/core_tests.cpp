@@ -8643,6 +8643,8 @@ static void burnerCycle() {
 static void burnerRoom(const Cartridge &cart) {
     Level level(cart, {8, 12, 1});
     Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
     auto first = level.destination(1, 4, true);
     auto second = level.destination(1, 9, true);
     CHECK(first && first->burnerHall() && first->burners.size() == 11);
@@ -8655,7 +8657,11 @@ static void burnerRoom(const Cartridge &cart) {
         s.step(Controls::burner(i));
         CHECK(!s.dying() && !s.deaths);
         CHECK(i < Controls::mirrorTicks || s.form == Form::Super);
-        rotations += s.camera().rotationStep() != 0;
+        auto view = s.camera();
+        rotations += view.rotationStep() != 0;
+        for (const auto &actor : models.draw(s, view)) {
+            CHECK(gpu.coverage.valid(actor));
+        }
         if (&s.room() == first) {
             const auto &button = s.sandButtons.front();
             if (!button.spent) {
