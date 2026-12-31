@@ -2664,7 +2664,7 @@ static void mushroomPixels(const Cartridge &rom) {
     g3::Vulkan gpu;
     Models models(rom, gpu, level);
     auto actors = models.draw(stage, stage.camera());
-    auto found = std::ranges::find(actors, true, &g3::Actor::curved);
+    auto found = std::ranges::find_if(actors, [](const auto &actor) { return actor.curved; });
     CHECK(found != actors.end());
     auto draw = *found;
     draw.anchor = {128, 164, 1, 0.68f};
