@@ -135,7 +135,15 @@ class FrameChanges {
             if (x <= -8 || x >= 256 || y <= -8 || y >= 192) {
                 return;
             }
-            tiles.add(x, y, x + 8, y + 8);
+            // An 8x8 character touches at most two columns and
+            // two rows. The left and top can be up to seven pixels
+            // outside the screen. Unsigned shifts clip the right edge.
+            unsigned mask = x < 0 ? 1u : ((x & 7) ? 3u : 1u) << (x / 8);
+            unsigned row = std::max(0, y) / 8;
+            tiles.tiles[row] |= mask;
+            if (y >= 0 && (y & 7) && row + 1 < tiles.tiles.size()) {
+                tiles.tiles[row + 1] |= mask;
+            }
             bottom = std::max(bottom, unsigned(std::min(192, y + 8)));
         }
     } coin, block, question;
@@ -154,9 +162,13 @@ class FrameChanges {
         }
         if (!haveAnimation) {
             coin = block = question = {};
+            // An unaligned screen spans a seventeenth column. Process
+            // the first sixteen in groups unless the map wraps.
+            int firstX = -int(next.x & 15);
+            unsigned col = (next.x >> 4) & 511;
             for (int y = -int(next.y & 15); y < 192; y += 16) {
-                for (int x = -int(next.x & 15); x < 256; x += 16) {
-                    auto id = pan.source().cells[((next.y + y) >> 4) & 255][((next.x + x) >> 4) & 511];
+                const auto &row = pan.source().cells[((next.y + y) >> 4) & 255];
+                auto visit = [&](int x, unsigned id) {
                     unsigned mask = animations[std::min<unsigned>(id, animations.size() - 1)];
                     for (unsigned i = 0; mask; ++i, mask >>= 2) {
                         unsigned kind = mask & 3;
@@ -168,6 +180,26 @@ class FrameChanges {
                         } else if (kind == Question) {
                             question.mark(left, top);
                         }
+                    }
+                };
+                if (col <= 496) {
+                    for (unsigned i = 0; i < 16; i += 4) {
+                        // Zero cells are safe to skip only when panel zero is static.
+                        std::uint64_t cells;
+                        std::memcpy(&cells, &row[col + i], sizeof(cells));
+                        if (!cells && !animations[0]) {
+                            continue;
+                        }
+                        for (unsigned k = i; k < i + 4; ++k) {
+                            visit(firstX + int(k) * 16, row[col + k]);
+                        }
+                    }
+                    if (firstX) {
+                        visit(firstX + 256, row[(col + 16) & 511]);
+                    }
+                } else {
+                    for (int x = firstX; x < 256; x += 16) {
+                        visit(x, row[((next.x + x) >> 4) & 511]);
                     }
                 }
             }

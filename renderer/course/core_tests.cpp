@@ -3930,6 +3930,35 @@ static void irisDamage() {
     CHECK(transition(*terrain, 16, 15) == expected);
 }
 
+static void animationEdges() {
+    auto t = std::make_unique<g3::Terrain>();
+    // Exercise both axes at the wrap, including the partial 17th
+    // column. A zero panel index can also select an animated tile.
+    for (unsigned animated : {0u, 1u}) {
+        t->panels[0][0] = t->panels[1][0] = 0;
+        t->panels[animated][0] = 14;
+        t->cells[255][511] = t->cells[0][0] = t->cells[10][7] = 1;
+        FrameChanges changes(*t);
+        for (unsigned col : {0u, 496u, 497u, 511u}) {
+            for (unsigned offset = 0; offset < 16; ++offset) {
+                g3::Camera view{col * 16 + offset, 255 * 16 + offset};
+                changes.updateScene(view, {}, true);
+                view.options = 2;
+                changes.updateScene(view, {}, false);
+                g3::TerrainDamage expected;
+                for (int y = -int(offset); y < 192; y += 16) {
+                    for (int x = -int(offset); x < 256; x += 16) {
+                        if (t->cells[((view.y + y) >> 4) & 255][((view.x + x) >> 4) & 511] == animated) {
+                            expected.add(x, y, x + 8, y + 8);
+                        }
+                    }
+                }
+                CHECK(changes.sceneryDamage().tiles == expected.tiles);
+            }
+        }
+    }
+}
+
 static void counterDamage() {
     auto terrain = std::make_unique<g3::Terrain>();
     auto &columns = terrain->counters.columns;
@@ -11604,6 +11633,7 @@ int main(int argc, char **argv) {
     stationaryParallax();
     coveredScroll();
     irisDamage();
+    animationEdges();
     counterDamage();
     floorProbes();
     pickupAreas();
