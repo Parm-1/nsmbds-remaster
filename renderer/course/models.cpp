@@ -4852,15 +4852,19 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
-        for (size_t i = 0; i < stage.growingBlocks.size(); ++i) {
-            drawGrowing(room.growingBlocks[i], stage.growingBlocks[i], view);
-        }
-        for (const auto &barrel : stage.barrels) {
-            int x = (barrel.x >> 12) - int(view.x), y = (barrel.y >> 12) - int(view.y);
-            if (x > -32 && x < 288 && y > -24 && y < 216) {
-                auto &mesh = visible.emplace_back(sewer->barrel);
-                mesh.anchor = {float(x), float(y), -1.f, 0.6f};
-                mesh.turn = fixedTurn(barrel.turn);
+        // Both actor lists belong to the timed switch rooms in 8-2.
+        // Check the room before touching either list in other courses.
+        if (room.waterSwitch) {
+            for (size_t i = 0; i < stage.growingBlocks.size(); ++i) {
+                drawGrowing(room.growingBlocks[i], stage.growingBlocks[i], view);
+            }
+            for (const auto &barrel : stage.barrels) {
+                int x = (barrel.x >> 12) - int(view.x), y = (barrel.y >> 12) - int(view.y);
+                if (x > -32 && x < 288 && y > -24 && y < 216) {
+                    auto &mesh = visible.emplace_back(sewer->barrel);
+                    mesh.anchor = {float(x), float(y), -1.f, 0.6f};
+                    mesh.turn = fixedTurn(barrel.turn);
+                }
             }
         }
         if ((room.redSwitch && !outside(*room.redSwitch, 24, 32)) ||
