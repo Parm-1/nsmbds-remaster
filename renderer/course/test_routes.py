@@ -310,14 +310,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'crusher-tower-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'moray-run')
 except ValueError:
     pass
 else:
@@ -561,6 +561,9 @@ assert len(cistern) == 5492 and cistern_run == graveyard_run + cistern
 crusher = route('crusher-tower')
 crusher_run = route('crusher-tower-run')
 assert len(crusher) == 6178 and crusher_run == cistern_run + crusher
+moray = route('moray')
+moray_run = route('moray-run')
+assert len(moray) == 6854 and moray_run == crusher_run + moray
 yard_stars = route('graveyard-stars')
 yard_stars_run = route('graveyard-stars-run')
 assert yard_stars[:600] == graveyard[:600] and yard_stars_run == tank_castle_run + yard_stars
@@ -698,6 +701,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('tank-castle', '6-11', 5615, tank_castle),
                                     ('cistern', '8-2', 5492, cistern),
                                     ('crusher-tower', '8-9', 6178, crusher),
+                                    ('moray', '8-3', 6854, moray),
                                     ('graveyard', '8-1', 1982, graveyard),
                                     ('graveyard-stars', '8-1', 2566, yard_stars),
                                     ('ice-gate', '5-10', 1750, ice_gate),
@@ -789,6 +793,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
+                       (moray, 0x84a35297), (moray_run, 0x8e57e555),
                        (crusher, 0x8f0a6201), (crusher_run, 0x1aa41cf3),
                        (cistern, 0x171af910), (cistern_run, 0xb9fa9127),
                        (graveyard, 0x7c61f97b), (graveyard_run, 0xcb6a42ca),

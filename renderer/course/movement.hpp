@@ -379,7 +379,7 @@ struct Controls {
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
-               tick == cisternRunTicks;
+               tick == cisternRunTicks || tick == crusherTowerRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3355,6 +3355,77 @@ struct Controls {
                                         {593, 0}};
         return tick < 4353 ? sprint<hall>(tick) : sprint<arena>(tick - 4353);
     }
+    // Swim up the shaft, then outrun the giant moray. Split the input
+    // table so sprint can index each segment with a single byte.
+    static constexpr unsigned morayTicks = 6854, morayRunTicks = crusherTowerRunTicks + morayTicks;
+    static Controls moray(unsigned tick) {
+        static constexpr Run shaft[] = {
+            {310, 1},       {10, 0, true},  {10, 0},        {10, 0, true},  {10, 0},        {20, 0, true},
+            {10, 1},        {20, 0, true},  {10, -1},       {10, 1, true},  {10, -1},       {40, -1, true},
+            {20, 1},        {50, 1, true},  {20, 0},        {10, 0, true},  {10, -1},       {10, -1, true},
+            {10, -1},       {20, -1, true}, {10, -1},       {10, -1, true}, {10, 1},        {10, 0, true},
+            {10, -1},       {20, 1, true},  {10, 0},        {10, 0, true},  {20, -1},       {50, 1, true},
+            {50, -1, true}, {20, 0},        {10, -1, true}, {10, -1},       {10, 0, true},  {10, 1},
+            {10, -1, true}, {10, 0},        {20, 1, true},  {10, 1},        {20, 0, true},  {10, -1},
+            {10, 0, true},  {10, -1},       {30, -1, true}, {20, 1},        {80, 1, true},  {20, -1},
+            {10, 0, true},  {10, 0},        {10, -1, true}, {10, 1},        {10, 1, true},  {10, -1},
+            {10, -1, true}, {10, 0},        {10, 1, true},  {10, 0},        {30, 1, true},  {10, -1},
+            {20, -1, true}, {10, -1},       {20, -1, true}, {20, 1},        {10, -1, true}, {10, 0},
+            {10, -1, true}, {10, 0},        {10, 1, true},  {10, 1},        {10, 0, true},  {10, 0},
+            {10, 0, true},  {20, 1},        {10, 0, true},  {10, -1},       {20, -1, true}, {10, 0},
+            {10, 0, true},  {10, 0},        {10, 0, true},  {10, 1},        {20, -1, true}, {10, 0},
+            {10, -1, true}, {10, 1},        {30, 0, true},  {10, -1},       {10, 0, true},  {10, 0},
+            {10, 1, true},  {10, 0},        {10, 0, true},  {10, 0},        {10, 0, true},  {10, 0},
+            {20, 0, true},  {10, 0},        {10, -1, true}, {10, 0},        {20, 1, true},  {10, 0},
+            {10, 1, true},  {10, 0},        {20, 0, true},  {10, -1},       {10, 0, true},  {10, -1},
+            {20, -1, true}, {10, -1},       {10, -1, true}, {30, 1},        {10, 1, true},  {10, 1},
+            {190, 1, true}, {10, 0},        {10, 1, true},  {10, 1},        {30, 1, true},  {10, 1},
+            {110, 1, true}, {10, 1},        {10, 1, true},  {10, 1},        {30, 1, true},  {10, 1},
+            {110, 1, true}, {60, 0},        {10, 1, true},  {10, 1},        {50, 0, true},  {10, 0},
+            {120, 0, true}, {10, 1},        {20, 1, true},  {10, 0},        {30, 0, true},  {10, 1},
+            {110, 0, true}, {40, 0},        {10, 0, true},  {10, 0},        {10, 0, true},  {10, 0},
+            {150, 0, true}, {10, 1},        {10, 1, true},  {10, 1},        {20, 1, true},  {10, 1},
+            {10, 1, true},  {10, 1},        {150, 1, true}, {30, 0},        {30, 1, true},  {10, -1},
+            {30, 1, true},  {10, -1},       {10, 0, true},  {10, 1},        {10, 1, true},  {10, 1},
+            {100, 0, true}, {20, 1, true},  {10, 0},        {10, 0, true},  {20, 1},        {50, -1},
+            {10, -1, true}, {10, 1},        {10, 0, true},  {20, 1},        {10, 1, true},  {10, 1},
+            {20, 1, true},  {10, 1},        {80, 1, true},  {10, 1},        {10, 1, true},  {10, 1},
+            {10, 1, true},  {10, 1},        {40, 1, true},  {10, 1},        {190, 1, true}, {10, 1},
+            {10, 1, true},  {10, 1},        {10, 1, true},  {10, 1},        {30, 1, true},  {10, 1},
+            {40, 1, true},  {10, 1},        {60, 1, true},  {10, 0},        {80, 1, true},  {10, 1},
+            {100, 1, true}, {20, 0},        {30, 1, true},  {10, 1},        {20, 1, true},  {10, 1},
+            {20, 1, true},  {10, 1},        {40, 1, true},  {20, 1}};
+        if (tick < 4830) {
+            return sprint<shaft>(tick);
+        }
+        static constexpr Run reef[] = {{70, 1, true},     {10, 1},
+                                       {90, 1, true},     {10, 1},
+                                       {10, 1, true},     {10, 1},
+                                       {20, 1, true},     {10, 1},
+                                       {10, 1, true},     {10, 1},
+                                       {40, 1, true},     {10, 1},
+                                       {50, 1, true},     {100, 0},
+                                       {30, 1, true},     {100, 0, true},
+                                       {10, 0},           {70, 0, true},
+                                       {10, 0},           {40, 0, true},
+                                       {60, 1, true},     {50, -1},
+                                       {40, -1, true},    {10, 0},
+                                       {30, 1, true},     {40, 1},
+                                       {10, 1, true},     {10, 0},
+                                       {10, 0, true},     {10, 0},
+                                       {10, 0, true},     {10, 0},
+                                       {10, 0, true},     {10, 0},
+                                       {30, 0, true},     {10, 0},
+                                       {30, 0, true},     {10, 1, false, -1},
+                                       {20, 0, true, -1}, {10, 0, false, -1},
+                                       {30, 0, true, -1}, {20, 1, false, -1},
+                                       {340, 1},          {100, 1, true},
+                                       {404, 1}};
+        return sprint<reef>(tick - 4830);
+    }
+    static Controls morayRun(unsigned tick) {
+        return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
+    }
     static Controls crusherTowerRun(unsigned tick) {
         return tick < cisternRunTicks ? cisternRun(tick) : crusherTower(tick - cisternRunTicks);
     }
@@ -4999,6 +5070,33 @@ public:
     size_t nextAngledCoin = 0;
     std::vector<size_t> pendingCoins;
     std::vector<std::uint8_t> spawnedBloopers;
+    struct Moray {
+        enum Clip { Swim, Idle, Right, Left, Chase };
+        int x, y;
+        unsigned index, age = 0, cooldown = 0;
+        Clip clip;
+        bool left;
+        unsigned frame() const {
+            return clip == Swim ? age % 80 : clip == Chase ? (age / 2) % 80 : clip == Idle ? (age / 2) % 40 : age / 2;
+        }
+    };
+    std::vector<Moray> morays;
+    struct Bumper {
+        int sx = Body::unit, sy = Body::unit, speed = 0x20, limit = 0x1200;
+        unsigned step = 0, timer = 0;
+        void advance();
+    };
+    std::vector<Bumper> bumpers;
+    struct Pursuit {
+        size_t first = 0, last = 0;
+        int pushX = 0, pushY = 0;
+        unsigned lock = 0;
+        int x = 0, y = 0, vy = 0;
+        unsigned age = 0, pause = 0, active = 0;
+        int column = -1, row = -1;
+        bool chasing = false;
+    } pursuit;
+    void advanceMorays(int left, int top);
     std::vector<Fish> fish;
     // Root positions never move. Only store the tick at which each
     // plant became active. The renderer can skip offscreen animations.

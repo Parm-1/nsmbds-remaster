@@ -432,9 +432,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
     roomRules.funnels = !course->whirlpools.empty();
-    roomRules.aquatic = course->fishCapacity() || !course->bloopers.empty() || !course->kelp.empty() ||
-                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty() ||
-                        roomRules.funnels;
+    roomRules.aquatic = course->morays || course->fishCapacity() || !course->bloopers.empty() ||
+                        !course->kelp.empty() || !course->chomps.empty() || !course->currents.empty() ||
+                        !course->angledCoins.empty() || roomRules.funnels;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -507,6 +507,25 @@ void Stage::place(const Course::Entrance *entry) {
     firstWhirlpool = lastWhirlpool = 0;
     suction = {};
     chaseSchools.assign(course->chaseZones.size(), {player.x});
+    morays.clear();
+    bumpers.clear();
+    pursuit = {};
+    if (course->morays) {
+        morays.reserve(course->morays->eels.size());
+        bumpers.resize(course->morays->bumpers.size());
+        for (unsigned i = 0; i < bumpers.size(); ++i) {
+            auto &b = bumpers[i];
+            b.step = i % 4;
+            if (b.step == 1) {
+                b.sy = 0x1100;
+                b.sx = 0xf80;
+            }
+            if (b.step == 3) {
+                b.sx = 0x1100;
+                b.sy = 0xf80;
+            }
+        }
+    }
     fish.clear();
     nextFish = nextChomp = firstBlooper = 0;
     kelp.clear();
@@ -9757,6 +9776,9 @@ void Stage::step(Controls input) {
     if (snow.buried) {
         snow.control(input, p.grounded);
     }
+    if (pursuit.lock && --pursuit.lock >= 16) {
+        input = {};
+    }
     bool pressed = input.jump && !held;
     bool guided = cannon.phase != Cannon::Free;
     if (guided) {
@@ -9884,6 +9906,10 @@ void Stage::step(Controls input) {
         }
     } else if (submerged && !guided) {
         swim(input, pressed);
+        if (pursuit.lock > 60) {
+            p.vx = pursuit.pushX;
+            p.vy = pursuit.pushY;
+        }
     } else if (surfacing) {
         alwaysRise = true;
         p.vy = gravity(-stats.mJumpSpeedFlagClear, true);
@@ -10675,6 +10701,12 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.aquatic && !chomp.caught) {
+        if (course->morays) {
+            advanceMorays(old.x, old.y);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         if (!course->kelp.empty()) {
             selectKelp(old.x);
         }

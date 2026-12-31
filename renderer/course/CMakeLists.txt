@@ -4,7 +4,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
-add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc
+add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
     DEPENDS port.py "${root}/src/ov015/boss_packun.cpp" "${root}/src/ov008/world_map_scene.cpp" "${root}/include/ov008/common.h"
         "${root}/src/main/view_bounds_checks.cpp"
@@ -41,9 +41,10 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov121/big_iron_ball.cpp" "${root}/src/ov121/iron_ball.cpp"
         "${root}/src/ov118/savage_lift.cpp" "${root}/src/ov100/lift.cpp" "${root}/src/ov069/gorem.cpp" "${root}/src/ov010/model_projectile.cpp"
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
+        "${root}/src/ov079/moray.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp sewer.cpp moray.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

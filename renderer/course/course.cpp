@@ -507,6 +507,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.morays.reset();
+    std::shared_ptr<Course::MorayRoom> morays;
     c.chaseZones.clear();
     c.whirlpools.clear();
     c.drain.reset();
@@ -868,6 +870,27 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         // Unscaled Yajirusi, pointing right without a pivot offset.
+        if (c.morayCourse() && address.area == 2 && !word(entry, 6) &&
+            (kind == 0xfb || kind == 0x5c || kind == 0x10c)) {
+            if (!morays) {
+                morays = std::make_shared<Course::MorayRoom>();
+            }
+            unsigned flags = dword(entry, 8);
+            if (kind == 0x10c) {
+                require(!flags, "Unsupported bubble bumper");
+                morays->bumpers.push_back({x, y});
+            } else if (kind == 0xfb) {
+                require(flags == 0x10000, "Unsupported giant moray");
+                auto zone = spawnZone((flags >> 8) & 255, 0);
+                require(zone.has_value(), "Missing moray trigger");
+                morays->zone = *zone;
+                morays->home = {x, y + 32};
+            } else {
+                require(flags == 0 || flags == 0x10 || flags == 0x10000 || flags == 1 || flags == 0x11,
+                        "Unsupported moray");
+                morays->eels.push_back({x + 16, y + 16, bool(flags & 1), bool(flags & 16), bool(flags >> 16)});
+            }
+        }
         if (c.beachCourse() && kind == 0x5d && !word(entry, 6)) {
             // Unrotated Yajirusi. The small sign shares the same base and model.
             auto settings = dword(entry, 8);
@@ -886,8 +909,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.whirlpools.push_back({x + 8, y + 16, bool(dword(entry, 8))});
         }
         // ObjWakame uses an anchor four pixels below the tile.
-        if ((c.reefCourse() || c.whirlpoolCourse()) && address.area == 2 && kind == 0x60 && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if ((c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) && address.area == 2 && kind == 0x60 &&
+            !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
         if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
@@ -1057,7 +1080,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
-                ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse()) &&
+                ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
@@ -1447,7 +1470,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.springs.push_back({x + (side == 1 ? 0 : side == 2 ? 16 : 8), y, param});
         }
         // WaterCurrent starts at the centre of a two-tile pipe rim.
-        if (((c.beachCourse() && address.area == 2 && kind >= 0x30 && kind <= (c.reefCourse() ? 0x33 : 0x31)) ||
+        if (((c.beachCourse() && address.area == 2 && kind >= 0x30 &&
+              kind <= ((c.reefCourse() || c.morayCourse()) ? 0x33 : 0x31)) ||
              (cistern && kind == 0x32)) &&
             !dword(entry, 8)) {
             // CourseTableRecord::mCourseFlags enables the first group
@@ -1588,6 +1612,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // deterministic order across standard library implementations.
     std::ranges::sort(c.currents, {}, [](const auto &p) { return std::pair{p.x, p.y}; });
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
+    if (morays) {
+        require(morays->zone.right > morays->zone.left && morays->eels.size() <= 32, "Invalid moray room");
+        std::ranges::sort(morays->bumpers, {}, &Course::Spawn::x);
+        sampleMorays(*morays);
+        c.morays = std::move(morays);
+    }
     std::ranges::sort(c.whirlpools, {}, &Course::WhirlpoolSpawn::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.bloopers, {}, &Course::Spawn::x);

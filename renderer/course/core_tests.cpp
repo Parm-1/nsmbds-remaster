@@ -8596,6 +8596,98 @@ static void conveyorContacts() {
     }
 }
 
+static Address morayRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{8, 3, 1});
+    if (linked) {
+        level.preloadNext(cart, 40);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::crusherTowerRunTicks; ++t) {
+            if (Controls::startsNextCourse(t)) {
+                CHECK(s.cleared() && s.advance());
+            }
+            s.step(Controls::morayRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.advance());
+    }
+    std::optional<FrameChanges> changes;
+    const Course *prior = nullptr;
+    unsigned views = 0, skipped = 0, chasing = 0, peak = 0;
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::morayTicks; ++t) {
+        s.step(linked ? Controls::morayRun(t + Controls::crusherTowerRunTicks) : Controls::moray(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::morayTicks));
+        const auto &room = s.room();
+        if (prior != &room) {
+            prior = &room;
+            CHECK(views < 3 && room.address.area == (views == 1 ? 2u : 1u) && room.viewId == (views == 2 ? 1u : 0u));
+            CHECK(bool(room.morays) == (views == 1));
+            if (room.morays) {
+                CHECK(room.morays->eels.size() == 21 && room.morays->bumpers.size() == 9);
+                CHECK(room.underwater && room.fish.size() == 16 && room.currents.size() == 11);
+            }
+            ++views;
+            FrameChanges::enter(changes, room.terrain);
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        auto &q = s.pursuit;
+        chasing += q.chasing;
+        peak = std::max(peak, unsigned(s.morays.size()));
+        mix(q.x);
+        mix(q.y);
+        mix(q.age);
+        mix(s.morays.size());
+        mix(s.fish.size());
+        mix(s.starCoinMask);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(views == 3 && chasing == 4208 && peak == 6 && skipped == 270 && hash == 0x4e61866u);
+    CHECK(s.atCheckpoint() && s.transfers == 2 && !s.doors && !s.sideExits);
+    CHECK(s.coins == (linked ? 8u : 14u) && s.extraLives == (linked ? 9u : 0u));
+    CHECK(s.starCoinMask == 5 && s.completedStars == (linked ? 31u : 0u));
+    CHECK(s.goal.points == 2000 && s.goal.timeBonus == 13350);
+    return s.room().address;
+}
+
+static void morayRetry(const Cartridge &cart) {
+    Level level(cart, {8, 3, 1});
+    Stage bubble(level);
+    for (unsigned t = 0; t < 344; ++t) {
+        bubble.step({1, true, (t >= 314 && t < 327) || t >= 332});
+    }
+    CHECK(bubble.pursuit.lock == 63 && bubble.player.vx == -3500 && bubble.player.vy == 4734);
+    CHECK(bubble.bumpers.size() == 9);
+    // Wait under the second coin until the giant moray opens the pocket.
+    // A late escape hits its head, forcing a checkpoint restart in the shaft.
+    static constexpr Controls::Run pocket[] = {
+        {6, 1, false, 0}, {6, -1, false, 0}, {12, 1, true, 0},  {24, -1, false, 0}, {6, 0, true, 0},  {24, -1, true, 0},
+        {6, 1, false, 0}, {24, 0, true, 0},  {6, 0, false, 0},  {18, -1, true, 0},  {6, 1, false, 0}, {6, -1, false, 0},
+        {6, 0, false, 0}, {6, 0, true, 0},   {6, -1, false, 0}, {6, 1, true, 0},    {6, 0, false, 0}, {12, 1, true, 0}};
+    Stage s(level);
+    for (unsigned t = 0; t < 4452; ++t) {
+        s.step(t < 4138 ? Controls::moray(t) : t < 4324 ? Controls::sprint<pocket>(t - 4138) : Controls{0, true});
+        if (t == 4299) {
+            CHECK(s.room().terrain.cells[19][185] && s.starCoinMask == 1);
+        } else if (t == 4323) {
+            CHECK(!s.room().terrain.cells[19][185] && s.starCoinMask == 3);
+        } else if (t == 4340) {
+            CHECK(s.dying() && s.pursuit.pause == 120);
+        }
+    }
+    CHECK(s.atCheckpoint() && s.deaths == 1 && !s.dying() && !s.pursuit.chasing && !s.starCoinMask);
+    CHECK(s.player.column() == 72 && s.player.row() == 768 && s.room().address.area == 2);
+    CHECK(s.room().terrain.cells[19][185]);
+}
+
 static Address crusherTowerRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 9, 1});
     if (linked) {
@@ -10938,6 +11030,9 @@ static void courseCoverage(const Cartridge &cart) {
     crusherTowerRoute(cart, false);
     clears.push_back(crusherTowerRoute(cart, true));
     crusherTowerRetry(cart);
+    morayRoute(cart, false);
+    clears.push_back(morayRoute(cart, true));
+    morayRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -10963,7 +11058,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=crusher-tower-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=moray-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -11627,13 +11722,15 @@ constexpr unsigned boundaries[]{0,
                                 Controls::tankRunTicks,
                                 Controls::graveyardRunTicks,
                                 Controls::cisternRunTicks,
-                                Controls::crusherTowerRunTicks};
+                                Controls::crusherTowerRunTicks,
+                                Controls::morayRunTicks};
 constexpr std::string_view sections[]{
-    "1-1",      "1-2",        "1-3",       "tower",       "1-4",         "1-5",       "castle",  "2-1",
-    "2-2",      "2-3",        "2-4",       "wheels",      "blocks",      "drift",     "mummy",   "coast",
-    "skyway",   "tower3",     "lagoon",    "haunt",       "skipper",     "snow",      "frost",   "tower5",
-    "glide",    "manor",      "caps",      "petey",       "cliff",       "tide",      "tower6",  "forest",
-    "firebars", "lava-tower", "whirlpool", "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower"};
+    "1-1",         "1-2",         "1-3",       "tower",   "1-4",           "1-5",        "castle",
+    "2-1",         "2-2",         "2-3",       "2-4",     "wheels",        "blocks",     "drift",
+    "mummy",       "coast",       "skyway",    "tower3",  "lagoon",        "haunt",      "skipper",
+    "snow",        "frost",       "tower5",    "glide",   "manor",         "caps",       "petey",
+    "cliff",       "tide",        "tower6",    "forest",  "firebars",      "lava-tower", "whirlpool",
+    "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower", "moray"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -11691,7 +11788,8 @@ constexpr CpuRoute tankReplay{"tank-castle-run", houseSections + 17, Controls::t
 constexpr CpuRoute graveyardReplay{"graveyard-run", houseSections + 18, Controls::graveyardRun};
 constexpr CpuRoute cisternReplay{"cistern-run", houseSections + 19, Controls::cisternRun};
 constexpr CpuRoute crusherTowerReplay{"crusher-tower-run", houseSections + 20, Controls::crusherTowerRun};
-static_assert(crusherTowerReplay.count == std::size(sections));
+constexpr CpuRoute morayReplay{"moray-run", houseSections + 21, Controls::morayRun};
+static_assert(morayReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -11772,6 +11870,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-graveyard", graveyardReplay},
     {"--benchmark-cistern", cisternReplay},
     {"--benchmark-crusher-tower", crusherTowerReplay},
+    {"--benchmark-moray", morayReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -11851,7 +11950,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "crusher-tower-run") {
+    if (route.name == "moray-run") {
+        CHECK(skipped == (prepare ? 16977u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().morayCourse() && stage.transfers == 2 && stage.completedStars == 31 &&
+              stage.starCoinMask == 5);
+        CHECK(stage.coins == 8 && stage.extraLives == 9 && stage.goal.timeBonus == 13350);
+    } else if (route.name == "crusher-tower-run") {
         CHECK(skipped == (prepare ? 16707u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().crusherArena() && stage.doors == 1 && stage.completedStars == 31 && !stage.starCoinMask);
@@ -12320,7 +12425,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 40);
+    CHECK(progression.size() == 41);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -12340,7 +12445,8 @@ int main(int argc, char **argv) {
     CHECK(progression[36].world == 6 && progression[36].course == 11 && progression[36].node == 12);
     CHECK(progression[37].world == 8 && progression[37].course == 1 && progression[37].node == 1);
     CHECK(progression[38].world == 8 && progression[38].course == 2 && progression[38].node == 2);
-    CHECK(progression.back().world == 8 && progression.back().course == 9 && progression.back().node == 3);
+    CHECK(progression[39].world == 8 && progression[39].course == 9 && progression[39].node == 3);
+    CHECK(progression.back().world == 8 && progression.back().course == 3 && progression.back().node == 4);
     pacing();
     actorVertexTable();
     packedTiles();

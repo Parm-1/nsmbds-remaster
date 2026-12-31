@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 9)):
+for world, slot, node in normal_course_order(last=(8, 3)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -327,6 +327,15 @@ for source, names in [(reactive,
                                  'gSlopeRunScales', 'gSlopeAccelerationScales', 'gSlopeBrakeScales'])]:
     for name in names:
         parts.append(select(source, rf'(?:^|^extern "C" )(const \w+ {name}[^;]+;)').replace('const ', 'constexpr '))
+# Ov079 is isolated from the main movement translation unit. Only
+# the two player contact rectangles are shared with that unit.
+moray = (root / 'src/ov079/moray.cpp').read_text()
+motion = [line for line in parts if line.startswith('constexpr BoundsRect gPowerBoundsRect')]
+for name in ('StartOffsetX', 'MoveVelocity', 'ChaseVelocitySpeedKindZero',
+             'FarVelocitySpeedKindZero', 'NearVelocitySpeedKindZero'):
+    motion.append('constexpr ' + select(moray, rf'^const (s32 gMoray{name}\[2\] = [^;]+;)'))
+Path(sys.argv[1]).with_name('moray.inc').write_text('\n'.join(motion) + '\n')
+
 # Keep the contact rectangles and the saturated scoring bands from
 # GoalFlag::TryStartGrabAndAward. Score and lives belong to the host stage.
 parts.append(select(star, r'^#define STAR_COIN_HOLD_FRAMES \w+'))

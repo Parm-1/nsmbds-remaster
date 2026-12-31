@@ -5,6 +5,7 @@
 #include "main/file_ids.h"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -1372,6 +1373,50 @@ void Cartridge::readWipe() {
     decode(3, 0x64, iris);
 }
 
+namespace {
+// Parents follow the two MDL0 node streams. The giant swims towards
+// positive X, while View::Flag projects a model towards negative X.
+void poseMoray(Pose &pose, Resource clip, unsigned frame, bool giant) {
+    constexpr unsigned small[] = {0, 0, 1, 2, 3, 0, 5};
+    constexpr unsigned big[] = {0, 0, 1, 2, 3, 4, 5, 1, 7, 8, 9, 7, 11, 12};
+    pose.send(0x1b, giant ? 0x400 : 0xd80);
+    pose.send(0x1b, giant ? 0x3f00 : 0xd80);
+    pose.send(0x1b, giant ? 0x29a0 : 0x900);
+    pose.animate(clip, frame, giant ? std::span<const unsigned>(big) : std::span<const unsigned>(small), true);
+}
+} // namespace
+
+void Cartridge::sampleMorays(Course::MorayRoom &room) const {
+    auto chase = Resource{file(FILE_ENEMY_MORAY_BIG_NSBCA)}.at(20).item(0);
+    // RefreshNodePositionsAfterDraw supplies six head contacts and
+    // five tapered segments from the same skeleton as the visible mesh.
+    constexpr unsigned head[] = {8, 10, 9, 11, 13, 12}, spine[] = {7, 2, 3, 4, 5, 6};
+    for (unsigned i = 0; i < room.chase.size(); ++i) {
+        Pose p(Pose::View::Flag);
+        poseMoray(p, chase, i, true);
+        auto point = [&](unsigned joint) {
+            p.send(0x14, joint);
+            auto &at = p.geometry.modelMatrix()[3];
+            return Course::Spawn{int(std::lround(-at[0] * Body::unit)), int(std::lround(-at[1] * Body::unit))};
+        };
+        auto &key = room.chase[i];
+        for (unsigned j = 0; j < key.head.size(); ++j) {
+            key.head[j] = point(head[j]);
+            key.spine[j] = point(spine[j]);
+        }
+    }
+    auto clips = Resource{file(FILE_ENEMY_MORAY_NSBCA)}.at(20);
+    for (unsigned side = 0; side < 2; ++side) {
+        auto &track = room.lunge[side];
+        for (unsigned i = 0; i < track.size(); ++i) {
+            Pose p(Pose::View::Front);
+            poseMoray(p, clips.item(3 + side), i, false);
+            p.send(0x14, 5);
+            track[i] = int(std::lround(p.geometry.modelMatrix()[3][0] * Body::unit));
+        }
+    }
+}
+
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
@@ -1388,6 +1433,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
          hasBlueSwitch = false;
+    bool hasMoray = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
     const Course *hall = nullptr, *waterSwitch = nullptr, *redRoom = nullptr, *sandRoom = nullptr;
@@ -1437,6 +1483,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasPosts |= !room->posts.empty();
             hasKelp |= !room->kelp.empty();
             hasWhirlpools |= !room->whirlpools.empty();
+            hasMoray |= bool(room->morays);
             fishPresent[0] |= !room->fishZones.empty() || !room->chaseZones.empty() || room->skipperRoom();
             for (auto at : room->fish) {
                 fishPresent[at.large] = true;
@@ -1855,6 +1902,37 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
     // at load time, so each visible fish only selects a resident pose.
+    if (hasMoray) {
+        // Both models reference the same TEX0 bank. Keep one copy of
+        // the textures, compression selectors and palettes in VRAM.
+        auto small = cart.file(FILE_ENEMY_MORAY_NSBMD);
+        auto big = cart.file(FILE_ENEMY_MORAY_BIG_NSBMD);
+        auto bank = Model::upload(gpu, small, 0x4f800, 0x3400);
+        Model swimmer(small, 0, bank), giant(big, 0, bank);
+        auto clips = Resource{cart.file(FILE_ENEMY_MORAY_NSBCA)}.at(20);
+        auto chase = Resource{cart.file(FILE_ENEMY_MORAY_BIG_NSBCA)}.at(20).item(0);
+        moray = std::make_unique<MorayModels>();
+        Model bubble(gpu, cart.file(FILE_ENEMY_W_AWA_NSBMD), 0, 0x7c800, 0x3600);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        bubble.shape(pose, 0, 0, 0);
+        moray->bumper = cache.append(pose, 1.f);
+        constexpr unsigned ids[] = {1, 5, 3, 4, 0};
+        for (unsigned i = 0; i < std::size(ids); ++i) {
+            bool large = i == Stage::Moray::Chase;
+            auto clip = large ? chase : clips.item(ids[i]);
+            auto &mesh = large ? giant : swimmer;
+            auto &frames = moray->clips[i];
+            frames.reserve(clip.u16(4));
+            for (unsigned t = 0; t < clip.u16(4); ++t) {
+                Pose p(large || i == Stage::Moray::Swim ? Pose::View::Flag : Pose::View::Front);
+                poseMoray(p, clip, t, large);
+                mesh.shape(p, large ? 8 : 5, 1, 1);
+                mesh.shape(p, large ? 11 : 5, 0, 0);
+                frames.push_back(cache.append(p, 1.f));
+            }
+        }
+    }
     for (unsigned big : {0u, 1u}) {
         if (!fishPresent[big]) {
             continue;
@@ -5160,6 +5238,32 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(blooper[b.motion][b.frame()]);
             draw.anchor = {x, y, 1.f, 0.44f};
             draw.scaleY = float(b.scaleY) / Body::unit;
+        }
+        if (stage.room().morays) {
+            using E = Stage::Moray;
+            for (auto &e : stage.morays) {
+                float x = float(e.x) / Body::unit - view.x, y = float(e.y) / Body::unit - view.y;
+                if (x < -92 || x > 348 || y < -48 || y > 240) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(moray->clips[e.clip][e.frame()]);
+                draw.anchor = {x, y, e.clip == E::Swim && !e.left ? -1.f : 1.f, 0.44f};
+            }
+            auto &q = stage.pursuit;
+            for (size_t i = q.first; i < q.last; ++i) {
+                auto at = stage.room().morays->bumpers[i];
+                auto &b = stage.bumpers[i];
+                auto &draw = visible.emplace_back(moray->bumper);
+                draw.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), b.sx / float(Body::unit), 0.40f};
+                draw.scaleY = b.sy / float(Body::unit);
+            }
+            if (q.chasing) {
+                float x = float(q.x) / Body::unit - view.x, y = float(q.y) / Body::unit - view.y;
+                if (x >= -200 && x <= 500 && y >= -100 && y <= 292) {
+                    auto &draw = visible.emplace_back(moray->clips[E::Chase][(q.age / 2) % 80]);
+                    draw.anchor = {x, y, -1.f, 0.41f};
+                }
+            }
         }
         for (const auto &f : stage.fish) {
             float x = float(f.body.x) / Body::unit - view.x;

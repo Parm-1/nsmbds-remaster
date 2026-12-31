@@ -166,8 +166,11 @@ struct Course {
     bool whirlpoolCourse() const {
         return address.world == 6 && address.course == 5;
     }
+    bool morayCourse() const {
+        return address.world == 8 && address.course == 3;
+    }
     bool beachCourse() const {
-        return coastCourse() || reefCourse() || whirlpoolCourse();
+        return coastCourse() || reefCourse() || whirlpoolCourse() || morayCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -546,6 +549,23 @@ struct Course {
     std::vector<AngledCoin> angledCoins;
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
+    // Sample the animation joints on load. Collision needs no GPU readback.
+    struct MorayRoom {
+        struct Eel {
+            int x, y;
+            bool ambush, left, patrol;
+        };
+        std::vector<Eel> eels;
+        std::vector<Spawn> bumpers;
+        SpawnZone zone{};
+        Spawn home{};
+        struct Joints {
+            std::array<Spawn, 6> head, spine;
+        };
+        std::array<Joints, 80> chase;
+        std::array<std::array<int, 30>, 2> lunge;
+    };
+    std::shared_ptr<const MorayRoom> morays;
     std::vector<SpawnZone> chaseZones;
     std::vector<Spawn> chomps;
     std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers, crows;
@@ -807,6 +827,7 @@ void decompress(Bytes source, std::span<std::uint8_t> output);
 
 class Cartridge {
     friend class Models;
+    void sampleMorays(Course::MorayRoom &room) const;
     std::vector<std::uint8_t> rom;
     Bytes file(unsigned id) const;
     std::array<std::uint8_t, 512> wipe;
