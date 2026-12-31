@@ -7621,7 +7621,7 @@ template <typename Angle> bool landOnPulse(const Course &course, unsigned tick, 
 }
 // The three lines translate together. Choose the face from X once.
 // The outer lips have the same pitch as the rocking caps, but are shorter.
-bool landOnHeight(const RideHeightMushroom &m, int top, Body &b, std::int16_t &angle) {
+inline bool landOnHeight(const RideHeightMushroom &m, int top, Body &b, std::int16_t &angle) {
     int dx = b.x - m.x;
     if (std::abs(dx) > m.halfWidth + 18 * unit) {
         return false;
