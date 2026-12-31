@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **58 of 86**. The other 28 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **59 of 86**. The other 27 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -949,6 +949,26 @@ build/linux/course/g3_course_tests --verify-sharks "$rom" --scale 4 --compact
 The `sharks` replay reaches the flag in 5,518 updates with four pipe transfers, all three Star Coins, nine ordinary coins and no deaths. A second test stays underwater, skips the island and reaches the flag in 5,216 updates with the first and third Star Coins. The main replay covers both [shark creators](../../src/ov078/hojiro_creator.cpp) and all four attacks from behind. The [native simulation](shark.cpp) uses the [decomp movement tables](../../src/ov078/hojiro.cpp). It reserves the shark list at room entry and shares a single set of swim poses across the actors. The bubble bumpers use the same collision and recoil as the moray course.
 
 The replay checks one path. Ambush timing, the underwater random sequence, tilted collision and defeat effects can differ from the DS. Flying item blocks are still missing. The Vulkan tests compare the port's full and incremental render paths. Matching DS footage has not been verified.
+
+### World 2-A spinning pads
+
+Start World 2-A with `--play --course 2-7`. Jump from a spinning pad to glide over the river. Near the end, hold Down on the green pipe to swim through the submerged passage. For the secret exit, slow down over the last Koopa and rebound onto the ledge. Hold Right to enter the upper pipe. Grab the third Star Coin before leaving the small room.
+
+| Replay | Flag | Updates | Star Coins | Stomps | Pipe transfers |
+|---|---|---:|---:|---:|---:|
+| `spin-river` | Normal | 2,877 | 2 | 1 | 1 |
+| `spin-river-secret` | Secret | 2,943 | 3 | 2 | 2 |
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 2-7
+build/linux/course/g3_course --rom "$rom" --play --route spin-river-secret --frames 2943
+for route in spin-river spin-river-secret; do
+  build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 1 --compact
+  build/linux/course/g3_course_tests "--verify-$route" "$rom" --scale 4 --compact
+done
+```
+
+Both [replays](desert.cpp) cross the checkpoint, collect eight ordinary coins and clear without a death. Idle pads share one rotation angle. Each pad still tracks contact, compression and its return to the [original rotation cycle](../../src/ov010/rotating_platform.cpp). The tests compare the port's incremental and full Vulkan output. They do not verify DS timing, pixel accuracy or world map unlocks.
 
 ### World 2-1
 

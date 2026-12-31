@@ -631,6 +631,22 @@ assert maze[:len(burner)] == burner
 snake = route('snake')
 snake_run = route('snake-run')
 assert len(snake) == 9086 and snake_run == eruption_run + snake
+spin_river = route('spin-river')
+spin_river_secret = route('spin-river-secret')
+for name, replay, position, stomps, area, mask, pipes in (
+        ('spin-river', spin_river, '1448,480', '1', '2', '3', '1'),
+        ('spin-river-secret', spin_river_secret, '840,496', '2', '3', '7', '2')):
+    assert replay == route(name, '--course', '2-7')
+    result = dict(player=position, coins='8', stomps=stomps, deaths='0', form='small', bonus_lives='0',
+                  final_course='2-7', final_area=area, cleared='1', checkpoint='1', star_mask=mask, pipes=pipes)
+    check_course_result(name, result)
+    for key in result:
+        try:
+            check_course_result(name, dict(result, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
+
 sharks = route('sharks')
 assert sharks == route('sharks', '--course', '1-6')
 result = dict(player='744,224', coins='9', stomps='0', deaths='0', form='small', bonus_lives='0',
@@ -937,7 +953,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
-                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (sharks, 0xea5ae577),
+                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (spin_river, 0x225814ec),
+                       (spin_river_secret, 0xdd98d3ea), (sharks, 0xea5ae577),
                        (striders, 0xc0c02657),
                        (jumping_fish, 0xb8529036),
                        (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb),

@@ -2859,6 +2859,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool riverSecret = mode == "--verify-spin-river-secret";
+    bool spinRiver = riverSecret || mode == "--verify-spin-river";
     bool sharks = mode == "--verify-sharks";
     bool striders = mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
@@ -2985,9 +2987,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = sharks || striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate ||
-                    shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute ||
-                    oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = spinRiver || sharks || striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) ||
+                    iceGate || shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud ||
+                    chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3011,11 +3013,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
              ? 8u
          : (tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff) && !fenceRun
              ? 6u
-         : iceGate || shaft || (snow && !fenceRun)                                    ? 5u
-         : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun) ? 3u
-         : (desert || cloud || chute || oasis || wheels || blocks || drift || iron)   ? 2u
-                                                                                      : 1u,
-         sharks                                   ? 6u
+         : iceGate || shaft || (snow && !fenceRun)                                               ? 5u
+         : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)            ? 3u
+         : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
+                                                                                                 : 1u,
+         spinRiver                                ? 7u
+         : sharks                                 ? 6u
          : striders                               ? 4u
          : jumpingFish                            ? 6u
          : pipeMaze                               ? 5u
@@ -3334,7 +3337,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (sharks) {
+    if (spinRiver) {
+        ticks = riverSecret ? Controls::spinRiverSecretTicks : Controls::spinRiverTicks;
+        controls = riverSecret ? Controls::spinRiverSecret : Controls::spinRiver;
+    } else if (sharks) {
         ticks = Controls::sharkTicks;
         controls = Controls::sharks;
     } else if (striders) {
@@ -3460,6 +3466,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (spinRiver) {
+        CHECK(stage.cleared() && stage.room().spinRiver() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().address.area == (riverSecret ? 3u : 2u) && stage.transfers == (riverSecret ? 2u : 1u));
+        CHECK(stage.starCoinMask == (riverSecret ? 7u : 3u) && stage.coins == 8 &&
+              stage.stomps == (riverSecret ? 2u : 1u));
+        CHECK(stage.player.column() == (riverSecret ? 840 : 1448) && stage.player.row() == (riverSecret ? 496 : 480));
     } else if (sharks) {
         CHECK(stage.cleared() && stage.room().sharkCourse() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.transfers == 4 && stage.starCoinMask == 7 && stage.coins == 9 && !stage.stomps);
@@ -4139,6 +4151,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mirror",
     "--verify-burner",
     "--verify-maze",
+    "--verify-spin-river",
+    "--verify-spin-river-secret",
     "--verify-sharks",
     "--verify-striders",
     "--verify-jumping-fish",

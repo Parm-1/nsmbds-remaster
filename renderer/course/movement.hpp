@@ -4148,6 +4148,9 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned spinRiverTicks = 2877, spinRiverSecretTicks = 2943;
+    static Controls spinRiver(unsigned tick);
+    static Controls spinRiverSecret(unsigned tick);
     static constexpr unsigned sharkTicks = 5518;
     static Controls sharks(unsigned tick);
     static constexpr unsigned striderTicks = 3656;
@@ -6087,6 +6090,7 @@ public:
     struct {
         bool driven = false, active = false, diving = false;
         std::uint16_t angle = 0;
+        std::int16_t idleAngle = 0;
         int speed = 0;
     } spin;
     unsigned starCoinMask = 0;

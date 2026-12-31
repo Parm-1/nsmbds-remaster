@@ -1103,7 +1103,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.barrelCenters.push_back(x + 8);
             }
         }
-        if (c.jumpingFishCourse() && !word(entry, 6)) {
+        if ((c.jumpingFishCourse() || c.spinRiver()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x82 && !param) {
                 c.surfaceJumpers.push_back({x + 8, y - 16});
@@ -1513,9 +1513,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x13c || kind == 0x13d) {
             c.underwater = true;
         }
-        if (kind == 0xe7 &&
-            (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
-             c.skipperRoom() || c.striderCourse() || c.jumpingFishCourse() || (c.beachCourse() && address.area == 1))) {
+        if (kind == 0xe7 && (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() ||
+                             c.skewerHall() || c.skipperRoom() || c.striderCourse() || c.spinRiver() ||
+                             c.jumpingFishCourse() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y,
                        int((param >> 8) & 255) * 16,
@@ -1750,7 +1750,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.mushrooms.push_back({x + 16, y, dword(entry, 8), travel});
         }
         // Both use the top surface as their origin in course space.
-        if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
+        // RotatingPlatform::TryInitOnCreate uses the flag handles.
+        // The submerged room's 0x1800 pad has no enabling flag.
+        if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
         // The two underwater caps are inverted, single-use P Switches.
@@ -1825,10 +1827,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // and bit 8 set. It starts at rest halfway through the turn.
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
         bool faceRight = c.volcanoShaft() && dword(entry, 8) == 0x1010;
-        bool horizontal = kind == 0x96 && (faceRight || accelerateLeft ||
-                                           ((c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
-                                             c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
-                                            (dword(entry, 8) & ~1u) == 0x10));
+        bool horizontal =
+            kind == 0x96 && (faceRight || accelerateLeft ||
+                             ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
+                               c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
+                              (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
@@ -1898,7 +1901,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
-        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);

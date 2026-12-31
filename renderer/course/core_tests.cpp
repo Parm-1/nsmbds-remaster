@@ -12315,6 +12315,51 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address spinRiverRoute(const Cartridge &cart, bool secret) {
+    Level level(cart, {2, 7, 1});
+    Stage s(level);
+    CHECK(s.room().spinRiver() && s.room().water && s.waterLevel() == 464);
+    CHECK(s.launchers.size() == 8 && s.surfaceFish.size() == 2 && s.room().koopas.size() == 7);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned spinning = 0, jumping = 0;
+    unsigned ticks = secret ? Controls::spinRiverSecretTicks : Controls::spinRiverTicks;
+    for (unsigned t = 0; t < ticks; ++t) {
+        s.step(secret ? Controls::spinRiverSecret(t) : Controls::spinRiver(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == ticks));
+        spinning += s.spin.active;
+        for (auto &fish : s.surfaceFish) {
+            jumping += fish.phase == SurfaceFish::Jump;
+        }
+        if (t == 24) {
+            // A distant idle pad still rotates and stays visible as its
+            // origin passes the top left corner of the camera.
+            auto top = s.launchers.back().top;
+            auto view = s.camera();
+            view.x = top.x + 4;
+            view.y = top.y + 14;
+            CHECK(s.spin.idleAngle != 0);
+            CHECK(std::ranges::any_of(models.draw(s, view), [&](const auto &actor) {
+                return actor.spring && actor.yaw && actor.anchor[0] == -4 && actor.anchor[1] == -2 &&
+                       actor.turn == fixedTurn(s.spin.idleAngle);
+            }));
+        }
+        if (s.room().address.area == 2) {
+            CHECK(s.room().water && s.waterLevel() == 496 && s.launchers.size() == 1 && s.room().koopas.size() == 1);
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(spinning == (secret ? 1204u : 1135u) && jumping == 216);
+    CHECK(s.atCheckpoint() && s.room().goal && s.room().goal->secret == secret);
+    CHECK(s.room().address.area == (secret ? 3u : 2u) && s.transfers == (secret ? 2u : 1u));
+    CHECK(s.starCoinMask == (secret ? 7u : 3u) && s.coins == 8 && s.stomps == (secret ? 2u : 1u));
+    CHECK(s.player.column() == (secret ? 840 : 1448) && s.player.row() == (secret ? 496 : 480));
+    return s.room().address;
+}
+
 static Address sharkRoute(const Cartridge &cart) {
     Level level(cart, {1, 6, 1});
     Stage s(level);
@@ -12776,6 +12821,8 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(spinRiverRoute(cart, false));
+    spinRiverRoute(cart, true);
     clears.push_back(sharkRoute(cart));
     clears.push_back(striderRoute(cart));
     clears.push_back(jumpingFishRoute(cart));
@@ -12806,7 +12853,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=4 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=5 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

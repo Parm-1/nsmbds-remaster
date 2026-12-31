@@ -466,4 +466,40 @@ void Stage::advanceSpiked(Course::ViewOrigin view, int halfWidth, int halfHeight
         }
     }
 }
+
+Controls Controls::spinRiver(unsigned tick) {
+    // Follow the river into the submerged passage beneath the upper pipe.
+    static constexpr Run inputs[] = {{66, 1, true},  {6, 1},         {12, 1, true},
+                                     {84, 1},        {18, 1, true},  {48, 1},
+                                     {12, 1, true},  {90, 1},        {14, 1, true},
+                                     {24, 1},        {8, 1, true},   {136, 1},
+                                     {24, 1, true},  {48, 1},        {8, 1, true},
+                                     {8, 1},         {40, 1, true},  {8, 1},
+                                     {456, 0, true}, {24, -1, true}, {56, 1},
+                                     {8, 1, true},   {8, 1},         {192, 1, true},
+                                     {8, 1},         {160, 1, true}, {32, -1, true},
+                                     {16, 1},        {16, 1, true},  {24, -1},
+                                     {144, 1},       {8, 1, true},   {168, 1, false, 1},
+                                     {104, 1},       {8, 1, true},   {8, 1},
+                                     {8, 1, true},   {8, 1},         {16, 1, true},
+                                     {8, 1},         {8, 1, true},   {8, -1},
+                                     {40, 0, true},  {8, 1},         {24, 1, true},
+                                     {8, 1},         {136, 1, true}, {8, 1},
+                                     {496, 1, true}, {7, 1}};
+    return sprint<inputs>(tick);
+}
+
+Controls Controls::spinRiverSecret(unsigned tick) {
+    // Brake above the last Koopa. The rebound carries the spinning
+    // player over the lip of the upper pipe to the third Star Coin.
+    constexpr unsigned fork = 1190;
+    if (tick < fork) {
+        return spinRiver(tick);
+    }
+    static constexpr Run inputs[] = {{8, -1, true},  {8, -1},        {192, 1, true}, {8, 1},
+                                     {160, 1, true}, {32, -1, true}, {16, 1},        {24, 1, true},
+                                     {32, -1},       {296, 1},       {4, 1, true},   {124, 1},
+                                     {168, 1, true}, {222, 1},       {444, 1, true}, {15, 1}};
+    return sprint<inputs>(tick - fork);
+}
 } // namespace native

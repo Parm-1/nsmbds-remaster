@@ -6700,7 +6700,15 @@ void Stage::advanceLaunchers(int oldX, int oldY) {
     // advances it for three eight-frame intervals.
     unsigned phase = ticks % 36;
     auto target = std::int16_t((ticks / 36) * 0x4000 + (phase < 12 ? 0 : (phase - 11) * 0x2aa));
+    spin.idleAngle = target;
     for (auto &pad : launchers) {
+        int center = pad.top.x * unit, dx = p.x - center;
+        // Idle pads share the frame-cycle angle. The first contact tick
+        // initializes angle and speed before the rider can drive the pad.
+        // Finish any pending return or compression even off camera.
+        if (std::abs(dx) > 20 * unit && !pad.returning && !pad.occupied && !pad.timer && !pad.depression) {
+            continue;
+        }
         // The contact pass records a rider before the next platform
         // update. A stationary rider then follows its driven position.
         bool driven = pad.driving, occupied = pad.occupied;
@@ -6711,8 +6719,7 @@ void Stage::advanceLaunchers(int oldX, int oldY) {
         }
         pad.depression = pad.timer ? std::min(0x6d36, pad.depression + unit) : std::max(0, pad.depression - 3 * unit);
         pad.occupied = pad.driving = false;
-        int center = pad.top.x * unit, top = pad.top.y * unit + pad.depression, bottom = (pad.top.y + 17) * unit;
-        int dx = p.x - center;
+        int top = pad.top.y * unit + pad.depression, bottom = (pad.top.y + 17) * unit;
         if (std::abs(dx) > 20 * unit) {
             continue;
         }

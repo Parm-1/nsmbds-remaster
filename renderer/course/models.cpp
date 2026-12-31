@@ -4726,13 +4726,13 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             }
         }
         for (auto &pad : stage.launchers) {
-            float x = pad.top.x - view.x, y = pad.top.y + 12 - view.y;
+            float x = pad.top.x - int(view.x), y = pad.top.y + 12 - int(view.y);
             if (x < -22 || x > 278 || y < -16 || y > 216) {
                 continue;
             }
             auto draw = launcher;
             draw.anchor = {x, y, 1, 0.56f};
-            draw.turn = fixedTurn(pad.angle);
+            draw.turn = fixedTurn(pad.returning ? pad.angle : stage.spin.idleAngle);
             draw.scaleY = -pad.depression / 4096.f;
             visible.push_back(draw);
         }
