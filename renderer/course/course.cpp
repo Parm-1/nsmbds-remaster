@@ -505,6 +505,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.chaseZones.clear();
+    c.whirlpools.clear();
+    c.drain.reset();
     c.chomps.clear();
     c.bloopers.clear();
     c.boos.clear();
@@ -744,8 +747,21 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         unsigned kind = word(entry, 0);
+        // EntranceCollider sits below the submerged view. A type 10
+        // arrival drops directly into the lower chamber without a pipe.
+        if (kind == 0x9b && c.whirlpoolCourse() && y == c.top + c.height + 16 && x >= c.left && x < c.left + c.width &&
+            !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            auto target = c.find(param & 15);
+            if ((param & ~0xf0fu) == 0x10080000 && target && target->type == 10) {
+                c.drain = {x, x + 16 * (1 + int((param >> 8) & 15)), y, target->id};
+            }
+        }
         // Sky plants can start above the view and drop onto a lift.
         int margin = c.skyLiftCourse() && (kind == 0x78 || kind == 0x7b) ? 48 : 0;
+        if (kind == 0x31 && c.whirlpoolCourse()) {
+            margin = 16; // Downward jet outlets extend into the view.
+        }
         // The castle water controller sits two tiles left of its
         // viewport. Its height describes the entire hall.
         bool waterLine = kind == 0xe7 && c.skewerHall();
@@ -821,8 +837,16 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.coastCourse() && address.area == 2 && kind == 0x71 && !word(entry, 6) && !dword(entry, 8)) {
             c.chomps.push_back({x + 8, y + 16});
         }
+        if (kind == 0x4d && c.whirlpoolCourse() && !word(entry, 6) && dword(entry, 8) <= 3) {
+            int width = (1 + int(dword(entry, 8))) * 32;
+            c.lifts.push_back({Course::Lift::Fall, x + 8 - width / 2, y, width, c.top + c.height + 32 - y, 1, 0});
+        }
+        if (kind == 0x69 && c.whirlpoolCourse() && !word(entry, 6) && dword(entry, 8) <= 1) {
+            c.whirlpools.push_back({x + 8, y + 16, bool(dword(entry, 8))});
+        }
         // ObjWakame uses an anchor four pixels below the tile.
-        if (c.reefCourse() && address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.reefCourse() || c.whirlpoolCourse()) && address.area == 2 && kind == 0x60 && !word(entry, 6) &&
+            !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
         if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x11c &&
@@ -843,12 +867,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.reefCourse() && address.area == 2 && kind == 0xd3 && !word(entry, 6) && !dword(entry, 8)) {
             c.bloopers.push_back({x + 8, y + 8});
         }
-        // Ordinary Pukupuku and BigPukupuku. Chasers, trail fish
+        // Placed Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
         if (c.beachCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6)) {
             auto settings = dword(entry, 8);
-            if (!settings) {
-                c.fish.push_back({x + 8, y + 16, kind == 0xcf});
+            if (settings <= 1) {
+                c.fish.push_back({x + 8, y + 16, kind == 0xcf, 0x800, settings == 1});
             } else if (kind == 0x1f && settings == 0x1000) {
                 // Bob kind 1 selects the slower horizontal speed. The
                 // plain palette suppresses vertical motion without a trail.
@@ -952,7 +976,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.iceHills() && kind == 0x59 && !word(entry, 6) && !dword(entry, 8)) {
             c.snails.push_back({x + 8, y + 16});
         }
-        if (c.iceCave() && !word(entry, 6)) {
+        if ((c.iceCave() || c.lavaTower()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0xdb && !(param & ~0x31u)) {
                 // Store the contact on the tile boundary. The DS places
@@ -980,7 +1004,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
-                ((c.squareRoom() || c.reefCourse()) && (settings == 0 || settings == 0x10000000u)) ||
+                ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse()) &&
+                 (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
                 // Pair the start marker with the next matching end on
                 // its row. A gap between pairs lets the camera climb.
@@ -1165,6 +1190,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // PukupukuCreator, rectangular mode. A missing zone (including
         // zone 2 in World 3-1) has no usable activation bounds.
+        if (kind == 0xb9 && c.whirlpoolCourse() && !word(entry, 6) && (dword(entry, 8) & 255) == 0x11) {
+            if (auto zone = spawnZone((dword(entry, 8) >> 8) & 255, 0)) {
+                c.chaseZones.push_back(*zone);
+            }
+        }
         if (c.coastCourse() && address.area == 2 && kind == 0xb9 && !word(entry, 6) && !(dword(entry, 8) & 0xf0)) {
             if (auto zone = spawnZone((dword(entry, 8) >> 8) & 255, 0)) {
                 c.fishZones.push_back(*zone);
@@ -1227,9 +1257,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
-        if (address.world == 1 && address.course == 8 && !word(entry, 6)) {
+        if (((address.world == 1 && address.course == 8) || c.lavaArena()) && !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
-            if (kind == 0xea && settings == 0x1f0000) {
+            if (kind == 0xea && settings == (c.lavaArena() ? 0u : 0x1f0000u)) {
                 c.lava = y;
             } else if (kind == 0x36 && !settings) {
                 c.bubbles.push_back({x + 8, y + 16});
@@ -1258,14 +1288,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         bool tiltArena = address.world == 6 && address.course == 9 && address.area == 2;
-        if (tiltArena && kind == 0x49 && !word(entry, 6) && dword(entry, 8) == 2) {
+        if ((tiltArena || c.lavaArena()) && kind == 0x49 && !word(entry, 6) && dword(entry, 8) == 2) {
             c.tiltPlatform = Course::Spawn{x + 96, y};
         }
         // Match the full settings so a masked boss never falls back to the unmasked AI.
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
-            if (fast || (settings == 0x111 && tiltArena) ||
+            if (fast || (settings == 0x111 && tiltArena) || (settings == 1 && c.lavaArena()) ||
                 (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
                 c.towerBoss = Course::TowerSpawn{x + 8, y + 16, (settings >> 8) & 15};
@@ -1273,7 +1303,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
-            if (variant == 4 || (c.tideCourse() && variant < 4) || (c.netTower() && (variant == 0 || variant == 3))) {
+            if (variant == 4 || (c.tideCourse() && variant < 4) || (c.netTower() && (variant == 0 || variant == 3)) ||
+                (c.lavaTower() && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
             }
         }
@@ -1365,8 +1396,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             static_assert(gTileFlagsBelow100[0x22] == 0x20000);
             c.storeTile(x / 16, y / 16, 0x22);
         }
-        if ((kind == 0x35 || (kind == 0xc1 && (c.iceCastleHall() || c.spikeTower()))) && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if (kind == 0x34 && c.lavaTower() && !word(entry, 6) && dword(entry, 8) == 3) {
+            // Met starts upside down in its shell on the tower ledge.
+            c.koopas.push_back({x + 8, y + 16, false, false, false, false, true});
+        }
+        if ((kind == 0x35 || (kind == 0xc1 && (c.iceCastleHall() || c.spikeTower() || c.lavaTower()))) &&
+            !word(entry, 6) && !dword(entry, 8)) {
             // Both Karon entries use the same origin in gKindIndexRows.
             c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
@@ -1435,7 +1470,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.pipeForest() || c.firebarCourse() || !c.ropes.empty()) {
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1460,6 +1495,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // deterministic order across standard library implementations.
     std::ranges::sort(c.currents, {}, [](const auto &p) { return std::pair{p.x, p.y}; });
     std::ranges::sort(c.angledCoins, {}, &Course::AngledCoin::x);
+    std::ranges::sort(c.whirlpools, {}, &Course::WhirlpoolSpawn::x);
     std::ranges::sort(c.fish, {}, &Course::FishSpawn::x);
     std::ranges::sort(c.bloopers, {}, &Course::Spawn::x);
     std::ranges::sort(c.kelp, {}, &Course::Spawn::x);
@@ -1749,6 +1785,11 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                 rooms.push_back(std::move(target));
             }
         }
+        if (room.drain && !destination(room.address.area, room.drain->entry)) {
+            auto target = std::make_unique<Course>();
+            cart.load(room.address, *target, room.drain->entry);
+            rooms.push_back(std::move(target));
+        }
         for (auto &link : room.sideExits) {
             auto outgoing = room.address;
             outgoing.area = link.area;
@@ -1762,11 +1803,12 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
         }
         for (auto index : room.passages) {
             const auto &e = room.entrances[index];
-            bool arena = e.door() && room.address.area == 1 &&
-                         ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
-                                                       (room.address.course == 8 && e.targetArea == 3))) ||
-                          (room.secondTower() && e.targetArea == 3) ||
-                          ((room.netTower() || room.liftTower() || room.spikeTower()) && e.targetArea == 2));
+            bool arena =
+                e.door() && room.address.area == 1 &&
+                ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
+                                              (room.address.course == 8 && e.targetArea == 3))) ||
+                 (room.secondTower() && e.targetArea == 3) ||
+                 ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower()) && e.targetArea == 2));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall()) && e.targetArea == 2) ||
                              (room.batteryHall() && e.targetArea == 3));

@@ -42,7 +42,17 @@ struct Actor {
     // for three fixed12 snow depressions and paletteShift for U.
     // With yaw alone, this bit selects a 192x64 rotating net.
     // Its pivot is the centre of the strip and projection depth is 256.
-    bool curved = false;
+    bool curved : 1 = false;
+    // Host-only flag on the last draw. A translucent mesh can use
+    // the normal transform without selecting the water wave shader.
+    bool translucent : 1 = false;
+    // A swinging rope uses three quadratic spans. Each instance
+    // anchors the control point, with local endpoints in the two
+    // scales and turn (1/128 px). UV endpoints occupy paletteShift.
+    bool swingSpan() const {
+        return rotateZ && effect == Effect::Rope;
+    }
+
     // With rotateZ and yaw both set, pitch the side view first, then
     // turn in depth using anchor[2] and scaleY as yaw cosine and sine.
     // Models spinning on Y retain their material coordinates. Spring
@@ -60,12 +70,6 @@ struct Actor {
     // Its presence selects premultiplied color for this actor pass.
     enum class Effect : std::uint8_t { None, Rope, Lava, Water };
     Effect effect = Effect::None;
-    // A swinging rope uses three quadratic spans. Each instance
-    // anchors the control point, with local endpoints in the two
-    // scales and turn (1/128 px). UV endpoints occupy paletteShift.
-    bool swingSpan() const {
-        return rotateZ && effect == Effect::Rope;
-    }
     unsigned pose = 0;
     bool operator==(const Actor &) const = default;
 };

@@ -428,8 +428,10 @@ void Stage::place(const Course::Entrance *entry) {
                         (course->coastCourse() && course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
+    roomRules.funnels = !course->whirlpools.empty();
     roomRules.aquatic = course->fishCapacity() || !course->bloopers.empty() || !course->kelp.empty() ||
-                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty();
+                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty() ||
+                        roomRules.funnels;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -486,6 +488,14 @@ void Stage::place(const Course::Entrance *entry) {
     if (course->height > 192) {
         pendingCoins.reserve(course->angledCoins.size());
     }
+    whirlpools.clear();
+    whirlpools.reserve(course->whirlpools.size());
+    for (auto at : course->whirlpools) {
+        whirlpools.push_back({at});
+    }
+    firstWhirlpool = lastWhirlpool = 0;
+    suction = {};
+    chaseSchools.assign(course->chaseZones.size(), {player.x});
     fish.clear();
     nextFish = nextChomp = firstBlooper = 0;
     kelp.clear();
@@ -875,6 +885,11 @@ void Stage::place(const Course::Entrance *entry) {
         cameraY = at.y - course->walking.upper;
         cameraLead = 0;
         leadLimited = true;
+    }
+    if (entry && entry->type == 10) {
+        player.grounded = false;
+        cameraY = course->top;
+        cameraX = at.x - 128;
     }
     if (entry && entry->type == 8) {
         // Ground-pound entrance. The lead-in has already taken two halt
@@ -1932,7 +1947,7 @@ void Stage::advancePipe() {
         // The entry reveal advances visible fish once before the
         // player regains control. The course clock is still paused.
         for (auto &f : fish) {
-            f.advance(ticks);
+            f.advance(ticks, player);
         }
         for (auto &b : bloopers) {
             moveBlooper(b);
@@ -2165,12 +2180,93 @@ void Stage::advanceWinged(Walker &e) {
     e.animation = (e.animation + (e.wait ? 1 : 2)) % 32;
 }
 
-void Fish::advance(unsigned ticks) {
+void Whirlpool::advance(Course::ViewOrigin view) {
+    ++age;
+    switch (phase) {
+        case Waiting:
+            if (at.x + 16 >= view.x && at.x - 16 <= view.x + 256 && at.y >= view.y && at.y - 96 <= view.y + 192) {
+                timer = 210;
+                phase = Pulling;
+            }
+            break;
+        case Pulling:
+            if (!--timer) {
+                phase = Shrinking;
+            }
+            break;
+        case Shrinking:
+            if (!ApproachTargetValueByFraction(&scale, at.hides ? 0 : 0x200, 0x200, 0x1000, 0x10)) {
+                timer = 240;
+                phase = Resting;
+            }
+            break;
+        case Resting:
+            if (!--timer) {
+                phase = Growing;
+            }
+            break;
+        case Growing:
+            if (!ApproachTargetValueByFraction(&scale, full, 0x200, 0x1000, 0x10)) {
+                phase = Waiting;
+            }
+            break;
+    }
+}
+
+std::array<int, 2> Whirlpool::pull(const Body &player) const {
+    int dx = player.x - at.x * unit;
+    int height = at.y * unit - player.y;
+    if (!active() || std::abs(dx) > 24 * unit + scaled(std::max(0, height), 0x500)) {
+        return {};
+    }
+    return {dx < 0 ? 0xe00 : -0xe00, height < 16 * unit ? 0x3000 : 0x1b00};
+}
+
+void Stage::advanceWhirlpools(Course::ViewOrigin view, const Body &before) {
+    // The object spans 17 tile columns. Keep the simulation and draw
+    // ranges together, resetting a discarded instance on re-entry.
+    while (firstWhirlpool && whirlpools[firstWhirlpool - 1].at.x >= view.x - 136) {
+        --firstWhirlpool;
+    }
+    while (lastWhirlpool < whirlpools.size() && whirlpools[lastWhirlpool].at.x <= view.x + 392) {
+        ++lastWhirlpool;
+    }
+    while (firstWhirlpool < lastWhirlpool && whirlpools[firstWhirlpool].at.x < view.x - 160) {
+        auto &w = whirlpools[firstWhirlpool++];
+        w = {w.at};
+    }
+    while (lastWhirlpool > firstWhirlpool && whirlpools[lastWhirlpool - 1].at.x > view.x + 416) {
+        auto &w = whirlpools[--lastWhirlpool];
+        w = {w.at};
+    }
+    int half = form == Form::Small ? 0x5800 : 0x8000;
+    for (size_t i = firstWhirlpool; i < lastWhirlpool; ++i) {
+        auto &w = whirlpools[i];
+        w.advance(view);
+        if (std::abs(before.x - w.at.x * unit) < 86 * unit &&
+            std::abs(before.y - half - (w.at.y - 80) * unit) < 144 * unit + half) {
+            auto pull = w.pull(player);
+            if (pull[1]) {
+                suction = pull;
+            }
+        }
+    }
+}
+
+void Fish::advance(unsigned ticks, const Body &player) {
+    if (phase != Ordinary) {
+        pursue(ticks, player);
+        return;
+    }
     ++age;
     body.x += body.vx;
     if (!large) {
         return;
     }
+    bob(ticks);
+}
+
+void Fish::bob(unsigned ticks) {
     // BigPukupuku::AdvanceVelocityYFromTablesAndMove uses the
     // shared course clock, including fish activated mid-cycle.
     if (!(ticks & 7)) {
@@ -2180,13 +2276,17 @@ void Fish::advance(unsigned ticks) {
         }
     }
     body.y += body.vy;
+    if (phase == Turning || phase == Homing) {
+        return;
+    }
     // At a fixed half pixel per step there are only nine possible
     // slopes. Use the same turn table as the platform code.
     int target = FX_AtanIdxTable_[std::abs(body.vy) >> 4];
     if (body.vy < 0) {
         target = -target;
     }
-    angle += std::clamp(target - angle, -0x40, 0x40);
+    int step = large ? 0x40 : 0x100;
+    angle += std::clamp(target - angle, -step, step);
 }
 
 void WaterCurrent::advance(CourseRandom &random) {
@@ -3472,13 +3572,127 @@ void Stage::advanceBloopers(Course::ViewOrigin view) {
     spawnBloopers(view);
 }
 
+// Both sizes use the same fixed-point chase, with different release
+// distances. Keep facing through the turn, even on an overshoot.
+void Fish::pursue(unsigned ticks, const Body &player) {
+    int dir = left ? -1 : 1;
+    int dx = player.x - body.x, dy = player.y - body.y;
+    int near = large ? 0 : 13 * unit;
+    if (phase == Homing) {
+        int target = ComputeAngleFromComponents(dx, left ? dy : -dy) + dir * -0x4000;
+        angle = std::int16_t(angle + std::clamp<int>(std::int16_t(target - angle), -0x100, 0x100));
+        auto [x, y] = swimDirection(dx, dy);
+        body.vx = scaled(x, 0xc00);
+        body.vy = -scaled(-y, 0xc00);
+        body.x += body.vx;
+        body.y += body.vy;
+        dx = player.x - body.x;
+        if (std::abs(dx) < 2 * unit && std::abs(player.y - body.y) < 2 * unit) {
+            delay = 8;
+        }
+        if (delay || (left ? -dx < near : dx <= near) || (large && (left ? -dx >= 96 * unit : dx > 96 * unit))) {
+            phase = Turning;
+            body.vx = dir * 0x800;
+            body.vy = 0;
+            rising = false;
+            age = 0;
+        }
+    } else {
+        if (delay) {
+            --delay;
+        }
+        if (phase == Turning) {
+            angle -= std::clamp(angle, -0x100, 0x100);
+            if (!angle) {
+                phase = Cruise;
+            }
+        }
+        if (!delay && dir * dx >= near && dir * dx <= 104 * unit && std::abs(dy) <= 96 * unit) {
+            phase = Homing;
+            age = 0;
+        }
+        bob(ticks);
+        body.x += body.vx;
+    }
+    age += phase == Homing ? 4 : 1;
+}
+
+void Stage::advanceChaseSchools(int left, int top) {
+    for (size_t i = 0; i < chaseSchools.size(); ++i) {
+        auto &s = chaseSchools[i];
+        auto &zone = course->chaseZones[i];
+        auto spawn = [&](bool pair) {
+            int column = underwaterRandom.choose(4), row = underwaterRandom.choose(9);
+            // The only multi-child run is a pair. Pick the preceding
+            // free column and row on a repeat, with wraparound.
+            if (s.pending) {
+                if (column == s.lastColumn) {
+                    column = (column + 3) % 4;
+                }
+                if (row == s.lastRow) {
+                    row = (row + 8) % 9;
+                }
+            }
+            // The third pick and speed bit are consumed even though
+            // variant seven resets its bob kind and horizontal speed.
+            underwaterRandom.advance();
+            if (pair) {
+                underwaterRandom.advance();
+            }
+            auto &f = fish.emplace_back();
+            f.phase = Fish::Cruise;
+            f.left = facing > 0;
+            int x = left + (f.left ? 264 + column * 16 : -16 - column * 16);
+            f.body = {x * unit, (top + 32 + row * 16) * unit, f.left ? -0x800 : 0x800};
+            s.lastColumn = column;
+            s.lastRow = row;
+            s.pending = pair;
+            if (!pair) {
+                ++s.runs;
+            }
+        };
+        if (s.pending) {
+            if (s.delay) {
+                --s.delay;
+            } else {
+                spawn(false);
+            }
+        }
+        int travel = player.x - s.previousX;
+        s.previousX = player.x;
+        if (travel < 0) {
+            continue;
+        }
+        bool inside = player.x >= zone.left * unit && player.x <= zone.right * unit && player.y >= zone.top * unit &&
+                      player.y <= zone.bottom * unit;
+        if (inside) {
+            s.travel += travel;
+        }
+        if (--s.timer && s.travel <= 128 * unit) {
+            continue;
+        }
+        s.timer = 320 + ((underwaterRandom.advance() >> 16) & 63);
+        s.travel = 0;
+        if (inside) {
+            static constexpr unsigned delays[]{56, 24, 40, 8};
+            s.delay = delays[underwaterRandom.choose(4)];
+            s.pending = false;
+            spawn((s.runs & 7) == 5);
+        }
+    }
+}
+
 void Stage::spawnFish(int left) {
     auto &records = course->fish;
     while (nextFish < records.size() && records[nextFish].x <= left + swimSpawnAhead) {
         auto at = records[nextFish++];
         bool ahead = at.x * unit > player.x;
-        if (at.x >= left - 56 && (ahead || !at.large)) {
+        if (at.x >= left - 56 && (ahead || !at.large || at.chase)) {
             fish.push_back({{at.x * unit, at.y * unit, ahead ? -at.speed : at.speed, 0}, 0, 0, at.large});
+            if (at.chase) {
+                fish.back().phase = Fish::Cruise;
+                fish.back().left = ahead;
+            }
         }
     }
 }
@@ -3535,7 +3749,16 @@ void Stage::advanceFish(int left, int top) {
         if (offset < -(f.large ? 113 : 97)) {
             return false;
         }
-        f.advance(ticks);
+        f.advance(ticks, player);
+        if (roomRules.funnels && !f.large && f.phase != Fish::Homing) {
+            for (auto &w : activeWhirlpools()) {
+                if (w.active() && std::abs(w.at.x * unit - b.x) < 88 * unit &&
+                    std::abs((w.at.y - 80) * unit - b.y + 2 * unit) < 150 * unit) {
+                    f.age += 3;
+                    break;
+                }
+            }
+        }
         int dx = std::abs(player.x - b.x);
         if (dx > largeRange && shots.empty()) {
             return false;
@@ -3571,6 +3794,9 @@ void Stage::advanceFish(int left, int top) {
     spawnFish(left);
     if (!fishSchools.empty()) {
         advanceSchools(left, top);
+    }
+    if (!chaseSchools.empty()) {
+        advanceChaseSchools(left, top);
     }
 }
 
@@ -3610,6 +3836,10 @@ void Stage::spawn(Course::ViewOrigin view) {
         // In the dunes the red ledge patrols enter the active list
         // one tile closer to the viewport than the flying patrols.
         int margin = (roomRules.dune && p.red && !p.winged) ? 48 : 64;
+        if (p.buzzy && p.y < view.y - 64) {
+            nextActorX = std::numeric_limits<int>::min();
+            break;
+        }
         if (course->slideChute) {
             // The vertical passage orders Koopas by row instead.
             if (p.y >= view.y + 192 + 62) {
@@ -3627,6 +3857,13 @@ void Stage::spawn(Course::ViewOrigin view) {
         ++nextKoopa;
         if (p.x >= view.x - 64) {
             bool left = player.x < p.x * unit;
+            if (p.buzzy) {
+                // Met::AdvanceUpsideDownUntilRecovered shares the 511
+                // tick countdown, gravity and kick rules of a resting shell.
+                koopas.push_back({{p.x * unit, p.y * unit}, false, left ? -1 : 1, Koopa::Phase::Rest});
+                koopas.back().buzzy = true;
+                continue;
+            }
             if (p.horizontal) {
                 int vx = left ? -unit : unit;
                 koopas.push_back({{p.x * unit, p.y * unit, vx}, p.red, left ? -1 : 1, Koopa::Phase::Horizontal});
@@ -4277,6 +4514,14 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             auto step = slopeSteps[floorShape];
             x = b.x + scaled(b.vx, step.cosine);
             y -= scaled(b.vx, step.sine);
+        }
+        // Extra velocity is a single displacement, independent of
+        // stroke speed. Let the normal wall and floor probes resolve it.
+        if (suction[1]) {
+            x += suction[0];
+            y += suction[1];
+            dx = x < b.x ? -1 : 1;
+            suction = {};
         }
         floorShape = flat;
     }
@@ -7140,6 +7385,9 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
     advanceAndErase(koopas, [&](Koopa &k) {
         auto &b = k.body;
         auto box = gKoopaTroopaColliderParams;
+        if (k.buzzy) {
+            box.y = box.halfHeight = 0x7800;
+        }
         bool winged = k.winged();
         if (!afterPlayer) {
             // A falling foot can cross a walker's head by up to four
@@ -9498,6 +9746,9 @@ void Stage::step(Controls input) {
         if (!currents.empty()) {
             advanceCurrents(old, before, centre);
         }
+        if (roomRules.funnels) {
+            advanceWhirlpools(old, before);
+        }
         if (!angledCoins.empty() || !pendingCoins.empty() ||
             (nextAngledCoin < course->angledCoins.size() &&
              course->angledCoins[nextAngledCoin].x <= old.x + swimSpawnAhead)) {
@@ -9625,6 +9876,20 @@ void Stage::step(Controls input) {
     if (!course->scrollPath.empty()) {
         bottom = std::min(bottom, scroll.y.pos + 264 * unit);
     }
+    if (p.y > bottom - 8 * unit && course->drain && level && p.y > course->drain->top * unit) {
+        auto &drain = *course->drain;
+        if (p.x > (drain.left - 6) * unit && p.x < (drain.right + 6) * unit) {
+            if (auto target = level->destination(course->address.area, drain.entry)) {
+                transit.destination = target;
+                transit.exit = target->find(drain.entry);
+                transit.sideExit = true;
+                // EntranceCollider counts 10 down to 1 before the iris.
+                transit.wait = transit.sideDelay() + 9;
+                p.vx = p.vy = 0;
+                return;
+            }
+        }
+    }
     if (p.y > bottom && !sinking) {
         ++deaths;
         respawn();
@@ -9674,7 +9939,7 @@ void Stage::step(Controls input) {
                 return;
             }
         }
-        if (!fish.empty() || !fishSchools.empty() ||
+        if (!fish.empty() || !fishSchools.empty() || !chaseSchools.empty() ||
             (nextFish < course->fish.size() && course->fish[nextFish].x <= old.x + swimSpawnAhead)) {
             advanceFish(old.x, old.y);
             if (deathTicks || transform) {

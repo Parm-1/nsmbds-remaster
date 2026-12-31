@@ -1870,7 +1870,7 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         bool layered = normal.background && !capture;
         bool wiping = camera->wipePhase() != 0;
         // Check the full list before narrowing it to damaged actors.
-        bool blend = !actors.empty() && actors.back().effect == Actor::Effect::Water;
+        bool blend = !actors.empty() && (actors.back().effect == Actor::Effect::Water || actors.back().translucent);
         TerrainView view{*camera};
         if (blend) {
             view.camera.options |= 1u << 7;

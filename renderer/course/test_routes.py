@@ -295,14 +295,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'firebars-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'whirlpool-run')
 except ValueError:
     pass
 else:
@@ -523,6 +523,14 @@ firebars = route('firebars')
 firebars_run = route('firebars-run')
 assert len(firebars) == 5572 and len(firebars_run) == 140100
 assert firebars_run[:135394] == forest_run
+lava_tower = route('lava-tower')
+lava_tower_run = route('lava-tower-run')
+assert len(lava_tower) == 6744 and len(lava_tower_run) == 147201
+assert lava_tower_run[:140100] == firebars_run
+assert lava_tower_run[140738:] == lava_tower[278:-3]
+whirlpool = route('whirlpool')
+whirlpool_run = route('whirlpool-run')
+assert len(whirlpool) == 8357 and whirlpool_run == lava_tower_run + whirlpool
 assert tower6_run[127212 + 3129:127212 + 3938] == tower6[2687:3496]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
@@ -651,6 +659,8 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('tower6', '6-9', 4097, tower6),
                                     ('forest', '6-3', 4141, forest),
                                     ('firebars', '6-4', 5572, firebars),
+                                    ('lava-tower', '6-10', 6744, lava_tower),
+                                    ('whirlpool', '6-5', 8357, whirlpool),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -736,6 +746,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (tower6, 0x2bab0628), (tower6_run, 0xc80db84b),
                        (forest, 0x98281f82), (forest_run, 0xbee4e8c8),
                        (firebars, 0x7cc85bf0), (firebars_run, 0x44b759cf),
+                       (lava_tower, 0x58f68f16), (lava_tower_run, 0x160d09c3),
+                       (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

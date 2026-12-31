@@ -29,7 +29,9 @@ int MovingLift::top(int index) const {
     if (origin.axis == L::Stream) {
         return origin.y * unit + origin.direction * (offset + (index * origin.range - 16) * unit);
     }
-    return origin.y * unit + ((origin.axis == L::Vertical || origin.axis == L::Climb) ? origin.direction * offset : 0);
+    return origin.y * unit + ((origin.axis == L::Vertical || origin.axis == L::Climb || origin.axis == L::Fall)
+                                  ? origin.direction * offset
+                                  : 0);
 }
 
 // The moving quads accelerate away from either end, with a minimum
@@ -43,6 +45,15 @@ int MovingLift::advance() {
         return origin.speed;
     }
     int distance = origin.range * unit;
+    if (origin.axis == L::Fall) {
+        // FallingQuadPlatform stops waiting on the first player contact.
+        // The terminal position is outside the room and cannot overflow.
+        if (started && offset < distance) {
+            origin.speed = std::min(origin.speed + 0x200, 0x4000);
+            offset = std::min(offset + origin.speed, distance);
+        }
+        return 0;
+    }
     if (origin.axis == L::Climb) {
         if (started) {
             offset = std::min(offset + origin.speed, distance);
@@ -259,6 +270,9 @@ void Stage::advanceLifts(int viewX, int oldY) {
             lift.active = true;
             lift.returning = lift.started = false;
             lift.offset = lift.carry = 0;
+            if (a.axis == L::Fall) {
+                a.speed = 0;
+            }
             lift.previousTop = a.y * unit;
         } else {
             lift.previousTop = lift.top();
@@ -308,7 +322,7 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
             int overlap = controlled && b.grounded && lift.origin.axis == L::Vertical ? 8 * unit : unit;
             // Test the line before the lift moves, then carry the
             // player to its new height on a successful landing.
-            int line = controlled && course->ghostHouse() ? lift.previousTop : top;
+            int line = controlled && (course->ghostHouse() || lift.origin.axis == L::Fall) ? lift.previousTop : top;
             if (controlled && !course->scrollPath.empty()) {
                 // Probe the prior line, then snap to its new position.
                 // A horizontal carrier can push the rider onto a higher ledge.
@@ -334,7 +348,7 @@ bool Stage::landOnLift(Body &b, int oldY, bool controlled) {
     if (!support) {
         return false;
     }
-    if (controlled && support->origin.axis == L::Climb) {
+    if (controlled && (support->origin.axis == L::Climb || support->origin.axis == L::Fall)) {
         support->started = true;
     }
     if (controlled && support->origin.axis == L::Rider) {

@@ -121,6 +121,10 @@ constexpr Route routes[] = {
     {"forest-run", Controls::forestRun, Controls::forestRunTicks, "1-1", 31},
     {"firebars", Controls::firebars, Controls::firebarsTicks, "6-4"},
     {"firebars-run", Controls::firebarsRun, Controls::firebarsRunTicks, "1-1", 32},
+    {"lava-tower", Controls::lavaTower, Controls::lavaTowerTicks, "6-10"},
+    {"lava-tower-run", Controls::lavaTowerRun, Controls::lavaTowerRunTicks, "1-1", 33},
+    {"whirlpool", Controls::whirlpool, Controls::whirlpoolTicks, "6-5"},
+    {"whirlpool-run", Controls::whirlpoolRun, Controls::whirlpoolRunTicks, "1-1", 34},
     {"ice-gate", Controls::iceGate, Controls::iceGateTicks, "5-10"},
     {"shaft", Controls::shaft, Controls::shaftTicks, "5-8-2"},
     {"tower5", Controls::tower5, Controls::tower5Ticks, "5-9"},
@@ -222,7 +226,8 @@ struct Options {
                         "skewers-run, whomps, whomps-run, castle-gate, castle-gate-run, skipper, skipper-run, snow, "
                         "snow-run, frost, frost-run, glide, glide-run, tower5, tower5-run, manor, manor-run, caps, "
                         "caps-run, petey, petey-run, cliff, cliff-run, tide, tide-run, tower6, tower6-run, forest, "
-                        "forest-run, firebars, firebars-run, ice-gate, "
+                        "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
+                        "ice-gate, "
                         "shaft, "
                         "shortcut "
                         "or "
@@ -386,7 +391,8 @@ struct Options {
                        "run|stairwell|stairwell-run|haunt|haunt-run|skewers|skewers-run|whomps|whomps-run|castle-gate|"
                        "castle-gate-run|skipper|skipper-run|snow|snow-run|frost|frost-run|glide|glide-run|tower5|"
                        "tower5-run|manor|manor-run|caps|caps-run|petey|petey-run|cliff|cliff-run|tide|tide-run|tower6|"
-                       "tower6-run|forest|forest-run|firebars|firebars-run|ice-"
+                       "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
+                       "whirlpool-run|ice-"
                        "gate|shaft|"
                        "shortcut|"
                        "shortcut-run]"

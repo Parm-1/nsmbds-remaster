@@ -73,6 +73,12 @@ struct Course {
     bool firebarCourse() const {
         return address.world == 6 && address.course == 4 && address.area == 1;
     }
+    bool lavaTower() const {
+        return address.world == 6 && address.course == 10 && address.area == 1;
+    }
+    bool lavaArena() const {
+        return address.world == 6 && address.course == 10 && address.area == 2;
+    }
     bool spikeTower() const {
         return address.world == 6 && address.course == 9 && address.area == 1;
     }
@@ -139,8 +145,11 @@ struct Course {
     bool reefCourse() const {
         return address.world == 3 && address.course == 3;
     }
+    bool whirlpoolCourse() const {
+        return address.world == 6 && address.course == 5;
+    }
     bool beachCourse() const {
-        return coastCourse() || reefCourse();
+        return coastCourse() || reefCourse() || whirlpoolCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -169,7 +178,7 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || peteyRoom() || liftTower() || spikeTower() || netArena() ||
+               firebarCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -180,7 +189,7 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spikeTower() || peteyRoom();
+               firebarCourse() || spikeTower() || lavaTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -209,7 +218,7 @@ struct Course {
             return type == 9;
         }
         bool acceptsPassage(bool fromDoor) const {
-            return fromDoor ? type == 0 || door() : pipe() != Pipe::None || slideEntry();
+            return fromDoor ? type == 0 || door() : pipe() != Pipe::None || slideEntry() || type == 10;
         }
         bool door() const {
             return type == 2;
@@ -466,10 +475,21 @@ struct Course {
     std::vector<BeetleSpawn> beetles;
     std::vector<Spawn> snails;
     std::vector<Spawn> manholes, swoopers;
+    struct WhirlpoolSpawn {
+        int x, y;
+        bool hides;
+    };
+    std::vector<WhirlpoolSpawn> whirlpools;
+    struct Drain {
+        int left, right, top;
+        unsigned entry;
+    };
+    std::optional<Drain> drain;
     struct FishSpawn {
         int x, y;
         bool large;
         std::int16_t speed = 0x800;
+        bool chase = false;
     };
     struct AngledCoin {
         int x, y, speedX, speedY;
@@ -487,6 +507,7 @@ struct Course {
     std::vector<AngledCoin> angledCoins;
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
+    std::vector<SpawnZone> chaseZones;
     std::vector<Spawn> chomps;
     std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers;
     // Local mouth translation at each half frame of the bite clip.
@@ -496,7 +517,7 @@ struct Course {
         return angledCoins.size() + 2 * std::ranges::count(angledCoins, true, &AngledCoin::trail);
     }
     size_t fishCapacity() const {
-        return fish.size() + fishPerZone * fishZones.size();
+        return fish.size() + fishPerZone * fishZones.size() + 8 * chaseZones.size();
     }
     struct Sign {
         int x, y;
@@ -558,7 +579,7 @@ struct Course {
     };
     std::vector<ScrollLimit> scrollLimits;
     struct Lift {
-        enum Axis { Vertical, Horizontal, Stream, Rider, Climb } axis;
+        enum Axis { Vertical, Horizontal, Stream, Rider, Climb, Fall } axis;
         int x, y, width, range; // left edge, line height, width and travel in pixels
         int direction, speed; // course-space sign and fixed12 speed
         int margin() const {
@@ -680,6 +701,7 @@ struct Course {
         bool winged = false;
         bool vertical = false;
         bool horizontal = false;
+        bool buzzy = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {
