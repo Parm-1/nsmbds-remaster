@@ -501,7 +501,7 @@ def check_course_result(route, fields):
             raise SystemExit('Unexpected World 4-2 cloud result')
     if route == 'eel-crossing':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint', 'star_mask', 'pipes', 'side_exits'))
-        if state != ('680,240', '26', '1', '0', 'small', '0', '4-3', '1', '1', '1', '1', '7', '4', '0'):
+        if state != ('680,240', '26', '1', '0', 'small', '1', '4-3', '1', '1', '1', '1', '7', '4', '0'):
             raise SystemExit('Unexpected World 4-3 eel result')
     if route == 'pulse-caps':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint', 'star_mask', 'pipes'))

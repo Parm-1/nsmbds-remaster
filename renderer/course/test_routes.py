@@ -705,7 +705,7 @@ for key in result:
 
 eel_crossing = route('eel-crossing')
 assert eel_crossing == route('eel-crossing', '--course', '4-3')
-result = dict(player='680,240', coins='26', stomps='1', deaths='0', form='small', bonus_lives='0',
+result = dict(player='680,240', coins='26', stomps='1', deaths='0', form='small', bonus_lives='1',
               final_course='4-3', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='4', side_exits='0')
 check_course_result('eel-crossing', result)
 for key in result:

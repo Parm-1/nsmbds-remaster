@@ -12811,6 +12811,7 @@ static Address eelCrossingRoute(const Cartridge &cart) {
         s.dirty.clear();
     }
     CHECK(giants == 5 && s.transfers == 4 && !s.sideExits && s.room().goal && !s.room().goal->secret);
+    CHECK(s.goal.oneUp && s.extraLives == 1);
     CHECK(s.coins == 26 && s.stomps == 1 && s.player.column() == 680 && s.player.row() == 240);
 
     // Stop swimming after the bonus pipe. Only the first Star Coin
