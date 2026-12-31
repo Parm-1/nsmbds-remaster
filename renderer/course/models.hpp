@@ -169,6 +169,15 @@ class Models {
         g3::Actor idle{}, flame{};
         g3::Actor pose(const CastleBoss &) const;
     };
+    struct Dry {
+        std::array<g3::Actor, 10> walk{};
+        std::array<g3::Actor, 16> roar{};
+        std::array<g3::Actor, 8> breathe{}, jump{}, defeat{}, toss{};
+        std::array<g3::Actor, 5> pieces{};
+        g3::Actor pose(const CastleBoss &) const;
+    };
+    std::unique_ptr<Dry> dry;
+    g3::Actor triangleLift{}, rectangleLift{};
     std::unique_ptr<Bridge> bridge;
     struct Mummy {
         std::array<std::vector<g3::Actor>, 7> poses;

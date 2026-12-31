@@ -59,7 +59,7 @@ ROUTES['treetops-run'] = (sections + ('coast', 'treetops'), checkpoints + ('coas
 
 # Only the normal house exit continues through the castle and the snowfields.
 sections, checkpoints, _ = ROUTES['haunt-run']
-for name in ('skipper', 'snow', 'frost', 'tower5', 'glide', 'manor', 'caps', 'petey', 'cliff', 'tide', 'tower6', 'forest', 'firebars', 'lava-tower', 'whirlpool', 'spin-cliffs', 'tank-castle', 'graveyard', 'cistern', 'crusher-tower', 'moray', 'scuttle'):
+for name in ('skipper', 'snow', 'frost', 'tower5', 'glide', 'manor', 'caps', 'petey', 'cliff', 'tide', 'tower6', 'forest', 'firebars', 'lava-tower', 'whirlpool', 'spin-cliffs', 'tank-castle', 'graveyard', 'cistern', 'crusher-tower', 'moray', 'scuttle', 'dry-castle'):
     sections += (name,)
     checkpoints += (name + '-run',)
     ROUTES[name + '-run'] = (sections, checkpoints, '--benchmark-' + name)

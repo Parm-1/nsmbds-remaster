@@ -379,7 +379,8 @@ struct Controls {
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
-               tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks;
+               tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks ||
+               tick == scuttleRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3442,6 +3443,29 @@ struct Controls {
     static Controls scuttleRun(unsigned tick) {
         return tick < morayRunTicks ? morayRun(tick) : scuttle(tick - morayRunTicks);
     }
+    // World 8-Castle. Switch tracks over the lava, climb past the
+    // rotating lifts and cross the bridge to the clear switch.
+    static constexpr unsigned dryCastleTicks = 4361, dryCastleRunTicks = scuttleRunTicks + dryCastleTicks;
+    static Controls dryCastle(unsigned tick) {
+        static constexpr Run inputs[] = {
+            {35, 1},       {50, 1, true},  {5, 1},        {45, 1, true},  {15, -1},      {20, -1, true},
+            {25, 0},       {16, 1},        {48, 1, true}, {8, 1},         {56, 1, true}, {32, -1},
+            {96, 1, true}, {8, 0},         {48, 1, true}, {8, 1},         {24, 1, true}, {40, 1},
+            {40, 1, true}, {48, -1},       {8, -1, true}, {90, 1},        {60, 1, true}, {10, 1},
+            {10, 1, true}, {40, 1},        {40, 1, true}, {15, 1},        {59, 1, true}, {6, 1},
+            {36, 1, true}, {42, -1, true}, {60, 0, true}, {48, 1},        {8, 0, true},  {40, 1},
+            {72, 1, true}, {24, -1},       {46, 1, true}, {6, 1},         {24, 1, true}, {30, 1},
+            {24, 1, true}, {18, -1},       {24, 1, true}, {30, 0, true},  {36, -1},      {238, 0, false, -1},
+            {230, 1},      {130, 1, true}, {524, 0},      {48, 0, true},  {4, -1},       {36, 0, true},
+            {20, 1},       {28, -1, true}, {24, 1},       {20, -1, true}, {16, 1},       {280, -1},
+            {30, 1},       {12, 1, true},  {48, 0},       {18, 1},        {6, -1, true}, {36, 0},
+            {6, 1, true},  {6, 0, true},   {12, -1},      {72, 1},        {20, 1, true}, {8, 1},
+            {20, -1, true}};
+        return sprint<inputs>(tick);
+    }
+    static Controls dryCastleRun(unsigned tick) {
+        return tick < scuttleRunTicks ? scuttleRun(tick) : dryCastle(tick - scuttleRunTicks);
+    }
     static Controls morayRun(unsigned tick) {
         return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
     }
@@ -4314,7 +4338,7 @@ struct TowerBoss {
 };
 
 struct CastleBoss {
-    enum Phase { Absent, Approach, Intro, Ready, Walk, Turn, Breathe, Jump, Collapse, Victory };
+    enum Phase { Absent, Approach, Intro, Ready, Walk, Turn, Breathe, Jump, Collapse, Victory, Throw };
     Phase phase = Absent;
     Body body, flame;
     int facing = -1;
@@ -4323,6 +4347,13 @@ struct CastleBoss {
     Fall fall = Drop;
     unsigned wait = 0;
     bool fire = false, turning = false;
+    struct ThrownBone {
+        Body body;
+        unsigned age = 0;
+    };
+    std::array<ThrownBone, 3> bones{};
+    static constexpr unsigned dryIntro = 234, moveIn = 56, throwTicks = 47;
+    static constexpr unsigned dryFall = 150, dryHold = 60, split = 61 + dryFall + dryHold;
     void start(Phase next) {
         phase = next;
         frame = 0;
@@ -4802,6 +4833,8 @@ class Stage {
     void advanceLifts(int viewX, int oldY);
     void advanceWheels(int viewX, int viewY, int oldY);
     void advanceSquares(int viewX, int viewY);
+    void advanceRails(int viewX);
+    void advancePolygon(SquareLift &lift);
     void advanceHoppers(int viewX, const Body &before);
     void advanceThrower(int viewX, int halfWidth, int halfHeight, bool diving);
     void advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
@@ -5000,6 +5033,12 @@ public:
         void swing(int direction);
     } pendulum;
     std::vector<WheelLift> wheels;
+    struct Rail {
+        int x = 0, y = 0, vx = 0, vy = 0;
+        unsigned age = 0;
+        bool travelling = false, falling = false, reverse = false, vertical = false;
+    };
+    std::vector<Rail> rails;
     std::vector<SquareLift> squares;
     struct {
         int x = 0, y = 0;

@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 4)):
+for world, slot, node in normal_course_order(last=(8, 11)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 

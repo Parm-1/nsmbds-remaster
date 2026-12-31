@@ -196,15 +196,21 @@ struct Course {
     bool squareRoom() const {
         return secondTower() && address.area == 1 && viewId == 1;
     }
+    bool dryHall() const {
+        return address.world == 8 && address.course == 11 && address.area == 1;
+    }
+    bool dryBridge() const {
+        return address.world == 8 && address.course == 11 && address.area == 2;
+    }
     bool usesCameraLead() const {
         return openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() || blockCourse() ||
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || scuttleCourse() ||
-               peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || netArena() ||
-               (sewerCourse() && address.area == 1 && goal);
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || graveyard() ||
+               scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() ||
+               netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -214,8 +220,8 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || scuttleCourse() ||
-               spikeTower() || lavaTower() || crusherTower() || peteyRoom();
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || graveyard() ||
+               scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -285,6 +291,7 @@ struct Course {
     struct Bridge {
         Spawn boss, button;
         int floor, trigger;
+        bool dry = false;
     };
     std::optional<Bridge> bridge;
     struct SandArena {
@@ -712,6 +719,18 @@ struct Course {
         int x, y, units;
     };
     std::optional<Pendulum> pendulum;
+    struct RailHall {
+        struct Start {
+            int x, y, speed;
+            unsigned flag;
+            bool wait;
+        };
+        std::vector<Start> starts;
+        unsigned initialFlags = 0;
+        Pendulum second{};
+        SpawnZone switchZone{};
+    };
+    std::shared_ptr<const RailHall> rails;
     struct LeadRamp {
         int start, width, offset;
     };
@@ -723,6 +742,8 @@ struct Course {
     struct Square {
         int x, y, step, wait;
         unsigned flag;
+        enum Shape : unsigned char { Box, Triangle, Rectangle };
+        Shape shape = Box;
     };
     std::vector<Square> squares;
     struct Toggle {

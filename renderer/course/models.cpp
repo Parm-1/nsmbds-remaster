@@ -1433,7 +1433,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          columns = false, ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
          hasTilt = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
-    bool winged = false, pulleys = false, rings = false, bridgeFight = false;
+    bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
+         railHall = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
@@ -1515,8 +1516,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bossDoor |= room->tankHall();
             waterFight |= room->skipperArena.has_value();
             if (room->bridge) {
+                if (!bridgeFight) {
+                    Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
+                }
                 bridgeFight = true;
-                Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
+                dryFight |= room->bridge->dry;
+                firstBridge |= !room->bridge->dry;
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
@@ -1559,6 +1564,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             boardPresent |= room->jumpBoard.has_value();
             hasShaft |= room->shaftLift.has_value();
             squares |= !room->squares.empty();
+            if (room->rails) {
+                railHall = true;
+                liftWidths |= 1u << 4;
+            }
             desertActors |= !room->spiked.empty();
             hasThrower |= room->boomerangBro.has_value();
             winterRoom |= room->snow.has_value();
@@ -1596,6 +1605,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
                     bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
                     room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
                     7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
@@ -2321,40 +2331,73 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         bridge = std::make_unique<Bridge>();
         // Compressed material and selectors stay in the second DS bank.
         // Only bake the samples used by this variant, once at level load.
-        Model body(gpu, cart.file(FILE_ENEMY_KOOPA_NEW_NSBMD), 0, 0x54000, 0x10000);
-        auto clips = Resource{cart.file(FILE_ENEMY_KOOPA_NEW_NSBCA)}.at(20);
         constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 8, 9, 7, 11, 12, 7, 14, 0, 16};
-        auto sample = [&](unsigned index, unsigned frame) {
-            Pose p;
-            p.animate(clips.item(index), frame, parent, true);
-            body.shape(p, 9, 0, 0);
-            body.shape(p, 14, 1, 1);
-            return cache.append(p, 1.25f);
-        };
-        auto bake = [&](auto &frames, unsigned index) {
-            unsigned last = clips.item(index).u16(4) - 1;
-            for (unsigned i = 0; i < frames.size(); ++i) {
-                frames[i] = sample(index, i * last / (frames.size() - 1));
-            }
-        };
-        bridge->idle = sample(0, 0);
-        bake(bridge->walk, 1);
-        bake(bridge->roar, 15);
-        bake(bridge->breathe, 6);
-        bake(bridge->jump, 8);
-        bake(bridge->defeat, 11);
-        bake(bridge->rise, 12);
-        // Both models share the skeleton. The second one separates
-        // the eyes and the last body strip into their own shapes.
         Model skeleton(gpu, cart.file(FILE_ENEMY_BONEKOOPA_NSBMD), 0, 0x58000, 0x12400);
-        auto finalClip = Resource{cart.file(FILE_ENEMY_BONEKOOPA2_NSBCA)}.at(20).item(0);
-        for (unsigned i = 0; i < bridge->bones.size(); ++i) {
+        auto skeletalPose = [&](Resource clip, unsigned frame) {
             Pose p;
-            p.animate(finalClip, i * (finalClip.u16(4) - 1) / (bridge->bones.size() - 1), parent, true);
+            p.animate(clip, frame, parent, true);
             skeleton.shape(p, 14, 1, 1);
             skeleton.shape(p, 15, 0, 0);
             skeleton.shape(p, 7, 2, 0);
-            bridge->bones[i] = cache.append(p, 1.25f);
+            return cache.append(p, 1.25f);
+        };
+        if (firstBridge) {
+            Model body(gpu, cart.file(FILE_ENEMY_KOOPA_NEW_NSBMD), 0, 0x54000, 0x10000);
+            auto clips = Resource{cart.file(FILE_ENEMY_KOOPA_NEW_NSBCA)}.at(20);
+            auto sample = [&](unsigned index, unsigned frame) {
+                Pose p;
+                p.animate(clips.item(index), frame, parent, true);
+                body.shape(p, 9, 0, 0);
+                body.shape(p, 14, 1, 1);
+                return cache.append(p, 1.25f);
+            };
+            auto bake = [&](auto &frames, unsigned index) {
+                unsigned last = clips.item(index).u16(4) - 1;
+                for (unsigned i = 0; i < frames.size(); ++i) {
+                    frames[i] = sample(index, i * last / (frames.size() - 1));
+                }
+            };
+            bridge->idle = sample(0, 0);
+            bake(bridge->walk, 1);
+            bake(bridge->roar, 15);
+            bake(bridge->breathe, 6);
+            bake(bridge->jump, 8);
+            bake(bridge->defeat, 11);
+            bake(bridge->rise, 12);
+            // Both models share the skeleton. The second one separates
+            // the eyes and the last body strip into their own shapes.
+            auto finalClip = Resource{cart.file(FILE_ENEMY_BONEKOOPA2_NSBCA)}.at(20).item(0);
+            for (unsigned i = 0; i < bridge->bones.size(); ++i) {
+                bridge->bones[i] = skeletalPose(finalClip, i * (finalClip.u16(4) - 1) / (bridge->bones.size() - 1));
+            }
+        }
+        if (dryFight) {
+            dry = std::make_unique<Dry>();
+            auto clips = Resource{cart.file(FILE_ENEMY_BONEKOOPA_NSBCA)}.at(20);
+            auto bake = [&](auto &frames, unsigned index) {
+                auto clip = clips.item(index);
+                for (unsigned i = 0; i < frames.size(); ++i) {
+                    frames[i] = skeletalPose(clip, i * (clip.u16(4) - 1) / (frames.size() - 1));
+                }
+            };
+            bake(dry->walk, 1);
+            bake(dry->roar, 15);
+            bake(dry->breathe, 6);
+            bake(dry->jump, 7);
+            bake(dry->defeat, 10);
+            bake(dry->toss, 16);
+            constexpr unsigned bases[] = {0x4200, 0x4300, 0x4400, 0x5200, 0x5800};
+            for (unsigned i = 0; i < dry->pieces.size(); ++i) {
+                Model piece(gpu, cart.file(FILE_ENEMY_BONE0_NSBMD + i), 0, bases[i], 0xd100 + i * 0x40);
+                Pose pose(Pose::View::Front);
+                pose.send(0x13, 0);
+                piece.shape(pose, 0, 0, 0);
+                if (i == 3) {
+                    piece.shape(pose, 0, 1, 1);
+                }
+                dry->pieces[i] = cache.append(pose, 1.f);
+                dry->pieces[i].rotateZ = true;
+            }
         }
         Model flame(gpu, cart.file(FILE_ENEMY_KOOPAFIRE1_NSBMD), 0, 0x57000, 0x11800);
         Pose fire(Pose::View::Front);
@@ -3034,6 +3077,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         shaftLift = cache.append(pose, 1.f);
         shaftLift.rotateZ = true;
     }
+    if (railHall) {
+        auto rotating = [&](unsigned id, unsigned base, unsigned palette) {
+            Model lift(gpu, cart.file(id), 0, base, palette);
+            Pose pose(Pose::View::Front);
+            pose.send(0x13, 0);
+            lift.shape(pose, 0, 0, 0, 0xf0000);
+            auto actor = cache.append(pose, 1.f);
+            actor.rotateZ = true;
+            return actor;
+        };
+        rectangleLift = rotating(FILE_ENEMY_RECT_LIFT_NSBMD, 0xeb00, 0xd300);
+        triangleLift = rotating(FILE_ENEMY_TRI_LIFT_NSBMD, 0xed00, 0xd400);
+    }
     if (squares) {
         Model lift(gpu, cart.file(FILE_ENEMY_SQUARE_LIFT_NSBMD), 0, 0x5f000, 0x16000);
         Pose pose(Pose::View::Front);
@@ -3664,6 +3720,30 @@ g3::Actor Models::BossPoses::pose(const TowerBoss &boss) const {
     }
 }
 
+g3::Actor Models::Dry::pose(const CastleBoss &boss) const {
+    using B = CastleBoss;
+    unsigned t = boss.frame;
+    switch (boss.phase) {
+        case B::Intro:
+            if (t <= 282 + B::dryIntro) {
+                return roar[(t > 282 ? t - 282 : 0) * (roar.size() - 1) / B::dryIntro];
+            }
+            t -= 282 + B::dryIntro;
+            break;
+        case B::Jump:
+            return jump[std::min(7u, t / 5)];
+        case B::Throw:
+            return toss[(t % B::throwTicks) * toss.size() / B::throwTicks];
+        case B::Breathe:
+            return breathe[std::min(7u, t / 14)];
+        case B::Collapse:
+            return defeat[std::min(7u, t / 12)];
+        default:
+            break;
+    }
+    return walk[(t % B::moveIn) * walk.size() / B::moveIn];
+}
+
 g3::Actor Models::Bridge::pose(const CastleBoss &boss) const {
     using B = CastleBoss;
     unsigned t = boss.frame;
@@ -3938,18 +4018,36 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 draw.turn = lift.turn;
             }
         }
+        for (const auto &rail : stage.rails) {
+            if (!rail.age) {
+                continue;
+            }
+            int x = (rail.x >> 12) - int(view.x), y = (rail.y >> 12) - int(view.y);
+            if (x > -32 && x < 288 && y > -8 && y < 200) {
+                visible.emplace_back(desert->lifts[4]).anchor = {float(x), float(y), 1, 0.45f};
+            }
+        }
         for (const auto &lift : stage.squares) {
             if (lift.pause < 0 && lift.hub.flag) {
                 continue;
             }
             int x = lift.hub.x - int(view.x), y = lift.hub.y - int(view.y);
             // Include the enlarged silhouette during the switch animation.
-            const int radius = (34 * lift.scale + Body::unit - 1) / Body::unit;
+            const int radius =
+                ((lift.hub.shape == Course::Square::Rectangle ? 36 : 34) * lift.scale + Body::unit - 1) / Body::unit;
             if (x > -radius && x < 256 + radius && y > -radius && y < 192 + radius) {
-                auto &draw = visible.emplace_back(squareLift);
+                auto &draw = visible.emplace_back(lift.hub.shape == Course::Square::Triangle    ? triangleLift
+                                                  : lift.hub.shape == Course::Square::Rectangle ? rectangleLift
+                                                                                                : squareLift);
                 draw.scaleY = lift.scale / float(Body::unit);
                 draw.anchor = {float(x), float(y), draw.scaleY, 0.65f};
+                // TriLift::DrawObject adds a half-turn to align the flat
+                // edge of the mesh with its initial support line.
                 draw.turn = lift.turn;
+                if (lift.hub.shape == Course::Square::Triangle) {
+                    draw.turn[0] = -draw.turn[0];
+                    draw.turn[1] = -draw.turn[1];
+                }
             }
         }
         if (auto &line = stage.pendulum; line.active) {
@@ -4674,7 +4772,31 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
             if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
                 boss.body.row() >= int(view.y)) {
-                add(bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+                add(room.dry ? dry->pose(boss) : bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+            }
+            if (room.dry) {
+                for (const auto &bone : boss.bones) {
+                    if (!bone.age) {
+                        continue;
+                    }
+                    auto &draw = visible.emplace_back(dry->pieces[0]);
+                    draw.anchor = {float(bone.body.column()) - view.x, float(bone.body.row()) - view.y, 1, 0.4f};
+                    draw.turn = fixedTurn(bone.age * 0x800);
+                }
+                if ((boss.phase == B::Collapse && t >= B::split) || (boss.phase == B::Victory && t < 189)) {
+                    int age = int(boss.phase == B::Collapse ? t - B::split : t + 11);
+                    constexpr int ids[] = {0, 1, 1, 2, 2, 3, 4};
+                    for (int i = 0; i < 7; ++i) {
+                        int x = boss.body.column() - int(view.x) + (i - 3) * age / 2;
+                        int y = int(stage.room().top) - int(view.y) + 144 - age * (26 + i % 3 * 5) / 8 + age * age / 32;
+                        if (x < -48 || x > 304 || y > 240) {
+                            continue;
+                        }
+                        auto &draw = visible.emplace_back(dry->pieces[ids[i]]);
+                        draw.anchor = {float(x), float(y), 1, 0.46f};
+                        draw.turn = fixedTurn((i - 3) * age * 0x240);
+                    }
+                }
             }
             if (boss.fire) {
                 add(bridge->flame, boss.flame, boss.flame.vx < 0 ? -1 : 1, 0.4f);

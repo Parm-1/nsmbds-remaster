@@ -545,6 +545,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.skewers.clear();
     c.firebars.clear();
     c.pendulum.reset();
+    auto rails = c.dryHall() ? std::make_shared<Course::RailHall>() : nullptr;
+    if (rails) {
+        rails->initialFlags = word(settings, 0x18) & 7;
+    }
+    c.rails = rails;
     c.leadRamp.reset();
     c.wheels.clear();
     c.squares.clear();
@@ -663,11 +668,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         require(signal && signal == listener && arena.marker.x, "Missing sand arena actors");
         readSandWorm(arena);
     }
-    // In the first castle the liquid surface and the boss originate
+    // In the bridge rooms the boss and some triggers originate
     // outside the visible rectangle. Resolve their event links at load.
-    if (address.world == 1 && address.course == 8 && address.area == 3) {
+    if ((address.world == 1 && address.course == 8 && address.area == 3) || c.dryBridge()) {
         Course::Bridge bridge{};
-        unsigned event = 0, button = 0;
+        bridge.dry = c.dryBridge();
+        unsigned event = 0, button = 0, visitor = 0, release = 0;
         for (size_t i = 0; i < c.objects; ++i) {
             auto entry = actors.subspan(12 * i, 12);
             int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
@@ -678,8 +684,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                         c.lava = y;
                     }
                     break;
+                case 0x27:
+                    if (bridge.dry && settings == 7) {
+                        visitor = link;
+                        bridge.floor = y + 16;
+                        if (auto zone = spawnZone(0, 0)) {
+                            bridge.trigger = zone->left + 104;
+                        }
+                    }
+                    break;
+                case 0x3f:
                 case 0x3a:
-                    if (!settings) {
+                    if (!settings && (word(entry, 0) == 0x3f) == bridge.dry) {
+                        release = link & 255;
                         bridge.boss = {x + 8, y + 16};
                         event = link >> 8;
                     }
@@ -696,7 +713,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     break;
             }
         }
-        require(button && event == button && bridge.floor && c.lava, "Missing castle bridge actors");
+        require(button && event == button && bridge.floor && bridge.trigger &&
+                    (bridge.dry ? (visitor && visitor == release) : c.lava.has_value()),
+                "Missing castle bridge actors");
         c.bridge = bridge;
     }
     c.checkpoint.reset();
@@ -718,7 +737,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
-        if ((c.wheelRoom() || c.ghostHouse()) && word(entry, 0) == 0x114 && !word(entry, 6) && !(dword(entry, 8) & 1)) {
+        if ((c.wheelRoom() || c.ghostHouse() || rails) && word(entry, 0) == 0x114 && !word(entry, 6) &&
+            !(dword(entry, 8) & 1)) {
             // Right-hand camera stop, extending up from the lower shaft.
             c.cameraFence = {x + 16, y - int(dword(entry, 8) & 0xff0)};
         } else if (c.ghostHouse() && word(entry, 0) == 0x114 && !word(entry, 6) && dword(entry, 8) == 0x101) {
@@ -816,8 +836,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // The shaft has launch channels outside both view edges. Only
         // iron balls start there, on ledges up to two tiles away.
         bool channel = c.liftTower() && (kind == 0x66 || kind == 0x73);
+        // The last RectLift rotates up from a pivot below the viewport.
+        int bottomMargin = rails && kind == 0x52 ? 32 : 0;
         if ((!waterLine && x < c.left - (channel ? 32 : 0)) || y < c.top - margin ||
-            x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height) {
+            x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height + bottomMargin) {
             continue;
         }
         if (c.firebarCourse()) {
@@ -1029,12 +1051,20 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.leadRamp = {x, int(settings >> 16), int(settings & 0xff)};
             }
         }
-        if ((c.ironHall() || c.batteryHall() || c.skewerHall()) && kind == 0xad && !word(entry, 6)) {
+        if ((c.ironHall() || c.batteryHall() || c.skewerHall() || rails) && kind == 0xad && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             // PendulumChain ignores the starting amplitude and phase
             // when driven by a rider, including 3-Castle's amplitude 6.
             if ((settings & ~0xfffu) == 0x01000000) {
-                c.pendulum = Course::Pendulum{x, y, 4 + std::min(4, int(settings & 15))};
+                Course::Pendulum line{x, y, 4 + std::min(4, int(settings & 15))};
+                if (rails && c.pendulum) {
+                    rails->second = line;
+                    if (line.x < c.pendulum->x) {
+                        std::swap(*c.pendulum, rails->second);
+                    }
+                } else {
+                    c.pendulum = line;
+                }
             }
         }
         if ((c.ironHall() || c.batteryHall() || c.liftTower()) && (kind == 0x66 || kind == 0x73)) {
@@ -1051,7 +1081,25 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                     {x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large, bool(settings & 0x10)});
             }
         }
-        if (c.squareRoom() && kind == 0x98 && word(entry, 6) >= 1 && word(entry, 6) <= 3 && !dword(entry, 8)) {
+        if (rails) {
+            unsigned link = word(entry, 6), param = dword(entry, 8);
+            if (kind == 0x5b && link >= 1 && link <= 3 && (param & 0x10000000)) {
+                constexpr int speeds[] = {4096, 6144, 8192, 12288};
+                int speed = speeds[(param >> 24) & 3];
+                rails->starts.push_back(
+                    {x + 32, y + 16, param & 0x10000 ? -speed : speed, 1u << (link - 1), bool(param & 0x100000)});
+            } else if (kind == 0xa8 && link == 3 && param == 0xff0010) {
+                auto zone = spawnZone(0, 0);
+                require(zone.has_value(), "Missing platform activation zone");
+                rails->switchZone = *zone;
+            } else if ((kind == 0x56 || kind == 0x52) && !link && (param & ~0x10000u) == 0x100) {
+                c.squares.push_back({x + 8, y + 8, gLiftStepAnglePerCall[0][(param >> 16) & 1],
+                                     gLiftPauseFrameCounts[0], 0,
+                                     kind == 0x56 ? Course::Square::Triangle : Course::Square::Rectangle});
+            }
+        }
+        if ((c.squareRoom() || rails) && kind == 0x98 && word(entry, 6) >= 1 && word(entry, 6) <= 3 &&
+            !dword(entry, 8)) {
             c.toggles.push_back({x + 8, y + 16, 1u << (word(entry, 6) - 1)});
         }
         if (c.squareRoom() && kind == 0xec && word(entry, 6) <= 3) {
@@ -1364,7 +1412,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
-        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall()) && !word(entry, 6)) {
+        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall() || rails) &&
+            !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xea && settings == ((c.lavaArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
                 c.lava = y;
@@ -2006,7 +2055,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3) ||
                           ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
-                            room.crusherTower()) &&
+                            room.crusherTower() || room.dryHall()) &&
                            e.targetArea == 2));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&

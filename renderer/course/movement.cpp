@@ -647,7 +647,12 @@ void Stage::place(const Course::Entrance *entry) {
         int right = s.x + ((s.settings & 0x100) ? 48 : 52);
         springs.push_back({s.x, s.y, int((s.settings & 7) + 1) * 16 + 4, left * unit, right * unit});
     }
+    rails.clear();
     liftFlags = 0;
+    if (course->rails) {
+        rails.resize(course->rails->starts.size());
+        liftFlags = course->rails->initialFlags;
+    }
     toggles.clear();
     toggles.reserve(course->toggles.size());
     for (auto block : course->toggles) {
@@ -784,7 +789,7 @@ void Stage::place(const Course::Entrance *entry) {
         !pulleys.empty() || !springs.empty() || !mushrooms.empty() || !heightMushrooms.empty();
     roomRules.skyActors = course->cloudZone || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
-    roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse());
+    roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
     roomRules.sewerActors = roomRules.chute || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
                             roomRules.timedTerrain || !groundPlants.empty();
@@ -4235,6 +4240,14 @@ void Stage::Pendulum::swing(int direction) {
 void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
     auto &line = pendulum;
     auto anchor = *course->pendulum;
+    // The two activation windows in 8-Castle are disjoint. Reuse the
+    // same three segments even when the player doubles back.
+    if (course->rails && course->rails->second.units && viewX >= course->rails->second.x - 432) {
+        anchor = course->rails->second;
+    }
+    if (line.active && !line.grip && line.points[0].x != anchor.x * unit) {
+        line = {};
+    }
     if (!line.grip && (viewX < anchor.x - 432 || viewX > anchor.x + 256)) {
         if (line.active) {
             line = {};
@@ -7662,10 +7675,184 @@ void Stage::advanceHoppers(int viewX, const Body &before) {
     }
 }
 
+// TileFollowerPlatform in 8-Castle. All tracks start on a bottom
+// edge. At a join the low tile attribute selects the next segment.
+void Stage::advanceRails(int viewX) {
+    auto &p = player;
+    const auto &hall = *course->rails;
+    const auto &zone = hall.switchZone;
+    // TimedFlagGate (repeat mode 2) complements flag one. The
+    // player-condition gate latches once in the hidden return passage.
+    if (p.column() >= zone.left && p.column() < zone.right && p.row() >= zone.top && p.row() < zone.bottom) {
+        liftFlags |= 4;
+        liftFlags &= ~1u;
+    }
+    liftFlags = (liftFlags & ~2u) | ((liftFlags & 1) ? 0 : 2);
+    for (size_t i = 0; i < rails.size(); ++i) {
+        const auto &start = hall.starts[i];
+        auto &r = rails[i];
+        int x = r.age ? r.x >> 12 : start.x;
+        if (!(liftFlags & start.flag) || x < viewX - 176 || x > viewX + 432) {
+            if (r.age) {
+                r = {};
+            }
+            continue;
+        }
+        if (!r.age) {
+            r.x = start.x * unit;
+            r.y = start.y * unit;
+            r.travelling = !start.wait;
+            r.vertical = flags(r.x - 1, r.y - 1) == 6;
+        }
+        ++r.age;
+        const int top = r.y - 8 * unit;
+        bool support = !riding && p.vy >= 0 && std::abs(p.x - r.x) <= 36 * unit && p.y >= top - unit &&
+                       p.y <= top + 8 * unit && (!p.grounded || p.y > top);
+        if (r.travelling && r.y < (course->top + course->height + 64) * unit) {
+            // In a straight run only the next tile boundary can change
+            // the tangent. Diagonals use the DS fixed-point unit vector.
+            int speed = r.reverse ? -start.speed : start.speed;
+            if (r.vertical) {
+                if (speed > 0 && flags(r.x - 1, r.y - 1) == 5) {
+                    // From the right edge turn left onto the bottom edge.
+                    r.vertical = false;
+                    r.reverse = !r.reverse;
+                    speed = -speed;
+                } else {
+                    r.vx = 0;
+                    r.vy = -speed;
+                }
+            }
+            if (!r.vertical && !r.falling && !(r.x & (tileSize - 1))) {
+                int tx = r.x - (speed < 0), ty = r.y;
+                unsigned above = flags(tx, ty - 1), below = flags(tx, ty);
+                if (above == 5) {
+                    r.vx = speed;
+                    r.vy = 0;
+                } else if ((speed > 0 && above == 1) || (speed < 0 && above == 2)) {
+                    r.vx = scaled(speed, 2896);
+                    r.vy = -std::abs(r.vx);
+                } else if ((speed > 0 && below == 2) || (speed < 0 && below == 1)) {
+                    r.vx = scaled(speed, 2896);
+                    r.vy = std::abs(r.vx);
+                } else if (flags(r.x - 1, r.y) == 6) {
+                    r.vertical = true;
+                    if (speed > 0) {
+                        r.reverse = !r.reverse;
+                    }
+                    r.vx = 0;
+                    r.vy = std::abs(speed);
+                } else {
+                    r.falling = true;
+                }
+            }
+            if (r.falling) {
+                r.vy = std::min(4 * unit, r.vy + 0x100);
+            } else if (r.vy) {
+                int left = speed > 0 ? tileSize - (r.x & (tileSize - 1)) : ((r.x - 1) & (tileSize - 1)) + 1;
+                if (left < std::abs(r.vx)) {
+                    r.vx = speed > 0 ? left : -left;
+                    r.vy = r.vy > 0 ? left : -left;
+                }
+            }
+            // TryReverseOnBlock probes the centre and both end caps. A
+            // blocked step reverses the velocity without moving the rider.
+            int nextX = r.x + r.vx, nextY = r.y + r.vy;
+            if (!r.falling && (flags(nextX, nextY - 1) == 0x22 || flags(nextX + 24 * unit, nextY - 1) == 0x22 ||
+                               flags(nextX - 24 * unit, nextY - 1) == 0x22)) {
+                r.reverse = !r.reverse;
+                r.vx = -r.vx;
+                r.vy = -r.vy;
+                nextX = r.x;
+                nextY = r.y;
+            }
+            if (support) {
+                p.x += nextX - r.x;
+            }
+            r.x = nextX;
+            r.y = nextY;
+        }
+        if (support) {
+            p.y = r.y - 8 * unit;
+            riding = p.grounded = true;
+            p.vy = 2 * unit;
+            groundTimer = 0;
+            boardAngle = 0;
+            floorShape = flat;
+            r.travelling = true;
+        }
+    }
+}
+
+// RectLift and TriLift have alternating radii or unequal angular
+// intervals. Use their stop lines both for the landing and the carry.
+void Stage::advancePolygon(SquareLift &lift) {
+    const auto &hub = lift.hub;
+    const bool triangle = hub.shape == Course::Square::Triangle;
+    constexpr int stops[] = {0, 0x5555, 0xaaaa, 0x10000};
+    const int count = triangle ? 3 : 4;
+    auto angleAt = [&](int i) { return triangle ? stops[i] : i * 0x4000; };
+    auto edge = [&](int side) {
+        int angle = std::int16_t(lift.angle + angleAt(side));
+        auto [c, s] = fixedTurn(angle);
+        int half = triangle ? 24 : side % 2 ? 16 : 32;
+        int radius = triangle ? 13 : side % 2 ? 32 : 16;
+        return Line{hub.x * unit - half * c - radius * s, hub.y * unit + half * s - radius * c, 2 * half * c,
+                    2 * half * s, angle};
+    };
+    auto &p = player;
+    int distance = -1, side = 0;
+    if (!riding && p.vy >= 0 && std::abs(p.x - hub.x * unit) < 37 * unit && std::abs(p.y - hub.y * unit) < 45 * unit) {
+        for (int i = 0; i < count; ++i) {
+            distance = snapSloped(edge(i), p);
+            if (distance >= 0) {
+                side = i;
+                break;
+            }
+        }
+    }
+    if (lift.pause > 0) {
+        --lift.pause;
+    } else {
+        int target = hub.step > 0 ? 0x10000 : 0;
+        int current = (!lift.angle && hub.step < 0) ? 0x10000 : lift.angle;
+        for (int i = 1; i < count; ++i) {
+            int a = angleAt(i);
+            if (hub.step > 0 && a > current) {
+                target = std::min(target, a);
+            }
+            if (hub.step < 0 && a < current) {
+                target = std::max(target, a);
+            }
+        }
+        if (std::abs(target - current) <= std::abs(hub.step)) {
+            lift.angle = target;
+            lift.pause = hub.wait;
+        } else {
+            lift.angle += hub.step;
+        }
+        lift.turn = fixedTurn(lift.angle);
+    }
+    if (distance >= 0) {
+        auto line = edge(side);
+        auto [c, s] = fixedTurn(line.angle);
+        p.x = line.left + scaled(distance, c);
+        p.y = line.top - scaled(distance, s);
+        boardAngle = line.angle;
+        floorShape = boardShape(boardAngle);
+        riding = p.grounded = true;
+        p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+        groundTimer = 0;
+    }
+}
+
 void Stage::advanceSquares(int viewX, int viewY) {
     auto &p = player;
+    if (!rails.empty()) {
+        advanceRails(viewX);
+    }
     for (auto &lift : squares) {
-        auto [x, y, step, wait, flag] = lift.hub;
+        auto [x, y, step, wait, flag, shape] = lift.hub;
         if (flag && !(liftFlags & flag)) {
             if (lift.pause >= 0) {
                 lift.scale = std::max(0, lift.scale - 0x1c0);
@@ -7692,6 +7879,10 @@ void Stage::advanceSquares(int viewX, int viewY) {
             lift.wave += 0x1000;
             lift.amplitude = std::max(0, lift.amplitude - (lift.amplitude >> 4) - 0x80);
             lift.scale = unit - scaled(lift.amplitude, fixedTurn(lift.wave)[0]);
+        }
+        if (shape != Course::Square::Box) {
+            advancePolygon(lift);
+            continue;
         }
         // Four one-way edges share a single turn. During a pause
         // only the top edge can support the player. Skip even that
