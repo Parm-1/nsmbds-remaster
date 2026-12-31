@@ -4150,6 +4150,8 @@ struct Controls {
     static constexpr unsigned jumpingFishTicks = 3103;
     static constexpr unsigned vineRoomTicks = 3445;
     static Controls vineRoom(unsigned tick);
+    static constexpr unsigned brickRunTicks = 5120;
+    static Controls brickRun(unsigned tick);
     static constexpr unsigned pulseCapsTicks = 1901;
     static Controls pulseCaps(unsigned tick);
     static constexpr unsigned iceFieldsTicks = 3678;
@@ -4946,7 +4948,7 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Horizontal, Flipped };
+    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Horizontal, Flipped, Ceiling, Drop };
     Body body;
     bool red;
     int direction;
@@ -6159,6 +6161,7 @@ public:
     };
     std::vector<Button> sandButtons;
     std::uint8_t castleSwitches = 0; // one permanent switch per puzzle view
+    unsigned brickStep = 0, brickDelay = 0;
     bool blueActive = false;
     struct StairFade {
         unsigned step = 3, age = 0;

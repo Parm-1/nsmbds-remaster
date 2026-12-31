@@ -479,7 +479,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             continue;
         }
         bool local = e.door() ? e.x >= c.left && e.x < c.left + c.width && e.y >= c.top && e.y < c.top + c.height
-                              : e.view == c.viewId && e.pipe() != Pipe::None;
+                              : e.view == c.viewId &&
+                                    (e.pipe() != Pipe::None || (c.brickCourse() && !e.type && e.targetArea == 2));
         if (local) {
             c.passages.push_back(i);
         }
@@ -775,6 +776,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.waterSwitch.reset();
     c.dunes.clear();
     c.sandSwitches.clear();
+    c.bricks = {};
     c.blueTiles.clear();
     c.stairs = {};
     unsigned doorEvent = 0;
@@ -1133,7 +1135,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
-        if (c.winterHouse() && kind == 0xed && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.winterHouse() || c.brickCourse()) && kind == 0xed && !word(entry, 6) && !dword(entry, 8)) {
             c.broozers.push_back({x + 8, y + 16});
         }
         // Image-based BalloonTeresa. The large model and scripted
@@ -1456,6 +1458,27 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sandSwitches.push_back({{x, y, event}, bool(settings & 1), false, settings == 0x100000});
             } else if (kind == 0x123 && settings == 0x10000100 && event && event < 256) {
                 c.sandSwitches.push_back({{x, y - 16, event}, false, true});
+            }
+        }
+        if (c.brickCave()) {
+            auto &seq = c.bricks;
+            unsigned handles = word(entry, 6), settings = dword(entry, 8);
+            if (kind == 0x6b && handles && handles <= 64 && settings == 0x100000) {
+                c.sandSwitches.push_back({{x, y, handles}, false, false, true});
+            } else if (kind == 0x11e && !(settings & 0xffffff)) {
+                // FlagGate::TryInitOnCreate uses the high handle as
+                // the trigger and the low handle as the inclusive end.
+                seq.first = handles >> 8;
+                seq.last = handles & 255;
+                seq.period = (settings >> 24) * 10;
+            } else if (kind == 0xc5 && (settings & ~255u) == 0x10000100) {
+                // FlagTileRect fills the inverted, one-shot rectangles.
+                // Zero dimensions mean one cell. Only tile index 0 is used.
+                unsigned w = std::max(1u, (settings >> 4) & 15), h = std::max(1u, settings & 15);
+                require(handles && handles <= 64 && x / 16 + w <= std::size(t.cells[0]) &&
+                            y / 16 + h <= std::size(t.cells),
+                        "Invalid flag tile rectangle");
+                seq.steps.push_back({u16(x / 16), u16(y / 16), u8(w), u8(h), u8(handles)});
             }
         }
         if (c.pipeForest() && !word(entry, 6)) {
@@ -1829,7 +1852,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0x34 && c.lavaTower() && !word(entry, 6) && dword(entry, 8) == 3) {
             // Met starts upside down in its shell on the tower ledge.
-            c.koopas.push_back({x + 8, y + 16, false, false, false, false, true});
+            c.koopas.push_back({x + 8, y + 16, false, false, false, false, Course::KoopaSpawn::Shell});
+        }
+        if (kind == 0x34 && c.brickCave() && !word(entry, 6) && dword(entry, 8) <= 1) {
+            // Met::TryInitOnCreate moves ceiling bodies four pixels up.
+            bool ceiling = entry[8];
+            c.koopas.push_back({x + 8, y + (ceiling ? 12 : 16), false, false, false, false,
+                                ceiling ? Course::KoopaSpawn::Ceiling : Course::KoopaSpawn::Floor});
         }
         if ((kind == 0x35 || (kind == 0xc1 && (c.iceCastleHall() || c.spikeTower() || c.lavaTower()))) &&
             !word(entry, 6) && !dword(entry, 8)) {
@@ -1853,8 +1882,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
         if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
             (dword(entry, 8) <= 1 || walker || vertical || horizontal)) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal, false,
-                                accelerateLeft, faceRight});
+            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal,
+                                Course::KoopaSpawn::None, accelerateLeft, faceRight});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -1917,9 +1946,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() || c.vineRoom() ||
-        c.iceFields() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() ||
-        c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() ||
-        c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
+        c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() ||
+        c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() ||
+        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2131,6 +2160,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
     }
+    if (c.brickCave()) {
+        auto &seq = c.bricks;
+        static_assert(gTileValueTable[0x84] == Course::BrickSequence::tile);
+        require(seq.first && seq.last >= seq.first && seq.period && seq.steps.size() == seq.last - seq.first + 1 &&
+                    c.sandSwitches.size() == 1 && c.sandSwitches.front().event == seq.first,
+                "Invalid brick sequence");
+        std::ranges::sort(seq.steps, {}, &Course::BrickSequence::Rect::event);
+        for (unsigned i = 0; i < seq.steps.size(); ++i) {
+            require(seq.steps[i].event == seq.first + i, "Missing brick event");
+        }
+        writer.used.set(Course::BrickSequence::tile);
+    }
     // Switch blocks are actor records. Their brick is absent from the
     // tile layer until the actor is instantiated.
     for (auto &button : c.sandSwitches) {
@@ -2329,7 +2370,7 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
         if (room->address.area == area) {
             auto entry = room->find(id);
             if (entry && entry->view == room->viewId &&
-                (entry->acceptsPassage(door) ||
+                (entry->acceptsPassage(door) || (!door && room->brickCave() && !entry->type) ||
                  (!door && entry->type == 21 && room->vineRoom() && !room->entranceZones.empty()) ||
                  (!door && entry->type == 20 &&
                   (!room->entranceZones.empty() ||
@@ -2437,7 +2478,8 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             auto target = std::make_unique<Course>();
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
-            if (exit && exit->view == target->viewId && exit->acceptsPassage(door) &&
+            if (exit && exit->view == target->viewId &&
+                (exit->acceptsPassage(door) || (!door && target->brickCave() && !exit->type)) &&
                 (!arena || target->towerBoss || target->bridge) &&
                 (!stairwell || (target->ghostStairwell() && !exit->type)) &&
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&

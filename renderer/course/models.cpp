@@ -6391,9 +6391,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         // The current entry is displayed before the walking timer advances.
         unsigned age = k.age ? k.age - 1 : 0;
         if (k.buzzy) {
-            bool shell = k.phase != Phase::Walk && k.phase != Phase::Turn;
+            bool ceiling = k.phase == Phase::Ceiling;
+            bool shell = !ceiling && k.phase != Phase::Walk && k.phase != Phase::Turn;
             auto &draw = visible.emplace_back(shell ? buzzyShell : buzzyFrames[(age * 7 / 4) % buzzyFrames.size()]);
-            int tilt = shell ? 0x8000 : 0;
+            int tilt = shell || ceiling ? 0x8000 : 0;
             if (k.phase == Phase::Rest && k.age > 0x1ff - 96) {
                 tilt += ((0x1ff - k.age) & 2) ? -0xa00 : 0xa00;
             }

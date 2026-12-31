@@ -119,6 +119,12 @@ struct Course {
     bool pulseCourse() const {
         return address.world == 5 && address.course == 5 && address.area == 1;
     }
+    bool brickCourse() const {
+        return address.world == 5 && address.course == 7;
+    }
+    bool brickCave() const {
+        return brickCourse() && address.area == 2;
+    }
     bool iceFields() const {
         return address.world == 5 && address.course == 6 && address.area == 1;
     }
@@ -278,11 +284,11 @@ struct Course {
                skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() || mummyRoom() ||
                beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
-               iceHills() || pulseCourse() || vineRoom() || iceFields() || winterHouse() || iceCastleHall() ||
-               cliffCourse() || tideCourse() || pipeForest() || firebarCourse() || spinCliffs() || spinRiver() ||
-               tankHall() || tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() ||
-               graveyard() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
-               crusherTower() || snakeTower() || finalHall() || netArena() ||
+               iceHills() || pulseCourse() || vineRoom() || iceFields() || brickCourse() || winterHouse() ||
+               iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() || spinCliffs() ||
+               spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() || brothersCourse() ||
+               eruptionCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() ||
+               lavaTower() || crusherTower() || snakeTower() || finalHall() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -292,11 +298,11 @@ struct Course {
         return duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() || batteryHall() ||
                mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() || winterHouse() ||
-               cliffCourse() || tideCourse() || pipeForest() || firebarCourse() || spinCliffs() || spinRiver() ||
-               tankHall() || tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() ||
-               graveyard() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
-               finalHall() || peteyRoom();
+               frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() || brickCourse() ||
+               winterHouse() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() || spinCliffs() ||
+               spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() || brothersCourse() ||
+               eruptionCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() ||
+               snakeTower() || finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -608,6 +614,17 @@ struct Course {
         bool inverted;
         bool hidden = false, retracts = false, blue = false;
     };
+    // A single non-repeating FlagSequenceGate. The rectangles are
+    // stored in event order so each step touches only the next span.
+    struct BrickSequence {
+        struct Rect {
+            std::uint16_t column, row;
+            std::uint8_t width, height, event;
+        };
+        std::vector<Rect> steps;
+        unsigned first = 0, last = 0, period = 0;
+        static constexpr unsigned tile = 0x2b;
+    } bricks;
     std::vector<SandSwitch> sandSwitches;
     struct BlueTile {
         std::uint16_t column, row, normal, active;
@@ -941,7 +958,8 @@ struct Course {
         bool winged = false;
         bool vertical = false;
         bool horizontal = false;
-        bool buzzy = false;
+        enum Buzzy : std::uint8_t { None, Shell, Floor, Ceiling };
+        Buzzy buzzy = None;
         bool accelerateLeft = false, faceRight = false;
     };
     std::vector<KoopaSpawn> koopas;

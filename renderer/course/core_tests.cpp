@@ -12374,6 +12374,79 @@ static void pulseSurfaces() {
     }
 }
 
+static Address brickRoute(const Cartridge &cart) {
+    Level level(cart, {5, 7, 1});
+    CHECK(level.areas().size() == 3);
+    auto &cave = *level.areas()[1];
+    auto &seq = cave.bricks;
+    CHECK(cave.brickCave() && cave.checkpoint && cave.koopas.size() == 6 && cave.broozers.size() == 7);
+    CHECK(seq.steps.size() == 50 && seq.first == 1 && seq.last == 50 && seq.period == 30);
+    auto checkBridge = [&](unsigned filled) {
+        unsigned cells = 0;
+        for (const auto &rect : seq.steps) {
+            for (int y = rect.row; y < rect.row + rect.height; ++y) {
+                for (int x = rect.column; x < rect.column + rect.width; ++x) {
+                    CHECK(cave.terrain.cells[y][x] == (rect.event <= filled ? Course::BrickSequence::tile : 0));
+                    ++cells;
+                }
+            }
+        }
+        CHECK(cells == 86);
+    };
+    checkBridge(0);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    bool dropped = false, slid = false;
+    for (unsigned t = 1; t <= Controls::brickRunTicks; ++t) {
+        s.step(Controls::brickRun(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::brickRunTicks));
+        CHECK(s.transfers == (t < 288 ? 0u : t < 4403 ? 1u : 2u));
+        if (t >= 288 && t <= 361) {
+            CHECK(&s.room() == &cave && s.player.column() == 40 && s.player.row() == 288);
+        }
+        for (const auto &k : s.koopas) {
+            dropped |= k.buzzy && k.phase == Koopa::Phase::Drop;
+            slid |= k.buzzy && k.phase == Koopa::Phase::Slide;
+        }
+        if (t < 4403) {
+            unsigned expected = t < 2351 ? 0u : std::min(50u, 1 + (t - 2351) / 30);
+            CHECK(s.brickStep == expected);
+            if (t >= 2351 && t <= 3821) {
+                bool event = (t - 2351) % 30 == 0;
+                const auto &rect = seq.steps[expected - 1];
+                CHECK(s.dirty.size() == (event ? unsigned(rect.width * rect.height) : 0u));
+                if (event) {
+                    checkBridge(expected);
+                }
+            }
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(dropped && slid && s.room().goal && !s.room().goal->secret && s.room().viewId == 1);
+    CHECK(s.atCheckpoint() && !s.starCoinMask && s.coins == 5 && s.stomps == 1);
+    CHECK(s.player.column() == 1384 && s.player.row() == 784);
+    checkBridge(50);
+    s.restart();
+    checkBridge(0);
+    // Leave the switch early and run off the unfinished bridge.
+    // The checkpoint is in the cave. Undo the partial sequence there too.
+    for (unsigned t = 0; t < 2731; ++t) {
+        s.step(Controls::brickRun(t + (t >= 2530 ? 1313 : 0)));
+        s.dirty.clear();
+        if (t == 2529) {
+            checkBridge(6);
+        }
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && !s.dying() && &s.room() == &cave);
+    CHECK(s.player.column() == 2424 && s.player.row() == 368 && !s.brickStep && !s.sandButtons.front().spent);
+    checkBridge(0);
+    return level.start().address;
+}
+
 static Address pulseCapsRoute(const Cartridge &cart) {
     Level level(cart, {5, 5, 1});
     Stage s(level);
@@ -12991,6 +13064,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
     clears.push_back(spinRiverRoute(cart, false));
@@ -13025,7 +13099,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=7 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=8 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

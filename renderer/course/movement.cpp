@@ -629,6 +629,7 @@ void Stage::place(const Course::Entrance *entry) {
         sandButtons.front().revealed = course->terrain.cells[(at.y + 16) / 16][at.x / 16] != 0x50;
         sandButtons.front().spent = castleSwitches & (1u << course->viewId);
     }
+    brickStep = brickDelay = 0;
     blueActive = false;
     stairs = {};
     if (!course->stairs.cells.empty()) {
@@ -1624,6 +1625,22 @@ void Stage::advanceSand(const Body &before, bool lowering) {
             }
         }
     }
+    // The first rectangle follows the switch. AdvanceWriteFlagSequence
+    // emits each subsequent flag after a full period, even after the
+    // switch expires. Use the normal tile undo and Vulkan damage paths.
+    const auto &seq = course->bricks;
+    if (brickStep < seq.steps.size() && (brickStep ? !--brickDelay : events[seq.first])) {
+        if (!brickStep) {
+            sandButtons.front().spent = true;
+        }
+        const auto &rect = seq.steps[brickStep++];
+        brickDelay = seq.period;
+        for (int y = rect.row; y < rect.row + rect.height; ++y) {
+            for (int x = rect.column; x < rect.column + rect.width; ++x) {
+                replace(x * tileSize, y * tileSize, Course::BrickSequence::tile);
+            }
+        }
+    }
     // No flag uses bit zero. Both P Switches keep it asserted while
     // active. Rewrite only on transitions and preserve pickups and hits.
     if (!course->blueTiles.empty() && blueActive != events[0]) {
@@ -2331,7 +2348,7 @@ void Stage::transfer() {
     }
     bool swap = transit.swapScreens, bottom = transit.fromBottom;
     place(transit.exit);
-    if (changeRoom && slideDrop) {
+    if (changeRoom && (slideDrop || course->brickCave())) {
         transit.wait = transit.timing(*course).open;
     } else if ((swap || changeRoom) && transit.mouth != Pipe::None) {
         transit.swapScreens = swap;
@@ -4313,7 +4330,13 @@ void Stage::spawn(Course::ViewOrigin view) {
             if (p.buzzy) {
                 // Met::AdvanceUpsideDownUntilRecovered shares the 511
                 // tick countdown, gravity and kick rules of a resting shell.
-                koopas.push_back({{p.x * unit, p.y * unit}, false, left ? -1 : 1, Koopa::Phase::Rest});
+                using Spawn = Course::KoopaSpawn;
+                int direction = left ? -1 : 1;
+                auto phase = p.buzzy == Spawn::Shell     ? Koopa::Phase::Rest
+                             : p.buzzy == Spawn::Ceiling ? Koopa::Phase::Ceiling
+                                                         : Koopa::Phase::Walk;
+                int speed = p.buzzy == Spawn::Shell ? 0 : direction * 0x800;
+                koopas.push_back({{p.x * unit, p.y * unit, speed}, false, direction, phase});
                 koopas.back().buzzy = true;
                 continue;
             }
@@ -7062,6 +7085,72 @@ void Stage::selectHeightMushrooms(int viewX) {
     }
 }
 
+Controls Controls::brickRun(unsigned tick) {
+    static constexpr Run inputs[] = {{16, 1},
+                                     {72, 1, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {32, 1},
+                                     {16, -1},
+                                     {8, 1},
+                                     {203, 0, false, 1},
+                                     {70, 1},
+                                     {50, 1, true},
+                                     {10, 1},
+                                     {90, 1, true},
+                                     {10, 1},
+                                     {210, 1, true},
+                                     {20, -1},
+                                     {570, 1, true},
+                                     {10, 1},
+                                     {30, 1, true},
+                                     {30, -1, true},
+                                     {100, 1, true},
+                                     {10, 1},
+                                     {110, 1, true},
+                                     {10, 1},
+                                     {50, 1, true},
+                                     {10, -1, true},
+                                     {10, 1},
+                                     {70, 1, true},
+                                     {10, 1},
+                                     {40, 1, true},
+                                     {8, 1},
+                                     {104, 1, true},
+                                     {16, -1},
+                                     {24, 1},
+                                     {8, -1, true},
+                                     {32, 1},
+                                     {64, 1, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {24, 1},
+                                     {64, 1, true},
+                                     {32, -1, true},
+                                     {24, 0, true},
+                                     {16, -1},
+                                     {192, 0, true},
+                                     {1336, 0},
+                                     {24, 1},
+                                     {80, 1, true},
+                                     {8, 1},
+                                     {8, 1, true},
+                                     {24, 1},
+                                     {8, 1, true},
+                                     {40, 1},
+                                     {56, 1, true},
+                                     {8, -1, true},
+                                     {8, 0},
+                                     {48, 1, true},
+                                     {8, -1},
+                                     {110, 1, true},
+                                     {4, 1, false, -1},
+                                     {16, 1, true, -1},
+                                     {360, 1},
+                                     {467, 1, true}};
+    return sprint<inputs>(tick);
+}
+
 Controls Controls::vineRoom(unsigned tick) {
     static constexpr Run inputs[] = {{32, 1},
                                      {40, 1, true},
@@ -9306,7 +9395,9 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             k.age = 0;
             b.vx = speed;
         };
-        auto walk = [&] { set(Phase::Walk, gGroundVelocityXByDirection[k.direction < 0]); };
+        auto walk = [&] {
+            set(Phase::Walk, k.buzzy ? k.direction * 0x800 : gGroundVelocityXByDirection[k.direction < 0]);
+        };
         auto old = b;
         ++k.age;
         if (slipping && k.phase == Phase::Walk && std::abs(b.x - p.x) < 15 * unit && std::abs(b.y - p.y) < 16 * unit) {
@@ -9328,7 +9419,26 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             return b.row() > viewOrigin().y + 256 || b.column() < viewX - 64 || b.column() > viewX + 320;
         }
         bool onCap = false;
-        if (k.flying()) {
+        if (k.phase == Phase::Ceiling) {
+            // AdvanceMoveAlongCeiling probes the underside twelve pixels
+            // above the origin. At an edge turn back onto the last cell.
+            int next = b.x + b.vx;
+            if (!(flags(next, b.y - 12 * unit - 1) & solid) ||
+                (flags(next + k.direction * 6 * unit, b.y - 6 * unit) & solid)) {
+                k.direction = -k.direction;
+                b.vx = -b.vx;
+            } else {
+                b.x = next;
+                if (std::abs(b.x - p.x) < 64 * unit) {
+                    // StartSlideFromStriker drops the shell straight down.
+                    // The horizontal slide starts only on floor contact.
+                    k.direction = p.x < b.x ? -1 : 1;
+                    b.y += unit;
+                    b.vy = 0;
+                    set(Phase::Drop, 0);
+                }
+            }
+        } else if (k.flying()) {
             // Both speed cycles move before accelerating. The initial
             // hold starts halfway through a 48-tick leg.
             b.x += b.vx;
@@ -9433,7 +9543,11 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 k.direction = p.x < b.x ? -1 : 1;
                 walk();
             }
-        } else {
+        } else if (k.phase == Phase::Drop) {
+            if (b.grounded) {
+                set(Phase::Slide, k.direction * 0x1800);
+            }
+        } else if (k.phase == Phase::Slide) {
             k.direction = b.vx < 0 ? -1 : 1;
             // StartSlideFromStriker assigns the player's slot.
             // StarCoin::ReactToEnemyContact requires that owner, so a walking or
@@ -10888,7 +11002,7 @@ void Stage::step(Controls input) {
         runHeld = input.run;
         return;
     }
-    // A chute exit has a reveal but no pipe motion in the new room.
+    // Chutes and open shafts have a reveal without exit pipe motion.
     if (transit.wait && transit.mouth == Pipe::None) {
         --transit.wait;
         held = input.jump;
