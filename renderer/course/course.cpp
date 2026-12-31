@@ -725,7 +725,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.stones.push_back(stone);
             }
         }
-        if (c.tankHall() && !word(entry, 6)) {
+        if ((c.tankHall() || c.crusherTower() || c.crusherArena()) && !word(entry, 6)) {
             auto kind = word(entry, 0);
             if (kind == 0x47 || kind == 0x48 || kind == 0x129) {
                 auto settings = dword(entry, 8);
@@ -1029,7 +1029,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.iceHills() && kind == 0x59 && !word(entry, 6) && !dword(entry, 8)) {
             c.snails.push_back({x + 8, y + 16});
         }
-        if ((c.iceCave() || c.lavaTower()) && !word(entry, 6)) {
+        if ((c.iceCave() || c.lavaTower() || c.crusherTower()) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0xdb && !(param & ~0x31u)) {
                 // Store the contact on the tile boundary. The DS places
@@ -1041,8 +1041,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.jumpBoard = {x + 16, y + 16};
             }
         }
-        if ((c.wheelRoom() || c.iceCastleHall() || c.spikeTower()) && kind == 0x21 && !word(entry, 6) &&
-            !dword(entry, 8)) {
+        if ((c.wheelRoom() || c.iceCastleHall() || c.spikeTower() || c.crusherTower()) && kind == 0x21 &&
+            !word(entry, 6) && !dword(entry, 8)) {
             c.jumpBoard = {x + 8, y + 16};
         }
         if (c.wheelRoom() && kind == 0x7f && !word(entry, 6)) {
@@ -1364,7 +1364,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
-            if (fast || (settings == 0x111 && tiltArena) || (settings == 1 && c.lavaArena()) ||
+            if ((settings == 0x31 && c.crusherArena()) || fast || (settings == 0x111 && tiltArena) ||
+                (settings == 1 && c.lavaArena()) ||
                 (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
                 c.towerBoss = Course::TowerSpawn{x + 8, y + 16, (settings >> 8) & 15};
@@ -1562,7 +1563,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || !c.ropes.empty()) {
+        c.tankRoom() || c.graveyard() || c.crusherTower() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -1950,12 +1951,13 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
         }
         for (auto index : room.passages) {
             const auto &e = room.entrances[index];
-            bool arena =
-                e.door() && room.address.area == 1 &&
-                ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
-                                              (room.address.course == 8 && e.targetArea == 3))) ||
-                 (room.secondTower() && e.targetArea == 3) ||
-                 ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower()) && e.targetArea == 2));
+            bool arena = e.door() && room.address.area == 1 &&
+                         ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
+                                                       (room.address.course == 8 && e.targetArea == 3))) ||
+                          (room.secondTower() && e.targetArea == 3) ||
+                          ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
+                            room.crusherTower()) &&
+                           e.targetArea == 2));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&
                               e.targetArea == 2) ||

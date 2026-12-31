@@ -136,8 +136,7 @@ class Models {
     };
     std::unique_ptr<CloudModels> sky;
     std::array<g3::Actor, Stage::Door::opening> doorOpen{}, doorClose{};
-    struct Arena {
-        std::array<g3::Actor, Stage::Door::opening> open{}, close{};
+    struct BossPoses {
         std::array<g3::Actor, 9> intro{};
         std::array<g3::Actor, 10> run{}, recover{};
         std::array<g3::Actor, 7> hurt{};
@@ -147,7 +146,16 @@ class Models {
         g3::Actor flight{};
         g3::Actor pose(const TowerBoss &) const;
     };
+    struct Arena : BossPoses {
+        std::array<g3::Actor, Stage::Door::opening> open{}, close{};
+    };
+    struct MaskedBoss : BossPoses {
+        std::array<g3::Actor, 8> windup{};
+        std::array<g3::Actor, 7> hold{}, toss{};
+        g3::Actor pose(const TowerBoss &) const;
+    };
     std::unique_ptr<Arena> arena;
+    std::unique_ptr<MaskedBoss> maskedBoss;
     struct Bridge {
         std::array<g3::Actor, 3> button{};
         std::array<g3::Actor, 10> walk{};

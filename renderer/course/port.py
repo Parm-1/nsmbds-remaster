@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 2)):
+for world, slot, node in normal_course_order(last=(8, 9)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -304,13 +304,19 @@ for source, names in [(reactive,
                       (pumpkin, ['gKabochanAngleYTable', 'gKabochanAngleYPerCallByFacing']),
                       (junior, ['gKoopaJrRunSpeedPerCallOther', 'gKoopaJrSlowSpeedPerCallOther',
                                 'gKoopaJrRunVelocityXOtherLow', 'gKoopaJrRunVelocityXOtherMid',
-                                'gKoopaJrRunVelocityXOtherHigh', 'gKoopaJrGuardTimerStarts']),
+                                'gKoopaJrRunVelocityXOtherHigh', 'gKoopaJrGuardTimerStarts',
+                                'gKoopaJrAttackKind3Level0', 'gKoopaJrAttackKind3Level1', 'gKoopaJrAttackKind3Level2',
+                                'gKoopaJrAttackCountKind3', 'gKoopaJrRunSpeedPerCallKind03',
+                                'gKoopaJrSlowSpeedPerCallKind03', 'gKoopaJrRunVelocityXKind03Level0',
+                                'gKoopaJrRunVelocityXKind03Level1', 'gKoopaJrRunVelocityXKind03Level2',
+                                'gKoopaJrGuardSpeedPerCallKind03', 'gKoopaJrThrowFrameSpeeds', 'gKoopaJrJumpVelocityXKind03', 'gKoopaJrJumpVelocityY']),
                       ((root / 'src/ov010/content_object_value_tables.cpp').read_text(), ['gContentVelocityXBySide', 'gFastRunSpeedByFacing']),
                       ((root / 'src/ov010/projectile.cpp').read_text(), ['gSlotKindVelocityXs', 'gSlopeVelocityYs']),
                       (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       ((root / 'src/ov087/water_current.cpp').read_text(),
                        ['gPushByDistance', 'gParticleSwayOffsets', 'gParticleStartSpeedsVertical', 'gParticleStartOffsets']),
+                      (koopa, ['gVelocityXByKindAndDirection', 'gVelocityYByKind']),
                       (goal, ['gGoalFlagScores']),
                       (star, ['gStarCoinBitByIndex']),
                       ((root / 'src/ov010/slot_player_value_tables.cpp').read_text(),

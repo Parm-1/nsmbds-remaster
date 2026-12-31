@@ -8596,6 +8596,85 @@ static void conveyorContacts() {
     }
 }
 
+static Address crusherTowerRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{8, 9, 1});
+    if (linked) {
+        level.preloadNext(cart, 39);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::cisternRunTicks; ++t) {
+            if (Controls::startsNextCourse(t)) {
+                CHECK(s.cleared() && s.advance());
+            }
+            s.step(Controls::crusherTowerRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.advance());
+    }
+    std::optional<FrameChanges> changes;
+    const Course *prior = nullptr;
+    unsigned views = 0, skipped = 0, throws = 0, jumps = 0;
+    unsigned hash = 2166136261u;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    for (unsigned t = 0; t < Controls::crusherTowerTicks; ++t) {
+        s.step(linked ? Controls::crusherTowerRun(t + Controls::cisternRunTicks) : Controls::crusherTower(t));
+        CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::crusherTowerTicks));
+        const auto &room = s.room();
+        if (prior != &room) {
+            prior = &room;
+            CHECK(views < 2 && (views ? room.crusherArena() : room.crusherTower()));
+            CHECK(room.stones.size() == (views ? 2u : 15u));
+            ++views;
+            FrameChanges::enter(changes, room.terrain);
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+        auto &b = s.boss;
+        throws += b.phase == TowerBoss::Throw && !b.frame;
+        jumps += b.phase == TowerBoss::HighJump && !b.frame;
+        mix(b.phase);
+        mix(b.body.x);
+        mix(b.body.y);
+        mix(b.damage);
+        mix(s.koopas.size());
+        mix(s.starCoinMask);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(views == 2 && s.doors == 1 && !s.transfers && !s.sideExits && s.atCheckpoint());
+    CHECK(throws == 1 && jumps == 1 && skipped == 797 && hash == 0x4f73976eu);
+    CHECK(s.boss.masked && s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90);
+    CHECK(s.coins == (linked ? 94u : 22u) && s.extraLives == (linked ? 8u : 0u));
+    CHECK(!s.starCoinMask && s.completedStars == (linked ? 31u : 0u));
+    CHECK(!s.goal.points && s.goal.timeBonus == 19150 && s.stomps == 8);
+    return s.room().address;
+}
+
+static void crusherTowerRetry(const Cartridge &cart) {
+    Level level(cart, {8, 9, 1});
+    Stage s(level);
+    // Stand still through the first throw. The projectile must stay
+    // live through impact, then be discarded on a checkpoint restart.
+    for (unsigned t = 0; t < 5176; ++t) {
+        s.step(t < 5038 ? Controls::crusherTower(t) : Controls{0, true});
+        if (t == 5037) {
+            CHECK(s.boss.holdingShell() && s.koopas.empty());
+        } else if (t == 5043) {
+            CHECK(!s.boss.holdingShell() && s.koopas.size() == 1);
+        } else if (t == 5058) {
+            CHECK(s.dying() && s.deaths == 1);
+        }
+    }
+    CHECK(s.room().crusherTower() && s.atCheckpoint() && !s.dying() && s.deaths == 1);
+    CHECK(s.boss.phase == TowerBoss::Absent && s.koopas.empty());
+    CHECK(s.player.x == 792 * Body::unit && s.player.y == 1872 * Body::unit);
+}
+
 static Address cisternRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 2, 1});
     if (linked) {
@@ -10830,6 +10909,9 @@ static void courseCoverage(const Cartridge &cart) {
     cisternRoute(cart, false);
     clears.push_back(cisternRoute(cart, true));
     cisternRetry(cart);
+    crusherTowerRoute(cart, false);
+    clears.push_back(crusherTowerRoute(cart, true));
+    crusherTowerRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -10855,7 +10937,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=cistern-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=crusher-tower-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -11518,13 +11600,14 @@ constexpr unsigned boundaries[]{0,
                                 Controls::spinCliffsRunTicks,
                                 Controls::tankRunTicks,
                                 Controls::graveyardRunTicks,
-                                Controls::cisternRunTicks};
+                                Controls::cisternRunTicks,
+                                Controls::crusherTowerRunTicks};
 constexpr std::string_view sections[]{
-    "1-1",      "1-2",        "1-3",       "tower",       "1-4",         "1-5",       "castle", "2-1",
-    "2-2",      "2-3",        "2-4",       "wheels",      "blocks",      "drift",     "mummy",  "coast",
-    "skyway",   "tower3",     "lagoon",    "haunt",       "skipper",     "snow",      "frost",  "tower5",
-    "glide",    "manor",      "caps",      "petey",       "cliff",       "tide",      "tower6", "forest",
-    "firebars", "lava-tower", "whirlpool", "spin-cliffs", "tank-castle", "graveyard", "cistern"};
+    "1-1",      "1-2",        "1-3",       "tower",       "1-4",         "1-5",       "castle",  "2-1",
+    "2-2",      "2-3",        "2-4",       "wheels",      "blocks",      "drift",     "mummy",   "coast",
+    "skyway",   "tower3",     "lagoon",    "haunt",       "skipper",     "snow",      "frost",   "tower5",
+    "glide",    "manor",      "caps",      "petey",       "cliff",       "tide",      "tower6",  "forest",
+    "firebars", "lava-tower", "whirlpool", "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -11581,7 +11664,8 @@ constexpr CpuRoute spinCliffsReplay{"spin-cliffs-run", houseSections + 16, Contr
 constexpr CpuRoute tankReplay{"tank-castle-run", houseSections + 17, Controls::tankRun};
 constexpr CpuRoute graveyardReplay{"graveyard-run", houseSections + 18, Controls::graveyardRun};
 constexpr CpuRoute cisternReplay{"cistern-run", houseSections + 19, Controls::cisternRun};
-static_assert(cisternReplay.count == std::size(sections));
+constexpr CpuRoute crusherTowerReplay{"crusher-tower-run", houseSections + 20, Controls::crusherTowerRun};
+static_assert(crusherTowerReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -11661,6 +11745,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-tank-castle", tankReplay},
     {"--benchmark-graveyard", graveyardReplay},
     {"--benchmark-cistern", cisternReplay},
+    {"--benchmark-crusher-tower", crusherTowerReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -11740,7 +11825,12 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "cistern-run") {
+    if (route.name == "crusher-tower-run") {
+        CHECK(skipped == (prepare ? 16707u : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().crusherArena() && stage.doors == 1 && stage.completedStars == 31 && !stage.starCoinMask);
+        CHECK(stage.coins == 94 && stage.extraLives == 8 && stage.goal.timeBonus == 19150);
+    } else if (route.name == "cistern-run") {
         CHECK(skipped == (prepare ? 15910u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.course == 2 && stage.transfers == 6 && stage.completedStars == 31 &&
@@ -12204,7 +12294,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 39);
+    CHECK(progression.size() == 40);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -12223,7 +12313,8 @@ int main(int argc, char **argv) {
     CHECK(progression[35].world == 6 && progression[35].course == 6 && progression[35].node == 11);
     CHECK(progression[36].world == 6 && progression[36].course == 11 && progression[36].node == 12);
     CHECK(progression[37].world == 8 && progression[37].course == 1 && progression[37].node == 1);
-    CHECK(progression.back().world == 8 && progression.back().course == 2 && progression.back().node == 2);
+    CHECK(progression[38].world == 8 && progression[38].course == 2 && progression[38].node == 2);
+    CHECK(progression.back().world == 8 && progression.back().course == 9 && progression.back().node == 3);
     pacing();
     actorVertexTable();
     packedTiles();

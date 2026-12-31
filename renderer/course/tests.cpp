@@ -2837,6 +2837,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool crusher = mode == "--verify-crusher-tower" || mode == "--verify-crusher-tower-run";
     bool cistern = mode == "--verify-cistern" || mode == "--verify-cistern-run";
     bool allStars = mode == "--verify-graveyard-stars" || mode == "--verify-graveyard-stars-run";
     bool graveyard = allStars || mode == "--verify-graveyard" || mode == "--verify-graveyard-run";
@@ -2853,8 +2854,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool iceGate = mode == "--verify-ice-gate";
     bool shaft = mode == "--verify-shaft";
     bool tower5 = mode == "--verify-tower5" || mode == "--verify-tower5-run";
-    bool glide = cistern || graveyard || tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 ||
-                 tide || cliff || petey || caps || manor || tower5 || mode == "--verify-glide" ||
+    bool glide = crusher || cistern || graveyard || tank || spinCliffs || whirlpool || lavaTower || firebars ||
+                 forest || tower6 || tide || cliff || petey || caps || manor || tower5 || mode == "--verify-glide" ||
                  mode == "--verify-glide-run";
     bool frost = glide || mode == "--verify-frost" || mode == "--verify-frost-run";
     bool snow = frost || mode == "--verify-snow" || mode == "--verify-snow-run";
@@ -2884,7 +2885,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
     bool fenceRun =
-        mode == "--verify-cistern-run" || mode == "--verify-graveyard-stars-run" || mode == "--verify-graveyard-run" ||
+        mode == "--verify-crusher-tower-run" || mode == "--verify-cistern-run" ||
+        mode == "--verify-graveyard-stars-run" || mode == "--verify-graveyard-run" ||
         mode == "--verify-tank-castle-run" || mode == "--verify-spin-cliffs-run" || mode == "--verify-whirlpool-run" ||
         mode == "--verify-lava-tower-run" || mode == "--verify-firebars-run" || mode == "--verify-forest-run" ||
         mode == "--verify-tower6-run" || mode == "--verify-tide-run" || mode == "--verify-cliff-run" ||
@@ -2958,14 +2960,15 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     Cartridge cart(path);
     Level level(
         cart,
-        {(cistern || graveyard) && !fenceRun ? 8u
+        {(crusher || cistern || graveyard) && !fenceRun ? 8u
          : (tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff) && !fenceRun
              ? 6u
          : iceGate || shaft || (snow && !fenceRun)                                  ? 5u
          : shore || (treetops && !treetopsRun)                                      ? 3u
          : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                     : 1u,
-         cistern && !fenceRun                     ? 2u
+         crusher && !fenceRun                     ? 9u
+         : cistern && !fenceRun                   ? 2u
          : graveyard && !fenceRun                 ? 1u
          : tank && !fenceRun                      ? 11u
          : spinCliffs && !fenceRun                ? 6u
@@ -2997,7 +3000,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                   : 1u,
          shaft ? 2u : 1u});
     if (!isolated) {
-        level.preloadNext(cart, cistern       ? 38
+        level.preloadNext(cart, crusher       ? 39
+                                : cistern     ? 38
                                 : graveyard   ? 37
                                 : tank        ? 36
                                 : spinCliffs  ? 35
@@ -3065,7 +3069,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                            sharedMesh.actorVertexCount * (compact ? 16u : 20u));
     std::optional<FrameChanges> changes;
     unsigned skipped = 0;
-    auto ticks = cistern      ? (fenceRun ? Controls::cisternRunTicks : Controls::cisternTicks)
+    auto ticks = crusher      ? (fenceRun ? Controls::crusherTowerRunTicks : Controls::crusherTowerTicks)
+                 : cistern    ? (fenceRun ? Controls::cisternRunTicks : Controls::cisternTicks)
                  : allStars   ? (fenceRun ? Controls::graveyardStarsRunTicks : Controls::graveyardStarsTicks)
                  : graveyard  ? (fenceRun ? Controls::graveyardRunTicks : Controls::graveyardTicks)
                  : tank       ? (fenceRun ? Controls::tankRunTicks : Controls::tankTicks)
@@ -3157,7 +3162,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : summit     ? Controls::summitTicks
                  : third      ? Controls::canopyTicks
                               : Controls::relayTicks;
-    auto controls = cistern      ? (fenceRun ? Controls::cisternRun : Controls::cistern)
+    auto controls = crusher      ? (fenceRun ? Controls::crusherTowerRun : Controls::crusherTower)
+                    : cistern    ? (fenceRun ? Controls::cisternRun : Controls::cistern)
                     : allStars   ? (fenceRun ? Controls::graveyardStarsRun : Controls::graveyardStars)
                     : graveyard  ? (fenceRun ? Controls::graveyardRun : Controls::graveyard)
                     : tank       ? (fenceRun ? Controls::tankRun : Controls::tank)
@@ -3254,7 +3260,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
             CHECK(
                 stage.cleared() &&
                 stage.starCoinMask ==
-                    (i == Controls::graveyardRunTicks                                 ? 6u
+                    (i == Controls::cisternRunTicks                                   ? 0u
+                     : i == Controls::graveyardRunTicks                               ? 6u
                      : i == Controls::capsRunTicks                                    ? 4u
                      : (i == Controls::peteyRunTicks || i == Controls::glideRunTicks) ? 1u
                      : (i == Controls::lavaTowerRunTicks || i == Controls::firebarsRunTicks ||
@@ -3335,6 +3342,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (crusher) {
+        CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().crusherArena() && stage.boss.phase == TowerBoss::Gone && stage.boss.damage == 0x90);
+        CHECK(stage.doors == 1 && !stage.transfers && !stage.sideExits && stage.form == Form::Small);
+        CHECK(stage.player.column() == 424 && stage.player.row() == 432 && stage.stomps == 8);
+        CHECK(stage.coins == (fenceRun ? 94u : 22u) && stage.extraLives == (fenceRun ? 8u : 0u));
+        CHECK(!stage.starCoinMask && stage.completedStars == (fenceRun ? 31u : 0u));
+        CHECK(stage.goal.timeBonus == 19150 && !stage.goal.points);
     } else if (cistern) {
         CHECK(stage.cleared() && !stage.deaths && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && stage.room().viewId == 1 && stage.transfers == 6);
@@ -3906,6 +3921,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-manor-run",
     "--verify-caps",
     "--verify-caps-run",
+    "--verify-crusher-tower",
+    "--verify-crusher-tower-run",
     "--verify-cistern",
     "--verify-cistern-run",
     "--verify-graveyard-stars",

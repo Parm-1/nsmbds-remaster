@@ -378,7 +378,8 @@ struct Controls {
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
-               tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks;
+               tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
+               tick == cisternRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3283,6 +3284,80 @@ struct Controls {
             {514, 1, true}};
         return tick < 3087 ? sprint<descent>(tick) : sprint<ascent>(tick - 3087);
     }
+    // Crushers and a masked tower fight. Split at the upper
+    // door to keep the constant-time input index at one byte per tick.
+    static constexpr unsigned crusherTowerTicks = 6178, crusherTowerRunTicks = cisternRunTicks + crusherTowerTicks;
+    static Controls crusherTower(unsigned tick) {
+        static constexpr Run hall[] = {
+            {146, 0},       {35, 1},        {32, 1, true},  {6, -1},        {12, 1},        {24, 1, true},
+            {12, -1, true}, {6, 1},         {12, 1, true},  {6, 1},         {6, -1},        {12, 1, true},
+            {6, 1},         {36, -1},       {12, -1, true}, {12, 1, true},  {54, -1, true}, {6, 0},
+            {6, 1, true},   {12, -1},       {30, 0, true},  {6, -1, true},  {241, 0},       {50, -1, true},
+            {5, -1},        {20, 0, true},  {16, -1, true}, {24, 1},        {6, 0},         {36, -1, true},
+            {6, -1},        {24, -1, true}, {6, 1, true},   {12, -1},       {42, 0, true},  {42, 1, true},
+            {42, 0, true},  {38, -1, true}, {10, 1, true},  {15, 0, true},  {120, 0},       {40, 1},
+            {32, 1, true},  {30, -1},       {6, 1, true},   {6, 0, true},   {6, 1},         {90, 0, true},
+            {62, 0},        {60, -1, true}, {12, 1},        {12, 0},        {6, 0, true},   {12, -1, true},
+            {6, 0},         {18, -1, true}, {18, 1},        {36, -1, true}, {22, -1},       {35, 1, true},
+            {127, 0},       {6, 1},         {6, -1},        {18, -1, true}, {6, -1},        {6, 0, true},
+            {72, -1},       {24, 1, true},  {6, 1},         {18, 1, true},  {6, 1},         {6, -1},
+            {18, 1, true},  {6, 1},         {12, -1, true}, {12, 1},        {36, 1, true},  {6, 1},
+            {12, -1, true}, {12, 0},        {6, -1, true},  {12, 0},        {12, 1, true},  {42, 0},
+            {26, 1, true},  {5, 1},         {15, 1, true},  {5, 1},         {20, -1},       {15, -1, true},
+            {5, 1},         {20, 0},        {20, -1, true}, {5, 0},         {95, 1, true},  {6, 0, true},
+            {18, -1},       {24, 1, true},  {6, 1},         {24, 1, true},  {5, 0},         {10, -1, true},
+            {5, 0, true},   {5, -1},        {30, -1, true}, {5, 1},         {5, -1},        {5, 0, true},
+            {5, -1},        {10, -1, true}, {10, 0},        {10, 1, true},  {5, 1},         {10, -1, true},
+            {8, 1},         {8, 0},         {4, -1, true},  {4, 1, true},   {24, 0, true},  {4, 0},
+            {24, 0, true},  {20, 1},        {20, -1, true}, {24, 1, true},  {4, -1},        {16, 1, true},
+            {15, 1},        {5, -1},        {5, 1, true},   {5, 1},         {25, 1, true},  {5, 1},
+            {10, 1, true},  {15, -1},       {10, -1, true}, {15, -1},       {25, 0, true},  {20, -1},
+            {18, 1, true},  {6, 0, true},   {24, 1, true},  {6, 1},         {12, 1, true},  {6, 1},
+            {18, 0},        {6, -1, true},  {30, -1},       {6, 0, true},   {24, 1},        {6, 0},
+            {6, 1, true},   {30, 0},        {6, 0, true},   {36, -1, true}, {6, 0},         {24, 1, true},
+            {6, 1},         {12, 1, true},  {6, -1},        {6, 0},         {18, 1, true},  {18, 0, true},
+            {12, -1},       {6, -1, true},  {24, 1},        {18, -1},       {6, -1, true},  {30, -1},
+            {12, 1, true},  {18, 1},        {6, 1, true},   {30, 1},        {6, 1, true},   {30, -1, true},
+            {5, -1},        {40, 1, true},  {5, -1},        {5, 1, true},   {20, -1, true}, {5, 1},
+            {5, 0},         {25, 1},        {40, 1, true},  {5, 1},         {5, -1, true},  {5, 0},
+            {30, -1},       {17, 1, true},  {24, 0},        {18, -1, true}, {12, 1},        {6, 0, true},
+            {18, -1, true}, {24, 1, true},  {6, 1},         {12, 0, true},  {12, 1, true},  {12, 1},
+            {18, 1, true},  {12, 1},        {12, 0},        {6, 1, true},   {12, 1},        {50, -1},
+            {5, 0, true},   {45, -1},       {10, 1, true},  {40, 1},        {20, 1, true},  {81, 0},
+            {6, -1, true},  {36, -1},       {72, 0},        {30, -1},       {24, 0}};
+        static constexpr Run arena[] = {{366, 0, false, -1},
+                                        {68, 0},
+                                        {8, 1, true},
+                                        {243, 0},
+                                        {15, 1, true},
+                                        {30, -1},
+                                        {5, 1, true},
+                                        {10, 1},
+                                        {15, 0},
+                                        {5, 0, true},
+                                        {10, 0},
+                                        {15, -1},
+                                        {5, 0, true},
+                                        {5, -1},
+                                        {158, 0},
+                                        {4, 0, true},
+                                        {4, -1, true},
+                                        {24, -1},
+                                        {4, 0},
+                                        {4, 1, true},
+                                        {4, 1},
+                                        {4, 1, true},
+                                        {4, -1},
+                                        {186, 0},
+                                        {16, 1, true},
+                                        {12, 0, true},
+                                        {8, -1, true},
+                                        {593, 0}};
+        return tick < 4353 ? sprint<hall>(tick) : sprint<arena>(tick - 4353);
+    }
+    static Controls crusherTowerRun(unsigned tick) {
+        return tick < cisternRunTicks ? cisternRun(tick) : crusherTower(tick - cisternRunTicks);
+    }
     static Controls cisternRun(unsigned tick) {
         return tick < graveyardRunTicks ? graveyardRun(tick) : cistern(tick - graveyardRunTicks);
     }
@@ -4100,13 +4175,40 @@ struct TiltPlatform {
 };
 
 struct TowerBoss {
-    enum Phase { Absent, Intro, Ready, Leap, Run, Brake, Hurt, Guard, Rise, Defeat, Rest, Recover, Exit, Flight, Gone };
+    enum Phase {
+        Absent,
+        Intro,
+        Ready,
+        Leap,
+        Run,
+        Brake,
+        Hurt,
+        Guard,
+        Rise,
+        Defeat,
+        Rest,
+        Recover,
+        Exit,
+        Flight,
+        Gone,
+        Charge,
+        Throw,
+        HighJump,
+        Stunned
+    };
     Phase phase = Absent;
     Body body;
     unsigned frame = 0, damage = 0, contacts = 0, runTimer = 0;
     unsigned guardTicks = 0, wait = 0;
     int facing = -1, floor = 0, rebound = 0;
     unsigned turnSteps = 0;
+    unsigned attackIndex = 0;
+    // Windup finishes on tick 16. The third throw frame releases
+    // the shell at 1/2, 1 or 3/2 animation frames per tick.
+    bool holdingShell() const {
+        return (phase == Charge && frame >= 16) || (phase == Throw && frame * (damage / 0x30 + 1) < 6);
+    }
+    bool masked = false;
     bool leap = true;
     bool stomped = false, pounded = false;
     void start(Phase next) {

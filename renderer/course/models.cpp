@@ -1375,7 +1375,7 @@ void Cartridge::readWipe() {
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
-         fight = false;
+         fight = false, maskedFight = false;
     bool rollingShots = false;
     int maxBend = 0;
     unsigned batteryHeights = 0;
@@ -1448,7 +1448,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             if (room->waterSwitch) {
                 waterSwitch = room.get();
             }
-            fight |= room->towerBoss.has_value();
+            if (room->towerBoss) {
+                if (room->crusherArena()) {
+                    maskedFight = true;
+                } else {
+                    fight = true;
+                }
+            }
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
             peteyFight |= bool(room->peteyArena);
@@ -1528,11 +1534,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
                     !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->whirlpools.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
-                    room->heightMushrooms.size() + room->launchers.size() + 12 * room->posts.size() +
-                    room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    4 * room->growingBlocks.size() + room->barrelCenters.size() + room->crows.size() + batteryActors +
-                    room->bulletCapacity() + 3 * room->pendulum.has_value() + flames + room->skewers.size() +
+                    room->whirlpools.size() + room->walkers.size() + room->koopas.size() +
+                    (room->crusherArena() ? 12 : 0) + room->mushrooms.size() + room->heightMushrooms.size() +
+                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    room->stones.size() + room->dryBones.size() + 4 * room->growingBlocks.size() +
+                    room->barrelCenters.size() + room->crows.size() + batteryActors + room->bulletCapacity() +
+                    3 * room->pendulum.has_value() + flames + room->skewers.size() +
                     2 * room->tiltPlatform.has_value() + room->rollingLogs.size() + bool(room->poison) +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
                     5 * room->wheels.size() + room->jumpBoard.has_value() + room->shaftLift.has_value() +
@@ -2056,7 +2063,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight || tankFight) {
+    if (fight || maskedFight || bridgeFight || bossDoor || wormFight || waterFight || peteyFight || tankFight) {
         arena = std::make_unique<Arena>();
         auto data = unpack(cart.file(FILE_ENEMY_W_TOBIRA_B_NSBMD).subspan(4));
         Model panel(gpu, data, 0, 0x50000, 0xd000);
@@ -2079,18 +2086,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
-    if (fight || bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
+    if (fight || maskedFight || bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
         Model rival(gpu, cart.file(FILE_ENEMY_KOOPA_JR_NSBMD), 0, 0x51000, 0xe000);
         auto clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_NSBCA)}.at(20);
+        bool mask = false;
         auto sample = [&](unsigned clip, unsigned key) {
             Pose p(Pose::View::Walker);
             constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 7, 0, 10, 11, 0, 13, 14, 0, 0};
             p.animate(clips.item(clip), key, parent, true);
             rival.shape(p, 12, 0, 0);
-            // The unmasked visibility track selects joint 17. The
-            // bib disappears after the sixth frame of the guard clip.
+            // Visibility frames 0 and 1 select the bib and mask
+            // respectively. Frame 2 hides both inside the shell.
             if (clip != 19 || key < 6) {
-                rival.shape(p, 17, 2, 0);
+                rival.shape(p, mask ? 8 : 17, mask ? 1 : 2, 0);
             }
             return cache.append(p, 1.f);
         };
@@ -2100,15 +2108,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 frames[i] = sample(clip, (i * last + (frames.size() - 1) / 2) / (frames.size() - 1));
             }
         };
-        bake(arena->run, 7);
+        auto prepare = [&](BossPoses &poses) {
+            bake(poses.run, 7);
+            bake(poses.intro, 14);
+            bake(poses.hurt, 8);
+            bake(poses.guard, 19);
+            bake(poses.defeat, 12);
+            bake(poses.recover, 13);
+            bake(poses.launch, 15);
+            poses.flight = sample(16, 12);
+        };
         if (fight) {
-            bake(arena->intro, 14);
-            bake(arena->hurt, 8);
-            bake(arena->guard, 19);
-            bake(arena->defeat, 12);
-            bake(arena->recover, 13);
-            bake(arena->launch, 15);
-            arena->flight = sample(16, 12);
+            prepare(*arena);
+        } else if (bridgeFight || wormFight || waterFight || peteyFight || tankFight) {
+            bake(arena->run, 7);
+        }
+        if (maskedFight) {
+            mask = true;
+            maskedBoss = std::make_unique<MaskedBoss>();
+            prepare(*maskedBoss);
+            bake(maskedBoss->windup, 5);
+            bake(maskedBoss->hold, 6);
+            bake(maskedBoss->toss, 4);
         }
     }
     if (wormFight) {
@@ -3480,7 +3501,23 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     }
     gpu.loadActors(cache.vertices, cache.indices, cache.poses);
 }
-g3::Actor Models::Arena::pose(const TowerBoss &boss) const {
+g3::Actor Models::MaskedBoss::pose(const TowerBoss &boss) const {
+    unsigned t = boss.frame;
+    switch (boss.phase) {
+        case TowerBoss::Charge:
+            return t < 16 ? windup[t / 2] : hold[((t - 16) / 6) % hold.size()];
+        case TowerBoss::Throw:
+            return toss[std::min(6u, t * (boss.damage / 0x30 + 1) / 4)];
+        case TowerBoss::HighJump:
+            return flight;
+        case TowerBoss::Stunned:
+            return hurt.back();
+        default:
+            return BossPoses::pose(boss);
+    }
+}
+
+g3::Actor Models::BossPoses::pose(const TowerBoss &boss) const {
     using B = TowerBoss;
     unsigned t = boss.frame;
     switch (boss.phase) {
@@ -4357,7 +4394,12 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.turn = stage.tilt.turn;
         }
         if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
-            add(arena->pose(boss), boss.body, boss.facing, 0.46f, 32);
+            auto draw = boss.masked ? maskedBoss->pose(boss) : arena->pose(boss);
+            add(draw, boss.body, boss.facing, 0.46f, 32);
+            if (boss.holdingShell()) {
+                add(koopa[koopaSpin[0]], {boss.body.x + boss.facing * 12 * Body::unit, boss.body.y - 22 * Body::unit},
+                    boss.facing, 0.4f);
+            }
             if (boss.phase == TowerBoss::Rest) {
                 pose = character.celebrate[std::min(4u, boss.frame / 30)];
             }

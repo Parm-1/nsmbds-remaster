@@ -414,7 +414,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
-    roomRules.spikeFloor = course->secondTower() || course->tiltPlatform.has_value();
+    roomRules.spikeFloor =
+        course->crusherTower() || course->crusherArena() || course->secondTower() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera =
@@ -471,6 +472,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (auto spawn = course->towerBoss) {
         boss.start(TowerBoss::Intro);
+        boss.masked = course->crusherArena();
         boss.floor = spawn->y * unit;
         boss.body = {spawn->x * unit, boss.floor};
         player.vy = 1;
@@ -600,7 +602,7 @@ void Stage::place(const Course::Entrance *entry) {
     submergedDeath = false;
     enemies.clear();
     koopas.clear();
-    koopas.reserve(course->koopas.size());
+    koopas.reserve(boss.masked ? 11 : course->koopas.size());
     nextKoopa = recovery = 0;
     bumps.clear();
     items.clear();
@@ -8966,7 +8968,7 @@ void Stage::die() {
     player.grounded = false;
 }
 
-// Single-player unmasked tower fights. Keep the boss in course
+// Single-player tower fights. Keep the boss in course
 // coordinates, including during the out-of-view escape jump.
 void Stage::advanceBoss(int oldX, int oldY, bool diving) {
     using B = TowerBoss;
@@ -8991,6 +8993,45 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
     unsigned level = std::min(b.damage / 0x30, 2u);
     // GetNearestHorizontalSignBit compares integer-pixel positions.
     int toward = p.column() < a.column() ? -1 : 1;
+    // KoopaJr::TryStartAttack checks for a nearby airborne player before
+    // choosing an attack. The projectile remains live if a guard interrupts it.
+    auto release = [&] {
+        int vx = gVelocityXByKindAndDirection[level * 2 + (b.facing < 0)];
+        koopas.push_back({{a.x + b.facing * 12 * unit, a.y - 22 * unit, vx, -gVelocityYByKind[level]},
+                          false,
+                          b.facing,
+                          Koopa::Phase::Slide});
+        b.wait = 16;
+    };
+    if (b.masked) {
+        if (b.wait) {
+            --b.wait;
+        }
+        if (b.phase != B::Hurt && b.phase != B::Defeat && b.phase != B::Stunned && !b.wait) {
+            // A kicked shell knocks the masked boss up, then exposes
+            // him to stomps for the 0x100-frame stun interval.
+            auto hit = std::ranges::find_if(koopas, [&](const Koopa &k) {
+                return k.phase == Koopa::Phase::Slide && std::abs(k.body.x - a.x) < 19 * unit &&
+                       std::abs(k.body.y - a.y + 6 * unit) < 21 * unit;
+            });
+            if (hit != koopas.end()) {
+                koopas.erase(hit);
+                b.start(B::Stunned);
+                a.vx = 0;
+                a.vy = -0x3000;
+            }
+        }
+        if (!p.grounded && std::abs(p.column() - a.column()) <= 32 &&
+            (b.phase == B::Ready || b.phase == B::Charge || b.phase == B::Throw || b.phase == B::Run ||
+             b.phase == B::Brake)) {
+            if (b.holdingShell()) {
+                release();
+                b.wait = 28;
+            }
+            b.guardTicks = gKoopaJrGuardTimerStarts[level];
+            b.start(B::Guard);
+        }
+    }
     ++b.frame;
     switch (b.phase) {
         case B::Ready:
@@ -9002,12 +9043,66 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                     b.turnSteps = 8;
                 }
                 --b.turnSteps;
+            } else if (b.masked) {
+                if (b.runTimer) {
+                    --b.runTimer;
+                    break;
+                }
+                static constexpr const u16 *patterns[] = {gKoopaJrAttackKind3Level0, gKoopaJrAttackKind3Level1,
+                                                          gKoopaJrAttackKind3Level2};
+                unsigned attack = patterns[level][b.attackIndex++];
+                if (b.attackIndex >= gKoopaJrAttackCountKind3[level]) {
+                    b.attackIndex = 0;
+                }
+                if (attack == 2 && koopas.size() < 11) {
+                    b.start(B::Charge);
+                } else if (attack == 3) {
+                    b.start(B::HighJump);
+                    a.vx = gKoopaJrJumpVelocityXKind03[b.facing < 0];
+                    a.vy = -gKoopaJrJumpVelocityY[3];
+                } else {
+                    b.start(B::Leap);
+                    a.vy = -0x3000;
+                }
             } else if (b.leap) {
                 b.start(B::Leap);
                 a.vy = -0x3000;
                 b.leap = false;
             } else {
                 run();
+            }
+            break;
+        case B::Charge:
+            // Eight frames of windup at half speed, then a 0x40 tick hold.
+            if (b.frame == 16 + 0x40) {
+                b.start(B::Throw);
+            }
+            break;
+        case B::Throw: {
+            unsigned step = gKoopaJrThrowFrameSpeeds[level];
+            unsigned pos = b.frame * step;
+            if (pos >= 0x3000 && pos - step < 0x3000) {
+                release();
+            }
+            if (pos >= 14 * unit) {
+                b.start(B::Ready);
+                b.runTimer = 0x40;
+            }
+            break;
+        }
+        case B::HighJump:
+            a.x = std::clamp(a.x + a.vx, (course->left + 72) * unit, (course->left + course->width - 72) * unit);
+            if (fall()) {
+                a.vx = 0;
+                b.start(B::Ready);
+                b.runTimer = 0x20;
+            }
+            break;
+        case B::Stunned:
+            fall();
+            if (b.frame >= 0x100) {
+                b.start(B::Ready);
+                b.runTimer = 0x20;
             }
             break;
         case B::Leap:
@@ -9028,12 +9123,17 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                                                         gKoopaJrRunVelocityXOtherHigh};
                 unsigned mode = course->towerBoss->runSpeed;
                 unsigned speed = mode == 0 ? level / 2 : std::min(mode, level);
-                target = speeds[speed][toward < 0];
+                static constexpr const s32 *masked[] = {gKoopaJrRunVelocityXKind03Level0,
+                                                        gKoopaJrRunVelocityXKind03Level1,
+                                                        gKoopaJrRunVelocityXKind03Level2};
+                target = (b.masked ? masked[level] : speeds[speed])[toward < 0];
             }
             if (!running && b.turnSteps) {
                 --b.turnSteps;
             }
-            int step = running ? gKoopaJrRunSpeedPerCallOther[level] : gKoopaJrSlowSpeedPerCallOther[level];
+            int step = b.masked
+                           ? (running ? gKoopaJrRunSpeedPerCallKind03[level] : gKoopaJrSlowSpeedPerCallKind03[level])
+                           : (running ? gKoopaJrRunSpeedPerCallOther[level] : gKoopaJrSlowSpeedPerCallOther[level]);
             a.vx += std::clamp(target - a.vx, -step, step);
             a.x += a.vx;
             int left = (course->left + 22) * unit, right = (course->left + course->width - 22) * unit;
@@ -9047,10 +9147,14 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                 a.vx = 0;
                 b.turnSteps = 8;
             }
-            if (running && (b.turnSteps || !--b.runTimer)) {
+            if (running && b.masked && a.vx == target) {
+                b.guardTicks = gKoopaJrGuardTimerStarts[level];
+                b.start(B::Guard);
+            } else if (running && (b.turnSteps || !--b.runTimer)) {
                 b.start(B::Brake);
             } else if (!running && !a.vx) {
                 b.start(B::Ready);
+                b.runTimer = 0x20;
             }
             break;
         }
@@ -9071,7 +9175,12 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             }
             return;
         case B::Guard:
-            if (b.frame >= b.guardTicks) {
+            if (b.masked && a.vx) {
+                int brake = gKoopaJrGuardSpeedPerCallKind03[level];
+                a.vx -= std::clamp(a.vx, -brake, brake);
+                a.x = std::clamp(a.x + a.vx, (course->left + 72) * unit, (course->left + course->width - 72) * unit);
+            }
+            if (b.frame >= b.guardTicks && (!b.masked || b.frame >= 16)) {
                 b.start(B::Rise);
             }
             break;
@@ -9083,6 +9192,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                 b.start(B::Guard);
             } else if (b.frame == 16) {
                 b.start(B::Ready);
+                b.runTimer = 0x20;
                 b.leap = true;
             }
             break;
@@ -9109,6 +9219,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
     };
     auto defeat = [&] {
         b.start(B::Defeat);
+        b.wait = 0;
         a.vx = 0;
         a.vy = -0x6000;
     };
@@ -9128,12 +9239,22 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
     if (b.phase == B::Defeat || !hit(p.x, p.y - rect.y, rect.halfWidth, rect.halfHeight)) {
         return;
     }
-    if (!b.shielded() && p.vy >= 0 && oldY <= a.y - 20 * unit && !p.grounded) {
+    // ResolveContactKindZeroOrThree accepts a stomp during a jump,
+    // stun or the first five animation frames of a guard.
+    bool exposed = b.masked ? b.phase == B::Leap || b.phase == B::HighJump || b.phase == B::Stunned ||
+                                  (b.phase == B::Guard && b.frame <= (level == 2 ? 5u : 10u)) ||
+                                  (b.phase == B::Rise && b.frame >= 12)
+                            : !b.shielded();
+    // A guarded shell is only 0xea00 fixed-point units high. The standing
+    // threshold would reject even a clean descent across its top.
+    int head = b.shielded() ? 0xea00 : 20 * unit;
+    if (exposed && p.vy >= 0 && oldY <= a.y - head && !p.grounded) {
         ++stomps;
         jumping = false;
         groundTimer = jumpChain = 0;
         a.vx = 0;
         // Mixing a stomp and a ground pound is enough in either order.
+        b.attackIndex = 0;
         b.pounded |= diving;
         b.stomped |= !diving;
         b.damage = b.pounded && b.stomped ? 0x90 : b.damage + (diving ? 0x48 : 0x30);
@@ -9149,7 +9270,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             b.rebound = p.vx >> 2;
             b.start(B::Hurt);
         }
-    } else if (!protection && !star) {
+    } else if (b.phase != B::Stunned && !protection && !star) {
         if (form == Form::Small) {
             die();
         } else {
@@ -9286,7 +9407,7 @@ void Stage::swim(Controls input, bool pressed) {
 
 // Return true when a scripted sequence consumes this entire update.
 bool Stage::advanceEncounter(Controls input) {
-    if (boss.phase >= TowerBoss::Rest) {
+    if (boss.phase >= TowerBoss::Rest && boss.phase <= TowerBoss::Gone) {
         finishTower();
         return true;
     }

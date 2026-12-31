@@ -24,7 +24,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**39 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and two in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 47 courses remain unverified.
+**40 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and three in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 46 courses remain unverified.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
@@ -46,7 +46,9 @@ In [World 6-3](renderer/course/README.md#world-6-3-rolling-logs), take the pipes
 
 [World 6 Castle](renderer/course/README.md#world-6-castle-monty-tank) follows 6-6. Start with `--play --course 6-11` to cross the lava, climb the shaft and fight Monty Tank. The `tank-castle` replay collects the second Star Coin and the key. The linked replay reaches the same ending from World 1-1 in 167,330 ticks.
 
-[World 8-2](renderer/course/README.md#world-8-2-cistern) is the latest verified clear. Use `--play --course 8-2` to swim through the caves, trigger timed water switches and cross the floating barrels. The `cistern-run` replay reaches the flag from World 1-1 in 174,804 ticks with 31 Star Coins. It takes the normal exit without collecting the Star Coins in 8-2.
+The [first World 8 Tower](renderer/course/README.md#world-8-first-tower) is the latest verified clear. Use `--play --course 8-9` to climb past the crushers and fight masked Bowser Jr. The `crusher-tower-run` replay starts in World 1-1 and completes 40 courses in 180,982 ticks with 31 Star Coins.
+
+For [World 8-2](renderer/course/README.md#world-8-2-cistern), use `--play --course 8-2` to swim through the caves, trigger timed water switches and cross the floating barrels. The `cistern-run` replay reaches the flag from World 1-1 in 174,804 ticks with 31 Star Coins. It takes the normal exit without collecting the Star Coins in 8-2.
 
 [World 8-1](renderer/course/README.md#world-8-1-graveyard) has two verified routes. The linked route collects the second and third Star Coins there. Use `graveyard-stars` to visit the upper room and collect all three, or `graveyard-stars-run` to finish the first 38 courses with 32 Star Coins.
 
@@ -239,6 +241,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`graveyard-stars-run`](renderer/course/README.md#world-8-1-graveyard) | World 1-1 through 38 native clears with 32 Star Coins | 169,896 |
 | [`cistern`](renderer/course/README.md#world-8-2-cistern) | World 8-2 through the normal flag | 5,492 |
 | [`cistern-run`](renderer/course/README.md#world-8-2-cistern) | World 1-1 through 39 native clears | 174,804 |
+| [`crusher-tower`](renderer/course/README.md#world-8-first-tower) | First World 8 Tower through the masked boss fight | 6,178 |
+| [`crusher-tower-run`](renderer/course/README.md#world-8-first-tower) | World 1-1 through 40 native clears | 180,982 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |
