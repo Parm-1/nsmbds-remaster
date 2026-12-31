@@ -43,6 +43,20 @@ for name, coins, lives, stars in [('tank-castle', '26', '0', '1'), ('tank-castle
         raise AssertionError('Accepted an incomplete castle stomp count')
 
 
+# The burner replay stops at the first Star Coin, after two stomps.
+castle = dict(player='40,1744', coins='6', stomps='2', deaths='0', form='super', bonus_lives='0',
+              cleared='0', final_course='8-12', final_area='1', final_view='5', doors='5',
+              star_mask='1', seconds='723', time_bonus='0')
+assert check_course_result('burner', castle)[-2:] == ('723', '0')
+for changed in (dict(stomps='0'), dict(star_mask='0'), dict(cleared='1')):
+    try:
+        check_course_result('burner', dict(castle, **changed))
+    except SystemExit as error:
+        assert 'Unexpected' in str(error)
+    else:
+        raise AssertionError('Accepted an incorrect burner replay result')
+
+
 # A ratio of medians would show a decrease here, even though most
 # pairs took longer. Keep the original pairings and exclude ties from wins.
 assert paired_times([1, 8, 16], [2, 12, 4]) == (0.5, 1)

@@ -460,7 +460,7 @@ def check_course_result(route, fields):
     }
     if route == 'burner':
         state += tuple(fields[k] for k in ('doors', 'final_course', 'final_area', 'final_view', 'cleared', 'star_mask'))
-        if state != ('40,1744', '6', '0', '0', 'super', '0', '5', '8-12', '1', '5', '0', '1'):
+        if state != ('40,1744', '6', '2', '0', 'super', '0', '5', '8-12', '1', '5', '0', '1'):
             raise SystemExit('Unexpected final castle burner hall result')
     if route == 'mirror':
         state += tuple(fields[k] for k in ('doors', 'final_course', 'final_area', 'final_view', 'cleared'))
