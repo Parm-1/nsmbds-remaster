@@ -4148,6 +4148,8 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned sharkTicks = 5518;
+    static Controls sharks(unsigned tick);
     static constexpr unsigned striderTicks = 3656;
     static Controls striders(unsigned tick);
     static Controls jumpingFish(unsigned tick);
@@ -5961,6 +5963,23 @@ public:
             return clip == Swim ? age % 80 : clip == Chase ? (age / 2) % 80 : clip == Idle ? (age / 2) % 40 : age / 2;
         }
     };
+    struct Shark {
+        enum Motion { Swing, Straight, Tilt };
+        static constexpr unsigned frames = 51;
+        Body body;
+        Motion motion;
+        int sign;
+        unsigned age = 0;
+        int angle = 0, frame = 0, animationSpeed = 0x2000;
+        bool descending = false;
+        void advance();
+    };
+    struct SharkCreator {
+        unsigned timer = 0, pairs = 0;
+    };
+    std::vector<SharkCreator> sharkCreators;
+    std::vector<Shark> sharks;
+    size_t nextAmbush = 0;
     std::vector<Moray> morays;
     struct Bumper {
         int sx = Body::unit, sy = Body::unit, speed = 0x20, limit = 0x1200;
@@ -5977,6 +5996,8 @@ public:
         int column = -1, row = -1;
         bool chasing = false;
     } pursuit;
+    void advanceBumpers(int left);
+    void advanceSharks(int left, int top);
     void advanceMorays(int left, int top);
     std::vector<Fish> fish;
     // Root positions never move. Only store the tick at which each

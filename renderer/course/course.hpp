@@ -185,6 +185,9 @@ struct Course {
     bool pipeMaze() const {
         return address.world == 3 && address.course == 5;
     }
+    bool sharkCourse() const {
+        return address.world == 1 && address.course == 6;
+    }
     bool striderCourse() const {
         return address.world == 3 && address.course == 4;
     }
@@ -216,8 +219,8 @@ struct Course {
         return address.world == 8 && address.course == 3;
     }
     bool beachCourse() const {
-        return striderCourse() || jumpingFishCourse() || coastCourse() || reefCourse() || whirlpoolCourse() ||
-               morayCourse();
+        return sharkCourse() || striderCourse() || jumpingFishCourse() || coastCourse() || reefCourse() ||
+               whirlpoolCourse() || morayCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -644,13 +647,19 @@ struct Course {
         std::vector<SpawnZone> zones;
     };
     std::shared_ptr<const WebRoom> webs;
+    std::vector<Spawn> bumpers;
+    std::vector<SpawnZone> sharkZones;
+    std::vector<int> sharkAmbushes;
+    size_t sharkCapacity() const {
+        // Allow six pairs per creator, plus the four independent ambushes.
+        return sharkZones.size() * 12 + sharkAmbushes.size();
+    }
     struct MorayRoom {
         struct Eel {
             int x, y;
             bool ambush, left, patrol;
         };
         std::vector<Eel> eels;
-        std::vector<Spawn> bumpers;
         SpawnZone zone{};
         Spawn home{};
         struct Joints {

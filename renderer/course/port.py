@@ -351,6 +351,18 @@ for source, actor_tables in [('gasagoso', ('NearRangeByIndex', 'FastTargetSpeedB
         scuttle.append('constexpr ' + select(actor, rf'^const ((?:s32|u16) g{table}\[\d+\] = [^;]+;)'))
 Path(sys.argv[1]).with_name('scuttlebug.inc').write_text('\n'.join(scuttle) + '\n')
 
+shark = (root / 'src/ov078/hojiro.cpp').read_text()
+creator = (root / 'src/ov078/hojiro_creator.cpp').read_text()
+swim = [line for line in parts if line.startswith('constexpr BoundsRect gPowerBoundsRect')]
+for source, names in [(creator, ('ChildStartYByRow', 'SecondChildOffsetYByRow', 'CreateTimerValues')),
+                      (shark, ('HojiroStartVelocityXKind0ByFacing', 'HojiroStartVelocityXKind1ByFacing',
+                               'HojiroStartVelocityXKind2ByFacing', 'AccelerateStartVelocityXKind0',
+                               'AccelerateStartVelocityXKind1', 'AccelerateStartVelocityXOtherKind',
+                               'AngleZLimitByMoveKind', 'AngleZPerCallByMoveKind'))]:
+    for name in names:
+        swim.append('constexpr ' + select(source, rf'^const ([su]\d+ g{name}\[\d+\] = [^;]+;)'))
+Path(sys.argv[1]).with_name('shark.inc').write_text('\n'.join(swim) + '\n')
+
 moray = (root / 'src/ov079/moray.cpp').read_text()
 motion = [line for line in parts if line.startswith('constexpr BoundsRect gPowerBoundsRect')]
 for name in ('StartOffsetX', 'MoveVelocity', 'ChaseVelocitySpeedKindZero',

@@ -74,15 +74,14 @@ void Stage::Bumper::advance() {
     }
 }
 
-void Stage::advanceMorays(int left, int top) {
-    const auto &room = *course->morays;
+void Stage::advanceBumpers(int left) {
     auto &q = pursuit;
     int px = player.x, py = player.y;
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     int center = py - box.y;
-    // The nine WAwa bumpers have fixed centres. Advance just the
+    // The WAwa bumpers have fixed centres. Advance just the
     // visible interval, including the radius at both edges.
-    auto &pads = room.bumpers;
+    auto &pads = course->bumpers;
     while (q.first && pads[q.first - 1].x >= left - 40) {
         --q.first;
     }
@@ -117,6 +116,14 @@ void Stage::advanceMorays(int left, int top) {
         q.lock = b.timer = 64;
         b.limit = 0x1300;
     }
+}
+
+void Stage::advanceMorays(int left, int top) {
+    const auto &room = *course->morays;
+    auto &q = pursuit;
+    int px = player.x, py = player.y;
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    int center = py - box.y;
     if (!q.chasing) {
         const auto &r = room.zone;
         if (px >= r.left * unit && px <= r.right * unit && py >= r.top * unit && py <= r.bottom * unit) {

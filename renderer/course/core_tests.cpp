@@ -1077,6 +1077,82 @@ static void underwaterContacts() {
     CHECK(s.dying());
 }
 
+static void sharkContacts() {
+    using S = Stage::Shark;
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 768;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->underwater = true;
+    room->sharkZones.push_back({0, 0, 96, 192, 0});
+    Stage s(*room);
+    CHECK(s.camera().x == 0);
+    s.step({});
+    CHECK(s.sharks.size() == 2 && s.sharkCreators[0].timer == 240);
+    auto &first = s.sharks[0];
+    auto &second = s.sharks[1];
+    CHECK(first.body.column() == 303 && second.body.column() == 318);
+    CHECK(std::abs(first.body.row() - second.body.row()) == 96);
+    CHECK(second.motion == S::Straight && second.body.vx == -0x1f80);
+    s.player.x = 120 * u;
+    s.step({});
+    CHECK(s.sharkCreators[0].timer == 240 && second.age == 2);
+    for (unsigned i = 2; i < 64; ++i) {
+        second.advance();
+    }
+    CHECK(!second.body.vx && second.body.x == 257 * u);
+    for (unsigned i = 0; i < 16; ++i) {
+        second.advance();
+    }
+    CHECK(second.body.vx == -3 * u && second.body.x == 257 * u);
+    second.advance();
+    CHECK(second.body.x == 254 * u && second.body.vx == -0x2f80);
+
+    // Kind 3 enters on the opposite half of the screen from the player.
+    room->sharkZones.clear();
+    room->sharkAmbushes = {224};
+    s.restart();
+    s.player.y = 144 * u;
+    s.step({});
+    CHECK(s.sharks.size() == 1 && s.sharks.front().sign == 1 && s.sharks.front().body.row() == 48);
+    s.restart();
+    s.step({});
+    CHECK(s.sharks.size() == 1 && s.sharks.front().body.row() == 176);
+    // Hit the nose outside the main body rectangle.
+    s.sharks.front().body = {s.player.x - 35 * u, s.player.y + 4 * u, 0x2800};
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    s.step({});
+    s.sharks.front().body = {s.player.x, s.player.y, 0x2800};
+    s.star = 30;
+    s.step({});
+    CHECK(!s.dying() && s.sharks.empty());
+
+    // An underwater P Switch toggles the affected cells once. The
+    // same room also supports bumpers without a moray chase.
+    room->sharkAmbushes.clear();
+    room->bumpers.push_back({176, 96});
+    room->sandSwitches.push_back({{64, 48, 0}, true, false, true, true});
+    room->blueTiles.push_back({10, 8, 0x22, 0x50});
+    auto &cell = room->terrain.cells[8][10];
+    cell = 0x22;
+    s.restart();
+    s.dirty.clear();
+    s.player = {72 * u, 81 * u, 0, -3 * u};
+    for (int t = 0; t < 4; ++t) {
+        s.step({});
+    }
+    CHECK(s.sandButtons[0].remaining == 540 && s.dirty.size() == 1 && cell == 0x50);
+    s.player = {156 * u, 102 * u};
+    s.step({});
+    CHECK(s.pursuit.lock == 64 && s.pursuit.pushX < 0 && s.morays.empty());
+    s.restart();
+    CHECK(!s.pursuit.lock && cell == 0x22);
+}
+
 static void riverContacts() {
     constexpr int u = Body::unit;
     WheelLift lift{{80, 80, -0x80, true}};
@@ -9903,7 +9979,7 @@ static Address morayRoute(const Cartridge &cart, bool linked) {
             CHECK(views < 3 && room.address.area == (views == 1 ? 2u : 1u) && room.viewId == (views == 2 ? 1u : 0u));
             CHECK(bool(room.morays) == (views == 1));
             if (room.morays) {
-                CHECK(room.morays->eels.size() == 21 && room.morays->bumpers.size() == 9);
+                CHECK(room.morays->eels.size() == 21 && room.bumpers.size() == 9);
                 CHECK(room.underwater && room.fish.size() == 16 && room.currents.size() == 11);
             }
             ++views;
@@ -12239,6 +12315,129 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address sharkRoute(const Cartridge &cart) {
+    Level level(cart, {1, 6, 1});
+    Stage s(level);
+    CHECK(s.room().sharkCourse() && s.room().water && s.waterLevel() == 224);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned spawned = 0, ambushes = 0, transfers = 0;
+    for (unsigned t = 0; t < Controls::sharkTicks; ++t) {
+        s.step(Controls::sharks(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::sharkTicks));
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        for (auto &shark : s.sharks) {
+            if (shark.age == 1) {
+                ++spawned;
+                ambushes += shark.sign > 0;
+            }
+            CHECK(unsigned(shark.frame) < Stage::Shark::frames * Body::unit);
+        }
+        if (s.transfers != transfers) {
+            ++transfers;
+            CHECK(transfers == s.transfers);
+            const auto &room = s.room();
+            if (transfers == 1 || transfers == 3) {
+                CHECK(room.underwater && room.sharkZones.size() == 2 && room.sharkAmbushes.size() == 4);
+                CHECK(room.bumpers.size() == 6 && !room.morays && room.fish.size() == 6 && room.kelp.size() == 3);
+                CHECK(room.currents.size() == 6 && room.sandSwitches.size() == 2 && !room.blueTiles.empty());
+                CHECK(s.starCoinMask == (transfers == 1 ? 0u : 3u));
+            } else {
+                CHECK(!room.underwater && s.sharks.empty() && s.bumpers.empty());
+                CHECK(room.viewId == (transfers == 2 ? 2u : 1u) && s.starCoinMask == (transfers == 2 ? 1u : 7u));
+            }
+        }
+    }
+    CHECK(spawned == 20 && ambushes == 4 && transfers == 4);
+    CHECK(s.atCheckpoint() && s.starCoinMask == 7 && s.coins == 9 && !s.stomps && s.form == Form::Small);
+    CHECK(s.player.column() == 744 && s.player.row() == 224);
+
+    // Stay underwater instead of taking the first ceiling pipe.
+    // The ambushes and creator timers now run without a room reset.
+    constexpr unsigned fork = 1906;
+    static constexpr Controls::Run direct[] = {{10, 1, true, -1},
+                                               {10, 1, false, -1},
+                                               {10, 1, true, -1},
+                                               {24, 1},
+                                               {216, 1, true},
+                                               {12, -1, true},
+                                               {12, 1},
+                                               {12, -1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {216, 1, true},
+                                               {12, 0},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {276, 1, true},
+                                               {12, 0},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {168, 1, true},
+                                               {12, 1},
+                                               {420, 1, true},
+                                               {12, 1},
+                                               {12, 1, true},
+                                               {12, 1},
+                                               {252, 1, true},
+                                               {36, 1, false, -1},
+                                               {6, 0, false, -1},
+                                               {6, 1, true, -1},
+                                               {6, -1, false, -1},
+                                               {12, -1, true, -1},
+                                               {6, 0, false, -1},
+                                               {6, -1, true, -1},
+                                               {6, 0, false, -1},
+                                               {24, 0, true, -1},
+                                               {6, 0, false, -1},
+                                               {30, 0, true, -1},
+                                               {30, 1, false, -1},
+                                               {12, 1, true, -1},
+                                               {6, 0, false, -1},
+                                               {18, 1, true, -1},
+                                               {6, 1, false, -1},
+                                               {6, 1, true, -1},
+                                               {48, 1, false, -1},
+                                               {60, 1, true, -1},
+                                               {6, 1, false, -1},
+                                               {90, 1, true, -1},
+                                               {6, 0, false, -1},
+                                               {6, 1, true, -1},
+                                               {6, 1, false, -1},
+                                               {48, 1, true, -1},
+                                               {6, 1, false, -1},
+                                               {144, 1, true, -1},
+                                               {6, 1, false, -1},
+                                               {170, 1},
+                                               {20, 1, true},
+                                               {20, 0},
+                                               {80, 1, true},
+                                               {20, -1},
+                                               {450, 1, true},
+                                               {12, 1}};
+    Level through(cart, {1, 6, 1});
+    Stage swimmer(through);
+    for (unsigned t = 0; t < 5216; ++t) {
+        swimmer.step(t < fork ? Controls::sharks(t) : Controls::sprint<direct>(t - fork));
+        swimmer.dirty.clear();
+        CHECK(!swimmer.dying() && !swimmer.deaths && swimmer.cleared() == (t == 5215));
+    }
+    CHECK(swimmer.transfers == 2 && swimmer.starCoinMask == 5 && swimmer.atCheckpoint() && swimmer.coins == 13);
+    return s.room().address;
+}
+
 static Address striderRoute(const Cartridge &cart) {
     Level level(cart, {3, 4, 1});
     Stage s(level);
@@ -12577,6 +12776,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(sharkRoute(cart));
     clears.push_back(striderRoute(cart));
     clears.push_back(jumpingFishRoute(cart));
     clears.push_back(pipeMazeRoute(cart));
@@ -12606,7 +12806,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=3 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=4 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -14104,6 +14304,7 @@ int main(int argc, char **argv) {
     cloudContacts();
     walkerActivation();
     underwaterContacts();
+    sharkContacts();
     riverContacts();
     surfaceFishContacts();
     underwaterUpdates();

@@ -514,6 +514,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.scuttleCourse()) {
         webs = std::make_shared<Course::WebRoom>();
     }
+    c.bumpers.clear();
+    c.sharkZones.clear();
+    c.sharkAmbushes.clear();
     c.morays.reset();
     std::shared_ptr<Course::MorayRoom> morays;
     c.chaseZones.clear();
@@ -1049,16 +1052,26 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 webs->zones.push_back(*zone);
             }
         }
-        if (c.morayCourse() && address.area == 2 && !word(entry, 6) &&
-            (kind == 0xfb || kind == 0x5c || kind == 0x10c)) {
+        if ((c.sharkCourse() || c.morayCourse()) && address.area == 2 && kind == 0x10c && !word(entry, 6)) {
+            require(!dword(entry, 8), "Unsupported bubble bumper");
+            c.bumpers.push_back({x, y});
+        }
+        if (c.sharkCourse() && address.area == 2 && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            if (kind == 0xf7) {
+                auto zone = spawnZone(param >> 8, 0);
+                require(zone.has_value(), "Missing shark zone");
+                c.sharkZones.push_back(*zone);
+            } else if (kind == 0x43 && param == 3) {
+                c.sharkAmbushes.push_back(x);
+            }
+        }
+        if (c.morayCourse() && address.area == 2 && !word(entry, 6) && (kind == 0xfb || kind == 0x5c)) {
             if (!morays) {
                 morays = std::make_shared<Course::MorayRoom>();
             }
             unsigned flags = dword(entry, 8);
-            if (kind == 0x10c) {
-                require(!flags, "Unsupported bubble bumper");
-                morays->bumpers.push_back({x, y});
-            } else if (kind == 0xfb) {
+            if (kind == 0xfb) {
                 require(flags == 0x10000, "Unsupported giant moray");
                 auto zone = spawnZone((flags >> 8) & 255, 0);
                 require(zone.has_value(), "Missing moray trigger");
@@ -1111,8 +1124,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.whirlpools.push_back({x + 8, y + 16, bool(dword(entry, 8))});
         }
         // ObjWakame uses an anchor four pixels below the tile.
-        if ((c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) && address.area == 2 && kind == 0x60 &&
-            !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.sharkCourse() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) && address.area == 2 &&
+            kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
         if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
@@ -1740,6 +1753,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (word(entry, 0) == 0x5f && !word(entry, 6) && !dword(entry, 8)) {
             c.launchers.push_back({x + 8, y});
         }
+        // The two underwater caps are inverted, single-use P Switches.
+        if (c.sharkCourse() && address.area == 2 && kind == 0x42 && !word(entry, 6) && dword(entry, 8) == 1) {
+            c.sandSwitches.push_back({{x, y, 0}, true, false, true, true});
+        }
         // Both BlueTileSwitch and BlueSwitch drive global timer 1.
         if (c.spinCliffs() && !word(entry, 6)) {
             if (kind == 0x58 && !dword(entry, 8)) {
@@ -1916,9 +1933,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         std::ranges::sort(webs->nests, {}, &Course::WebRoom::Nest::x);
         c.webs = std::move(webs);
     }
+    std::ranges::sort(c.bumpers, {}, &Course::Spawn::x);
+    std::ranges::sort(c.sharkAmbushes);
     if (morays) {
         require(morays->zone.right > morays->zone.left && morays->eels.size() <= 32, "Invalid moray room");
-        std::ranges::sort(morays->bumpers, {}, &Course::Spawn::x);
         sampleMorays(*morays);
         c.morays = std::move(morays);
     }

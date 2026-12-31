@@ -88,11 +88,12 @@ class Models {
         g3::Actor link;
     };
     std::unique_ptr<ChompPoses> chainChomp;
-    struct MorayModels {
+    struct SeaModels {
         g3::Actor bumper;
+        std::vector<g3::Actor> shark;
         std::array<std::vector<g3::Actor>, 5> clips;
     };
-    std::unique_ptr<MorayModels> moray;
+    std::unique_ptr<SeaModels> sea;
     std::vector<g3::Actor> kelp, whirlpool;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     struct River {

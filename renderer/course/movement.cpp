@@ -441,9 +441,10 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
     roomRules.funnels = !course->whirlpools.empty();
     roomRules.aquatic = !course->striders.empty() || !course->surfaceJumpers.empty() ||
-                        !course->spinyFishZones.empty() || course->morays || course->fishCapacity() ||
-                        !course->bloopers.empty() || !course->kelp.empty() || !course->chomps.empty() ||
-                        !course->currents.empty() || !course->angledCoins.empty() || roomRules.funnels;
+                        !course->spinyFishZones.empty() || course->morays || !course->bumpers.empty() ||
+                        course->sharkCapacity() || course->fishCapacity() || !course->bloopers.empty() ||
+                        !course->kelp.empty() || !course->chomps.empty() || !course->currents.empty() ||
+                        !course->angledCoins.empty() || roomRules.funnels;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -527,7 +528,13 @@ void Stage::place(const Course::Entrance *entry) {
     pursuit = {};
     if (course->morays) {
         morays.reserve(course->morays->eels.size());
-        bumpers.resize(course->morays->bumpers.size());
+    }
+    sharkCreators.assign(course->sharkZones.size(), {});
+    sharks.clear();
+    sharks.reserve(course->sharkCapacity());
+    nextAmbush = 0;
+    if (!course->bumpers.empty()) {
+        bumpers.resize(course->bumpers.size());
         for (unsigned i = 0; i < bumpers.size(); ++i) {
             auto &b = bumpers[i];
             b.step = i % 4;
@@ -11801,6 +11808,15 @@ void Stage::step(Controls input) {
         }
         if (!surfaceFish.empty()) {
             advanceSurfaceFish(old.x, before, diving);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
+        if (!bumpers.empty()) {
+            advanceBumpers(old.x);
+        }
+        if (!sharkCreators.empty() || !sharks.empty() || nextAmbush < course->sharkAmbushes.size()) {
+            advanceSharks(old.x, old.y);
             if (deathTicks || transform) {
                 return;
             }

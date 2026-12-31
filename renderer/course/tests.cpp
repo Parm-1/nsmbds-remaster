@@ -2859,6 +2859,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
+    bool sharks = mode == "--verify-sharks";
     bool striders = mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
     bool pipeMaze = mode == "--verify-pipe-maze";
@@ -2984,9 +2985,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
-                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
-                    wheels || blocks || drift || iron || shore;
+    bool isolated = sharks || striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate ||
+                    shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute ||
+                    oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3014,7 +3015,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
          : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun) ? 3u
          : (desert || cloud || chute || oasis || wheels || blocks || drift || iron)   ? 2u
                                                                                       : 1u,
-         striders                                 ? 4u
+         sharks                                   ? 6u
+         : striders                               ? 4u
          : jumpingFish                            ? 6u
          : pipeMaze                               ? 5u
          : warp                                   ? 9u
@@ -3332,7 +3334,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (striders) {
+    if (sharks) {
+        ticks = Controls::sharkTicks;
+        controls = Controls::sharks;
+    } else if (striders) {
         ticks = Controls::striderTicks;
         controls = Controls::striders;
     } else if (jumpingFish) {
@@ -3455,6 +3460,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (sharks) {
+        CHECK(stage.cleared() && stage.room().sharkCourse() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.transfers == 4 && stage.starCoinMask == 7 && stage.coins == 9 && !stage.stomps);
+        CHECK(stage.player.column() == 744 && stage.player.row() == 224);
     } else if (striders) {
         CHECK(stage.cleared() && stage.room().striderCourse() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.transfers == 4 && stage.starCoinMask == 2 && stage.coins == 15 && stage.stomps == 9);
@@ -4130,6 +4139,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mirror",
     "--verify-burner",
     "--verify-maze",
+    "--verify-sharks",
     "--verify-striders",
     "--verify-jumping-fish",
     "--verify-pipe-maze",

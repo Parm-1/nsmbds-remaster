@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **57 of 86**. The other 29 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **58 of 86**. The other 28 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -934,6 +934,21 @@ The 3,189-tick route reaches the boss door at (4278, 432) with 20 coins, all thr
 The optional `g3_course_core_tests "$rom"` run carries 41 regular coins from World 1-5. It checks the player’s fixed-point position, velocity, form, coin counts and clock against the USA game for all 3,189 ticks (checksum `246c73ca`). The camera check covers the 3,103 visible ticks (`d062abbb`). The two cameras switch rooms one tick apart during the first blackout. Timing comes from a clean save. Resuming from an emulator snapshot can change pipe loading times. The checks cover this input sequence only.
 
 The portable tests also check 522 ticks against the ROM through the first gap to the next wall. Two shorter runs check the jump cutoff at the edge. The game accepts a jump on the last grounded tick. A tick later, the player starts falling even though vertical speed briefly stays at zero.
+
+### World 1-A shark passage
+
+World 1-A uses internal slot `1-6`. Hold Down on the opening pipe. Swim up into the first ceiling pipe after the first Star Coin to reach the island. Jump up the brick platforms for the second Star Coin and take the right-hand pipe back underwater. The third coin sits on a high ledge before the final ceiling pipe.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 1-6
+build/linux/course/g3_course --rom "$rom" --play --route sharks --frames 5518
+build/linux/course/g3_course_tests --verify-sharks "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-sharks "$rom" --scale 4 --compact
+```
+
+The `sharks` replay reaches the flag in 5,518 updates with four pipe transfers, all three Star Coins, nine ordinary coins and no deaths. A second test stays underwater, skips the island and reaches the flag in 5,216 updates with the first and third Star Coins. The main replay covers both [shark creators](../../src/ov078/hojiro_creator.cpp) and all four attacks from behind. The [native simulation](shark.cpp) uses the [decomp movement tables](../../src/ov078/hojiro.cpp). It reserves the shark list at room entry and shares a single set of swim poses across the actors. The bubble bumpers use the same collision and recoil as the moray course.
+
+The replay checks one path. Ambush timing, the underwater random sequence, tilted collision and defeat effects can differ from the DS. Flying item blocks are still missing. The Vulkan tests compare the port's full and incremental render paths. Matching DS footage has not been verified.
 
 ### World 2-1
 

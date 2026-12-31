@@ -1475,7 +1475,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
          hasBlueSwitch = false;
-    bool hasMoray = false, hasWeb = false;
+    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
@@ -1533,6 +1533,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasPosts |= !room->posts.empty();
             hasKelp |= !room->kelp.empty();
             hasWhirlpools |= !room->whirlpools.empty();
+            hasBumper |= !room->bumpers.empty();
+            hasShark |= room->sharkCapacity() != 0;
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
             hasSpinyFish |= !room->spinyFishZones.empty();
@@ -1657,12 +1659,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 capacity,
                 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
                     room->surfaceJumpers.size() + room->spinyFishZones.size() + !room->chomps.empty() +
-                    room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() + room->broozers.size() +
-                    room->boos.size() + room->ghostSideRoom() + room->kelp.size() + room->whirlpools.size() +
-                    room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
-                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
-                    room->mushrooms.size() + room->heightMushrooms.size() + room->launchers.size() +
-                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() + room->bloopers.size() +
+                    room->pumpkins.size() + room->broozers.size() + room->boos.size() + room->ghostSideRoom() +
+                    room->kelp.size() + room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) +
+                    room->koopas.size() + (room->maskedArena() ? 12 : 0) +
+                    (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
+                    room->heightMushrooms.size() + room->launchers.size() + 12 * room->posts.size() +
+                    room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -2047,6 +2050,30 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
         }
     }
+    if (hasMoray || hasBumper || hasShark) {
+        sea = std::make_unique<SeaModels>();
+    }
+    if (hasBumper) {
+        Model bubble(gpu, cart.file(FILE_ENEMY_W_AWA_NSBMD), 0, 0x7c800, 0x3600);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        bubble.shape(pose, 0, 0, 0);
+        sea->bumper = cache.append(pose, 1.f);
+    }
+    if (hasShark) {
+        Model shark(gpu, cart.file(FILE_ENEMY_HOJIRO_NSBMD), 0, 0x71000, 0x12500);
+        auto clip = Resource{cart.file(FILE_ENEMY_HOJIRO_NSBCA)}.at(20).item(0);
+        constexpr unsigned joints[] = {0, 0, 1, 0, 3, 4};
+        sea->shark.resize(Stage::Shark::frames);
+        bakeClip(sea->shark, clip, Pose::View::Flag, joints, true, [&](Pose &pose) {
+            shark.shape(pose, 0, 1, 1);
+            shark.shape(pose, 0, 0, 2);
+            shark.shape(pose, 5, 2, 0);
+            auto actor = cache.append(pose, 0x1666 / 4096.f);
+            actor.rotateZ = true;
+            return actor;
+        });
+    }
     if (hasMoray) {
         // Both models reference the same TEX0 bank. Keep one copy of
         // the textures, compression selectors and palettes in VRAM.
@@ -2056,18 +2083,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Model swimmer(small, 0, bank), giant(big, 0, bank);
         auto clips = Resource{cart.file(FILE_ENEMY_MORAY_NSBCA)}.at(20);
         auto chase = Resource{cart.file(FILE_ENEMY_MORAY_BIG_NSBCA)}.at(20).item(0);
-        moray = std::make_unique<MorayModels>();
-        Model bubble(gpu, cart.file(FILE_ENEMY_W_AWA_NSBMD), 0, 0x7c800, 0x3600);
-        Pose pose(Pose::View::Front);
-        pose.send(0x13, 0);
-        bubble.shape(pose, 0, 0, 0);
-        moray->bumper = cache.append(pose, 1.f);
         constexpr unsigned ids[] = {1, 5, 3, 4, 0};
         for (unsigned i = 0; i < std::size(ids); ++i) {
             bool large = i == Stage::Moray::Chase;
             auto clip = large ? chase : clips.item(ids[i]);
             auto &mesh = large ? giant : swimmer;
-            auto &frames = moray->clips[i];
+            auto &frames = sea->clips[i];
             frames.reserve(clip.u16(4));
             for (unsigned t = 0; t < clip.u16(4); ++t) {
                 Pose p(large || i == Stage::Moray::Swim ? Pose::View::Flag : Pose::View::Front);
@@ -6087,6 +6108,26 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.anchor = {x, y, 1.f, 0.44f};
             draw.scaleY = float(b.scaleY) / Body::unit;
         }
+        for (const auto &shark : stage.sharks) {
+            int x = shark.body.x - int(view.x) * Body::unit;
+            int y = shark.body.y - int(view.y) * Body::unit;
+            if (x < -48 * Body::unit || x > 304 * Body::unit || y < -48 * Body::unit || y > 240 * Body::unit) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(sea->shark[shark.frame >> 12]);
+            draw.anchor = {x / float(Body::unit), y / float(Body::unit), float(-shark.sign), 0.44f};
+            draw.turn = fixedTurn(shark.angle);
+        }
+        if (!stage.bumpers.empty()) {
+            auto &q = stage.pursuit;
+            for (size_t i = q.first; i < q.last; ++i) {
+                auto at = stage.room().bumpers[i];
+                auto &b = stage.bumpers[i];
+                auto &draw = visible.emplace_back(sea->bumper);
+                draw.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), b.sx / float(Body::unit), 0.40f};
+                draw.scaleY = b.sy / float(Body::unit);
+            }
+        }
         if (stage.room().morays) {
             using E = Stage::Moray;
             for (auto &e : stage.morays) {
@@ -6094,21 +6135,14 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 if (x < -92 || x > 348 || y < -48 || y > 240) {
                     continue;
                 }
-                auto &draw = visible.emplace_back(moray->clips[e.clip][e.frame()]);
+                auto &draw = visible.emplace_back(sea->clips[e.clip][e.frame()]);
                 draw.anchor = {x, y, e.clip == E::Swim && !e.left ? -1.f : 1.f, 0.44f};
             }
             auto &q = stage.pursuit;
-            for (size_t i = q.first; i < q.last; ++i) {
-                auto at = stage.room().morays->bumpers[i];
-                auto &b = stage.bumpers[i];
-                auto &draw = visible.emplace_back(moray->bumper);
-                draw.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), b.sx / float(Body::unit), 0.40f};
-                draw.scaleY = b.sy / float(Body::unit);
-            }
             if (q.chasing) {
                 float x = float(q.x) / Body::unit - view.x, y = float(q.y) / Body::unit - view.y;
                 if (x >= -200 && x <= 500 && y >= -100 && y <= 292) {
-                    auto &draw = visible.emplace_back(moray->clips[E::Chase][(q.age / 2) % 80]);
+                    auto &draw = visible.emplace_back(sea->clips[E::Chase][(q.age / 2) % 80]);
                     draw.anchor = {x, y, -1.f, 0.41f};
                 }
             }
