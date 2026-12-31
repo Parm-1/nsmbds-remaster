@@ -8675,6 +8675,81 @@ static void graveyardRetry(const Cartridge &cart) {
     }
 }
 
+// The fast route uses a crow after setting the board down. Also test
+// the boosted spring launch and the separate, coinless left-hand trip.
+static void graveyardBonus(const Cartridge &cart) {
+    for (bool left : {true, false}) {
+        Level level(cart, {8, 1, 1});
+        Stage s(level);
+        CHECK(level.areas().size() == 2 && s.room().entranceZones.size() == 2);
+        CHECK(s.room().jumpBoard && !s.boardMotion.active);
+        static constexpr Controls::Run leftPath[] = {{24, 1, true}, {8, -1},       {8, -1, true},
+                                                     {8, 1},        {72, 0, true}, {181, 0}};
+        static constexpr Controls::Run bounce[] = {{48, -1, true}, {8, 0, true}, {40, 1, true},
+                                                   {22, 0, true},  {80, 1},      {182, 1, true}};
+        const unsigned start = left ? 672 : 768;
+        const unsigned enter = left ? 791 : 966;
+        unsigned compressed = 0;
+        for (unsigned t = 0; t < enter + 182; ++t) {
+            auto input = t < start ? Controls::graveyardStars(t)
+                         : left    ? Controls::sprint<leftPath>(t - start)
+                                   : Controls::sprint<bounce>(t - start);
+            s.step(input);
+            unsigned tick = t + 1;
+            compressed += s.jumpBoard.timer != 0;
+            if (!left && tick == 890) {
+                CHECK(compressed == 17 && !s.jumpBoard.timer && s.player.vy == -0x4400);
+            }
+            if (tick == enter) {
+                CHECK(s.room().address.area == 2 && s.room().entranceZones.size() == 2 && s.sideExits == 1);
+                CHECK(s.player.column() == (left ? 88 : 216) && s.player.row() == 224);
+                CHECK(!s.boardMotion.active && s.room().starCoins.size() == 1);
+            }
+        }
+        CHECK(s.room().graveyard() && s.sideExits == 2 && s.boardMotion.active && !s.boardMotion.carried);
+        CHECK(s.player.column() == (left ? 1960 : 2088) && s.starCoinMask == (left ? 0u : 1u));
+    }
+
+    Level level(cart, {8, 1, 1});
+    Stage s(level);
+    for (unsigned t = 0; t < Controls::graveyardStarsTicks; ++t) {
+        s.step(Controls::graveyardStars(t));
+        CHECK(!s.deaths && !s.dying());
+        if (t == 689) {
+            CHECK(s.boardMotion.active && s.boardMotion.carried);
+        } else if (t == 769) {
+            const auto &board = s.boardMotion.body;
+            CHECK(!s.boardMotion.carried && board.grounded && board.column() == 2007 && board.row() == 640);
+        } else if (t == 962) {
+            CHECK(s.room().address.area == 2 && s.starCoinMask == 1 && !s.atCheckpoint());
+        }
+    }
+    CHECK(s.cleared() && s.sideExits == 2 && !s.transfers && !s.doors && s.starCoinMask == 7);
+    CHECK(s.atCheckpoint() && s.coins == 8 && s.goal.points == 800 && s.goal.timeBonus == 12850);
+
+    // A life lost after collecting the second outdoor coin restores
+    // just the bonus-room coin saved at the checkpoint.
+    Level retry(cart, {8, 1, 1});
+    Stage lost(retry);
+    for (unsigned t = 0; t < 1760; ++t) {
+        lost.step(Controls::graveyardStars(t));
+    }
+    CHECK(lost.atCheckpoint() && lost.starCoinMask == 7);
+    for (unsigned t = 0; t < 120 && !lost.deaths; ++t) {
+        lost.step({});
+    }
+    CHECK(lost.deaths == 1 && !lost.dying() && lost.starCoinMask == 1 && !lost.boardMotion.active);
+    CHECK(lost.player.column() == 2536 && lost.player.row() == 688);
+
+    // A board thrown down a pit stops simulating below the view.
+    Stage dropped(retry);
+    dropped.boardMotion.active = true;
+    int below = dropped.room().top + dropped.room().height + 25;
+    dropped.boardMotion.body = {2007 * Body::unit, below * Body::unit};
+    dropped.step({});
+    CHECK(!dropped.boardMotion.active && dropped.boardMotion.body.row() == below);
+}
+
 static Address tankRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{6, 11, 1});
     if (linked) {
@@ -10628,6 +10703,7 @@ static void courseCoverage(const Cartridge &cart) {
     graveyardRoute(cart, false);
     clears.push_back(graveyardRoute(cart, true));
     graveyardRetry(cart);
+    graveyardBonus(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;

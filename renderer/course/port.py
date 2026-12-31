@@ -289,7 +289,8 @@ intro = select(content, r'^#define CONTENT_DROP_IN_INTRO_FRAMES (\w+)')
 parts.append(f'constexpr unsigned reserveStore = {store}, reserveRelease = {release}, dropIntro = {intro};')
 items = (root / 'include/ov010/content_object.h').read_text()
 for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
-             'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:
+             'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE',
+             'CONTENT_TRIPLE_EMITTERS', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:
     parts.append(select(items, rf'^#define {name} \w+$'))
 for name in ['KOOPA_JR_GUARD_FRAMES', 'KOOPA_JR_PLAYER_RELEASE_FRAMES', 'KOOPA_JR_AFTER_SIGNAL_WAIT_FRAMES']:
     parts.append(select(junior, rf'^#define {name} \w+$'))

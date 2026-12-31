@@ -46,7 +46,7 @@ In [World 6-3](renderer/course/README.md#world-6-3-rolling-logs), take the pipes
 
 [World 6 Castle](renderer/course/README.md#world-6-castle-monty-tank) follows 6-6. Start with `--play --course 6-11` to cross the lava, climb the shaft and fight Monty Tank. The `tank-castle` replay collects the second Star Coin and the key. The linked replay reaches the same ending from World 1-1 in 167,330 ticks.
 
-[World 8-1](renderer/course/README.md#world-8-1-graveyard) is the latest verified clear. Start with `--play --course 8-1` to dodge diving crows and Banzai Bills. The `graveyard` replay collects the second and third Star Coins. The linked replay reaches the flag from World 1-1 in 169,312 ticks.
+[World 8-1](renderer/course/README.md#world-8-1-graveyard) is the latest verified clear. Start with `--play --course 8-1` to dodge diving crows and Banzai Bills. The `graveyard` replay collects the second and third Star Coins. The linked replay reaches the flag from World 1-1 in 169,312 ticks. Use `graveyard-stars` to visit the upper room and collect all three Star Coins in 8-1, or `graveyard-stars-run` to finish the same 38 courses with 32 Star Coins.
 
 The [second World 6 Tower and 6-5](renderer/course/README.md#world-6-second-tower-and-6-5) are clears 34 and 35. Start at `--play --course 6-10` to climb the tower and fight Bowser Jr. above the lava. In `--play --course 6-5`, a whirlpool leads to a hidden underwater room. The `whirlpool` replay collects all three Star Coins.
 
@@ -233,6 +233,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`tank-castle-run`](renderer/course/README.md#world-6-castle-monty-tank) | World 1-1 through 37 native clears | 167,330 |
 | [`graveyard`](renderer/course/README.md#world-8-1-graveyard) | World 8-1 through the normal flag | 1,982 |
 | [`graveyard-run`](renderer/course/README.md#world-8-1-graveyard) | World 1-1 through 38 native clears | 169,312 |
+| [`graveyard-stars`](renderer/course/README.md#world-8-1-graveyard) | World 8-1 with all three Star Coins | 2,566 |
+| [`graveyard-stars-run`](renderer/course/README.md#world-8-1-graveyard) | World 1-1 through 38 native clears with 32 Star Coins | 169,896 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |

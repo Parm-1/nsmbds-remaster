@@ -402,6 +402,7 @@ void Stage::place(const Course::Entrance *entry) {
     // entrance in this view can resolve a pipe or a door. The level
     // is attached after the first place() call.
     roomRules.passages = !course->passages.empty();
+    roomRules.zones = !course->entranceZones.empty();
     roomRules.ledges = bool(course->hangTracks);
     roomRules.treetops = course->treetopsCourse();
     roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
@@ -641,6 +642,12 @@ void Stage::place(const Course::Entrance *entry) {
     nextBall = 0;
     wheels.clear();
     jumpBoard = {};
+    boardMotion = {};
+    if (auto at = course->jumpBoard) {
+        boardMotion.body = {at->x * unit, at->y * unit, 0, 0, true};
+        // Returning to the same area preserves the spent question block.
+        boardMotion.active = !course->graveyard() || course->terrain.cells[at->y / 16][at->x / 16] == 0x18;
+    }
     wheels.reserve(course->wheels.size());
     for (auto hub : course->wheels) {
         wheels.push_back({hub});
@@ -901,6 +908,19 @@ void Stage::place(const Course::Entrance *entry) {
         cameraY = at.y - course->walking.upper;
         cameraLead = 0;
         leadLimited = true;
+    }
+    if (entry && entry->type == 20) {
+        // SetupEntranceRise launches from below the room. No tile or
+        // player contacts until the first falling step.
+        transit.rising = true;
+        player.grounded = false;
+        cameraX = entry->cameraOrigin.x;
+        cameraY = entry->cameraOrigin.y;
+    } else if (entry && course->graveyard() && entry->y < course->top) {
+        cameraX = entry->cameraOrigin.x;
+        cameraY = entry->cameraOrigin.y;
+        player.grounded = false;
+        entranceStep = false;
     }
     if (entry && entry->type == 10) {
         player.grounded = false;
@@ -2027,6 +2047,29 @@ void Stage::advancePipe() {
         exitProtection = SLOT_PLAYER_EXIT_INVULNERABLE_TIMER;
     }
 }
+bool Stage::enterZone() {
+    if (!level) {
+        return false;
+    }
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const int y = player.y - box.y;
+    for (auto &zone : course->entranceZones) {
+        if (player.x <= zone.left * unit - box.halfWidth || player.x >= zone.right * unit + box.halfWidth ||
+            y <= zone.top * unit - box.halfHeight || y >= zone.bottom * unit + box.halfHeight) {
+            continue;
+        }
+        auto target = level->destination(zone.area, zone.entry, zone.area == 1);
+        if (target) {
+            transit.destination = target;
+            transit.exit = target->find(zone.entry);
+            transit.sideExit = true;
+            transit.wait = transit.sideDelay() + (zone.immediate ? 0 : 9);
+            player.vx = player.vy = 0;
+            return true;
+        }
+    }
+    return false;
+}
 void Stage::transfer() {
     // Resolve in-flight bumps before leaving, so a return never shows
     // an invisible but solid block. The progress counters stay live.
@@ -2105,6 +2148,9 @@ g3::Camera Stage::camera(bool collision) const {
         return view;
     }
     if (transit.sideExit && transit.wait) {
+        if (roomRules.zones && transit.wait > transit.sideDelay()) {
+            return view;
+        }
         unsigned phase = transit.destination ? transit.sideDelay() - transit.wait : transit.wait;
         if (phase) {
             if (transit.swapScreens && transit.destination && transit.wait == 1) {
@@ -7100,6 +7146,59 @@ unsigned Tightrope::advance(const Body *rider) {
     return jump;
 }
 
+void Stage::advanceJumpBoard(Controls input) {
+    auto &p = player;
+    auto &board = boardMotion.body;
+    if (!board.grounded && !boardMotion.carried) {
+        if (board.row() > course->top + course->height + 24) {
+            boardMotion.active = false;
+            return;
+        }
+        board.vy = std::min(board.vy + 0x300, 4 * unit);
+        move<Probes::Flung>(board);
+        if (board.grounded) {
+            board.vx = board.vy = 0;
+        }
+    }
+    int x = board.column(), y = board.row();
+    if (jumpBoard.timer) {
+        p.y = (y - 6) * unit - 12 * jumpBoard.scale();
+        p.grounded = false;
+        if (!--jumpBoard.timer) {
+            p.vy = jumpBoard.boosted ? -0x4400 : -0x2d00;
+            alwaysRise = true;
+            jumping = true;
+        }
+    } else if (!boardMotion.carried && !boardMotion.release && board.grounded && p.vy > 0 &&
+               std::abs(p.x - x * unit) < 14 * unit && p.y >= (y - 24) * unit && p.y < (y - 14) * unit) {
+        // TryCatchPlayerOnTop uses a ten-pixel strip on the descent.
+        jumpBoard = {17, input.jump};
+        p.y = (y - 24) * unit;
+        p.vx = 0;
+        p.grounded = false;
+        pound = {};
+    } else if (course->graveyard()) {
+        if (boardMotion.release) {
+            --boardMotion.release;
+        }
+        const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        if (!boardMotion.carried && !boardMotion.release && input.run && pound.phase == GroundPound::Phase::None &&
+            std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
+            std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
+            boardMotion.carried = true;
+        }
+        if (boardMotion.carried) {
+            // Follow the hand in front of the player until Run is released.
+            board = {p.x + facing * 14 * unit, p.y - 4 * unit};
+            if (!input.run) {
+                boardMotion.carried = false;
+                boardMotion.release = 4;
+                board.vx = facing * 0x100;
+            }
+        }
+    }
+}
+
 // StartPlayerStompJump sets the launch velocity. Holding jump changes
 // gravity on the following ticks.
 void Stage::bounceFromEnemy() {
@@ -7759,6 +7858,14 @@ void Stage::strike(int x, int y, unsigned info) {
             reward = Reward::None;
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
+        case CONTENT_TRIPLE_EMITTERS:
+            if (!course->graveyard() || !course->jumpBoard || course->jumpBoard->x != (column >> 12) + 8 ||
+                course->jumpBoard->y != (row >> 12)) {
+                return;
+            }
+            // Settling the bump activates the board, including on a room revisit.
+            reward = Reward::None;
+            break;
         case CONTENT_TRIPLE_EMITTERS_WITH_SOUND:
             if (!course->ghostSideRoom()) {
                 return;
@@ -8375,6 +8482,10 @@ void Stage::updateRewards() {
             return false;
         }
         replace(b.x, bump.homeY - tileSize, bump.result);
+        if (course->graveyard() && course->jumpBoard && b.x == course->jumpBoard->x * unit &&
+            bump.homeY - tileSize == course->jumpBoard->y * unit) {
+            boardMotion.active = true;
+        }
         if (bump.reward == Reward::Boo) {
             wakeBoo(boos.emplace_back(), b.x, bump.homeY - 24 * unit);
             boos.back().state = Boo::Emerging;
@@ -9258,6 +9369,12 @@ void Stage::step(Controls input) {
             } else {
                 transit.sideExit = false;
                 player.vy = player.grounded ? 2 * unit : 0;
+                if (transit.rising) {
+                    // StartRiseWithMoveSpeed, with positive Y down.
+                    player.vx = 0x800;
+                    player.vy = -0x5000;
+                    exitProtection = 0x23;
+                }
                 // Nearby plants start turning on the last reveal step.
                 // The giant's wider activation range spans the entrance.
                 for (auto &plant : groundPlants) {
@@ -9441,6 +9558,20 @@ void Stage::step(Controls input) {
         if (boss.phase == TowerBoss::Defeat) {
             input = {};
         }
+    }
+    if (transit.rising) {
+        // AdvanceRiseUntilFalling ignores steering and jump release.
+        p.vy = gravity(p.vy, true);
+        p.x += p.vx;
+        p.y += p.vy;
+        transit.rising = p.vy <= 0;
+        if (exitProtection) {
+            --exitProtection;
+        }
+        held = input.jump;
+        runHeld = input.run;
+        spinningTurn = ticks & 63;
+        return;
     }
     // AdvanceSpinUntilCollected consumes the preceding contact pass.
     // Use the position before this tick's movement, even on pipe entry.
@@ -10117,25 +10248,8 @@ void Stage::step(Controls input) {
     if (!springs.empty()) {
         advanceSprings(before.y, pressed);
     }
-    if (course->jumpBoard) {
-        auto [x, y] = *course->jumpBoard;
-        if (jumpBoard.timer) {
-            p.y = (y - 6) * unit - 12 * jumpBoard.scale();
-            p.grounded = false;
-            if (!--jumpBoard.timer) {
-                p.vy = jumpBoard.boosted ? -0x4400 : -0x2d00;
-                alwaysRise = true;
-                jumping = true;
-            }
-        } else if (p.vy > 0 && std::abs(p.x - x * unit) < 14 * unit && p.y >= (y - 24) * unit &&
-                   p.y < (y - 14) * unit) {
-            // TryCatchPlayerOnTop uses a ten-pixel strip on the descent.
-            jumpBoard = {17, input.jump};
-            p.y = (y - 24) * unit;
-            p.vx = 0;
-            p.grounded = false;
-            pound = {};
-        }
+    if (boardMotion.active) {
+        advanceJumpBoard(input);
     }
     if (course->bellows && touchBellows(before.y, diving)) {
         return;
@@ -10361,6 +10475,15 @@ void Stage::step(Controls input) {
     int bottom = (course->top + course->height + 24) * unit;
     if (!course->scrollPath.empty()) {
         bottom = std::min(bottom, scroll.y.pos + 264 * unit);
+    }
+    if (roomRules.zones) {
+        if ((p.y < (course->top + 32) * unit || p.y > bottom) && enterZone()) {
+            return;
+        }
+        if (course->address.area == 2) {
+            // Allow the player's feet to reach the colliders below the floor.
+            bottom += 16 * unit;
+        }
     }
     if (p.y > bottom - 8 * unit && course->drain && level && p.y > course->drain->top * unit) {
         auto &drain = *course->drain;

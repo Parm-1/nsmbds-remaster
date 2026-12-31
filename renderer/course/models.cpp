@@ -3719,8 +3719,9 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
         if (stage.room().snow) {
             drawSnow(stage, view);
         }
-        if (auto at = stage.room().jumpBoard) {
-            int x = at->x - int(view.x), y = at->y - int(view.y);
+        if (stage.boardMotion.active) {
+            const auto &at = stage.boardMotion.body;
+            int x = at.column() - int(view.x), y = at.row() - int(view.y);
             if (x > -8 && x < 264 && y >= 0 && y < 210) {
                 auto &draw = visible.emplace_back(jumpBoard);
                 draw.anchor = {float(x), float(y), 1, 0.6f};

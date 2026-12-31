@@ -524,6 +524,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.shootingPoses.clear();
     c.gates.clear();
     c.sideExits.clear();
+    c.entranceZones.clear();
     c.upperStop.reset();
     c.chuteCorner.reset();
     c.scrollLimits.clear();
@@ -752,6 +753,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.placeCoin(x / 16, y / 16, 1u << placed, param == 0x100, param & 0x1000000, param & 0x100000);
             }
             ++placed;
+            continue;
+        }
+        // The two overhead EntranceColliders and the two return zones
+        // sit outside the actor filter. Width and height are stored minus one.
+        if (address.world == 8 && address.course == 1 && word(entry, 0) == 0x9b && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            unsigned target = (param >> 20) & 15;
+            int right = x + 16 * (1 + int((param >> 8) & 15));
+            int bottom = y + 16 * (1 + int((param >> 4) & 15));
+            if ((address.area == 1 && target == 2 && bottom <= c.top) ||
+                (address.area == 2 && target == 1 && y >= c.top + c.height)) {
+                c.entranceZones.push_back({x, y, right, bottom, target, param & 15, bool(param & 0xf000000)});
+            }
             continue;
         }
         // Side exits are placed one tile outside the view. Read these
@@ -1705,6 +1719,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             writer.WriteRectFromRowEntries(&w);
         }
     }
+    // ContentBlock::CreateTripleEmittersAndObject creates a JumpStep
+    // above the spent block. Reserve its model before the first hit.
+    if (c.graveyard()) {
+        unsigned xmax = std::min(unsigned(std::size(t.cells[0])), unsigned(c.left + c.width) / 16);
+        unsigned ymax = std::min(unsigned(std::size(t.cells)), unsigned(c.top + c.height) / 16);
+        for (unsigned y = c.top / 16; y < ymax; ++y) {
+            for (unsigned x = c.left / 16; x < xmax; ++x) {
+                if (t.cells[y][x] == 0x44) {
+                    c.jumpBoard = {int(x * 16 + 8), int(y * 16)};
+                }
+            }
+        }
+    }
     // Switch blocks are actor records. Their brick is absent from the
     // tile layer until the actor is instantiated.
     for (auto &button : c.sandSwitches) {
@@ -1844,7 +1871,8 @@ Course *Level::destination(unsigned area, unsigned id, bool door) const {
     for (auto &room : rooms) {
         if (room->address.area == area) {
             auto entry = room->find(id);
-            if (entry && entry->view == room->viewId && entry->acceptsPassage(door)) {
+            if (entry && entry->view == room->viewId &&
+                (entry->acceptsPassage(door) || (!door && entry->type == 20 && !room->entranceZones.empty()))) {
                 return room.get();
             }
         }
@@ -1875,6 +1903,17 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             auto target = std::make_unique<Course>();
             cart.load(room.address, *target, room.drain->entry);
             rooms.push_back(std::move(target));
+        }
+        for (auto &zone : room.entranceZones) {
+            bool returning = zone.area == 1;
+            if (!destination(zone.area, zone.entry, returning)) {
+                auto target = std::make_unique<Course>();
+                cart.load({address.world, address.course, zone.area}, *target, zone.entry);
+                auto exit = target->find(zone.entry);
+                require(exit && exit->view == target->viewId && exit->type == (returning ? 0u : 20u),
+                        "Invalid graveyard entrance");
+                rooms.push_back(std::move(target));
+            }
         }
         for (auto &link : room.sideExits) {
             auto outgoing = room.address;

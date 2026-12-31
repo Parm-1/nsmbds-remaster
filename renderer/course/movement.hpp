@@ -3176,6 +3176,34 @@ struct Controls {
             {6, 0},        {60, 1, true}, {36, 1},        {12, 1, true}, {24, -1},      {18, 1},        {500, 1, true}};
         return sprint<path>(tick);
     }
+    // Hit the block over the pit and carry its springboard right.
+    // Release Run over the two blocks and bounce through the upper exit.
+    static constexpr unsigned graveyardStarsTicks = 2566;
+    static constexpr unsigned graveyardStarsRunTicks = tankRunTicks + graveyardStarsTicks;
+    static Controls graveyardStars(unsigned tick) {
+        if (tick < 600) {
+            return graveyard(tick);
+        }
+        static constexpr Run path[] = {{16, -1, true}, {32, 1},        {8, -1, true},
+                                       {16, 1},        {16, 1, true},  {16, -1},
+                                       {24, 1, true},  {32, 0},        {8, -1, false, 0, false},
+                                       {36, -1, true}, {316, 1, true}, {30, 1},
+                                       {18, 0, true},  {72, 1},        {42, 1, true},
+                                       {6, 1},         {96, 1, true},  {18, -1, true},
+                                       {6, 1},         {72, 1, true},  {6, 1},
+                                       {18, 1, true},  {66, -1, true}, {42, 1},
+                                       {6, 1, true},   {24, 1},        {6, 1, true},
+                                       {18, 1},        {90, 1, true},  {6, 1},
+                                       {6, 1, true},   {36, 1},        {6, -1, true},
+                                       {30, 1},        {24, -1, true}, {12, 1},
+                                       {54, 1, true},  {12, 0},        {24, 1, true},
+                                       {12, -1},       {66, 1, true},  {6, 1},
+                                       {516, 1, true}};
+        return sprint<path>(tick - 600);
+    }
+    static Controls graveyardStarsRun(unsigned tick) {
+        return tick < tankRunTicks ? tankRun(tick) : graveyardStars(tick - tankRunTicks);
+    }
     static Controls graveyardRun(unsigned tick) {
         return tick < tankRunTicks ? tankRun(tick) : graveyard(tick - tankRunTicks);
     }
@@ -4304,7 +4332,7 @@ class Stage {
         // The two DS displays trade roles during an ordinary cross-screen pipe.
         bool swapScreens = false, fromBottom = false, sceneStep = false;
         unsigned wait = 0;
-        bool sideExit = false;
+        bool sideExit = false, rising = false;
         // The cross-screen return loads the surface during the closed
         // iris. The pipe exit then advances at its usual speed.
         static constexpr unsigned sideClose = 44, sideOpen = 34, surfaceClose = 90, surfaceOpen = 73;
@@ -4369,10 +4397,12 @@ class Stage {
         std::uint8_t mechanisms;
         bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
             lowLanding, launchCamera, mushroomPlatforms, skyActors, sewerActors, pushRight, timedTerrain, rightStop,
-            skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute;
+            skewers, icy, housePatrols, bulletSources, conveyors, ledges, chute, zones;
         std::uint16_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
+    bool enterZone();
+    void advanceJumpBoard(Controls input);
     bool enterTimedDoor(const Body &before);
     bool beginPassage(const Course::Entrance &source, Pipe mouth, int x, int y);
     bool advanceEncounter(Controls);
@@ -4704,6 +4734,11 @@ public:
     std::vector<ToggleBlock> toggles;
     unsigned liftFlags = 0;
     JumpBoard jumpBoard;
+    struct BoardMotion {
+        Body body;
+        bool active = false, carried = false;
+        unsigned release = 0;
+    } boardMotion;
     BoomerangBro thrower;
     struct CueClock {
         unsigned frame = 0, next = 0, index = 0, offset = 0;

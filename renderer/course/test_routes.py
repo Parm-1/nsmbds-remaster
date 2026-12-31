@@ -555,6 +555,9 @@ assert len(tank_castle) == 5615 and tank_castle_run == spin_cliffs_run + tank_ca
 graveyard = route('graveyard')
 graveyard_run = route('graveyard-run')
 assert len(graveyard) == 1982 and graveyard_run == tank_castle_run + graveyard
+yard_stars = route('graveyard-stars')
+yard_stars_run = route('graveyard-stars-run')
+assert yard_stars[:600] == graveyard[:600] and yard_stars_run == tank_castle_run + yard_stars
 assert tower6_run[127212 + 3129:127212 + 3938] == tower6[2687:3496]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
@@ -688,6 +691,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('spin-cliffs', '6-6', 6157, spin_cliffs),
                                     ('tank-castle', '6-11', 5615, tank_castle),
                                     ('graveyard', '8-1', 1982, graveyard),
+                                    ('graveyard-stars', '8-1', 2566, yard_stars),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -778,6 +782,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (graveyard, 0x7c61f97b), (graveyard_run, 0xcb6a42ca),
+                       (yard_stars, 0xe1da6827), (yard_stars_run, 0x95900b8e),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

@@ -1364,12 +1364,18 @@ The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignor
 
 ### World 8-1 graveyard
 
-Press Enter after the World 6 Castle clear or start in 8-1. Watch the crows overhead and jump across the pumpkin Goombas. After the checkpoint, use the staircase of launchers to reach the second Star Coin. Drop into the gap just left of the giant launcher to collect the third, then wall jump out toward the flag.
+Press Enter after the World 6 Castle clear or start in 8-1. Watch the crows overhead and jump across the pumpkin Goombas.
+
+For the first Star Coin, hit the question block above the pit between two slopes. Hold X or left Shift as you touch the springboard from the side. Carry it right, then release Run over the two raised blocks. Land on the springboard and press Jump during compression, or release Jump if you landed holding it. Aim for the right overhead opening. Steer right as the automatic rise ends to take the coin. Fall through either side of the room to return to the graveyard.
+
+After the checkpoint, use the staircase of launchers to reach the second Star Coin. Drop into the gap just left of the giant launcher to collect the third, then wall jump out toward the flag.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 8-1 --window-height 720 --scale 4
 build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard --frames 1982 --skip-unchanged
 build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard-run --frames 169312 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard-stars --frames 2566 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard-stars-run --frames 169896 --skip-unchanged
 build/linux/course/g3_course_core_tests --benchmark-graveyard "$rom"
 ```
 
@@ -1377,12 +1383,16 @@ build/linux/course/g3_course_core_tests --benchmark-graveyard "$rom"
 | --- | --- | ---: | ---: | ---: | ---: |
 | `graveyard` | 8-1 | 1,982 | 7 | 0 | 2 |
 | `graveyard-run` | 1-1 | 169,312 | 60 | 8 | 31 |
+| `graveyard-stars` | 8-1 | 2,566 | 8 | 0 | 3 |
+| `graveyard-stars-run` | 1-1 | 169,896 | 61 | 8 | 32 |
 
-The linked replay appends the same 1,982 inputs to `tank-castle-run`. Both clear 8-1 with nine stomps, no deaths and a 2,000-point flag bonus. They skip 57 unchanged frames in this course. Separate tests check checkpoint recovery from a pit and an enemy hit.
+Each linked replay appends its 8-1 inputs to `tank-castle-run`. Both paths clear 8-1 with nine stomps and no deaths. The original path earns a 2,000-point flag bonus and skips 57 unchanged frames. The three-coin path drops the springboard, bounces off a crow into the right opening, earns 800 flag points and skips 101 unchanged frames.
+
+The [course loader](course.cpp) reads the four [entrance rectangles](../../src/ov054/entrance_collider.cpp) and prepares both areas before play. The [question block](../../src/ov010/content_block.cpp) releases a [springboard](../../src/ov054/jump_step.cpp) when the block settles. [Playback tests](core_tests.cpp) also cover the 17-tick spring launch, the left entrance, both return points and checkpoint recovery. A death after the checkpoint keeps the first Star Coin and resets the two collected outside.
 
 The [table generator](port.py) reads the [crow turn and speed tables](../../src/ov038/crow.cpp) from the decomp. The simulation shares launcher and projectile handling between regular Bullet Bills and [Banzai Bills](../../src/ov042/killer_cannon.cpp), with separate collision sizes. The [model cache](models.cpp) prepares crow poses and launcher meshes from the cartridge before play.
 
-The bonus area and first Star Coin remain unverified. Crow turns, projectile rotation, impact effects and offscreen timing still need comparison with the original game.
+Carrying a springboard is currently limited to 8-1. The carry pose, release speed and timing are approximate. Crow turns, projectile rotation, particle effects and offscreen timing still need comparison with the original game.
 
 ### World 6 Castle, Monty Tank
 
