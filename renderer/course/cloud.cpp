@@ -332,11 +332,10 @@ Body CloudRider::held() const {
     return {body.x - 8 * turn[0] + 10 * turn[1], body.y - height * unit};
 }
 
-void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving) {
+void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewFixed, int halfWidth, int halfHeight,
+                         bool diving) {
     int viewX = viewFixed >> 12;
-    auto &r = cloud;
     auto &b = r.body;
-    auto &zone = *course->cloudZone;
     bool inside = player.x >= zone.left * unit && player.x <= zone.right * unit && player.y >= zone.top * unit &&
                   player.y <= zone.bottom * unit;
     for (auto &egg : r.shells) {
@@ -361,7 +360,7 @@ void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool divi
                 s.vy = 0;
             }
         }
-        if (std::abs(player.x - s.x) < halfWidth + 8 * unit && player.y > s.y - 14 * unit &&
+        if (!spin.tornado && std::abs(player.x - s.x) < halfWidth + 8 * unit && player.y > s.y - 14 * unit &&
             player.y - 2 * halfHeight < s.y - 2 * unit) {
             if (star) {
                 egg.state = Shell::Inactive;
@@ -464,7 +463,7 @@ void Stage::advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool divi
     }
     int extent = r.scale() * 8;
     int top = b.y - 2 * extent;
-    if (r.scale() > unit / 2 && std::abs(b.x - player.x) < extent + halfWidth && player.y > top &&
+    if (!spin.tornado && r.scale() > unit / 2 && std::abs(b.x - player.x) < extent + halfWidth && player.y > top &&
         player.y - 2 * halfHeight < b.y) {
         if (star || diving || (!player.grounded && player.vy > 0 && player.y - top < 8 * unit)) {
             if (!star && !diving) {

@@ -4150,6 +4150,8 @@ struct Controls {
     static constexpr unsigned jumpingFishTicks = 3103;
     static constexpr unsigned vineRoomTicks = 3445;
     static Controls vineRoom(unsigned tick);
+    static constexpr unsigned sandSpinTicks = 2971;
+    static Controls sandSpin(unsigned tick);
     static constexpr unsigned brickRunTicks = 5120;
     static Controls brickRun(unsigned tick);
     static constexpr unsigned pulseCapsTicks = 1901;
@@ -5672,7 +5674,8 @@ class Stage {
     void advanceBatteries(int viewX, int viewY, bool diving);
     void advancePendulum(int viewX, const Body &before, Controls input);
     bool hitHazard();
-    void advanceCloud(int viewFixed, int halfWidth, int halfHeight, bool diving);
+    void advanceCloud(CloudRider &, const Course::SpawnZone &, int viewFixed, int halfWidth, int halfHeight,
+                      bool diving);
     void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void bounceFromEnemy();
     void walkPokey(Body &b);
@@ -5692,6 +5695,7 @@ class Stage {
     void advanceWhomps(int viewX, const Body &before, bool diving);
     void advanceBones(int viewY, bool diving);
     void advanceSpin(Controls);
+    void touchTornado(int halfWidth);
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
     bool swimRebound = false;
@@ -6070,7 +6074,7 @@ public:
     std::vector<GroundPlant> groundPlants;
     static constexpr unsigned maxPlantShots = 12;
     std::vector<Body> plantShots;
-    CloudRider cloud{};
+    std::vector<CloudRider> clouds;
     std::vector<Seesaw> seesaws;
     std::vector<RockingMushroom> mushrooms;
     std::vector<RideHeightMushroom> heightMushrooms;
@@ -6113,6 +6117,9 @@ public:
         std::uint16_t angle = 0;
         std::int16_t idleAngle = 0;
         int speed = 0;
+        const Course::Spawn *tornado = nullptr;
+        int offset = 0, exitSpeed = 0;
+        unsigned liftDelay = 0;
     } spin;
     unsigned starCoinMask = 0;
     struct Ring {

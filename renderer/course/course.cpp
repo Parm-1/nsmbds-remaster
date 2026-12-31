@@ -498,7 +498,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.springs.clear();
     c.pulleys.clear();
     c.platforms.clear();
-    c.cloudZone.reset();
+    c.cloudZones.clear();
+    c.tornadoes.clear();
     c.batteries.clear();
     c.bulletZones.clear();
     c.pipePlants.clear();
@@ -1595,7 +1596,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.bulletZones.push_back({*zone, aimed});
             }
         }
-        if ((c.cloudCourse() || (c.volcanoShaft() && kind == 0x93)) && !word(entry, 6)) {
+        if ((c.cloudCourse() || c.tornadoCourse() || (c.volcanoShaft() && kind == 0x93)) && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x93) {
                 c.platforms.push_back({x, y, (int(param & 15) + 1) * 8});
@@ -1604,8 +1605,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             } else if (kind == 0xb7) {
                 // JugemCreator uses the referenced zone, including its vertical
                 // extent, independently of the creator's own draw position.
-                c.cloudZone = spawnZone(param & 255, y);
-                require(c.cloudZone.has_value(), "Missing cloud spawn zone");
+                auto zone = spawnZone((param >> 8) & 255, y);
+                require(zone.has_value(), "Missing cloud spawn zone");
+                c.cloudZones.push_back(*zone);
+            } else if (kind == 0x68 && !param) {
+                c.tornadoes.push_back({x, y});
             }
         }
         // Reuse the unlinked vertical lift in the Ghost House. Other
@@ -1721,7 +1725,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xbd && !word(entry, 6)) {
             auto variant = dword(entry, 8);
             if (variant == 4 || (c.brothersCourse() && variant == 5) ||
-                ((c.tideCourse() || c.spinCliffs()) && variant < 4) ||
+                ((c.tideCourse() || c.spinCliffs() || c.tornadoCourse()) && variant < 4) ||
                 (c.netTower() && (variant == 0 || variant == 3)) ||
                 ((c.lavaTower() || c.volcanoShaft()) && variant == 3)) {
                 c.cannons.push_back({x + 16, y - 48, variant});
@@ -1943,12 +1947,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
-        c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() || c.vineRoom() ||
-        c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() ||
-        c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
+    if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
+        c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() ||
+        c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() ||
+        c.vineRoom() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() ||
+        c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
+        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

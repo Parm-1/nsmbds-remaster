@@ -1722,33 +1722,33 @@ static void cloudContacts() {
     room->spawnX = 72;
     room->spawnY = 104;
     room->platforms.push_back({72, 120, 32});
-    room->cloudZone = {128, 0, 400, 192, 48};
+    room->cloudZones.push_back({128, 0, 400, 192, 48});
     room->pipePlants.push_back({200, 160});
     Stage s(*room);
     s.player = {72 * u, 119 * u, 0, 2 * u};
     s.step({});
     CHECK(s.player.grounded && s.player.y == 120 * u);
-    CHECK(s.cloud.phase == CloudRider::Absent);
+    CHECK(s.clouds.front().phase == CloudRider::Absent);
     s.player = {128 * u, 128 * u};
     s.step({});
-    CHECK(s.cloud.phase == CloudRider::Growing && s.cloud.body.y == 48 * u);
+    CHECK(s.clouds.front().phase == CloudRider::Growing && s.clouds.front().body.y == 48 * u);
     // The entrance can be stomped, but a side contact is harmless.
-    s.cloud.age = 150;
-    s.player = {s.cloud.body.x, 46 * u};
+    s.clouds.front().age = 150;
+    s.player = {s.clouds.front().body.x, 46 * u};
     s.step({});
     CHECK(!s.dying() && !s.stomps);
-    s.cloud.phase = CloudRider::Following;
+    s.clouds.front().phase = CloudRider::Following;
     s.step({});
     CHECK(s.dying());
     s.restart();
-    CHECK(s.cloud.phase == CloudRider::Absent && !s.plants.front().extension());
+    CHECK(s.clouds.front().phase == CloudRider::Absent && !s.plants.front().extension());
     s.player = {200 * u, 151 * u};
     s.plants.front().cycle = 32;
     s.step({});
     CHECK(s.dying());
     s.restart();
     s.player = {128 * u, 122 * u};
-    auto &egg = s.cloud.shells.front();
+    auto &egg = s.clouds.front().shells.front();
     egg = {{128 * u, 125 * u}, CloudRider::Shell::Thrown};
     s.step({});
     CHECK(s.dying());
@@ -12416,6 +12416,74 @@ static void pulseSurfaces() {
     }
 }
 
+static Address tornadoRoute(const Cartridge &cart) {
+    Level level(cart, {6, 7, 1});
+    auto &room = level.start();
+    CHECK(room.tornadoCourse() && room.cloudZones.size() == 8 && room.tornadoes.size() == 2);
+    CHECK(room.tornadoes[0].x == 960 && room.tornadoes[1].x == 2608);
+    CHECK(room.cloudZones[0].left == 1408 && room.cloudZones[1].left == 1440);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned active = 0, thrown = 0;
+    auto step = [&](unsigned t) {
+        s.step(Controls::sandSpin(t - 1));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    };
+    for (unsigned t = 1; t <= Controls::sandSpinTicks; ++t) {
+        step(t);
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::sandSpinTicks));
+        CHECK(s.transfers == unsigned(t >= 2185));
+        CHECK(s.clouds.size() == (t < 2185 ? 8u : 0u));
+        for (unsigned i = 0; i < s.clouds.size(); ++i) {
+            const auto &r = s.clouds[i];
+            if (r.phase != CloudRider::Absent) {
+                active |= 1u << i;
+            }
+            for (const auto &shell : r.shells) {
+                if (shell.state == CloudRider::Shell::Thrown) {
+                    thrown |= 1u << i;
+                }
+            }
+        }
+        if (t == 662) {
+            CHECK(s.clouds[0].phase == CloudRider::Growing && s.clouds[1].phase == CloudRider::Growing);
+            CHECK(s.clouds[0].age > s.clouds[1].age);
+        }
+        auto lift = t >= 297 && t < 334 ? &room.tornadoes[0] : t >= 1123 && t < 1145 ? &room.tornadoes[1] : nullptr;
+        CHECK(s.spin.tornado == lift);
+        if (lift) {
+            unsigned age = t - (lift == &room.tornadoes[0] ? 297 : 1123);
+            CHECK(s.spin.active && !s.player.grounded);
+            CHECK(s.spin.angle == std::uint16_t(age * 0x800));
+            CHECK(s.player.vy == (age < 9 ? 0 : -Body::unit));
+        }
+        if (t == 334 || t == 1145) {
+            CHECK(s.spin.active && s.spin.speed == 0x1000 && s.player.vy == -0x5800);
+            CHECK(s.player.vx == (t == 334 ? 0x800 : -0x800));
+        }
+        CHECK(s.starCoinMask == unsigned(t >= 566));
+        CHECK(s.atCheckpoint() == (t >= 1039));
+    }
+    CHECK(active == 0xff && (thrown & 0xc) == 0xc);
+    CHECK(s.room().goal && !s.room().goal->secret && s.room().viewId == 1);
+    CHECK(s.coins == 20 && s.stomps == 1 && s.player.column() == 792 && s.player.row() == 1232);
+    s.restart();
+    for (unsigned t = 1; t <= 310; ++t) {
+        step(t);
+    }
+    CHECK(s.spin.tornado && s.spin.active);
+    s.restart();
+    CHECK(!s.spin.tornado && !s.spin.active && s.clouds.size() == 8);
+    for (const auto &r : s.clouds) {
+        CHECK(r.phase == CloudRider::Absent && !r.delay);
+    }
+    return room.address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13106,6 +13174,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(tornadoRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13141,7 +13210,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=8 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=9 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -13523,7 +13592,8 @@ static void cloudRun(const Cartridge &cart) {
     CHECK(s.cleared() && s.canAdvance() && s.advance());
     const auto &room = s.room();
     CHECK(room.cloudCourse() && room.address.area == 1 && room.platforms.size() == 6);
-    CHECK(s.plants.size() == 2 && room.cloudZone && room.cloudZone->left == 1008 && room.cloudZone->right == 4320);
+    CHECK(s.plants.size() == 2 && room.cloudZones.size() == 1 && room.cloudZones.front().left == 1008 &&
+          room.cloudZones.front().right == 4320);
     CHECK(s.mushrooms.size() == 2 && room.cannons.size() == 1);
     CHECK(s.completedStars == 14 && s.coins == 81 && s.extraLives == 2 && !s.starCoinMask);
     // The red pipe is solid in the collision map but its BG2 panel on
@@ -13549,7 +13619,7 @@ static void cloudRun(const Cartridge &cart) {
             CHECK(gpu.coverage.valid(actor));
         }
         if ((t >= 176 && t <= 807) || (t >= 1256 && t <= 1446)) {
-            auto &b = s.cloud.body;
+            auto &b = s.clouds.front().body;
             for (int v : {b.x, b.y, b.vx}) {
                 rider = (rider ^ std::uint32_t(v)) * 16777619u;
             }
@@ -13560,10 +13630,10 @@ static void cloudRun(const Cartridge &cart) {
                 CHECK(enemy.body.grounded);
             }
         } else if (t == 609) {
-            CHECK(s.cloud.shells[0].state == CloudRider::Shell::Thrown);
-            CHECK(s.cloud.shells[0].body.vx == 4096 && s.cloud.shells[0].body.vy == -12288);
+            CHECK(s.clouds.front().shells[0].state == CloudRider::Shell::Thrown);
+            CHECK(s.clouds.front().shells[0].body.vx == 4096 && s.clouds.front().shells[0].body.vy == -12288);
         } else if (t == 807) {
-            CHECK(s.cloud.phase == CloudRider::Falling && s.stomps == 1 && s.player.vy == -16128);
+            CHECK(s.clouds.front().phase == CloudRider::Falling && s.stomps == 1 && s.player.vy == -16128);
             CHECK(s.plants[1].extension() == 32);
         } else if (t == 1201 || t == 1359) {
             CHECK(s.onBoard() && s.player.y == (t == 1201 ? 3634746 : 3714430));

@@ -1509,8 +1509,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          railHall = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
-    bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasPosts = false,
-         hasBlueSwitch = false;
+    bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
+         hasPosts = false, hasBlueSwitch = false;
     bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
@@ -1570,6 +1570,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasPosts |= !room->posts.empty();
             hasKelp |= !room->kelp.empty();
             hasWhirlpools |= !room->whirlpools.empty();
+            hasTornadoes |= !room->tornadoes.empty();
             hasBumper |= !room->bumpers.empty();
             hasShark |= room->sharkCapacity() != 0;
             hasMoray |= bool(room->morays);
@@ -1675,7 +1676,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (auto &hopper : room->hoppers) {
                 stackHeights |= 1u << hopper.heads;
             }
-            cloudActors |= room->cloudZone.has_value();
+            cloudActors |= !room->cloudZones.empty();
             pipeActors |= !room->pipePlants.empty();
             for (auto &platform : room->platforms) {
                 platformWidths |= 1u << (platform.halfWidth / 8);
@@ -1717,9 +1718,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
                     room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
                     3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + (room->cloudZone ? 6 : 0) + room->arrows.size() +
-                    room->manholes.size() + room->gates.size() + room->swoopers.size() + room->beetles.size() +
-                    room->snails.size() + room->groundPlants.size() +
+                    room->platforms.size() + room->pipePlants.size() + room->cloudZones.size() * 6 +
+                    room->tornadoes.size() + room->arrows.size() + room->manholes.size() + room->gates.size() +
+                    room->swoopers.size() + room->beetles.size() + room->snails.size() + room->groundPlants.size() +
                     (room->hasPlantShots() ? Stage::maxPlantShots : 0) + 3 * room->bellows.has_value() +
                     room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
                     room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
@@ -1847,7 +1848,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         if (cannons || warpWorld) {
             character.shoot = player(motion, 34, 0, Pose::View::Front);
         }
-        if (launches) {
+        if (launches || hasTornadoes) {
             character.spin = player(motion, 29, 0, Pose::View::Front);
             character.spin.yaw = true;
         }
@@ -2037,15 +2038,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             });
         }
     }
-    if (hasWhirlpools) {
-        Model model(gpu, cart.file(FILE_ENEMY_WATERLAND_UZU_NSBMD), 0, 0x79000, 0x16330);
-        auto clip = Resource{cart.file(FILE_ENEMY_WATERLAND_UZU_NSBCA)}.at(20).item(0);
-        auto scroll = Resource{cart.file(FILE_ENEMY_WATERLAND_UZU_NSBTA)}.at(20).item(0);
-        if (clip.u16(4) != 30 || scroll.u16(4) != clip.u16(4)) {
-            throw std::runtime_error("Invalid whirlpool animation");
+    // Both funnels have two translucent shells and one animated joint.
+    // Bake the joint and UV tracks together once, outside the draw loop.
+    auto funnel = [&](std::vector<g3::Actor> &poses, unsigned mesh, unsigned motion, unsigned pattern, unsigned texture,
+                      unsigned palette, bool sand) {
+        Model model(gpu, cart.file(mesh), 0, texture, palette);
+        auto clip = Resource{cart.file(motion)}.at(20).item(0);
+        auto scroll = Resource{cart.file(pattern)}.at(20).item(0);
+        if (clip.u16(4) != (sand ? 40 : 30) || scroll.u16(4) != clip.u16(4)) {
+            throw std::runtime_error("Invalid funnel animation");
         }
+        poses.reserve(clip.u16(4));
         constexpr unsigned parents[] = {0};
-        auto [c, s] = fixedTurn(0x800);
+        auto [c, s] = fixedTurn(sand ? 0 : 0x800);
         for (unsigned t = 0; t < clip.u16(4); ++t) {
             Pose pose(Pose::View::Front);
             for (int v : {4096, 0, 0, 0, int(c), int(s), 0, -int(s), int(c)}) {
@@ -2055,7 +2060,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             // Both surfaces use the same 64x64 repeating texture. The
             // NSBTA tracks hold a constant scale and signed S translation.
             for (unsigned i : {1u, 0u}) {
-                auto transform = scroll.at(8).entry(i);
+                // The sand clip lists the outer material first.
+                auto transform = scroll.at(8).entry(sand ? 1 - i : i);
                 int offset = std::int16_t(scroll.u16(transform.word(28) + 2 * t));
                 int scale = int(transform.word(4));
                 pose.send(0x10, 3);
@@ -2068,8 +2074,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 pose.send(0x29, material.word(12) | 1);
                 model.shape(pose, 0, i, 0, 0x40030000);
             }
-            whirlpool.push_back(cache.funnel(pose));
+            poses.push_back(cache.funnel(pose));
         }
+    };
+    if (hasWhirlpools) {
+        funnel(whirlpool, FILE_ENEMY_WATERLAND_UZU_NSBMD, FILE_ENEMY_WATERLAND_UZU_NSBCA,
+               FILE_ENEMY_WATERLAND_UZU_NSBTA, 0x79000, 0x16330, false);
+    }
+    if (hasTornadoes) {
+        funnel(tornado, FILE_ENEMY_SAND_TORNADO_NSBMD, FILE_ENEMY_SAND_TORNADO_NSBCA, FILE_ENEMY_SAND_TORNADO_NSBTA,
+               0x7a000, 0x16360, true);
     }
     // Both Cheep Cheeps animate at half speed. Sample the four joints
     // at load time, so each visible fish only selects a resident pose.
@@ -5591,12 +5605,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose.turn = fixedTurn(plant.yaw);
             pose.anchor = {float(x), float(y), float(sign), 0.44f};
         }
-        if (stage.room().cloudZone) {
+        for (const auto &r : stage.clouds) {
             auto egg = [&](Body b) {
                 b.y -= 6 * Body::unit;
                 add(sky->egg, b, 1, 0.39f);
             };
-            const auto &r = stage.cloud;
             if (r.phase != CloudRider::Absent) {
                 float scale = r.scale() / float(Body::unit);
                 auto part = [&](g3::Actor pose, float depth) {
@@ -6425,6 +6438,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (flipped) {
             draw.rotateZ = true;
             draw.turn = fixedTurn(0x8000);
+        }
+    }
+    if (!tornado.empty()) {
+        for (const auto &at : stage.room().tornadoes) {
+            int x = at.x - int(view.x), y = at.y - int(view.y);
+            if (x < -96 || x > 352 || y < -16 || y > 352) {
+                continue;
+            }
+            auto &draw = visible.emplace_back(tornado[stage.ticks / 2 % tornado.size()]);
+            draw.anchor = {float(x), float(y), 1.125f, 0.12f};
+            draw.scaleY = 1.125f;
         }
     }
     if (stage.hasWhirlpools()) {

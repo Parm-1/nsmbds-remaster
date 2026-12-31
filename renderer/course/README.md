@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge) and five [Warp Cannon courses](#warp-cannons) bring the total to **62 of 86**. The other 24 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes) and five [Warp Cannon courses](#warp-cannons) bring the total to **63 of 86**. The other 23 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1888,6 +1888,20 @@ Both routes pass the checkpoint, use two side pipes and clear the normal flag wi
 The [water simulation](sewer.cpp) follows [Surface::AdvanceWave](../../src/ov054/surface.cpp). Each view starts its own cycle. The middle view moves the surface by eight tiles. Swimming and rendering share the fixed-point height, with a two-pixel offset for the visible crest. The [loader](port.py) reads the launch parameters from [CarryingSegmentChain](../../src/ov010/carrying_segment_chain.cpp). The [renderer](models.cpp) prepares the bend angles once and reflects the same meshes for leftward shots.
 
 The tests cover the normal path. The optional upper room, flying blocks, map-dependent encounters, other launcher trajectories, collectible routes and frame-by-frame DS comparisons still need work.
+
+### World 6-A sand tornadoes
+
+Use `--play --course 6-7` to start World 6-A. Jump across the quicksand and enter the first tornado. It pulls the player toward its center, lifts them and launches a spin jump. Steer right after release to collect the first Star Coin. A second tornado follows the checkpoint. Enter the pipe at the right edge of the desert to reach the normal flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sand-spin --frames 2971
+build/linux/course/g3_course_tests --verify-sand-spin "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-sand-spin "$rom" --scale 4 --compact
+```
+
+The `sand-spin` replay takes 2,971 updates, uses both tornadoes and reaches the flag with 20 regular coins, one Star Coin, one stomp and no deaths. Each of the eight [Lakitu zones](../../src/ov066/jugem_creator.cpp) has its own rider, timers and Spiny slots. Their bounds overlap. The [tornado contact](../../src/ov086/sand_tornado.cpp) and [spin release](../../src/ov010/slot_player.cpp) run in fixed point. The [model loader](models.cpp) prepares 40 poses with the two shells’ texture transforms for playback at half speed. The [tests](core_tests.cpp) restart during the first lift and check the player and riders reset.
+
+The other two Star Coins, alternate entrances, Hammer Bros., flying blocks and some coin placements remain incomplete. Rider movement, tornado contact timing and appearance still need DS comparisons. The rendering checks compare incremental and full Vulkan output.
 
 ### World 6-1 cliff ledges
 

@@ -428,8 +428,8 @@ void Stage::place(const Course::Entrance *entry) {
                            course->secondTower() || course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
-    roomRules.launchCamera =
-        roomRules.cloud || roomRules.nets || course->tideCourse() || (course->spinCliffs() && !course->cannons.empty());
+    roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->tornadoCourse() || course->tideCourse() ||
+                             (course->spinCliffs() && !course->cannons.empty());
     roomRules.opening = course->openingCourse();
     cueClock.start(course->music);
     musicCue = false;
@@ -734,7 +734,7 @@ void Stage::place(const Course::Entrance *entry) {
             lifts.push_back({lift});
         }
     }
-    cloud = {};
+    clouds.assign(course->cloudZones.size(), {});
     islets.assign(course->islets.size(), {});
     firstIslet = lastIslet = 0;
     rollingLogs.assign(course->rollingLogs.size(), {});
@@ -842,7 +842,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
     roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs;
     roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
-    roomRules.skyActors = course->cloudZone || !plants.empty();
+    roomRules.skyActors = !clouds.empty() || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
@@ -883,8 +883,8 @@ void Stage::place(const Course::Entrance *entry) {
              : 0u);
     roomRules.contactEnemies = course->webs || hasMechanisms(Firebars | Burners) || !snails.empty() ||
                                !course->beetles.empty() || course->boomerangBro || !brothers.empty() ||
-                               !kabombs.empty() || !spiked.empty() || course->cloudZone || !plants.empty() ||
-                               !swoopers.empty() || !groundPlants.empty();
+                               !kabombs.empty() || !spiked.empty() || !clouds.empty() || !course->tornadoes.empty() ||
+                               !plants.empty() || !swoopers.empty() || !groundPlants.empty();
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -6834,8 +6834,57 @@ void Stage::advanceLaunchers(int oldX, int oldY) {
     }
 }
 
+// ResolveSandTornadoContact locks lateral input in the 128 x 112
+// collider. Store the original signed radius so the orbit contracts
+// independently of the player's projected X each tick.
+void Stage::touchTornado(int halfWidth) {
+    auto &p = player;
+    if (cannon.phase != Cannon::Free || pipe() != Pipe::None || dying()) {
+        return;
+    }
+    for (const auto &at : course->tornadoes) {
+        int offset = p.x - at.x * unit;
+        if (std::abs(offset) >= 64 * unit + halfWidth || p.y < (at.y - 112) * unit || p.y - height() >= at.y * unit) {
+            continue;
+        }
+        spin = {};
+        spin.active = true;
+        spin.tornado = &at;
+        spin.offset = offset;
+        spin.liftDelay = 9; // Contact decrements the initial ten once.
+        p.vx = p.vy = 0;
+        p.grounded = sinking = sandJump = jumping = startFall = false;
+        pound = {};
+        forcedRise = jumpStage = jumpChain = turnTicks = turned = groundTimer = 0;
+        landing = -1;
+        return;
+    }
+}
+
 void Stage::advanceSpin(Controls input) {
     auto &p = player;
+    if (auto at = spin.tornado) {
+        if (p.y < (at->y - 112) * unit) {
+            // AdvanceGuidedThenSpinJump supplies a different launch
+            // velocity and turn rate from a spinning platform.
+            spin.tornado = nullptr;
+            p.vy = -0x5800;
+            p.vx = spin.exitSpeed;
+            spin.speed = 0x1000;
+        } else {
+            spin.angle += 0x800;
+            int amount = std::clamp(std::abs(spin.offset) / 2, 0x100, 0x2000);
+            spin.offset -= std::clamp(spin.offset, -amount, amount);
+            int x = at->x * unit + scaled(spin.offset, turnAt(spin.angle)[0]);
+            spin.exitSpeed = x < p.x ? -0x800 : 0x800;
+            p.x = x;
+            if (spin.liftDelay) {
+                --spin.liftDelay;
+            }
+            p.vy = spin.liftDelay ? 0 : -unit;
+        }
+        return;
+    }
     if (!spin.active) {
         spin.active = true;
         spin.speed = spinSpeed;
@@ -6852,7 +6901,9 @@ void Stage::advanceSpin(Controls input) {
         spin.diving = true;
         p.vx = 0;
     }
-    spin.speed = spin.diving ? std::min(spin.speed + 0x400, 0x6000) : spinSpeed;
+    if (spin.diving) {
+        spin.speed = std::min(spin.speed + 0x400, 0x6000);
+    }
     spin.angle += spin.speed;
     if (forcedRise) {
         --forcedRise;
@@ -7148,6 +7199,18 @@ Controls Controls::brickRun(unsigned tick) {
                                      {16, 1, true, -1},
                                      {360, 1},
                                      {467, 1, true}};
+    return sprint<inputs>(tick);
+}
+
+Controls Controls::sandSpin(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {60, 1},        {24, 0, true},  {12, 1},       {48, 1, true}, {60, 1},       {12, 1, true}, {60, 1},
+        {504, 1, true}, {12, -1, true}, {12, 1, true}, {12, 1},       {60, 1, true}, {12, 1},       {12, 1, true},
+        {36, 1},        {12, 1, true},  {36, 1},       {12, 1, true}, {12, 1},       {72, 1, true}, {12, 1},
+        {552, 1, true}, {12, 0},        {12, 1, true}, {60, 1},       {36, 1, true}, {12, 1},       {12, -1, true},
+        {36, 1},        {84, 1, true},  {12, 1},       {72, 1, true}, {12, 1},       {60, 1, true}, {252, 1},
+        {36, 1, true},  {12, -1, true}, {12, 1},       {24, 1, true}, {12, 1},       {72, 1, true}, {12, 1},
+        {456, 1, true}, {19, 1}};
     return sprint<inputs>(tick);
 }
 
@@ -11921,6 +11984,7 @@ void Stage::step(Controls input) {
             facing = p.vx < 0 ? -1 : 1;
         }
         spin.active = spin.diving = false;
+        spin.tornado = nullptr;
         forcedRise = boostWindow = 0;
         springRise = alwaysRise = false;
     }
@@ -12021,7 +12085,7 @@ void Stage::step(Controls input) {
     // Preserve fractional camera motion for actors on moving platforms.
     // Rendering and activation use the integer viewport origin.
     int cloudView = old.x * unit;
-    if (course->cloudZone && !leadLimited) {
+    if (!clouds.empty() && !leadLimited) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
     if (roomRules.sewer) {
@@ -12268,8 +12332,14 @@ void Stage::step(Controls input) {
         if (course->webs) {
             advanceScuttlebugs(old, box.halfWidth, box.halfHeight, diving);
         }
-        if (course->cloudZone) {
-            advanceCloud(cloudView, box.halfWidth, box.halfHeight, diving);
+        if (!course->tornadoes.empty() && !spin.tornado) {
+            touchTornado(box.halfWidth);
+        }
+        for (unsigned i = 0; i < clouds.size(); ++i) {
+            advanceCloud(clouds[i], course->cloudZones[i], cloudView, box.halfWidth, box.halfHeight, diving);
+            if (deathTicks || transform) {
+                return;
+            }
         }
         if (!plants.empty()) {
             advancePlants(old, box.halfWidth, box.halfHeight);

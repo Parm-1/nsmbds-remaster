@@ -100,7 +100,7 @@ class Models {
         std::array<std::vector<g3::Actor>, 5> clips;
     };
     std::unique_ptr<SeaModels> sea;
-    std::vector<g3::Actor> kelp, whirlpool;
+    std::vector<g3::Actor> kelp, whirlpool, tornado;
     std::array<std::vector<g3::Actor>, std::size(Blooper::frames)> blooper;
     struct River {
         g3::Actor axle{}, deck{};

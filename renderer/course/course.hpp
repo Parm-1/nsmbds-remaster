@@ -59,6 +59,9 @@ struct Course {
     bool sewerCourse() const {
         return address.world == 2 && address.course == 3;
     }
+    bool tornadoCourse() const {
+        return address.world == 6 && address.course == 7 && address.area == 1 && viewId == 0;
+    }
     bool duneCourse() const {
         return address.world == 2 && address.course == 4 && address.area == 1 && viewId == 0;
     }
@@ -533,7 +536,8 @@ struct Course {
     struct SpawnZone {
         int left, top, right, bottom, altitude;
     };
-    std::optional<SpawnZone> cloudZone;
+    std::vector<SpawnZone> cloudZones;
+    std::vector<Spawn> tornadoes;
     struct BulletZone {
         SpawnZone bounds;
         bool aimAtPlayer;
