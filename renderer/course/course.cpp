@@ -514,6 +514,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.bloopers.clear();
     c.boos.clear();
     c.pumpkins.clear();
+    c.crows.clear();
     c.broozers.clear();
     c.kelp.clear();
     c.bitePath.clear();
@@ -873,8 +874,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x11c &&
-            !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
+            kind == 0x11c && !word(entry, 6) && !dword(entry, 8)) {
             c.pumpkins.push_back({x + 8, y + 16});
         }
         if (c.winterHouse() && kind == 0xed && !word(entry, 6) && !dword(entry, 8)) {
@@ -882,8 +883,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Image-based BalloonTeresa. The large model and scripted
         // variants have separate movement, collision and resource rules.
-        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse()) && kind == 0x26 &&
-            !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
+            kind == 0x26 && !word(entry, 6) && !dword(entry, 8)) {
             c.boos.push_back({x + 8, y + 16});
         }
         // Single, initially visible Gesso. Flag-triggered groups and
@@ -927,8 +928,20 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 }
             }
         }
-        if (c.batteryHall() && kind == 0x1b && !word(entry, 6) && !(dword(entry, 8) & ~0x10u)) {
-            c.batteries.push_back({x + 8, y + 17, int(dword(entry, 8) >> 4)});
+        if ((c.batteryHall() || c.graveyard()) && kind == 0x1b && !word(entry, 6)) {
+            auto settings = dword(entry, 8);
+            if (settings == 0 || settings == 0x10 || settings == 0x20) {
+                c.batteries.push_back({x + 8, y + 17, int(settings >> 4)});
+            }
+        }
+        if (c.graveyard() && !word(entry, 6) && !dword(entry, 8)) {
+            if (kind == 0xfa) {
+                c.crows.push_back({x + 8, y + 8});
+            } else if (kind == 0xfc) {
+                // The Magnum battery shifts its base half a tile to the left.
+                c.batteries.push_back({x, y + 17, 0});
+                c.batteries.back().magnum = true;
+            }
         }
         if (c.skewerHall() && kind == 0x40 && !word(entry, 6)) {
             auto param = dword(entry, 8);
@@ -1513,7 +1526,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
-        c.tankRoom() || !c.ropes.empty()) {
+        c.tankRoom() || c.graveyard() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

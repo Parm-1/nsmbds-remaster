@@ -310,14 +310,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'tank-castle-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'graveyard-run')
 except ValueError:
     pass
 else:
@@ -552,6 +552,9 @@ assert len(spin_cliffs) == 6157 and spin_cliffs_run == whirlpool_run + spin_clif
 tank_castle = route('tank-castle')
 tank_castle_run = route('tank-castle-run')
 assert len(tank_castle) == 5615 and tank_castle_run == spin_cliffs_run + tank_castle
+graveyard = route('graveyard')
+graveyard_run = route('graveyard-run')
+assert len(graveyard) == 1982 and graveyard_run == tank_castle_run + graveyard
 assert tower6_run[127212 + 3129:127212 + 3938] == tower6[2687:3496]
 assert len(manor_run) == 105504 and manor_run[:len(glide_run)] == glide_run
 assert manor_run[len(glide_run):len(glide_run) + 520] == manor[:520]
@@ -684,6 +687,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('whirlpool', '6-5', 8357, whirlpool),
                                     ('spin-cliffs', '6-6', 6157, spin_cliffs),
                                     ('tank-castle', '6-11', 5615, tank_castle),
+                                    ('graveyard', '8-1', 1982, graveyard),
                                     ('ice-gate', '5-10', 1750, ice_gate),
                                     ('frost', '5-2', 3095, frost),
                                     ('skipper', '3-9', 5389, skipper),
@@ -773,6 +777,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
+                       (graveyard, 0x7c61f97b), (graveyard_run, 0xcb6a42ca),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),

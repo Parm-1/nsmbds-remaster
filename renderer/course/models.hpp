@@ -100,11 +100,15 @@ class Models {
     g3::Actor swingSpan{};
     struct BatterySet {
         // Each of the two castle heights has an idle and recoil pose.
-        std::array<g3::Actor, 2> idle{}, stand{};
+        std::array<g3::Actor, 3> idle{}, stand{};
+        g3::Actor largeStand{}, largeBullet{};
+        std::vector<g3::Actor> largeBarrel;
         g3::Actor barrel{}, bullet{}, rollingBullet{};
         std::array<g3::Actor, 2> segment{};
     };
     std::unique_ptr<BatterySet> battery;
+    using CrowPoses = std::array<std::vector<g3::Actor>, 4>;
+    std::unique_ptr<CrowPoses> crow;
     g3::Actor ring{};
     struct Castle {
         g3::Actor surface{}, pin{};

@@ -513,9 +513,10 @@ void Stage::place(const Course::Entrance *entry) {
     }
     firstKelp = lastKelp = 0;
     nextBooTarget = 0;
+    crows.assign(course->crows.size(), {});
     pumpkins.assign(course->pumpkins.size(), {});
     broozers.assign(course->broozers.size(), {});
-    roomRules.housePatrols = !pumpkins.empty() || !broozers.empty();
+    roomRules.housePatrols = !pumpkins.empty() || !broozers.empty() || !crows.empty();
     boos.assign(course->boos.size(), {});
     if (course->ghostSideRoom()) {
         boos.reserve(boos.size() + 1);
@@ -2931,7 +2932,98 @@ void Stage::wakeBoo(Boo &boo, int x, int y) {
     nextBooTarget = (nextBooTarget + 1) & 7;
 }
 
+// Crow follows horizontal camera motion, then arcs for three quarters
+// of a turn before deciding whether it has room to dive at the player.
+void Stage::advanceCrows(Course::ViewOrigin view, bool contact, bool diving) {
+    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    for (size_t i = 0; i < crows.size(); ++i) {
+        auto &c = crows[i];
+        if (c.phase == Crow::Gone) {
+            continue;
+        }
+        auto &b = c.body;
+        if (c.phase == Crow::Dormant) {
+            const auto &at = course->crows[i];
+            if (at.x < view.x - 64 || at.x > view.x + 320) {
+                continue;
+            }
+            b = {at.x * unit, at.y * unit};
+            c.direction = b.x > player.x ? -1 : 1;
+            b.vx = gVelocityXOrMoveSpeedByFacing[c.direction < 0];
+            c.phase = Crow::Fly;
+            c.camera = view.x;
+            continue;
+        }
+        auto face = c.direction < 0;
+        auto flight = [&](Crow::Phase phase) {
+            c.phase = phase;
+            c.age = 0;
+        };
+        ++c.age;
+        b.x += (view.x - c.camera) * unit;
+        c.camera = view.x;
+        if (c.phase == Crow::Fly) {
+            b.x += b.vx;
+            if (c.direction * (b.x - (view.x + 128) * unit) > 32 * unit) {
+                flight(Crow::Arc);
+                c.speed = gVelocityXOrMoveSpeedByFacing[face];
+            }
+        } else if (c.phase == Crow::Arc || c.phase == Crow::Exit) {
+            c.angle = std::min(c.angle + 0x100, 0x10000u);
+            c.speed += std::clamp(gMoveSpeedOrTargetByFacing[face] - c.speed, -0x20, 0x20);
+            auto [cosine, sine] = turnAt(c.angle);
+            b.x += b.vx = scaled(c.speed, cosine);
+            b.y += b.vy = -scaled(0x600, sine);
+            if (c.phase == Crow::Arc && c.angle >= 0xc000) {
+                int gap = player.y - b.y;
+                if (gap >= 40 * unit) {
+                    c.dive = std::clamp((gap - 48 * unit) >> 16, 0, 7);
+                    flight(Crow::Dive);
+                } else {
+                    flight(Crow::Exit);
+                }
+            }
+        } else if (c.phase == Crow::Dive) {
+            if (c.angle < 0x10000) {
+                c.angle += gCrowDiveAnglePerCall[c.dive];
+            }
+            auto angle = std::min(0x8000u, c.age * gCrowDiveVelocityYAnglePerCall[c.dive]);
+            b.x += b.vx = scaled(c.speed, turnAt(c.angle)[0]);
+            b.y += b.vy = scaled(gCrowDiveSpeedY[c.dive], turnAt(angle)[1]);
+            if (c.direction * (b.x - player.x) > 16 * unit) {
+                flight(Crow::Rise);
+            }
+        } else {
+            b.x += b.vx;
+            b.y += b.vy;
+            b.vx += std::clamp(gCrowTargetVelocityXByFacing[face] - b.vx, -0x100, 0x100);
+            b.vy = std::max(b.vy - 0x300, -4 * unit);
+        }
+        if (b.x < (view.x - 112) * unit || b.x > (view.x + 368) * unit || b.y < (view.y - 96) * unit) {
+            flight(Crow::Gone);
+            continue;
+        }
+        if (!contact || std::abs(player.x - b.x) >= box.halfWidth + 8 * unit ||
+            std::abs(player.y - box.y - b.y) >= box.halfHeight + 4 * unit) {
+            continue;
+        }
+        if (star || diving ||
+            (!player.grounded && player.vy > 0 && player.y - b.y + 4 * unit < gStompReachLimits[1][0])) {
+            flight(Crow::Gone);
+            if (!star && !diving) {
+                ++stomps;
+                bounceFromEnemy();
+            }
+        } else if (hitHazard()) {
+            return;
+        }
+    }
+}
+
 void Stage::advanceHousePatrols(Course::ViewOrigin view, bool contact, bool diving) {
+    if (!crows.empty()) {
+        advanceCrows(view, contact, diving);
+    }
     if (!pumpkins.empty()) {
         advancePumpkins(view, contact, diving);
     }
@@ -4199,19 +4291,20 @@ int Stage::touchBatteries(const Body &before) {
         }
         const auto &mount = course->batteries[i];
         int dx = p.x - mount.x * unit, top = mount.top() * unit;
-        if (dx < -16 * unit || dx > 17 * unit || p.y < top || p.y - height() >= mount.base * unit) {
+        int reach = mount.magnum ? 40 : 16;
+        if (dx < -reach * unit || dx > (reach + 1) * unit || p.y < top || p.y - height() >= mount.base * unit) {
             continue;
         }
-        if (before.y <= top && p.vy >= 0 && dx >= -12 * unit && dx < 13 * unit) {
+        if (before.y <= top && p.vy >= 0 && dx >= (4 - reach) * unit && dx < (reach - 3) * unit) {
             p.y = top;
             p.vy = 2 * unit;
             p.grounded = true;
             groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
             startFall = false;
         } else if (p.y - 4 * unit >= top && p.y - 4 * unit < mount.base * unit &&
-                   std::abs(before.x - mount.x * unit) >= 16 * unit) {
+                   std::abs(before.x - mount.x * unit) >= reach * unit) {
             int side = dx < 0 ? 1 : -1;
-            p.x = (mount.x - (side > 0 ? 16 : -17)) * unit;
+            p.x = (mount.x - (side > 0 ? reach : -reach - 1)) * unit;
             p.vx = 0;
             batteries[i].touch();
             return side;
@@ -4288,17 +4381,18 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
             continue;
         }
         shot.x += shot.direction * unit;
-        int dx = shot.x + shot.direction * 2 * unit - p.x;
+        int dx = shot.x + (shot.magnum ? 0 : shot.direction * 2 * unit) - p.x;
+        int radius = (shot.magnum ? 28 : 7) * unit;
         int dy = p.y - box.y - shot.y;
         if (ledge.below()) {
             auto offset = hangOffset();
             dx -= offset.x;
             dy = p.y + offset.y - shot.y;
         }
-        if (std::abs(dx) >= box.halfWidth + 12 * unit || std::abs(dy) >= box.halfHeight + 7 * unit) {
+        if (std::abs(dx) >= box.halfWidth + (shot.magnum ? 21 : 12) * unit || std::abs(dy) >= box.halfHeight + radius) {
             continue;
         }
-        if (star || diving || (!p.grounded && p.vy > 0 && p.y - shot.y + 7 * unit < gStompReachLimits[1][0])) {
+        if (star || diving || (!p.grounded && p.vy > 0 && p.y - shot.y + radius < gStompReachLimits[1][0])) {
             shot.fall = 1;
             if (!star) {
                 ++stomps;
@@ -4332,10 +4426,11 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
             --state.timer;
         } else {
             state.timer = 192;
-            if (bullets.size() < 10) {
-                state.pulse = 31;
+            if (mount.magnum || bullets.size() < 10) {
+                state.pulse = mount.magnum ? 25 : 31;
                 int x = mount.x * unit;
-                bullets.push_back({x, (mount.top() + 9) * unit, p.x < x ? -1 : 1});
+                int y = mount.magnum ? mount.base - 48 : mount.top() + 9;
+                bullets.push_back({x, y * unit, p.x < x ? -1 : 1, 0, 0, mount.magnum});
             }
         }
     }

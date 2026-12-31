@@ -118,6 +118,9 @@ struct Course {
     bool skipperRoom() const {
         return address.world == 3 && address.course == 9 && address.area == 2;
     }
+    bool graveyard() const {
+        return address.world == 8 && address.course == 1 && address.area == 1;
+    }
     bool tankHall() const {
         return address.world == 6 && address.course == 11 && address.area == 1;
     }
@@ -187,8 +190,8 @@ struct Course {
                beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() || ghostStairwell() ||
                ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() || frostCourse() ||
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || peteyRoom() || liftTower() ||
-               spikeTower() || lavaTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || peteyRoom() ||
+               liftTower() || spikeTower() || lavaTower() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -198,8 +201,8 @@ struct Course {
                mummyRoom() || beachCourse() || treetopsCourse() || ghostHouse() || ghostSideRoom() ||
                ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
-               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || spikeTower() || lavaTower() ||
-               peteyRoom();
+               firebarCourse() || spinCliffs() || tankHall() || tankRoom() || graveyard() || spikeTower() ||
+               lavaTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -387,8 +390,9 @@ struct Course {
         // columns consist of individually animated 16-pixel segments.
         unsigned char segments = 0, followers = 0, facing = 0, reverse = 0;
         std::array<unsigned char, 8> leader{};
+        bool magnum = false;
         int top() const {
-            return segments ? base - 16 * segments : base - 33 - 16 * extensions;
+            return magnum ? base - 78 : segments ? base - 16 * segments : base - 33 - 16 * extensions;
         }
     };
     std::vector<Battery> batteries;
@@ -524,7 +528,7 @@ struct Course {
     std::vector<SpawnZone> fishZones;
     std::vector<SpawnZone> chaseZones;
     std::vector<Spawn> chomps;
-    std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers;
+    std::vector<Spawn> bloopers, kelp, boos, pumpkins, broozers, crows;
     // Local mouth translation at each half frame of the bite clip.
     std::vector<std::array<int, 3>> bitePath;
     static constexpr unsigned fishPerZone = 2;

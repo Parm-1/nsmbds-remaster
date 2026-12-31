@@ -1378,8 +1378,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          fight = false;
     bool rollingShots = false;
     int maxBend = 0;
-    bool hasBroozers = false, hasPumpkins = false, paragoombas = false, batteries = false, columns = false,
-         ledges = false, missiles = false, nets = false;
+    bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
+         batteries = false, columns = false, ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
          hasTilt = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
@@ -1462,6 +1462,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                                     room->ghostStairwell() || room->ghostSideRoom() || room->winterHouse());
             });
             hasBroozers |= !room->broozers.empty();
+            hasCrows |= !room->crows.empty();
             hasPumpkins |= !room->pumpkins.empty();
             bones |= !room->dryBones.empty();
             largeBones |= std::ranges::any_of(room->dryBones, &Course::BoneSpawn::large);
@@ -1483,7 +1484,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             size_t batteryActors = 0;
             for (const auto &mount : room->batteries) {
                 columns |= mount.segments != 0;
-                batteries |= mount.segments == 0;
+                magnum |= mount.magnum;
+                batteries |= !mount.magnum && !mount.segments;
                 batteryActors += mount.segments ? mount.segments : 3;
             }
             missiles |= room->bulletCapacity() != 0;
@@ -1524,8 +1526,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->whirlpools.size() + room->walkers.size() + room->koopas.size() + room->mushrooms.size() +
                     room->heightMushrooms.size() + room->launchers.size() + 12 * room->posts.size() +
                     room->springs.size() + room->seesaws.size() + room->stones.size() + room->dryBones.size() +
-                    batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() + flames +
-                    room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
+                    room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
+                    flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
                     bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
                     room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
@@ -2657,6 +2659,44 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     if (missiles) {
         battery = std::make_unique<BatterySet>();
     }
+    if (hasCrows) {
+        auto &poses = *(crow = std::make_unique<CrowPoses>());
+        Model model(gpu, cart.file(FILE_ENEMY_CROW_NSBMD), 0, 0x7000, 0xf000);
+        auto clips = Resource{cart.file(FILE_ENEMY_CROW_NSBCA)}.at(20);
+        // The combined display list restores both pairs of wing joints.
+        constexpr unsigned parents[]{0, 0, 1, 0, 3};
+        for (unsigned i : {0u, 2u, 3u}) {
+            auto clip = clips.item(i);
+            auto &frames = poses[i];
+            frames.resize(clip.u16(4));
+            bakeClip(frames, clip, Pose::View::Player, parents, true, [&](Pose &pose) {
+                model.shape(pose, 0, 0, 0);
+                return cache.append(pose, 0.75f);
+            });
+        }
+    }
+    if (magnum) {
+        // Neither the base nor the missile needs a separate pose for recoil.
+        Model foot(gpu, cart.file(FILE_ENEMY_MAGNUM_BATTERY2_NSBMD), 0, 0x2b000, 0xf040);
+        Model gun(gpu, cart.file(FILE_ENEMY_MAGNUM_BATTERY_NSBMD), 0, 0x2b800, 0xf080);
+        Model bill(gpu, cart.file(FILE_ENEMY_MAG_KILLER_NSBMD), 0, 0x46c00, 0xf100);
+        Pose stand(Pose::View::Front);
+        stand.send(0x13, 0);
+        foot.shape(stand, 0, 0, 0);
+        battery->largeStand = cache.append(stand, 1.f);
+        constexpr unsigned parents[]{0};
+        auto clip = Resource{cart.file(FILE_ENEMY_MAGNUM_BATTERY_NSBCA)}.at(20).item(0);
+        battery->largeBarrel.resize(clip.u16(4));
+        bakeClip(battery->largeBarrel, clip, Pose::View::Front, parents, true, [&](Pose &pose) {
+            gun.shape(pose, 0, 0, 0);
+            return cache.append(pose, 1.f);
+        });
+        Pose missile(Pose::View::Flag);
+        missile.send(0x13, 0);
+        bill.shape(missile, 0, 1, 1);
+        bill.shape(missile, 0, 0, 0);
+        battery->largeBullet = cache.append(missile, 5.f);
+    }
     if (batteries) {
         // Keep the barrel in the same indexed draw as the stand except
         // during recoil, when its scale changes independently.
@@ -2677,8 +2717,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 mount.send(0x13, 1);
                 part.shape(mount, 1, 0, 0);
             };
-            if (height) {
-                place(body, 0);
+            for (unsigned i = 0; i < height; ++i) {
+                place(body, 16 * i);
             }
             place(foot, 16 * height);
             battery->stand[height] = cache.append(mount, 1.f);
@@ -3738,6 +3778,15 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             const auto &state = stage.batteries[i];
             const auto &mount = stage.room().batteries[i];
             int x = mount.x - int(view.x);
+            if (mount.magnum) {
+                if (state.timer >= 0 && x >= -40 && x < 296) {
+                    float y = float(mount.base - int(view.y));
+                    visible.emplace_back(battery->largeStand).anchor = {float(x), y, 1, 0.64f};
+                    unsigned phase = state.pulse ? battery->largeBarrel.size() - state.pulse : 0;
+                    visible.emplace_back(battery->largeBarrel[phase]).anchor = {float(x), y, 1, 0.62f};
+                }
+                continue;
+            }
             if (state.timer < 0 || x < -12 || x >= 268) {
                 continue;
             }
@@ -3767,6 +3816,17 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
     if (!stage.bullets.empty()) {
         for (const auto &shot : stage.bullets) {
             float x = shot.x / float(Body::unit) - view.x, y = shot.y / float(Body::unit) - view.y;
+            if (shot.magnum) {
+                if (x >= -40 && x < 296 && y >= -32 && y < 224) {
+                    auto &draw = visible.emplace_back(battery->largeBullet);
+                    draw.anchor = {x, y, float(-shot.direction), 0.6f};
+                    if (shot.fall) {
+                        draw.rotateZ = true;
+                        draw.turn = fixedTurn(shot.fall * 0x200);
+                    }
+                }
+                continue;
+            }
             if (x >= -16 && x < 272 && y >= -16 && y < 208) {
                 if (shot.rollStart && !shot.fall) {
                     auto &draw = visible.emplace_back(battery->rollingBullet);
@@ -5036,6 +5096,25 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &draw = visible.emplace_back(broozer[enemy.clip][enemy.frame >> 12]);
             draw.anchor = {x, y, 1.f, 0.75f};
             draw.turn = fixedTurn(enemy.yaw);
+        }
+        for (const auto &c : stage.crows) {
+            using C = Stage::Crow;
+            if (c.phase == C::Dormant || c.phase == C::Gone) {
+                continue;
+            }
+            unsigned clip = c.phase == C::Dive ? 3 : c.phase == C::Arc ? 2 : 0;
+            const auto &frames = (*crow)[clip];
+            unsigned time = clip ? c.age / 2 : c.phase == C::Rise ? 2 * c.age : 3 * c.age / 2;
+            auto draw = frames[clip == 3 ? std::min<size_t>(time, frames.size() - 1) : time % frames.size()];
+            int facing = c.direction;
+            if (c.phase == C::Arc || c.phase == C::Dive) {
+                if (c.body.vx) {
+                    facing = c.body.vx > 0 ? 1 : -1;
+                }
+                draw.rotateZ = true;
+                draw.turn = fixedTurn(c.phase == C::Dive ? -facing * 0x1800 : c.angle * c.direction);
+            }
+            add(draw, c.body, facing, 0.5f);
         }
         for (auto &p : stage.pumpkins) {
             if (!p.active()) {

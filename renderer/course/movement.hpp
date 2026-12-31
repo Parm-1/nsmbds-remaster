@@ -378,7 +378,7 @@ struct Controls {
                tick == glideRunTicks || tick == manorRunTicks || tick == capsRunTicks || tick == peteyRunTicks ||
                tick == cliffRunTicks || tick == tideRunTicks || tick == tower6RunTicks || tick == forestRunTicks ||
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
-               tick == spinCliffsRunTicks;
+               tick == spinCliffsRunTicks || tick == tankRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3164,6 +3164,21 @@ struct Controls {
     static Controls tankRun(unsigned t) {
         return t < spinCliffsRunTicks ? spinCliffsRun(t) : tank(t - spinCliffsRunTicks);
     }
+    // Cross the graveyard, take the two outdoor Star Coins and
+    // wall jump out of the gap beside the Banzai Bill launcher.
+    static constexpr unsigned graveyardTicks = 1982, graveyardRunTicks = tankRunTicks + graveyardTicks;
+    static Controls graveyard(unsigned tick) {
+        static constexpr Run path[] = {
+            {72, 1},       {48, 1, true}, {12, 1},        {84, 1, true}, {12, 1},       {12, 1, true},  {24, 1},
+            {12, 1, true}, {24, 1},       {216, 1, true}, {12, 1},       {60, 1, true}, {12, 1},        {120, 1, true},
+            {12, 0},       {48, 0, true}, {12, 1},        {48, 0, true}, {60, 1},       {204, 1, true}, {24, -1, true},
+            {72, 1, true}, {72, 1},       {6, 1, true},   {12, 1},       {6, 0},        {18, 1, true},  {12, -1, true},
+            {6, 0},        {60, 1, true}, {36, 1},        {12, 1, true}, {24, -1},      {18, 1},        {500, 1, true}};
+        return sprint<path>(tick);
+    }
+    static Controls graveyardRun(unsigned tick) {
+        return tick < tankRunTicks ? tankRun(tick) : graveyard(tick - tankRunTicks);
+    }
     // World 5 Castle, first room only. Stop at the door before the boss fight.
     static constexpr unsigned iceGateTicks = 1750;
     static Controls iceGate(unsigned t) {
@@ -4458,6 +4473,7 @@ class Stage {
     void wakeBoo(Boo &boo, int x, int y);
     void spawnPumpkins(Course::ViewOrigin view, int reach = 312);
     void advancePumpkins(Course::ViewOrigin view, bool contact, bool diving = false);
+    void advanceCrows(Course::ViewOrigin view, bool contact, bool diving);
     void advanceHousePatrols(Course::ViewOrigin view, bool contact, bool diving = false);
     void spawnBroozers(Course::ViewOrigin view, int reach = 312);
     void advanceBroozers(Course::ViewOrigin view, bool contact, bool diving = false);
@@ -4654,6 +4670,7 @@ public:
     struct Bullet {
         int x, y, direction, fall = 0;
         unsigned rollStart = 0;
+        bool magnum = false;
         std::array<std::int16_t, 2> roll(unsigned tick) const;
     };
     std::vector<Battery> batteries;
@@ -4778,6 +4795,13 @@ public:
     auto activeKelp() const {
         return std::span(kelp).subspan(firstKelp, lastKelp - firstKelp);
     }
+    struct Crow {
+        enum Phase { Dormant, Fly, Arc, Dive, Rise, Exit, Gone } phase = Dormant;
+        Body body;
+        int direction = 1, camera = 0, speed = 0;
+        unsigned age = 0, angle = 0, dive = 0;
+    };
+    std::vector<Crow> crows;
     std::vector<Pumpkin> pumpkins;
     std::vector<Broozer> broozers;
     std::vector<Boo> boos;

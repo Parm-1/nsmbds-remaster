@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-6-castle-monty-tank) clears 37 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5 and nine in World 6. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 49 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-1-graveyard) clears 38 of 86 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and one in World 8. The normal and secret exits in the [World 3 Ghost House](#world-3-ghost-house) each finish the same twentieth course. The other 48 slots remain unverified. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -24,7 +24,7 @@ The [build script](port.py) follows the first forward exit at each junction in t
 | 10 | 5-4 | Moving mushrooms | `caps-run` | 114,351 |
 | 11 | 5-10 | Castle and Petey Piranha | `petey-run` | 120,259 |
 
-Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
+Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5-ghost-house) normal flag leads to [5-4](#world-5-4-moving-mushrooms), then to [World 5 Castle](#world-5-castle-petey-piranha). The normal castle exit leads to node 2 in [World 6](#world-6-1-cliff-ledges), followed by [6-2](#world-6-2-tides-and-pipe-launchers) at node 4, the [first World 6 Tower](#world-6-first-tower) at node 5, [6-3](#world-6-3-rolling-logs) at node 6, [6-4](#world-6-4-firebars) at node 7, the [second tower](#world-6-second-tower-and-6-5) at node 8, 6-5 at node 10, [6-6](#world-6-6-spin-platforms-and-pipe-cannons) at node 11 and [World 6 Castle](#world-6-castle-monty-tank) at node 12. The normal castle exit leads to [World 8-1](#world-8-1-graveyard) at node 1. The [alternate lift](#world-5-ghost-house-lifts) is playable separately. The interactive map, Mini Mario branches and optional paths remain outside this route.
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
@@ -1361,6 +1361,28 @@ build/linux/course/g3_course_tests --verify-castle-gate "$rom" --scale 4 --compa
 Both replays stop with 454 seconds remaining and zero deaths. The player holds the rope for 32 updates. The taller form collects one more coin during the crossing. Use `--verify-castle-gate-run` for the linked redraw comparison. Timing and visuals still need comparison against the DS game.
 
 The loader follows [PendulumChain](../../src/ov107/pendulum_chain.cpp) and ignores the initial amplitude and phase for a rider-driven rope. It uses the same three segments for grip, motion and Vulkan rendering. The [large Battan](../../src/ov034/battan.cpp) checks the ground ahead, turns at gaps, speeds up inside 128 pixels and attacks inside 64. [Models](models.cpp) shares the stationary attack poses, caches the walk cycle once and uses the existing vertex shader for turns. The [tests](core_tests.cpp) cover a reversal, chase, recovery, grip and release, skewer timing and progress carried into the castle.
+
+### World 8-1 graveyard
+
+Press Enter after the World 6 Castle clear or start in 8-1. Watch the crows overhead and jump across the pumpkin Goombas. After the checkpoint, use the staircase of launchers to reach the second Star Coin. Drop into the gap just left of the giant launcher to collect the third, then wall jump out toward the flag.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 8-1 --window-height 720 --scale 4
+build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard --frames 1982 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --headless --route graveyard-run --frames 169312 --skip-unchanged
+build/linux/course/g3_course_core_tests --benchmark-graveyard "$rom"
+```
+
+| Replay | Starts in | Ticks | Coins at clear | Extra lives | Total Star Coins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `graveyard` | 8-1 | 1,982 | 7 | 0 | 2 |
+| `graveyard-run` | 1-1 | 169,312 | 60 | 8 | 31 |
+
+The linked replay appends the same 1,982 inputs to `tank-castle-run`. Both clear 8-1 with nine stomps, no deaths and a 2,000-point flag bonus. They skip 57 unchanged frames in this course. Separate tests check checkpoint recovery from a pit and an enemy hit.
+
+The [table generator](port.py) reads the [crow turn and speed tables](../../src/ov038/crow.cpp) from the decomp. The simulation shares launcher and projectile handling between regular Bullet Bills and [Banzai Bills](../../src/ov042/killer_cannon.cpp), with separate collision sizes. The [model cache](models.cpp) prepares crow poses and launcher meshes from the cartridge before play.
+
+The bonus area and first Star Coin remain unverified. Crow turns, projectile rotation, impact effects and offscreen timing still need comparison with the original game.
 
 ### World 6 Castle, Monty Tank
 

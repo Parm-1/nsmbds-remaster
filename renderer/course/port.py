@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(6, 11)):
+for world, slot, node in normal_course_order(last=(8, 1)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -594,6 +594,10 @@ for file, kind, velocity in [('iron_ball', 'IronBall', 'gVelocityXByIndexAndSide
 projectile = (root / 'src/ov010/model_projectile.cpp').read_text()
 for name in ('Xs', 'XPerCall', 'YPerCall'):
     parts.append(select(projectile, rf'^const s32 gFirstKindVelocity{name}\[2\] = \{{[^}}]+\}};'))
+crow = (root / 'src/ov038/crow.cpp').read_text()
+for name in ('gCrowDiveAnglePerCall', 'gCrowDiveSpeedY', 'gCrowDiveVelocityYAnglePerCall',
+             'gMoveSpeedOrTargetByFacing', 'gVelocityXOrMoveSpeedByFacing', 'gCrowTargetVelocityXByFacing'):
+    parts.append('constexpr ' + select(crow, rf'^const (s\d+ {name}\[\d+\] = .*?;)'))
 # Fixed-heading Killer shots start rolling on their first movement tick.
 killer = (root / 'src/ov042/killer.cpp').read_text()
 for name in ['gTiltSpeedPerCallByKind', 'gTiltLimitByKind', 'gTiltSpeedKindPattern']:
