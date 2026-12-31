@@ -1537,7 +1537,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasChomp = false, hasBarrels = false, hasGrowingBlocks = false;
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
-    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasSwimmer = false;
+    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasSwimmer = false, hasWiggler = false;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
     std::array<const Course::Water *, Course::Water::banks> surfaces{};
@@ -1601,6 +1601,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasShark |= room->sharkCapacity() != 0;
             hasMoray |= bool(room->morays);
             hasWeb |= bool(room->webs);
+            hasWiggler |= !room->wigglers.empty();
             hasSwimmer |= bool(room->swamp);
             hasSpinyFish |= !room->spinyFishZones.empty();
             fishPresent[0] |= !room->surfaceJumpers.empty() || !room->fishZones.empty() || !room->chaseZones.empty() ||
@@ -1731,10 +1732,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
                     room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
-                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
-                    room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
-                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    room->whirlpools.size() + 5 * room->wigglers.size() + room->walkers.size() +
+                    (room->walkerPipe ? 8 : 0) + room->koopas.size() + (room->maskedArena() ? 12 : 0) +
+                    (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
+                    room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
+                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -2133,6 +2135,55 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 auto mesh = cache.append(pose, float(Path::scale) / Body::unit);
                 mesh.yaw = true;
                 swimPoses.push_back(mesh);
+            }
+        }
+    }
+    if (hasWiggler) {
+        // All four body models use identical TEX0 banks, with separate
+        // joints and walking animations. Keep one copy of their packed
+        // texture data, selectors and palettes across the whole course.
+        wiggler = std::make_unique<WigglerPoses>();
+        Model head(gpu, cart.file(FILE_ENEMY_HEAD_NSBMD), 0, 0x48000, 0x15000);
+        auto body = Model::upload(gpu, cart.file(FILE_ENEMY_BODY01_NSBMD), 0x48800, 0x15300);
+        constexpr unsigned headParents[]{0, 0};
+        constexpr unsigned bodyParents[]{0, 0, 0, 2, 0, 4};
+        constexpr unsigned bodyIds[]{FILE_ENEMY_BODY01_NSBMD, FILE_ENEMY_BODY02_NSBMD, FILE_ENEMY_BODY03_NSBMD,
+                                     FILE_ENEMY_BODY04_NSBMD};
+        constexpr unsigned clips[]{FILE_ENEMY_HANACHAN_NSBCA, FILE_ENEMY_HANACHAN_B1_NSBCA,
+                                   FILE_ENEMY_HANACHAN_B2_NSBCA, FILE_ENEMY_HANACHAN_B3_NSBCA,
+                                   FILE_ENEMY_HANACHAN_B4_NSBCA};
+        for (unsigned part = 0; part < 5; ++part) {
+            auto motions = Resource{cart.file(clips[part])}.at(20);
+            std::optional<Model> segment;
+            if (part) {
+                segment.emplace(cart.file(bodyIds[part - 1]), 0, body);
+            }
+            for (unsigned state = 0; state < 3; ++state) {
+                // Angry walking reuses the body walk with NSBTP frame 2.
+                auto motion = motions.item(part && state == 2 ? 0 : state);
+                auto &frames = wiggler->parts[part][state];
+                frames.resize(state == 1 ? 8 : 20);
+                if (part) {
+                    bakeClip(frames, motion, Pose::View::Front, bodyParents, true, [&](Pose &p) {
+                        segment->shape(p, 0, 1, state ? 4 : 3);
+                        segment->shape(p, 1, 2, state ? 1 : 0, 0x30000, state ? 0 : 1);
+                        segment->shape(p, 2, 0, 2);
+                        auto mesh = cache.append(p, 1.f);
+                        mesh.yaw = true;
+                        return mesh;
+                    });
+                } else {
+                    bakeClip(frames, motion, Pose::View::Front, headParents, true, [&](Pose &p) {
+                        head.shape(p, 0, 0, state ? 7 : 5);
+                        head.shape(p, 0, 1, state ? 3 : 1);
+                        head.shape(p, 1, 3, 8);
+                        head.shape(p, 1, 2, 4);
+                        head.shape(p, 0, 4, 0);
+                        auto mesh = cache.append(p, 1.f);
+                        mesh.yaw = true;
+                        return mesh;
+                    });
+                }
             }
         }
     }
@@ -4474,6 +4525,27 @@ void Models::drawSnow(const Stage &stage, g3::Camera view) {
     }
 }
 
+void Models::drawWigglers(const Stage &stage, g3::Camera view) {
+    for (const auto &w : stage.wigglers) {
+        for (unsigned i = 0; i < 5; ++i) {
+            auto p = w.point(i);
+            float x = p.x / float(Body::unit) - view.x;
+            float y = p.y / float(Body::unit) - view.y + 1;
+            if (x < -28 || x > 284 || y < -16 || y > 230) {
+                continue;
+            }
+            auto pose = w.pose(i);
+            auto &actor = visible.emplace_back(wiggler->parts[i][pose.clip][pose.frame]);
+            actor.anchor = {x, y, 1, 0.44f + 0.002f * i};
+            actor.turn = fixedTurn(p.yaw);
+            if (w.pulse) {
+                int step = w.pulse & 7;
+                actor.scaleY = 1.f + std::min(step, 8 - step) / 16.f;
+            }
+        }
+    }
+}
+
 void Models::drawScuttlebugs(const Stage &stage, g3::Camera view) {
     using Bug = Stage::Scuttlebug;
     for (auto &a : stage.scuttlebugs) {
@@ -6032,6 +6104,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto mesh = snailFrames[a.clip][a.animation / 2];
             mesh.turn = fixedTurn(a.yaw);
             add(mesh, a.body, 1, 0.44f, 32);
+        }
+        if (!stage.wigglers.empty()) {
+            drawWigglers(stage, view);
         }
         if (!stage.scuttlebugs.empty()) {
             drawScuttlebugs(stage, view);

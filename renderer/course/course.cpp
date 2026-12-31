@@ -514,6 +514,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.angledCoins.clear();
     c.fish.clear();
     c.fishZones.clear();
+    c.wigglers.clear();
     c.webs.reset();
     c.swamp.reset();
     std::shared_ptr<Course::WebRoom> webs;
@@ -1919,9 +1920,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             // Both Karon entries use the same origin in gKindIndexRows.
             c.dryBones.push_back({x + 8, y + 16, kind == 0xc1});
         }
+        if (kind == 0x5a && c.wigglerCourse() && !word(entry, 6)) {
+            auto param = dword(entry, 8);
+            require(!(param & ~0x10000000u), "Unsupported Wiggler variant");
+            c.wigglers.push_back({{x + 8, y + 16}, bool(param)});
+        }
         // The low bit selects the shell colour. Other settings can start
         // a shell at rest or select a horizontal or vertical flight path.
-        bool vertical = kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20;
+        // Direction code 1 starts a vertical Paratroopa upward,
+        // independent of player height when the actor enters view.
+        bool flyUp = c.wigglerCourse() && kind == 0x96 && dword(entry, 8) == 0x1020;
+        bool vertical = flyUp || (kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20);
         // In 6-6 the last horizontal Paratroopa has direction 2 (left)
         // and bit 8 set. It starts at rest halfway through the turn.
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
@@ -1938,7 +1947,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             (dword(entry, 8) <= 1 || walker || vertical || horizontal ||
              (c.swingCourse() && kind == 0x96 && dword(entry, 8) == 0x1000))) {
             c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal,
-                                Course::KoopaSpawn::None, accelerateLeft, faceRight});
+                                Course::KoopaSpawn::None, accelerateLeft, faceRight, flyUp});
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.
@@ -2040,6 +2049,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     std::ranges::sort(c.bumpers, {}, &Course::Spawn::x);
     std::ranges::sort(c.sharkAmbushes);
+    require(c.wigglers.size() <= 32, "Too many Wigglers");
     if (morays) {
         require((c.eelCourse() || morays->zone.right > morays->zone.left) && morays->eels.size() <= 32,
                 "Invalid moray room");

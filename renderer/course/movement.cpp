@@ -522,6 +522,10 @@ void Stage::place(const Course::Entrance *entry) {
     firstWhirlpool = lastWhirlpool = 0;
     suction = {};
     chaseSchools.assign(course->chaseZones.size(), {player.x});
+    wigglers.clear();
+    liveWigglers = 0;
+    wigglerColumn = -1;
+    wigglers.reserve(course->wigglers.size());
     scuttlebugs.clear();
     swimmer = {};
     if (course->webs) {
@@ -846,7 +850,8 @@ void Stage::place(const Course::Entrance *entry) {
     // Cache adjacent room-specific draws together. Keep live projectiles,
     // spawned coins and emerging ghosts independent of the room's spawns.
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
-    roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs;
+    roomRules.courseSprites =
+        !course->placedCoins.empty() || !snails.empty() || course->webs || !course->wigglers.empty();
     roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
@@ -890,11 +895,11 @@ void Stage::place(const Course::Entrance *entry) {
     // evaluates the live state of each group in its original order.
     roomRules.contacts = (eruption ? EruptionContact : 0u) | (hasMechanisms(Firebars | Burners) ? FireContact : 0u) |
                          (!swoopers.empty() || !groundPlants.empty() ? SewerContact : 0u) |
-                         (course->webs ? WebContact : 0u) | (!course->tornadoes.empty() ? TornadoContact : 0u) |
-                         (!clouds.empty() ? RiderContact : 0u) | (!plants.empty() ? PlantContact : 0u) |
-                         (course->boomerangBro ? BoomerangContact : 0u) | (!brothers.empty() ? BrotherContact : 0u) |
-                         (!snails.empty() ? SnailContact : 0u) | (!course->beetles.empty() ? BeetleContact : 0u) |
-                         (!spiked.empty() ? SpikeContact : 0u);
+                         (!course->wigglers.empty() ? WigglerContact : 0u) | (course->webs ? WebContact : 0u) |
+                         (!course->tornadoes.empty() ? TornadoContact : 0u) | (!clouds.empty() ? RiderContact : 0u) |
+                         (!plants.empty() ? PlantContact : 0u) | (course->boomerangBro ? BoomerangContact : 0u) |
+                         (!brothers.empty() ? BrotherContact : 0u) | (!snails.empty() ? SnailContact : 0u) |
+                         (!course->beetles.empty() ? BeetleContact : 0u) | (!spiked.empty() ? SpikeContact : 0u);
     roomRules.funnelModels = roomRules.funnels || (roomRules.contacts & TornadoContact);
     starCoins.clear();
     starCoinBands = 0;
@@ -4403,7 +4408,7 @@ void Stage::spawn(Course::ViewOrigin view) {
                 continue;
             }
             if (p.vertical) {
-                int vy = player.y > p.y * unit ? unit : -unit;
+                int vy = !p.flyUp && player.y > p.y * unit ? unit : -unit;
                 koopas.push_back({{p.x * unit, p.y * unit, 0, vy}, p.red, left ? -1 : 1, Koopa::Phase::Vertical});
                 continue;
             }
@@ -7251,6 +7256,113 @@ Controls Controls::brickRun(unsigned tick) {
                                      {16, 1, true, -1},
                                      {360, 1},
                                      {467, 1, true}};
+    return sprint<inputs>(tick);
+}
+
+// World 4-4. Bounce through the passage under the first Star
+// Coin, climb the two vines, then wall jump out of the last pit.
+Controls Controls::wigglerTrail(unsigned tick) {
+    static constexpr Run inputs[] = {{14, 1},
+                                     {63, 1, true},
+                                     {28, 1},
+                                     {7, 1, true},
+                                     {21, 1},
+                                     {84, 1, true},
+                                     {63, 1},
+                                     {133, 1, true},
+                                     {12, 1},
+                                     {5, 1, true},
+                                     {15, 1},
+                                     {5, -1},
+                                     {5, 1, true},
+                                     {25, 1},
+                                     {10, 1, true},
+                                     {15, 1},
+                                     {5, 1, true},
+                                     {35, 1},
+                                     {3, 1, true},
+                                     {9, -1},
+                                     {3, 1, true},
+                                     {6, 0, true},
+                                     {12, -1, true},
+                                     {9, 1, true},
+                                     {3, -1, true},
+                                     {6, 0},
+                                     {9, -1},
+                                     {3, -1, true},
+                                     {32, 1},
+                                     {28, 1, true},
+                                     {12, 1},
+                                     {4, 1, true},
+                                     {20, 0},
+                                     {20, 0, true},
+                                     {8, -1},
+                                     {4, -1, true},
+                                     {4, 0},
+                                     {16, 0, true},
+                                     {4, -1},
+                                     {24, 1, true},
+                                     {4, 1},
+                                     {4, 1, true},
+                                     {20, 1},
+                                     {8, 0},
+                                     {16, 1, true},
+                                     {28, 1},
+                                     {165, 1, true},
+                                     {5, 1},
+                                     {45, 1, true},
+                                     {5, 1},
+                                     {10, 1, true},
+                                     {24, -1, false, -1},
+                                     {42, -1, true, -1},
+                                     {6, 1, false, -1},
+                                     {162, 1, true, -1},
+                                     {6, 1, false, -1},
+                                     {10, -1},
+                                     {20, -1, true},
+                                     {5, 0},
+                                     {20, -1, true},
+                                     {10, 0},
+                                     {10, -1, true},
+                                     {5, -1},
+                                     {5, 0, true},
+                                     {5, 1, true},
+                                     {30, 1, false, -1},
+                                     {25, 1, true, -1},
+                                     {33, 1, false, -1},
+                                     {16, -1},
+                                     {44, -1, true},
+                                     {6, 1},
+                                     {72, 1, true},
+                                     {6, 1},
+                                     {60, 1, true},
+                                     {6, 1},
+                                     {84, 1, true},
+                                     {36, 1},
+                                     {48, 1, true},
+                                     {15, 1},
+                                     {9, -1},
+                                     {6, 1},
+                                     {6, -1},
+                                     {6, 0},
+                                     {6, -1, true},
+                                     {6, 0, true},
+                                     {6, 1, true},
+                                     {3, 1},
+                                     {3, 1, true},
+                                     {3, 1},
+                                     {3, 1, true},
+                                     {9, 1},
+                                     {3, 0},
+                                     {3, -1},
+                                     {9, 1, true},
+                                     {27, 1},
+                                     {33, 1, true},
+                                     {38, 1},
+                                     {15, 1, true},
+                                     {319, 1},
+                                     {516, 1, true},
+                                     {10, 1}};
     return sprint<inputs>(tick);
 }
 
@@ -10320,7 +10432,9 @@ void Stage::strike(int x, int y, unsigned info) {
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
         case CONTENT_GROW_TILE_TRAIL:
-            if (!isBrick || !net.vine || net.tip > net.stop) {
+            // The normal brick and the hidden question block in
+            // World 4-4 both dispatch the same growing trail.
+            if (!net.vine || net.tip > net.stop) {
                 return;
             }
             net.vineX = (column >> 12) + 8;
@@ -13323,6 +13437,9 @@ void Stage::step(Controls input) {
         }
         if (contacts & SewerContact) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
+        }
+        if (contacts & WigglerContact) {
+            advanceWigglers(old, box.halfWidth, box.halfHeight, diving);
         }
         if (contacts & WebContact) {
             advanceScuttlebugs(old, box.halfWidth, box.halfHeight, diving);

@@ -4156,6 +4156,8 @@ struct Controls {
     static Controls cloudClimb(unsigned tick);
     static constexpr unsigned eelCrossingTicks = 9034;
     static Controls eelCrossing(unsigned tick);
+    static constexpr unsigned wigglerTrailTicks = 2944;
+    static Controls wigglerTrail(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
     static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;
@@ -5548,7 +5550,8 @@ class Stage {
         BrotherContact = 1u << 8,
         SnailContact = 1u << 9,
         BeetleContact = 1u << 10,
-        SpikeContact = 1u << 11
+        SpikeContact = 1u << 11,
+        WigglerContact = 1u << 12
     };
     struct {
         std::uint16_t contacts;
@@ -6406,6 +6409,36 @@ public:
         bool started = false, stopped = false, occupied = false;
         void advance(const Course::SwampPath &path, bool rider, bool dive);
     } swimmer;
+    struct Wiggler {
+        // Only the last 72 steps and 12 animation samples are read
+        // for the normal size. Independent cursors let a stomp freeze
+        // position history while the animation travels down the body.
+        struct Point {
+            int x, y, yaw;
+        };
+        struct Frame {
+            unsigned char clip, frame;
+        };
+        std::array<Point, 80> trail;
+        std::array<Frame, 16> frames{};
+        std::array<unsigned char, 5> delay{};
+        Body head;
+        unsigned origin, cursor = 0, animation = 0, turn = 0, pause = 0, reverse = 40, pulse = 0;
+        unsigned walkFrame = 0;
+        int facing;
+        bool angry = false;
+        Point point(unsigned index) const {
+            return trail[(cursor + trail.size() - delay[index]) % trail.size()];
+        }
+        Frame pose(unsigned index) const {
+            return frames[(animation - 3 * index) & 15];
+        }
+        Wiggler(const Course::WigglerSpawn &, unsigned index, int direction);
+    };
+    std::vector<Wiggler> wigglers;
+    unsigned liveWigglers = 0;
+    int wigglerColumn = 0;
+    void advanceWigglers(Course::ViewOrigin view, int halfWidth, int halfHeight, bool diving);
     struct Scuttlebug {
         enum Phase { Waiting, Lowering, Hanging, Falling, Walking, Jump, Chase, Braking, Flattened };
         Body body;

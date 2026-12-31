@@ -12833,6 +12833,81 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address wigglerTrailRoute(const Cartridge &cart) {
+    Level level(cart, {4, 4, 1});
+    auto &room = level.start();
+    CHECK(room.wigglerCourse() && room.hasVine() && level.areas().size() == 2);
+    CHECK(room.wigglers.size() == 9 && level.areas().back()->wigglers.size() == 1);
+    CHECK(std::ranges::count_if(room.wigglers, &Course::WigglerSpawn::wide) == 1);
+    CHECK(room.koopas.size() == 16);
+    CHECK(std::ranges::count_if(room.koopas, &Course::KoopaSpawn::flyUp) == 8);
+    auto &cells = room.terrain.cells;
+    CHECK(cells[42][138] == 0x56 && cells[36][128] == 0xb4);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned seen[2]{};
+    bool frozen = false, faster = false, reversed = false;
+    for (unsigned t = 1; t <= Controls::wigglerTrailTicks; ++t) {
+        s.step(Controls::wigglerTrail(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::wigglerTrailTicks));
+        CHECK(s.player.row() < 768 && s.atCheckpoint() == (t >= 1093));
+        CHECK(s.room().viewId == unsigned(t >= 2292));
+        CHECK(s.starCoinMask == (t < 671 ? 0u : t < 1554 ? 1u : t < 1967 ? 3u : 7u));
+        for (auto &w : s.wigglers) {
+            seen[s.room().viewId] |= 1u << w.origin;
+            CHECK(w.point(0).x == w.head.x && w.point(0).y == w.head.y);
+            CHECK(w.delay[4] >= 36 && w.delay[4] <= 72);
+            if (!s.room().wigglers[w.origin].wide) {
+                continue;
+            }
+            // The head and tail pause together, but the stomp clip
+            // reaches the tail twelve updates after the head.
+            if (t == 1435 || t == 1447) {
+                CHECK(w.angry && w.pause == 1531 - t && w.head.column() == 2056 && w.point(4).x == 2020 * Body::unit);
+                CHECK(w.pose(0).clip == 1 && w.pose(4).clip == (t == 1447));
+                frozen = true;
+            } else if (t == 1568) {
+                CHECK(!w.pause && w.delay[4] == 36 && w.head.vx == Body::unit && w.pose(4).clip == 2);
+                faster = true;
+            } else if (t == 1571) {
+                CHECK(w.turn == 8 && w.facing == 1 && !w.head.vx);
+                reversed = true;
+            }
+        }
+        if (t == 1093 || t == 1423) {
+            CHECK(s.net.vineX == (t == 1093 ? 2216 : 2056) && s.net.tip == (t == 1093 ? 672 : 576));
+        } else if (t == 1200 || t == 1510) {
+            CHECK(s.net.active);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(frozen && faster && reversed && seen[0] == 0x1ff && seen[1] == 1);
+    CHECK(s.transfers == 1 && !s.sideExits && s.room().goal && !s.room().goal->secret);
+    CHECK(s.coins == 21 && s.stomps == 15 && !s.extraLives && s.player.column() == 4472 && s.player.row() == 752);
+
+    // Miss the first wall jump at the third Star Coin. The checkpoint
+    // restores both vine blocks and only the first Star Coin.
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && !s.net.tip && s.wigglers.empty());
+    for (unsigned i = 0; i < 1952; ++i) {
+        s.step(Controls::wigglerTrail(i));
+        s.dirty.clear();
+    }
+    CHECK(s.starCoinMask == 3 && cells[42][138] == 0x18 && cells[36][128] == 0x18);
+    for (unsigned i = 0; i < 300 && (!s.deaths || s.dying()); ++i) {
+        s.step({});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(!s.net.active && !s.net.tip && cells[42][138] == 0x56 && cells[36][128] == 0xb4);
+    CHECK(!cells[40][138] && !cells[34][128]);
+    return room.address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13528,6 +13603,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(swampRoute(cart));
     clears.push_back(cloudClimbRoute(cart));
     clears.push_back(eelCrossingRoute(cart));
+    clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13563,7 +13639,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=13 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=14 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

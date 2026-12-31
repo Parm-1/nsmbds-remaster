@@ -272,6 +272,11 @@ class Models {
         g3::Actor thread;
     };
     std::unique_ptr<ScuttlePoses> web;
+    struct WigglerPoses {
+        std::array<std::array<std::vector<g3::Actor>, 3>, 5> parts;
+    };
+    std::unique_ptr<WigglerPoses> wiggler;
+    void drawWigglers(const Stage &, g3::Camera);
     std::vector<g3::Actor> swimPoses;
     void drawScuttlebugs(const Stage &, g3::Camera);
 

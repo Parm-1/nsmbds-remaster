@@ -4,7 +4,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/nsmb_usa.sha1")
 file(READ "${root}/nsmb_usa.sha1" cartridge_id LIMIT 40)
-add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc
+add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/port.py" "${CMAKE_CURRENT_BINARY_DIR}/matching.inc"
     DEPENDS port.py "${root}/src/ov015/boss_packun.cpp" "${root}/src/ov008/world_map_scene.cpp" "${root}/include/ov008/common.h"
         "${root}/src/main/view_bounds_checks.cpp"
@@ -45,10 +45,10 @@ add_custom_command(OUTPUT ride_height.inc lift_handlers.inc snail.inc snow.inc c
         "${root}/src/ov010/model_projectile_third_kind_model.cpp" "${root}/src/ov056/sledge_bros.cpp"
         "${root}/src/ov054/file_table_slot_image_oam_entries.cpp" "${root}/src/ov054/surface_waves.cpp"
         "${root}/src/ov078/hojiro.cpp" "${root}/src/ov078/hojiro_creator.cpp"
-        "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
+        "${root}/src/ov033/wiggler.cpp" "${root}/src/ov079/moray.cpp" "${root}/src/ov080/gasagoso.cpp" "${root}/src/ov080/gasagoso_creator.cpp"
         "${root}/src/ov010/content_object_value_tables.cpp" "${root}/include/ov010/content_object.h"
     VERBATIM)
-add_library(g3_course_data STATIC course.cpp movement.cpp world_cannon.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp river.cpp sewer.cpp shark.cpp moray.cpp scuttlebug.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc)
+add_library(g3_course_data STATIC course.cpp movement.cpp world_cannon.cpp bridge.cpp sand_worm.cpp skipper.cpp petey.cpp tank.cpp snail.cpp snow.cpp desert.cpp cloud.cpp river.cpp sewer.cpp shark.cpp moray.cpp scuttlebug.cpp wiggler.cpp models.cpp ride_height.inc lift_handlers.inc snail.inc snow.inc castle.inc worm.inc matching.inc movement.inc spin.inc koopa.inc moray.inc shark.inc scuttlebug.inc wiggler.inc)
 target_include_directories(g3_course_data PRIVATE "${root}/include" "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(g3_course_data PRIVATE G3_COURSE_SHA1="${cartridge_id}")
 target_link_libraries(g3_course_data PUBLIC g3_geometry)

@@ -2864,6 +2864,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool swampRide = mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
+    bool wigglerTrail = mode == "--verify-wiggler-trail";
     bool brickRun = mode == "--verify-brick-run";
     bool vineRoom = mode == "--verify-pulse-caps-stars";
     bool pulseCaps = mode == "--verify-pulse-caps";
@@ -2996,10 +2997,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = swingPath || cloudClimb || eelCrossing || swampRide || sandSpin || brickRun || vineRoom ||
-                    pulseCaps || iceFields || spinRiver || sharks || striders || jumpingFish || pipeMaze || warp ||
-                    (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall ||
-                    walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = swingPath || cloudClimb || eelCrossing || wigglerTrail || swampRide || sandSpin || brickRun ||
+                    vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders || jumpingFish || pipeMaze ||
+                    warp || (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) ||
+                    hall || walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3024,13 +3025,14 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                !fenceRun
                            ? 6u
                        : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun) ? 5u
-                       : eelCrossing || cloudClimb || swampRide                                                    ? 4u
+                       : wigglerTrail || eelCrossing || cloudClimb || swampRide                                    ? 4u
                        : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                ? 3u
                        : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron)     ? 2u
                                                                                                                    : 1u,
                        swingPath                                ? 8u
                        : cloudClimb                             ? 2u
                        : eelCrossing                            ? 3u
+                       : wigglerTrail                           ? 4u
                        : sandSpin || brickRun                   ? 7u
                        : vineRoom                               ? 5u
                        : pulseCaps                              ? 5u
@@ -3364,6 +3366,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (wigglerTrail) {
+        ticks = Controls::wigglerTrailTicks;
+        controls = Controls::wigglerTrail;
     } else if (swampRide) {
         ticks = Controls::swampRideTicks;
         controls = Controls::swampRide;
@@ -3527,6 +3532,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 4 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 26 && stage.stomps == 1);
         CHECK(stage.player.column() == 680 && stage.player.row() == 240);
+    } else if (wigglerTrail) {
+        CHECK(stage.cleared() && stage.room().wigglerCourse() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 1 && !stage.sideExits);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 21 && stage.stomps == 15);
+        CHECK(stage.player.column() == 4472 && stage.player.row() == 752);
     } else if (swampRide) {
         CHECK(stage.cleared() && stage.room().viewId == 0 && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
@@ -4247,6 +4257,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-swamp-ride",
     "--verify-cloud-climb",
     "--verify-eel-crossing",
+    "--verify-wiggler-trail",
     "--verify-brick-run",
     "--verify-pulse-caps-stars",
     "--verify-pulse-caps",

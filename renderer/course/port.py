@@ -351,6 +351,11 @@ for source, actor_tables in [('gasagoso', ('NearRangeByIndex', 'FastTargetSpeedB
         scuttle.append('constexpr ' + select(actor, rf'^const ((?:s32|u16) g{table}\[\d+\] = [^;]+;)'))
 Path(sys.argv[1]).with_name('scuttlebug.inc').write_text('\n'.join(scuttle) + '\n')
 
+wiggler = (root / 'src/ov033/wiggler.cpp').read_text()
+segments = [select(wiggler, rf'^const (\w+ {name}\[[^;]+;)') for name in
+            ('gMoveSpeeds', 'gSegmentSpacings', 'gSegmentColliderRows', 'gFacingAnglesY', 'gReverseAngleSteps')]
+Path(sys.argv[1]).with_name('wiggler.inc').write_text(''.join('constexpr ' + table + '\n' for table in segments))
+
 shark = (root / 'src/ov078/hojiro.cpp').read_text()
 creator = (root / 'src/ov078/hojiro_creator.cpp').read_text()
 swim = [line for line in parts if line.startswith('constexpr BoundsRect gPowerBoundsRect')]

@@ -715,6 +715,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for eel-crossing')
 
+wiggler_trail = route('wiggler-trail')
+assert wiggler_trail == route('wiggler-trail', '--course', '4-4')
+result = dict(player='4472,752', coins='21', stomps='15', deaths='0', form='small', bonus_lives='0',
+              final_course='4-4', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='1', side_exits='0')
+check_course_result('wiggler-trail', result)
+for key in result:
+    try:
+        check_course_result('wiggler-trail', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for wiggler-trail')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1068,6 +1080,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (swamp_ride, 0xaf47acc1),
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
+                       (wiggler_trail, 0x81077888),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

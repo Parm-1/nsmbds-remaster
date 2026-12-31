@@ -126,7 +126,7 @@ struct Course {
         return address.world == 4 && address.course == 2 && address.area == 2;
     }
     bool hasVine() const {
-        return pulseCourse() || seesawCourse() || vineRoom();
+        return pulseCourse() || seesawCourse() || wigglerCourse() || vineRoom();
     }
     bool vineRoom() const {
         return cloudSteps() || (address.world == 5 && address.course == 5 && address.area == 2);
@@ -190,6 +190,9 @@ struct Course {
     }
     bool crusherArena() const {
         return address.world == 8 && address.course == 9 && address.area == 2;
+    }
+    bool wigglerCourse() const {
+        return address.world == 4 && address.course == 4 && address.area == 1;
     }
     bool swampCourse() const {
         return address.world == 4 && address.course == 1 && address.area == 1;
@@ -308,9 +311,10 @@ struct Course {
                snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() ||
                brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || swampCourse() ||
-               scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() ||
-               snakeTower() || finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
+               swampCourse() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
+               crusherTower() || snakeTower() || finalHall() || netArena() ||
+               (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -322,9 +326,9 @@ struct Course {
                skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
                iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
-               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || swampCourse() ||
-               scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
-               peteyRoom();
+               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
+               swampCourse() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
+               finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -714,6 +718,10 @@ struct Course {
     std::vector<FishSpawn> fish;
     std::vector<SpawnZone> fishZones;
     // Sample the animation joints on load. Collision needs no GPU readback.
+    struct WigglerSpawn : Spawn {
+        bool wide;
+    };
+    std::vector<WigglerSpawn> wigglers;
     struct WebRoom {
         struct Nest {
             int x, y;
@@ -1019,7 +1027,7 @@ struct Course {
         bool horizontal = false;
         enum Buzzy : std::uint8_t { None, Shell, Floor, Ceiling };
         Buzzy buzzy = None;
-        bool accelerateLeft = false, faceRight = false;
+        bool accelerateLeft = false, faceRight = false, flyUp = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {
