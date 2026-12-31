@@ -907,6 +907,11 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
+    // A pipe can leave the camera pinned. Restore the initial follow
+    // state before applying entrance overrides so returning riders use
+    // the same fractional view origin as on a fresh start.
+    cameraLead = 0;
+    leadLimited = false;
     sinking = sandJump = false;
     // The surface entrance accepts input before the first clock tick.
     entranceStep = (roomRules.lead || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
