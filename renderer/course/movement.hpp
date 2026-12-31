@@ -5507,12 +5507,28 @@ class Stage {
     unsigned turnTicks = 0, turned = 0;
     bool skidding = false;
     bool wasGrounded = false;
+    // These groups depend on placements, never on which enemies are
+    // currently visible. Rebuild them at every room change and respawn.
+    enum ContactGroup : unsigned {
+        EruptionContact = 1u << 0,
+        FireContact = 1u << 1,
+        SewerContact = 1u << 2,
+        WebContact = 1u << 3,
+        TornadoContact = 1u << 4,
+        RiderContact = 1u << 5,
+        PlantContact = 1u << 6,
+        BoomerangContact = 1u << 7,
+        BrotherContact = 1u << 8,
+        SnailContact = 1u << 9,
+        BeetleContact = 1u << 10,
+        SpikeContact = 1u << 11
+    };
     struct {
-        bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic, funnels,
-            contactEnemies;
+        std::uint16_t contacts;
+        bool opening, deferredSpawn, capWalkers, lead, walkingBounds, followHeight, insetProbes, aquatic, funnels;
         std::uint8_t mechanisms;
         bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
-            lowLanding, launchCamera, mushroomPlatforms, skyActors;
+            lowLanding, launchCamera, mushroomPlatforms, funnelModels;
         bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1;
         bool pushRight, timedTerrain, rightStop, skewers, icy, canCrouch, housePatrols, bulletSources, conveyors,
             ledges, chute, zones, climbable;
@@ -5922,6 +5938,9 @@ public:
     bool hasWhirlpools() const {
         return roomRules.funnels;
     }
+    bool hasFunnelModels() const {
+        return roomRules.funnelModels;
+    }
     auto activeWhirlpools() const {
         return std::span(whirlpools).subspan(firstWhirlpool, lastWhirlpool - firstWhirlpool);
     }
@@ -5933,7 +5952,7 @@ public:
         return roomRules.mushroomPlatforms;
     }
     bool hasSkyActors() const {
-        return roomRules.skyActors;
+        return roomRules.contacts & (RiderContact | PlantContact);
     }
     bool hasHousePatrols() const {
         return roomRules.housePatrols;

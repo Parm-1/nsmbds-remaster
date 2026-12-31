@@ -6440,7 +6440,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.turn = fixedTurn(0x8000);
         }
     }
-    if (!tornado.empty()) {
+    if (stage.hasFunnelModels()) {
         for (const auto &at : stage.room().tornadoes) {
             int x = at.x - int(view.x), y = at.y - int(view.y);
             if (x < -96 || x > 352 || y < -16 || y > 352) {
@@ -6450,8 +6450,6 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.anchor = {float(x), float(y), 1.125f, 0.12f};
             draw.scaleY = 1.125f;
         }
-    }
-    if (stage.hasWhirlpools()) {
         for (auto &w : stage.activeWhirlpools()) {
             float scale = float(w.scale) / Body::unit;
             float x = w.at.x - int(view.x), y = w.at.y - int(view.y);

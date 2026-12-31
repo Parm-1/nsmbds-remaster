@@ -842,7 +842,6 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
     roomRules.courseSprites = !course->placedCoins.empty() || !snails.empty() || course->webs;
     roomRules.lavaOrSwitches = course->lava || course->ring || !course->toggles.empty();
-    roomRules.skyActors = !clouds.empty() || !plants.empty();
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
@@ -881,10 +880,16 @@ void Stage::place(const Course::Entrance *entry) {
         (!wheels.empty() || !seesaws.empty() || !course->stones.empty() || !course->launchers.empty()
              ? WheelsAndLaunchers
              : 0u);
-    roomRules.contactEnemies = course->webs || hasMechanisms(Firebars | Burners) || !snails.empty() ||
-                               !course->beetles.empty() || course->boomerangBro || !brothers.empty() ||
-                               !kabombs.empty() || !spiked.empty() || !clouds.empty() || !course->tornadoes.empty() ||
-                               !plants.empty() || !swoopers.empty() || !groundPlants.empty();
+    // Only test room-wide spawn data here. The per-frame pass still
+    // evaluates the live state of each group in its original order.
+    roomRules.contacts = (eruption ? EruptionContact : 0u) | (hasMechanisms(Firebars | Burners) ? FireContact : 0u) |
+                         (!swoopers.empty() || !groundPlants.empty() ? SewerContact : 0u) |
+                         (course->webs ? WebContact : 0u) | (!course->tornadoes.empty() ? TornadoContact : 0u) |
+                         (!clouds.empty() ? RiderContact : 0u) | (!plants.empty() ? PlantContact : 0u) |
+                         (course->boomerangBro ? BoomerangContact : 0u) | (!brothers.empty() ? BrotherContact : 0u) |
+                         (!snails.empty() ? SnailContact : 0u) | (!course->beetles.empty() ? BeetleContact : 0u) |
+                         (!spiked.empty() ? SpikeContact : 0u);
+    roomRules.funnelModels = roomRules.funnels || (roomRules.contacts & TornadoContact);
     starCoins.clear();
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
@@ -12096,7 +12101,7 @@ void Stage::step(Controls input) {
     // Preserve fractional camera motion for actors on moving platforms.
     // Rendering and activation use the integer viewport origin.
     int cloudView = old.x * unit;
-    if (!clouds.empty() && !leadLimited) {
+    if ((roomRules.contacts & RiderContact) && !leadLimited) {
         cloudView = before.x + cameraLead - 128 * unit;
     }
     if (roomRules.sewer) {
@@ -12323,56 +12328,60 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (roomRules.contactEnemies) {
+    if (const unsigned contacts = roomRules.contacts) {
         const auto &box = crouched || form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-        if (eruption) {
+        if (contacts & EruptionContact) {
             advanceEruption(old, box.halfWidth, box.halfHeight, diving);
             if (deathTicks || transform) {
                 return;
             }
         }
-        if (hasMechanisms(Firebars | Burners)) {
+        if (contacts & FireContact) {
             advanceFireHazards(old, box.halfWidth, box.halfHeight);
             if (deathTicks || transform) {
                 return;
             }
         }
-        if (!swoopers.empty() || !groundPlants.empty()) {
+        if (contacts & SewerContact) {
             advanceSewerEnemies(old, box.halfWidth, box.halfHeight, diving);
         }
-        if (course->webs) {
+        if (contacts & WebContact) {
             advanceScuttlebugs(old, box.halfWidth, box.halfHeight, diving);
         }
-        if (!course->tornadoes.empty() && !spin.tornado) {
+        if ((contacts & TornadoContact) && !spin.tornado) {
             touchTornado(box.halfWidth);
         }
-        for (unsigned i = 0; i < clouds.size(); ++i) {
-            advanceCloud(clouds[i], course->cloudZones[i], cloudView, box.halfWidth, box.halfHeight, diving);
-            if (deathTicks || transform) {
-                return;
+        if (contacts & RiderContact) {
+            for (unsigned i = 0; i < clouds.size(); ++i) {
+                advanceCloud(clouds[i], course->cloudZones[i], cloudView, box.halfWidth, box.halfHeight, diving);
+                if (deathTicks || transform) {
+                    return;
+                }
             }
         }
-        if (!plants.empty()) {
+        if (contacts & PlantContact) {
             advancePlants(old, box.halfWidth, box.halfHeight);
         }
-        if (course->boomerangBro) {
+        if (contacts & BoomerangContact) {
             advanceThrower(thrower, {*course->boomerangBro, Course::BrotherSpawn::Boomerang}, old.x, box.halfWidth,
                            box.halfHeight, diving);
         }
-        for (size_t i = 0; i < brothers.size(); ++i) {
-            int x = course->brothers[i].at.x;
-            if (x < old.x - 384 || x > old.x + 672) {
-                continue;
+        if (contacts & BrotherContact) {
+            for (size_t i = 0; i < brothers.size(); ++i) {
+                int x = course->brothers[i].at.x;
+                if (x < old.x - 384 || x > old.x + 672) {
+                    continue;
+                }
+                advanceThrower(brothers[i], course->brothers[i], old.x, box.halfWidth, box.halfHeight, diving);
             }
-            advanceThrower(brothers[i], course->brothers[i], old.x, box.halfWidth, box.halfHeight, diving);
         }
-        if (!snails.empty()) {
+        if (contacts & SnailContact) {
             advanceSnails(old, box.halfWidth, box.halfHeight, diving);
         }
-        if (!course->beetles.empty()) {
+        if (contacts & BeetleContact) {
             advanceBeetles(old.x, box.halfWidth, box.halfHeight);
         }
-        if (!spiked.empty()) {
+        if (contacts & SpikeContact) {
             advanceSpiked(old, box.halfWidth, box.halfHeight);
         }
         if (deathTicks || transform) {

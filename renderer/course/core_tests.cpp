@@ -1753,7 +1753,48 @@ static void cloudContacts() {
     s.step({});
     CHECK(s.dying());
     s.restart();
-    CHECK(egg.state == CloudRider::Shell::Inactive);
+    // Restart rebuilds the rider vector and invalidates the old shell reference.
+    CHECK(s.clouds.front().shells.front().state == CloudRider::Shell::Inactive);
+}
+
+static void roomContactGroups() {
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 120;
+    room->spawnY = 104;
+    Stage s(*room);
+    CHECK(!s.hasSkyActors() && !s.hasFunnelModels());
+
+    // A tornado can be the only contact in a room. Its draw shares
+    // the funnel pass, but the water physics must stay disabled.
+    room->tornadoes.push_back({128, 160});
+    s.restart();
+    CHECK(s.hasFunnelModels() && !s.hasWhirlpools() && !s.hasSkyActors());
+    s.step({});
+    CHECK(s.spin.tornado == &room->tornadoes.front());
+
+    // A dormant rider still needs its update even before entering view.
+    s.restart();
+    room->tornadoes.clear();
+    room->cloudZones.push_back({64, 0, 400, 192, 48});
+    s.restart();
+    CHECK(!s.spin.active && s.hasSkyActors() && !s.hasFunnelModels());
+    s.step({});
+    CHECK(s.clouds.front().phase == CloudRider::Growing);
+
+    room->cloudZones.clear();
+    room->pipePlants.push_back({200, 160});
+    s.restart();
+    CHECK(s.clouds.empty() && s.hasSkyActors());
+    room->pipePlants.clear();
+    room->whirlpools.push_back({128, 160, false});
+    s.restart();
+    CHECK(!s.hasSkyActors() && s.hasWhirlpools() && s.hasFunnelModels());
+    room->whirlpools.clear();
+    s.restart();
+    s.step({});
+    CHECK(!s.hasSkyActors() && !s.hasWhirlpools() && !s.hasFunnelModels() && !s.spin.active);
 }
 
 static void blockContacts() {
@@ -10716,7 +10757,7 @@ static Address lateWorldSix(const Cartridge &cart, bool water, bool linked) {
                 constexpr unsigned areas[]{1, 2, 2, 2, 2, 2, 1}, ids[]{0, 0, 1, 0, 2, 0, 1};
                 CHECK(views < std::size(ids) && room->address.area == areas[views] && room->viewId == ids[views]);
                 if (room->address.area == 2 && !room->viewId) {
-                    CHECK(s.whirlpools.size() == 5 && room->drain && s.hasWhirlpools());
+                    CHECK(s.whirlpools.size() == 5 && room->drain && s.hasWhirlpools() && s.hasFunnelModels());
                 } else {
                     CHECK(!s.hasWhirlpools() && s.activeWhirlpools().empty());
                 }
@@ -12441,6 +12482,7 @@ static Address tornadoRoute(const Cartridge &cart) {
         CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::sandSpinTicks));
         CHECK(s.transfers == unsigned(t >= 2185));
         CHECK(s.clouds.size() == (t < 2185 ? 8u : 0u));
+        CHECK(s.hasFunnelModels() == (t < 2185) && !s.hasWhirlpools());
         for (unsigned i = 0; i < s.clouds.size(); ++i) {
             const auto &r = s.clouds[i];
             if (r.phase != CloudRider::Absent) {
@@ -14711,6 +14753,7 @@ int main(int argc, char **argv) {
     desertContacts();
     blockContacts();
     cloudContacts();
+    roomContactGroups();
     walkerActivation();
     underwaterContacts();
     sharkContacts();
