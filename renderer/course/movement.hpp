@@ -381,7 +381,7 @@ struct Controls {
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
                tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks ||
                tick == scuttleRunTicks || tick == dryCastleRunTicks || tick == balanceRunTicks ||
-               tick == volcanoRunTicks || tick == brigadeRunTicks;
+               tick == volcanoRunTicks || tick == brigadeRunTicks || tick == eruptionRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3754,6 +3754,85 @@ struct Controls {
     static Controls eruptionRun(unsigned tick) {
         return tick < brigadeRunTicks ? brigadeRun(tick) : eruption(tick - brigadeRunTicks);
     }
+    // Second World 8 tower. Follow the Snake Block past the firebars
+    // and land three stomps in the masked boss fight.
+    static constexpr unsigned snakeTicks = 9086, snakeRunTicks = eruptionRunTicks + snakeTicks;
+    static Controls snake(unsigned tick) {
+        static constexpr Run inputs[] = {{88, 1},        {8, -1},        {32, 1, true},
+                                         {32, -1, true}, {48, 1, true},  {96, 0, true},
+                                         {24, 1},        {8, 0, true},   {64, 1},
+                                         {8, 1, true},   {48, 1},        {8, 1, true},
+                                         {40, 1},        {80, 0},        {16, 1},
+                                         {40, 1, true},  {40, 0, true},  {48, -1, true},
+                                         {96, 0},        {88, -1, true}, {16, 1},
+                                         {80, -1, true}, {8, 0},         {24, 0, true},
+                                         {56, -1, true}, {16, 1, true},  {72, -1, true},
+                                         {8, 0},         {16, 0, true},  {88, -1},
+                                         {16, 1, true},  {32, -1},       {8, -1, true},
+                                         {8, -1},        {104, 1},       {72, 1, true},
+                                         {72, 0, true},  {32, 1, true},  {72, 0, true},
+                                         {88, 1},        {56, 1, true},  {8, 1},
+                                         {88, 1, true},  {8, 1},         {8, 1, true},
+                                         {32, -1, true}, {8, 0},         {24, 1, true},
+                                         {88, 0, true},  {32, -1, true}, {96, 0, true},
+                                         {32, -1, true}, {24, 1, true},  {40, -1, true},
+                                         {16, 1},        {58, -1},       {12, 1},
+                                         {24, -1, true}, {6, 1},         {12, 1, true},
+                                         {48, -1},       {128, 0},       {16, 1, true},
+                                         {8, 1},         {24, 1, true},  {16, -1},
+                                         {104, 1},       {8, 1, true},   {48, 1},
+                                         {48, 0},        {24, 1, true},  {76, 0},
+                                         {30, 1},        {80, 0},        {10, 0, true},
+                                         {60, 0},        {50, -1},       {100, 0},
+                                         {10, 1, true},  {10, -1},       {90, 0},
+                                         {10, 1, true},  {20, 1},        {50, -1, true},
+                                         {80, 0},        {10, -1, true}, {10, -1},
+                                         {70, 1},        {40, 1, true},  {70, 0, true},
+                                         {47, -1},       {72, 0},        {45, -1},
+                                         {45, 1},        {9, -1},        {63, 1},
+                                         {54, 1, true},  {63, 0, true},  {45, 1, true},
+                                         {54, 0, true},  {36, 1},        {162, 0},
+                                         {45, -1, true}, {45, 0},        {126, -1},
+                                         {36, -1, true}, {9, 0},         {9, -1, true},
+                                         {63, -1},       {6, -1, true},  {60, -1},
+                                         {12, -1, true}, {24, 0},        {18, 0, true},
+                                         {42, -1, true}, {30, 0},        {6, -1, true},
+                                         {18, 0},        {48, 1, true},  {54, 0, true},
+                                         {15, 1},        {65, 1, true},  {5, 1},
+                                         {20, 0, true},  {5, 1, true},   {20, -1, true},
+                                         {40, 0, true},  {60, 1},        {60, 0},
+                                         {60, 1},        {35, 1, true},  {5, 1},
+                                         {15, 1, true},  {10, 1},        {35, 1, true},
+                                         {6, 1},         {18, 1, true},  {12, 1},
+                                         {6, 1, true},   {12, 1},        {24, 1, true},
+                                         {6, 1},         {6, 1, true},   {6, 1},
+                                         {18, -1, true}, {54, 0, true},  {42, -1, true},
+                                         {54, 0, true},  {48, -1, true}, {72, 0, true},
+                                         {48, -1, true}, {66, 0, true},  {48, -1, true},
+                                         {24, 1, true},  {42, 0, true},  {30, 1, true},
+                                         {30, -1, true}, {36, 1, true},  {42, 0},
+                                         {48, 1},        {30, -1},       {54, 1},
+                                         {78, 0},        {48, 1},        {66, 0},
+                                         {6, 0, true},   {84, 0},        {6, -1, true},
+                                         {72, -1},       {18, 0, true},  {78, -1},
+                                         {18, 0, true},  {78, -1},       {18, 0, true},
+                                         {63, -1},       {65, -1, true}, {5, -1},
+                                         {15, 1, true},  {10, 1},        {10, -1},
+                                         {20, -1, true}, {30, -1},       {5, 0},
+                                         {20, -1, true}, {15, 1},        {10, 0, true},
+                                         {115, 1},       {15, 1, true},  {50, 1},
+                                         {10, 1, true},  {25, 1},        {5, 1, true},
+                                         {15, -1},       {240, 0, true}, {30, 1},
+                                         {5, 1, true},   {45, 1},        {15, 1, true},
+                                         {20, 1},        {45, 0},        {366, 0, false, -1},
+                                         {60, 1, true},  {30, 1},        {10, -1, true},
+                                         {33, 0},        {28, 1},        {8, 0, true},
+                                         {24, -1}};
+        return sprint<inputs>(tick);
+    }
+    static Controls snakeRun(unsigned tick) {
+        return tick < eruptionRunTicks ? eruptionRun(tick) : snake(tick - eruptionRunTicks);
+    }
     static Controls morayRun(unsigned tick) {
         return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
     }
@@ -4591,6 +4670,21 @@ struct ChainChomp {
     void moveChain();
 };
 
+// Both ends slide between tiles. The interior stays in the terrain
+// until the chain breaks up. Coordinates here are Fixed12 top left.
+struct SnakeBlock {
+    using Path = Course::SnakePath;
+    unsigned head = 0, offset = 0, finish = 0;
+    bool running = false;
+    Course::Spawn position(const Path &path, unsigned part) const;
+    bool visible(unsigned part) const {
+        if (!finish) {
+            return !part || part == Path::length - 1;
+        }
+        return finish <= 50 + 120 + part * 4;
+    }
+};
+
 struct FirebarMotion {
     std::uint16_t age = 0;
     bool active = false;
@@ -5200,6 +5294,7 @@ class Stage {
     int stoneSpawnX = 0;
     std::array<int, 4> stoneWindow{};
     void advanceSkewers(Course::ViewOrigin view, bool contact);
+    void advanceSnake(const Body &before);
     void advanceFirebars(Course::ViewOrigin view, int halfWidth, int halfHeight);
     void advanceWhomps(int viewX, const Body &before, bool diving);
     void advanceBones(int viewY, bool diving);
@@ -5328,7 +5423,8 @@ public:
     struct IronBall {
         Body body;
         int target;
-        bool large, decay = false;
+        bool large, decay = false, elastic = false;
+        std::uint8_t group = 0;
         std::uint16_t angle = 0x2000;
         int drawHeight = 12 * Body::unit;
         int incline = 0;
@@ -5468,6 +5564,7 @@ public:
         CannonMounts = 4,
         Crushers = 8,
         WheelsAndLaunchers = 16,
+        SnakeBlocks = 64,
         ChainPosts = 32
     };
     bool hasMechanisms(unsigned mask = ~0u) const {
@@ -5567,6 +5664,7 @@ public:
     std::vector<unsigned> activeStones;
     // Each synchronized group has its own clock. The supported rooms
     // have at most twelve live tips across both groups.
+    SnakeBlock snake;
     std::vector<FirebarMotion> firebars;
     struct SkewerWindow {
         unsigned first = 0, count = 0;

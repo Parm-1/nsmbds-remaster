@@ -8596,6 +8596,174 @@ static void conveyorContacts() {
     }
 }
 
+static Address snakeRoute(const Cartridge &cart, bool linked) {
+    Level level(cart, linked ? Address{1, 1, 1} : Address{8, 10, 1});
+    if (linked) {
+        level.preloadNext(cart, 47);
+    }
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    if (linked) {
+        for (unsigned t = 0; t < Controls::eruptionRunTicks; ++t) {
+            if (Controls::startsNextCourse(t)) {
+                CHECK(s.cleared() && s.advance());
+            }
+            s.step(Controls::snakeRun(t));
+            s.dirty.clear();
+        }
+        CHECK(s.cleared() && s.advance());
+    }
+    const auto &r = s.room();
+    CHECK(r.snakeTower() && r.snake.cells.size() == 492 && r.snake.checkpoint == 173);
+    CHECK(r.starCoins.size() == 3 && r.checkpoint && r.firebars.size() == 11 && r.ironBalls.size() == 3);
+    CHECK(s.snake.head == 7 && !s.snake.running);
+    std::optional<FrameChanges> changes;
+    const Course *room = nullptr;
+    unsigned hash = 2166136261u, skipped = 0;
+    auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
+    unsigned releasing = 0, waiting = 0;
+    bool shook = false, fell = false;
+    for (unsigned t = 0; t < Controls::snakeTicks; ++t) {
+        s.step(linked ? Controls::snakeRun(Controls::eruptionRunTicks + t) : Controls::snake(t));
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::snakeTicks));
+        if (room != &s.room()) {
+            room = &s.room();
+            FrameChanges::enter(changes, room->terrain);
+        }
+        auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
+        s.dirty.clear();
+        skipped += !f.changed;
+
+        mix(s.stomps);
+        mix(s.camera().y);
+        mix(s.camera().x);
+        auto &z = s.snake;
+        mix(z.head);
+        mix(z.offset);
+        mix(z.running);
+        mix(z.finish);
+        mix(s.boss.phase);
+        mix(s.boss.damage);
+        mix(s.boss.body.x);
+        mix(s.boss.body.y);
+        for (auto &r : s.ironBalls) {
+            mix(r.body.x);
+            mix(r.body.y);
+            mix(r.angle);
+        }
+        for (auto &k : s.firebars) {
+            mix(k.active);
+            mix(k.age);
+        }
+        mix(s.ring.collected);
+        for (const auto &ball : s.ironBalls) {
+            if (ball.group) {
+                waiting |= 1u << ball.group;
+                CHECK(ball.body.column() == r.ironBalls[ball.group - 1].x);
+            } else if (ball.body.vx) {
+                auto y = ball.body.row();
+                if (y == 1888) {
+                    releasing |= 2;
+                }
+                if (y == 1632 || y == 1712) {
+                    releasing |= 4;
+                }
+                if (y == 1408) {
+                    releasing |= 8;
+                }
+            }
+        }
+        if (z.finish == 2) {
+            CHECK(z.position(r.snake, 0).x == 863 * Body::unit);
+            shook = true;
+        }
+        if (z.finish == 58) {
+            CHECK(z.position(r.snake, 0).y > 1104 * Body::unit && z.position(r.snake, 1).y == 1104 * Body::unit);
+            fell = true;
+        }
+        mix(s.starCoinMask);
+        mix(s.player.x);
+        mix(s.player.y);
+        mix(f.actors.size());
+    }
+    CHECK(s.boss.masked && s.boss.phase == TowerBoss::Gone && s.boss.damage == 0x90);
+    CHECK(waiting == 14 && releasing == 14 && shook && fell);
+    CHECK(s.starCoinMask == 7 && s.completedStars == (linked ? 46u : 0u));
+    CHECK(s.room().snakeArena() && !s.transfers && s.doors == 1 && !s.sideExits);
+    CHECK(s.form == (linked ? Form::Super : Form::Small) && s.stomps == 3 && s.atCheckpoint() && !s.remainingFixed() &&
+          !s.canAdvance());
+    CHECK(!s.goal.points && s.goal.timeBonus == 15850 && !s.goal.oneUp);
+    CHECK(s.coins == (linked ? 33u : 27u) && s.extraLives == (linked ? 10u : 0u));
+    CHECK(skipped == (linked ? 127u : 127u) && hash == (linked ? 0x5f7be5f4u : 0xbbbf87c5u));
+    return s.room().address;
+}
+static void snakeRetry(const Cartridge &cart) {
+    Level level(cart, {8, 10, 1});
+    Stage s(level);
+    constexpr int u = Body::unit;
+    const auto &room = s.room();
+    const auto &path = room.snake;
+    auto tile = [&](unsigned i) {
+        auto p = path.cells[i];
+        return room.terrain.cells[p.y / 16][p.x / 16];
+    };
+    CHECK(!tile(0) && tile(1) == path.tile && tile(7) == path.tile && !tile(8));
+    for (unsigned i = 0; i < 60; ++i) {
+        s.step({});
+    }
+    CHECK(!s.snake.running && !s.snake.offset && s.snake.head == 7);
+    // The rear edge retracts without dragging a stationary rider.
+    s.player = {568 * u, 3040 * u, 0, 0, true};
+    s.step({});
+    CHECK(s.snake.running && !s.snake.offset);
+    s.dirty.clear();
+    for (unsigned i = 0; i < 15; ++i) {
+        s.step({});
+    }
+    CHECK(s.dirty.empty() && s.snake.offset == 15 && s.player.column() == 568);
+    CHECK(s.snake.position(path, 0).x == 639 * u && s.snake.position(path, 7).x == 527 * u);
+    s.step({});
+    CHECK(s.dirty.size() == 2 && s.snake.head == 8 && !s.snake.offset);
+    CHECK(!tile(1) && tile(8) == path.tile);
+    s.restart();
+    CHECK(!tile(8) && tile(1) == path.tile && !s.snake.running);
+    // Both spike orientations must damage the small player.
+    s.player = {584 * u, 2479 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    s.player = {616 * u, 2449 * u, 0, -3 * u};
+    s.step({});
+    CHECK(s.dying());
+    s.restart();
+    auto prior = s.deaths;
+    for (unsigned i = 0; i < 7511; ++i) {
+        s.step(Controls::snake(i));
+    }
+    CHECK(s.atCheckpoint() && s.starCoinMask == 7 && s.snake.running);
+    s.player.y = (room.top + room.height + 100) * u;
+    for (unsigned i = 0; i < 15 && s.deaths == prior; ++i) {
+        s.step({});
+    }
+    for (unsigned i = 0; i < 180 && s.dying(); ++i) {
+        s.step({});
+    }
+    CHECK(s.deaths == prior + 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.form == Form::Small && s.player.column() == 536 && s.player.row() == 2304);
+    CHECK(!s.snake.running && s.snake.head == path.checkpoint + 7 && !s.snake.finish);
+    CHECK(!tile(1) && tile(path.checkpoint + 1) == path.tile && s.ironBalls.empty());
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && s.player.column() == 312 && s.player.row() == 3056);
+    CHECK(!tile(path.checkpoint + 1) && tile(1) == path.tile && !s.stomps);
+    auto other = std::make_unique<Course>();
+    cart.load({8, 10, 1}, *other);
+    CHECK(other->snake.cells.size() == 492);
+    cart.load({8, 10, 2}, *other);
+    CHECK(other->snake.cells.empty() && other->ironBalls.empty() && other->firebars.empty());
+    CHECK(other->maskedArena() && other->towerBoss && other->bubbles.size() == 2 && other->lava == 496);
+}
+
 static Address eruptionRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 8, 1});
     if (linked) {
@@ -11761,6 +11929,9 @@ static void courseCoverage(const Cartridge &cart) {
     eruptionRoute(cart, false);
     clears.push_back(eruptionRoute(cart, true));
     eruptionRetry(cart);
+    snakeRoute(cart, false);
+    clears.push_back(snakeRoute(cart, true));
+    snakeRetry(cart);
     // The boss room may be in a different area of the same map slot.
     CHECK(std::ranges::equal(clears, normalCourseOrder(), [](Address actual, MapCourse expected) {
         return actual.world == expected.world && actual.course == expected.course;
@@ -11786,7 +11957,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=eruption-run loaded_areas=" << loaded << " course_slots=" << slots
+    std::cout << "route=snake-run loaded_areas=" << loaded << " course_slots=" << slots
               << " verified_clears=" << verified << " unverified=" << slots - verified << '\n';
 }
 
@@ -12457,14 +12628,15 @@ constexpr unsigned boundaries[]{0,
                                 Controls::balanceRunTicks,
                                 Controls::volcanoRunTicks,
                                 Controls::brigadeRunTicks,
-                                Controls::eruptionRunTicks};
+                                Controls::eruptionRunTicks,
+                                Controls::snakeRunTicks};
 constexpr std::string_view sections[]{
-    "1-1",      "1-2",        "1-3",        "tower",       "1-4",         "1-5",       "castle",  "2-1",
-    "2-2",      "2-3",        "2-4",        "wheels",      "blocks",      "drift",     "mummy",   "coast",
-    "skyway",   "tower3",     "lagoon",     "haunt",       "skipper",     "snow",      "frost",   "tower5",
-    "glide",    "manor",      "caps",       "petey",       "cliff",       "tide",      "tower6",  "forest",
-    "firebars", "lava-tower", "whirlpool",  "spin-cliffs", "tank-castle", "graveyard", "cistern", "crusher-tower",
-    "moray",    "scuttle",    "dry-castle", "balance",     "volcano",     "brigade",   "eruption"};
+    "1-1",      "1-2",        "1-3",        "tower",       "1-4",         "1-5",       "castle",   "2-1",
+    "2-2",      "2-3",        "2-4",        "wheels",      "blocks",      "drift",     "mummy",    "coast",
+    "skyway",   "tower3",     "lagoon",     "haunt",       "skipper",     "snow",      "frost",    "tower5",
+    "glide",    "manor",      "caps",       "petey",       "cliff",       "tide",      "tower6",   "forest",
+    "firebars", "lava-tower", "whirlpool",  "spin-cliffs", "tank-castle", "graveyard", "cistern",  "crusher-tower",
+    "moray",    "scuttle",    "dry-castle", "balance",     "volcano",     "brigade",   "eruption", "snake"};
 static_assert(std::size(boundaries) == std::size(sections) + 1);
 using CpuSample = std::array<std::clock_t, std::size(boundaries)>;
 
@@ -12529,7 +12701,8 @@ constexpr CpuRoute balanceReplay{"balance-run", houseSections + 24, Controls::ba
 constexpr CpuRoute volcanoReplay{"volcano-run", houseSections + 25, Controls::volcanoRun};
 constexpr CpuRoute brigadeReplay{"brigade-run", houseSections + 26, Controls::brigadeRun};
 constexpr CpuRoute eruptionReplay{"eruption-run", houseSections + 27, Controls::eruptionRun};
-static_assert(eruptionReplay.count == std::size(sections));
+constexpr CpuRoute snakeReplay{"snake-run", houseSections + 28, Controls::snakeRun};
+static_assert(snakeReplay.count == std::size(sections));
 constexpr CpuRoute lagoonReplay{"lagoon-run", reefSections, Controls::lagoonRun};
 constexpr CpuRoute surgeReplay{"surge-run", reefSections, Controls::surgeRun, Controls::surgeRunTicks, "surge"};
 constexpr CpuRoute coralReplay{"coral-run", reefSections, Controls::coralRun, Controls::coralRunTicks, "coral"};
@@ -12617,6 +12790,7 @@ constexpr CpuBenchmark cpuBenchmarks[]{
     {"--benchmark-volcano", volcanoReplay},
     {"--benchmark-brigade", brigadeReplay},
     {"--benchmark-eruption", eruptionReplay},
+    {"--benchmark-snake", snakeReplay},
 };
 
 // Time portable work up to the point where a backend receives its actor
@@ -12696,7 +12870,13 @@ template <bool prepare> static CpuSample cpuSample(const Cartridge &cart, CpuRou
     CHECK(!stage.deaths && sample[0] != std::clock_t(-1) && sample[count] > sample[0]);
     // Account for camera motion during cannon launches and the last
     // scene step on pipe entry, even while the game clock is paused.
-    if (route.name == "eruption-run") {
+    if (route.name == "snake-run") {
+        CHECK(skipped == (prepare ? 18482 : 0u));
+        CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
+        CHECK(stage.room().address.area == 2 && !stage.transfers && !stage.sideExits && stage.completedStars == 46 &&
+              stage.starCoinMask == 7);
+        CHECK(stage.coins == 33u && stage.extraLives == 10u && stage.stomps == 3 && stage.goal.timeBonus == 15850);
+    } else if (route.name == "eruption-run") {
         CHECK(skipped == (prepare ? 18355u : 0u));
         CHECK(stage.cleared() && !stage.canAdvance() && stage.atCheckpoint() && !stage.remainingFixed());
         CHECK(stage.room().address.area == 1 && !stage.transfers && !stage.sideExits && stage.completedStars == 44 &&
@@ -13206,7 +13386,7 @@ int main(int argc, char **argv) {
         return help ? 0 : 2;
     }
     const auto progression = normalCourseOrder();
-    CHECK(progression.size() == 47);
+    CHECK(progression.size() == 48);
     for (auto stop : progression) {
         CHECK(Address::areaCount(stop.world, stop.course));
     }
@@ -13233,7 +13413,8 @@ int main(int argc, char **argv) {
     CHECK(progression[43].world == 8 && progression[43].course == 5 && progression[43].node == 7);
     CHECK(progression[44].world == 8 && progression[44].course == 6 && progression[44].node == 8);
     CHECK(progression[45].world == 8 && progression[45].course == 7 && progression[45].node == 9);
-    CHECK(progression.back().world == 8 && progression.back().course == 8 && progression.back().node == 10);
+    CHECK(progression[46].world == 8 && progression[46].course == 8 && progression[46].node == 10);
+    CHECK(progression.back().world == 8 && progression.back().course == 10 && progression.back().node == 11);
     pacing();
     actorVertexTable();
     packedTiles();

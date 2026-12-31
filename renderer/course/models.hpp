@@ -45,7 +45,7 @@ class Models {
     std::array<g3::Actor, 2> coinGlint{};
     g3::Actor currentBubble{};
     std::array<g3::Actor, 6> boo{};
-    g3::Actor brick{}, starCoin{}, board{};
+    g3::Actor snakeBlock{}, brick{}, starCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::vector<g3::Actor> bentPipes;
     g3::Actor panel{}, spark{};

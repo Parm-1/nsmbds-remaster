@@ -112,6 +112,7 @@ enum PlatformMask : std::uint16_t {
     hasTilt = 1u << 11,
     hasLogs = 1u << 12,
     hasIslets = 1u << 13,
+    hasSnake = 1u << 14,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -415,8 +416,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
-    roomRules.spikeFloor =
-        course->crusherTower() || course->crusherArena() || course->secondTower() || course->tiltPlatform.has_value();
+    roomRules.spikeFloor = course->crusherTower() || course->crusherArena() || course->snakeTower() ||
+                           course->secondTower() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera =
@@ -473,7 +474,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (auto spawn = course->towerBoss) {
         boss.start(TowerBoss::Intro);
-        boss.masked = course->crusherArena();
+        boss.masked = course->maskedArena();
         boss.floor = spawn->y * unit;
         boss.body = {spawn->x * unit, boss.floor};
         player.vy = 1;
@@ -790,13 +791,14 @@ void Stage::place(const Course::Entrance *entry) {
     // These groups are fixed at placement. Include all lift spawns,
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
-        (course->shaftLift ? hasShaftLift : noPlatforms) | (!seesaws.empty() ? hasSeesaw : noPlatforms) |
-        (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
-        (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
-        (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
-        (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
-        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms) |
-        (!islets.empty() ? hasIslets : noPlatforms) | (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
+        (!course->snake.cells.empty() ? hasSnake : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
+        (!seesaws.empty() ? hasSeesaw : noPlatforms) | (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) |
+        (!pulleys.empty() ? hasPulley : noPlatforms) | (!ropes.empty() ? hasRope : noPlatforms) |
+        (!course->lifts.empty() ? hasLift : noPlatforms) | (!wheels.empty() ? hasWheel : noPlatforms) |
+        (!squares.empty() ? hasSquareLift : noPlatforms) | (!hoppers.empty() ? hasBlockhopper : noPlatforms) |
+        (course->snow ? hasSnow : noPlatforms) | (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
+        (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
+        (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms =
@@ -819,10 +821,22 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto post : course->posts) {
         chainChomps.push_back({post});
     }
+    snake = {};
+    if (!course->snake.cells.empty()) {
+        const auto &path = course->snake;
+        // Allow the reset log to hold both tile writes at each step.
+        changes.reserve(changes.size() + 2 * path.cells.size() + 64);
+        snake.head = (retryRoom == course ? path.checkpoint : 0) + path.length - 1;
+        for (unsigned i = 0; i < path.length - 1; ++i) {
+            auto at = path.cells[snake.head - i];
+            replace(at.x * unit, at.y * unit, path.tile);
+        }
+    }
     firebars.assign(course->firebars.size(), {});
     roomRules.skewers = !course->skewers.empty();
     roomRules.mechanisms =
-        (!chainChomps.empty() ? ChainPosts : 0u) | (!firebars.empty() ? Firebars : 0u) |
+        (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
+        (!firebars.empty() ? Firebars : 0u) |
         (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || course->pendulum ? SnowAndLifts
                                                                                                         : 0u) |
         (!batteries.empty() ? CannonMounts : 0u) |
@@ -4687,6 +4701,23 @@ void Stage::advanceIronBalls(int viewX) {
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     for (auto &ball : ironBalls) {
         auto &p = ball.body;
+        if (ball.group) {
+            // IronBallStarter samples the tile at its centre. The Snake
+            // Block writes a solid tile here as it passes. Until then
+            // the ball settles on the floor without rolling or bouncing.
+            auto at = course->snake.starters[ball.group - 1];
+            if (!(flags(at.x * unit, at.y * unit) & 0x10000)) {
+                if (!p.grounded) {
+                    p.vy = std::min(p.vy + 0x300, 4 * unit);
+                    p.y += p.vy;
+                    if ((p.grounded = land(ball))) {
+                        p.vy = 0;
+                    }
+                }
+                continue;
+            }
+            ball.group = 0;
+        }
         bool floor = p.grounded;
         if (floor) {
             unsigned slope = ball.incline ? GetSlopeClassForAngle(ball.incline) : 0;
@@ -4731,7 +4762,7 @@ void Stage::advanceIronBalls(int viewX) {
             int face = edge & -tileSize;
             p.x = p.vx > 0 ? face - extent : std::max(p.x, face + tileSize + extent);
             ball.decay |= p.grounded;
-            p.vx = -p.vx >> 1;
+            p.vx = ball.elastic ? -p.vx : -p.vx >> 1;
             ball.target = -ball.target;
         }
         ball.angle -= p.vx >> (ball.large ? 4 : 2);
@@ -4754,20 +4785,26 @@ void Stage::advanceIronBalls(int viewX) {
             return;
         }
     }
-    bool rising = course->liftTower();
+    bool rising = course->liftTower() || course->snakeTower();
     std::erase_if(ironBalls, [&](const IronBall &ball) {
         if (rising && ball.body.row() > cameraY + 304) {
             return true;
         }
         // IsBoundsOutsideViewPadded adds 80 pixels to the half-width.
+        if (ball.group) {
+            return false;
+        }
         int pad = 80 + (ball.large ? 144 : 128);
         return ball.body.x < (viewX - pad) * unit || ball.body.x > (viewX + 256 + pad) * unit;
     });
-    while (nextBall < course->ironBalls.size() && (rising ? course->ironBalls[nextBall].y + 64 >= cameraY
+    int margin = course->snakeTower() ? 224 : 64;
+    while (nextBall < course->ironBalls.size() && (rising ? course->ironBalls[nextBall].y + margin >= cameraY
                                                           : course->ironBalls[nextBall].activationX() <= viewX)) {
         const auto &spawn = course->ironBalls[nextBall++];
         int speed = (spawn.large ? gBigIronBallVelocityXByRow : gVelocityXByIndexAndSide)[spawn.speed][!spawn.right];
         auto &ball = ironBalls.emplace_back(IronBall{{spawn.x * unit, spawn.y * unit, speed}, speed, spawn.large});
+        ball.elastic = spawn.elastic;
+        ball.group = spawn.group;
         ball.body.grounded = land(ball);
         ball.decay = !ball.body.grounded;
     }
@@ -5158,6 +5195,11 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
             bool inset = controlled && (info == 0x80000 || (roomRules.insetProbes && !(info & (block | brick))));
             y = inset ? std::max(y, stop - unit) : stop;
             b.vy = 0;
+            // The inverted spike strips over the moving blocks hurt
+            // only on contact with the underside (TileContact damage kind 3).
+            if (controlled && info == 0x10010003 && course->snakeTower() && !star) {
+                hitHazard();
+            }
             if (controlled && course->wheelRoom() && (info & 0xf000) == 0x6000 &&
                 pound.phase == GroundPound::Phase::None) {
                 hanging = true;
@@ -7027,6 +7069,107 @@ void Stage::advanceMushrooms(int viewX, int viewY) {
             p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
             groundTimer = roomRules.treetops && p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
         }
+    }
+}
+
+Course::Spawn SnakeBlock::position(const Path &path, unsigned part) const {
+    constexpr int unit = Body::unit;
+    auto at = path.cells[head - part];
+    int x = at.x * unit, y = at.y * unit;
+    if (!finish) {
+        if (offset) {
+            auto next = path.cells[head - part + 1];
+            x += (next.x - at.x) * int(offset) * (unit / 16);
+            y += (next.y - at.y) * int(offset) * (unit / 16);
+        }
+    } else if (finish <= 49) {
+        // AdvanceReverseXThenPick reverses the shake every odd tick.
+        constexpr int shake[] = {0, -1, -2, -1};
+        x += shake[(finish - 1) & 3] * unit;
+    } else {
+        // Each following block advances another tile every eight
+        // ticks. Integrate the capped 0x300 fall without a history.
+        int elapsed = int(finish) - 50;
+        int age = elapsed - int(part) * 8;
+        unsigned index = head - part + std::min(part, unsigned(elapsed / 8));
+        auto p = path.cells[index];
+        x = p.x * unit;
+        y = p.y * unit;
+        if (age <= 0 && index < head) {
+            auto next = path.cells[index + 1];
+            x += (next.x - p.x) * (elapsed % 8) * (unit / 8);
+            y += (next.y - p.y) * (elapsed % 8) * (unit / 8);
+        } else if (age > 0) {
+            int n = std::min(age, 21);
+            y += 0x300 * n * (n + 1) / 2 + (age - n) * 4 * unit;
+        }
+    }
+    return {x, y};
+}
+
+void Stage::advanceSnake(const Body &before) {
+    const auto &path = course->snake;
+    constexpr auto last = Course::SnakePath::length - 1;
+    if (!snake.visible(last)) {
+        return;
+    }
+    auto previous = snake;
+    if (snake.running) {
+        if (snake.head + 1 == path.cells.size()) {
+            if (++snake.finish == 1) {
+                for (unsigned i = 0; i < last; ++i) {
+                    auto at = path.cells[snake.head - i];
+                    replace(at.x * unit, at.y * unit, 0);
+                }
+            }
+        } else if (++snake.offset == 16) {
+            // WritePositionTiles changes just two cells per crossing.
+            // Only these cells need to invalidate the Vulkan terrain.
+            snake.offset = 0;
+            auto tail = path.cells[snake.head - last + 1];
+            auto front = path.cells[++snake.head];
+            replace(tail.x * unit, tail.y * unit, 0);
+            replace(front.x * unit, front.y * unit, path.tile);
+        }
+    }
+    auto &p = player;
+    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    int half = box.halfWidth;
+    int h = height();
+    // The mover bounds suppress horizontal attachment. A player
+    // standing on a straight section must walk to follow the head.
+    for (unsigned part = 0; part <= last; part += snake.finish ? 1 : last) {
+        if (!snake.visible(part)) {
+            continue;
+        }
+        auto at = snake.position(path, part);
+        auto was = previous.position(path, part);
+        if (p.x + half <= at.x || p.x - half >= at.x + tileSize) {
+            continue;
+        }
+        if (before.y <= was.y && p.y >= at.y && p.vy >= 0) {
+            p.y = at.y;
+            p.vy = 0;
+            p.grounded = riding = true;
+            floorShape = flat;
+            if (at.y < was.y && (flags(p.x, p.y - h) & solid)) {
+                die();
+                return;
+            }
+        } else if (snake.finish <= 50 + part * 8 && p.y > at.y && p.y - h < at.y + tileSize) {
+            if (before.y - h >= was.y + tileSize) {
+                p.y = at.y + tileSize + h;
+                p.vy = std::max(0, p.vy);
+            } else if (before.x + half <= was.x || before.x - half >= was.x + tileSize) {
+                bool left = before.x < was.x;
+                p.x = left ? at.x - half : at.x + tileSize + half;
+                p.vx = 0;
+            }
+        }
+    }
+    if (!snake.running && p.grounded) {
+        auto head = path.cells[snake.head];
+        snake.running = p.y == head.y * unit && p.x >= (head.x - 16 * int(last)) * unit && p.x < (head.x + 16) * unit;
     }
 }
 
@@ -10983,6 +11126,9 @@ void Stage::step(Controls input) {
             // Resolving a fractional side overlap doesn't start a hard landing.
             falling = false;
         }
+        if (deathTicks || transform) {
+            return;
+        }
         if (roomRules.conveyors) {
             if (belt && before.vy >= 0 && p.vx == before.vx + belt) {
                 p.vx = before.vx;
@@ -11167,6 +11313,12 @@ void Stage::step(Controls input) {
     if (auto platforms = roomRules.movingPlatforms) {
         bool steppedOff = riding && !p.grounded && p.vy >= 0;
         riding = false;
+        if (platforms & hasSnake) {
+            advanceSnake(before);
+            if (deathTicks) {
+                return;
+            }
+        }
         if (platforms & hasShaftLift) {
             advanceShaftLift(before);
         }

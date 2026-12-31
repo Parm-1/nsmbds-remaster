@@ -1447,8 +1447,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     unsigned dunes = 0;
     unsigned liftWidths = 0, platformWidths = 0, stackHeights = 0;
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
-         hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasBellows = false,
-         shootingPlants = false;
+         hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
+         hasBellows = false, shootingPlants = false;
     bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
          bossDoor = false;
     size_t capacity = 0;
@@ -1504,7 +1504,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 waterSwitch = room.get();
             }
             if (room->towerBoss) {
-                if (room->crusherArena()) {
+                if (room->maskedArena()) {
                     maskedFight = true;
                 } else {
                     fight = true;
@@ -1574,6 +1574,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 liftWidths |= 1u << 4;
             }
             desertActors |= !room->spiked.empty();
+            hasSnake |= !room->snake.cells.empty();
             hasVolcano |= !room->kabombs.empty();
             hasBrothers |= !room->brothers.empty();
             hasThrower |= room->boomerangBro.has_value() || !room->brothers.empty();
@@ -1604,8 +1605,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     !room->chomps.empty() + room->fishCapacity() + room->bloopers.size() + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
                     room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
-                    (room->crusherArena() ? 12 : 0) + room->mushrooms.size() + room->heightMushrooms.size() +
-                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
+                    room->mushrooms.size() + room->heightMushrooms.size() + room->launchers.size() +
+                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -3346,6 +3348,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             coinGlint[i] = cache.quad(cache.sprite(gpu, blocks, (27 + i * 4) * 256, 32, 32), 1, 32, -16, false, 16);
         }
     }
+    if (hasSnake) {
+        // File table slot 9, OAM table 5 entry 14 uses character
+        // 0x28 with palette 1 for the two moving ends.
+        snakeBlock = cache.quad(cache.sprite(gpu, blocks, 20 * 256), 1);
+    }
     brick = cache.quad(cache.sprite(gpu, blocks, 5 * 256), 0);
     if (squares) {
         for (unsigned i = 0; i < toggle.size(); ++i) {
@@ -4041,6 +4048,22 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
             draw.anchor = {px, py, c / 4096.f, 0.45f};
             draw.scaleY = s / 4096.f;
             draw.turn = fixedTurn(h.pitch);
+        }
+    }
+    if (stage.hasMechanisms(Stage::SnakeBlocks)) {
+        const auto &snake = stage.snake;
+        const auto &path = stage.room().snake;
+        for (unsigned part = 0; part < path.length; part += snake.finish ? 1 : path.length - 1) {
+            if (!snake.visible(part)) {
+                continue;
+            }
+            auto at = snake.position(path, part);
+            float x = float(at.x) / Body::unit - view.x, y = float(at.y) / Body::unit - view.y;
+            if (x > -16 && x < 256 && y > -16 && y < 192) {
+                auto &draw = visible.emplace_back(snakeBlock);
+                draw.anchor = {x + 8, y + 16, 1, 0.44f};
+                draw.paletteShift += stage.room().paletteIndex * (Cache::paletteStride / 16);
+            }
         }
     }
     if (stage.hasMechanisms(Stage::Firebars)) {

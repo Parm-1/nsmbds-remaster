@@ -541,6 +541,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.redTiles.clear();
     c.lifts.clear();
     c.scrollPath.clear();
+    c.snake = {};
     c.retrySegment = 0;
     c.bellows.reset();
     c.ironBalls.clear();
@@ -866,7 +867,62 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             x >= c.left + c.width + (channel ? 48 : 0) || y >= c.top + c.height + bottomMargin) {
             continue;
         }
-        if (c.firebarCourse()) {
+        if (c.snakeTower() && kind == 0x2e && !word(entry, 6)) {
+            auto group = dword(entry, 8) & 15;
+            require(group && group <= c.snake.starters.size(), "Unknown IronBallStarter group");
+            c.snake.starters[group - 1] = {x + 8, y + 8};
+        }
+        if (c.snakeTower() && kind == 0x12b && !word(entry, 6)) {
+            // Both entries select path zero, six inner tiles, one pixel
+            // per tick and the staggered fall at the end. Bit 8 selects
+            // the checkpoint start, with a point index in bits 16..23.
+            unsigned param = dword(entry, 8);
+            require(param == 0x10005000 || (param & 0xff00ffffu) == 0x10005100, "Unsupported Snake Block motion");
+            auto paths = block(10);
+            require(paths.size() >= 8 && !paths[0], "Missing Snake Block path");
+            auto points = slice(block(12), word(paths, 2) * 16, word(paths, 4) * 16);
+            static_assert(gTileValueTable[13] == Course::SnakePath::tile);
+            auto &path = c.snake;
+            unsigned start = (param >> 16) & 255;
+            if (path.cells.empty()) {
+                // InitDirectionCodes expands straight runs to one step
+                // per tile. All segments in this path are axis aligned.
+                for (size_t j = 0; j < points.size(); j += 16) {
+                    Course::Spawn to{word(points, j), word(points, j + 2)};
+                    require(!(to.x % 16 || to.y % 16) && to.x >= c.left && to.x + 16 <= c.left + c.width &&
+                                to.y >= c.top && to.y + 16 <= c.top + c.height,
+                            "Invalid Snake Block point");
+                    if (path.cells.empty()) {
+                        path.cells.push_back(to);
+                    } else {
+                        auto from = path.cells.back();
+                        require(from.x == to.x || from.y == to.y, "Unexpected diagonal Snake Block path");
+                        while (from.x != to.x || from.y != to.y) {
+                            from.x += std::clamp(to.x - from.x, -16, 16);
+                            from.y += std::clamp(to.y - from.y, -16, 16);
+                            path.cells.push_back(from);
+                        }
+                    }
+                }
+            }
+            require(start < points.size() / 16 && word(points, 16 * start) == x && word(points, 16 * start + 2) == y,
+                    "Snake Block spawn off path");
+            unsigned index = 0;
+            for (unsigned j = 0; j < start; ++j) {
+                int dx = int(word(points, 16 * j)) - int(word(points, 16 * j + 16));
+                int dy = int(word(points, 16 * j + 2)) - int(word(points, 16 * j + 18));
+                index += (std::abs(dx) + std::abs(dy)) / 16;
+            }
+            require(index + path.length <= path.cells.size(), "Incomplete Snake Block");
+            for (unsigned j = 0; j < path.length; ++j) {
+                const auto &at = path.cells[index + j];
+                require(at.x == x + 16 * int(j) && at.y == y, "Expected horizontal Snake Block");
+            }
+            if (param & 0x100) {
+                path.checkpoint = index;
+            }
+        }
+        if (c.firebarCourse() || c.snakeTower()) {
             unsigned param = dword(entry, 8);
             if (kind == 0x38 && !word(entry, 6) && !(param & ~0x111fu) && (param & 15)) {
                 // Firebar1 uses a pivot eight pixels above its origin.
@@ -877,7 +933,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.redSwitch = {x, y};
             }
         }
-        if (c.spikeTower() && kind == 0x114 && !word(entry, 6) && (dword(entry, 8) & ~0xff0u) == 1) {
+        if ((c.spikeTower() || c.snakeTower()) && kind == 0x114 && !word(entry, 6) &&
+            (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
             c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
         }
@@ -1091,7 +1148,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 }
             }
         }
-        if ((c.ironHall() || c.batteryHall() || c.liftTower()) && (kind == 0x66 || kind == 0x73)) {
+        if ((c.ironHall() || c.batteryHall() || c.liftTower() || c.snakeTower()) && (kind == 0x66 || kind == 0x73)) {
             auto event = word(entry, 6);
             auto settings = dword(entry, 8);
             bool large = kind == 0x73;
@@ -1100,9 +1157,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             bool enabled =
                 !event || (large ? event == 9
                                  : event == 10 || event == 12 || (c.batteryHall() && event == 24 && settings == 0x101));
-            if (enabled && ((settings & 3) || (c.batteryHall() && !settings)) && !(settings & ~0x113u)) {
-                c.ironBalls.push_back(
-                    {x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large, bool(settings & 0x10)});
+            if (enabled && ((settings & 3) || (c.batteryHall() && !settings)) &&
+                !(settings & ~(c.snakeTower() ? 0x31013u : 0x113u))) {
+                c.ironBalls.push_back({x + (large ? 8 : 16), y + (large ? 16 : 32), settings & 3, large,
+                                       bool(settings & 0x10), bool(settings & 0x1000),
+                                       std::uint8_t((settings >> 16) & 3)});
             }
         }
         if (rails) {
@@ -1462,11 +1521,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
-        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall() || rails ||
+        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.snakeArena() || c.tankHall() || rails ||
              c.balanceHall()) &&
             !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
-            if (kind == 0xea && settings == ((c.lavaArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
+            if (kind == 0xea && settings == ((c.lavaArena() || c.snakeArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
                 c.lava = y;
             } else if (kind == 0x36 && !settings) {
                 c.bubbles.push_back({x + 8, y + 16});
@@ -1507,7 +1566,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
-            if ((settings == 0x31 && c.crusherArena()) || fast || (settings == 0x111 && tiltArena) ||
+            if ((settings == 0x31 && c.maskedArena()) || fast || (settings == 0x111 && tiltArena) ||
                 (settings == 1 && c.lavaArena()) ||
                 (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
@@ -1687,7 +1746,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.skewers, [&](const auto &spawn) { return spawn.horizontal != c.skewers.front().horizontal; });
     require(!c.mixedSkewers || (c.width <= 256 && c.height <= 256 && c.skewers.size() <= 12),
             "Mixed skewer room exceeds the active window");
-    if (c.liftTower()) {
+    if (c.liftTower() || c.snakeTower()) {
         std::ranges::stable_sort(c.ironBalls, std::greater{}, &Course::IronBall::y);
     } else {
         std::ranges::sort(c.ironBalls, {}, &Course::IronBall::activationX);
@@ -1713,7 +1772,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
         c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.cliffCourse() || c.tideCourse() ||
         c.spikeTower() || c.lavaTower() || c.pipeForest() || c.firebarCourse() || c.spinCliffs() || c.tankHall() ||
-        c.tankRoom() || c.graveyard() || c.crusherTower() || webs || !c.ropes.empty()) {
+        c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2128,7 +2187,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                                        (room.address.course == 8 && e.targetArea == 3))) ||
                           (room.secondTower() && e.targetArea == 3) ||
                           ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
-                            room.crusherTower() || room.dryHall()) &&
+                            room.crusherTower() || room.snakeTower() || room.dryHall()) &&
                            e.targetArea == 2));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&

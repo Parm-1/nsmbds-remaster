@@ -92,7 +92,7 @@ def normal_course_order(last):
 
 
 parts.append('constexpr MapCourse gNormalCourseOrder[] = {')
-for world, slot, node in normal_course_order(last=(8, 8)):
+for world, slot, node in normal_course_order(last=(8, 10)):
     parts.append(f'    {{{world}, {slot}, {node}}},')
 parts.append('};')
 
@@ -163,7 +163,7 @@ tables(course, ['gSubgroupCounts', 'gItemCounts', 'gCourseTableFileIds', 'gIndex
 tables(layers, ['gBg1CharFileIds', 'gBg2CharFileIds', 'gBg3CharFileIds', 'gBg1ScreenFileIds',
                 'gBg2ScreenFileIds', 'gBg3ScreenFileIds', 'gFirstPaletteFileIds',
                 'gCyclePaletteFileIds', 'gSecondPaletteFileIds'])
-tables(tiles, ['gEntryOffsetsFileIds', 'gEntryDataFileIds', 'gTileFlagsBelow100', 'gTileFlagFileIds'])
+tables(tiles, ['gEntryOffsetsFileIds', 'gEntryDataFileIds', 'gTileFlagsBelow100', 'gTileValueTable', 'gTileFlagFileIds'])
 tables(tiles, ['gQuadGridValuesTile70', 'gTileImageFileIds', 'gFlagFadeCharOffsets', 'gFlagFadeStepFrames',
                'gListedTileValues', 'gListedTileFlagValues'])
 grid = (root / 'src/ov010/quad_grid.cpp').read_text()

@@ -128,6 +128,15 @@ struct Course {
     bool skipperRoom() const {
         return address.world == 3 && address.course == 9 && address.area == 2;
     }
+    bool snakeTower() const {
+        return address.world == 8 && address.course == 10 && address.area == 1;
+    }
+    bool snakeArena() const {
+        return address.world == 8 && address.course == 10 && address.area == 2;
+    }
+    bool maskedArena() const {
+        return crusherArena() || snakeArena();
+    }
     bool crusherTower() const {
         return address.world == 8 && address.course == 9 && address.area == 1;
     }
@@ -232,7 +241,7 @@ struct Course {
                iceHills() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
                brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || peteyRoom() || liftTower() ||
-               spikeTower() || lavaTower() || crusherTower() || netArena() ||
+               spikeTower() || lavaTower() || crusherTower() || snakeTower() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -245,7 +254,7 @@ struct Course {
                frostCourse() || iceHills() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
                brothersCourse() || eruptionCourse() || graveyard() || scuttleCourse() || spikeTower() || lavaTower() ||
-               crusherTower() || peteyRoom();
+               crusherTower() || snakeTower() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -703,6 +712,14 @@ struct Course {
         int x, y, speed, acceleration;
     };
     std::vector<ScrollPoint> scrollPath;
+    // PathTileChain in the second World 8 tower. The ordinary and
+    // checkpoint entries share one list of tile-aligned positions.
+    struct SnakePath {
+        static constexpr unsigned length = 8, tile = 0x28;
+        std::vector<Spawn> cells;
+        unsigned checkpoint = 0;
+        std::array<Spawn, 3> starters{};
+    } snake;
     unsigned retrySegment = 0;
     struct BellowsPipe {
         Spawn base, pump; // pipe base and pump base, in course pixels
@@ -712,7 +729,8 @@ struct Course {
     struct IronBall {
         int x, y;
         unsigned speed;
-        bool large, right;
+        bool large, right, elastic = false;
+        std::uint8_t group = 0;
         int activationX() const {
             return x - (large ? 344 : 320);
         }
