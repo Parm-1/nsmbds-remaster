@@ -185,6 +185,9 @@ struct Course {
     bool pipeMaze() const {
         return address.world == 3 && address.course == 5;
     }
+    bool striderCourse() const {
+        return address.world == 3 && address.course == 4;
+    }
     bool jumpingFishCourse() const {
         return address.world == 3 && address.course == 6;
     }
@@ -213,7 +216,8 @@ struct Course {
         return address.world == 8 && address.course == 3;
     }
     bool beachCourse() const {
-        return jumpingFishCourse() || coastCourse() || reefCourse() || whirlpoolCourse() || morayCourse();
+        return striderCourse() || jumpingFishCourse() || coastCourse() || reefCourse() || whirlpoolCourse() ||
+               morayCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -657,6 +661,11 @@ struct Course {
     };
     std::shared_ptr<const MorayRoom> morays;
     std::vector<SpawnZone> chaseZones;
+    struct Strider {
+        int x;
+        bool stationary;
+    };
+    std::vector<Strider> striders;
     std::vector<Spawn> surfaceJumpers;
     std::vector<SpawnZone> spinyFishZones;
     std::vector<Spawn> chomps;
@@ -682,7 +691,11 @@ struct Course {
     std::vector<PlantSpawn> groundPlants;
     // A red switch swaps the two outline variants for the same solid panel.
     static constexpr unsigned redPanel = 0x5ff;
-    std::optional<Spawn> redSwitch;
+    struct RedSwitch {
+        int x, y;
+        bool inverted = false;
+    };
+    std::optional<RedSwitch> redSwitch;
     struct RedTile {
         int column, row;
         std::uint16_t outline;
@@ -838,6 +851,7 @@ struct Course {
     std::optional<LeadRamp> leadRamp;
     struct Wheel {
         int x, y, step;
+        bool river = false;
     };
     std::vector<Wheel> wheels;
     struct Square {

@@ -200,10 +200,21 @@ void ToggleBlock::advance() {
     }
 }
 
+// WheelLift uses three fixed-point phases, spaced by a third turn.
+// Preserve the one-unit remainder in the original 16-bit step.
+std::array<int, 2> WheelLift::riverOffset(unsigned arm) const {
+    auto [cosine, sine] = fixedTurn(angle + arm * 0x5555);
+    return {40 * cosine, -40 * sine};
+}
+
 void Stage::advanceWheels(int viewX, int viewY, int oldY) {
     auto &p = player;
     for (auto &w : wheels) {
-        auto [x, y, step] = w.hub;
+        auto [x, y, step, river] = w.hub;
+        if (river && (x <= viewX - 136 || x > viewX + 392)) {
+            w.active = false;
+            continue;
+        }
         if (!w.active) {
             if (x > viewX - 192 && x <= viewX + 448 && y > viewY - 160 && y <= viewY + 352) {
                 w = {w.hub, true};
@@ -226,15 +237,23 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
         }
         // Probe the previous position before carrying a landing through
         // the current step. Each platform has a 96px one-way surface.
-        for (unsigned arm = 0; arm < 4; ++arm) {
+        int line = (y - (river ? 0 : 8)) * unit;
+        int halfWidth = (river ? 24 : 52) * unit;
+        for (unsigned arm = 0; arm < w.arms(); ++arm) {
             auto [left, top] = previous.offset(arm);
-            int surface = (y - 8) * unit + top;
-            if (std::abs(p.x - (x * unit + left)) > 52 * unit || oldY > surface + unit || p.y < surface - unit) {
+            int surface = line + top;
+            if (std::abs(p.x - (x * unit + left)) > halfWidth || oldY > surface + unit || p.y < surface - unit) {
                 continue;
             }
             auto [nx, ny] = w.offset(arm);
             p.x += nx - left;
-            p.y = (y - 8) * unit + ny;
+            // WheelLift::JumpRidersBelowLimit lets a rider swim free.
+            if (river && surface > (waterLevel() + 28) * unit) {
+                p.grounded = false;
+                p.vy = -unit;
+                break;
+            }
+            p.y = line + ny;
             p.vy = 2 * unit;
             p.grounded = riding = true;
             boardAngle = groundTimer = 0;

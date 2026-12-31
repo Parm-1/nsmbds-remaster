@@ -1488,6 +1488,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasBellows = false, shootingPlants = false;
+    bool riverLifts = false, hasStriders = false;
     bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
          bossDoor = false;
     size_t capacity = 0;
@@ -1615,7 +1616,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             missiles |= room->bulletCapacity() != 0;
             rollingShots |= std::ranges::any_of(room->bulletZones, &Course::BulletZone::aimAtPlayer);
             pendulum |= room->pendulum.has_value();
-            wheels |= !room->wheels.empty();
+            wheels |= !room->wheels.empty() && !room->striderCourse();
+            riverLifts |= !room->wheels.empty() && room->striderCourse();
+            hasStriders |= !room->striders.empty();
             boardPresent |= room->jumpBoard.has_value();
             hasShaft |= room->shaftLift.has_value();
             squares |= !room->squares.empty();
@@ -1666,7 +1669,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     flames + 2 * room->burners.size() + room->skewers.size() + 2 * room->tiltPlatform.has_value() +
                     2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) +
                     5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
@@ -3400,6 +3403,52 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         squareLift = cache.append(pose, 1.f);
         squareLift.rotateZ = true;
     }
+    if (riverLifts || hasStriders) {
+        river = std::make_unique<River>();
+    }
+    if (riverLifts) {
+        Model hub(gpu, cart.file(FILE_ENEMY_KURUMA3_S_NSBMD), 0, 0x70000, 0x12000);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        hub.shape(pose, 0, 0, 0);
+        hub.shape(pose, 0, 1, 1);
+        river->axle = cache.append(pose, 1.f);
+        river->axle.rotateZ = true;
+        Resource root{cart.file(FILE_ENEMY_KURUMA_LIFT_NSBTX)};
+        TextureBank deck(gpu, root.at(root.word(16)), 0x70400, 0x12100);
+        unsigned base = cache.vertices.size();
+        unsigned first = cache.indices.size();
+        cache.rectangle(base, deck.material(0, 0), -16, -8, -8, 8);
+        cache.rectangle(base, deck.material(1, 0x10000), -8, -8, 8, 8);
+        cache.rectangle(base, deck.material(2, 0), 8, -8, 16, 8);
+        river->deck = cache.finish({first, 0, {}}, base);
+    }
+    if (hasStriders) {
+        Model skater(gpu, cart.file(FILE_ENEMY_BOMB_MENBO_NSBMD), 0, 0x70800, 0x12300);
+        auto clips = Resource{cart.file(FILE_ENEMY_BOMB_MENBO_NSBCA)}.at(20);
+        constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 8, 0, 10, 11, 0, 13, 14};
+        constexpr unsigned lengths[] = {43, 8, 90};
+        // The turn plays only the first eight poses of the wait clip.
+        for (unsigned i = 0; i < river->skater.size(); ++i) {
+            auto &frames = river->skater[i];
+            frames.resize(lengths[i]);
+            bakeClip(frames, clips.item(i * 2), Pose::View::Flag, parent, true, [&](Pose &p) {
+                skater.shape(p, 3, 1, 0);
+                skater.shape(p, 0, 0, 0);
+                return cache.append(p, 0xa3c / 4096.f);
+            });
+        }
+        Model bomb(gpu, cart.file(FILE_ENEMY_BAKUDAN_NSBMD), 0, 0x71000, 0x12500);
+        constexpr unsigned joints[] = {0, 0, 0};
+        river->bomb.resize(8);
+        auto clip = Resource{cart.file(FILE_ENEMY_BAKUDAN_NSBCA)}.at(20).item(0);
+        bakeClip(river->bomb, clip, Pose::View::Front, joints, true, [&](Pose &p) {
+            bomb.shape(p, 0, 0, 2);
+            bomb.shape(p, 1, 1, 0);
+            bomb.shape(p, 2, 2, 2);
+            return cache.append(p, 1.f);
+        });
+    }
     if (wheels) {
         // AJiku::FlushBufferAndDrawWithModel uses a double-size axle
         // with mirrored UVs. All five wheels share one copy of each mesh.
@@ -4587,6 +4636,22 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 continue;
             }
             int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
+            if (w.hub.river) {
+                if (x < -56 || x > 312 || y < -48 || y > 240) {
+                    continue;
+                }
+                auto &draw = visible.emplace_back(river->axle);
+                draw.anchor = {float(x), float(y), 1, 0.66f};
+                draw.turn = fixedTurn(w.angle - 0x4000);
+                for (unsigned arm = 0; arm < w.arms(); ++arm) {
+                    auto [dx, dy] = w.offset(arm);
+                    int px = x + (dx >> 12), py = y - (-dy >> 12);
+                    if (px > -16 && px < 272 && py > -8 && py < 200) {
+                        visible.emplace_back(river->deck).anchor = {float(px), float(py), 1, 0.65f};
+                    }
+                }
+                continue;
+            }
             if (x < -144 || x > 400 || y < -104 || y > 296) {
                 continue;
             }
@@ -5741,9 +5806,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
-        // Both actor lists belong to the timed switch rooms in 8-2.
-        // Check the room before touching either list in other courses.
-        if (room.waterSwitch) {
+        if (room.waterSwitch || !stage.barrels.empty()) {
             for (size_t i = 0; i < stage.growingBlocks.size(); ++i) {
                 drawGrowing(room.growingBlocks[i], stage.growingBlocks[i], view);
             }
@@ -5763,7 +5826,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             int x = room.redSwitch ? room.redSwitch->x : room.waterSwitch->x;
             int y = room.redSwitch ? room.redSwitch->y : room.waterSwitch->y;
             auto button = buttons[state];
-            if (!room.redSwitch && room.waterSwitch->inverted) {
+            if (room.redSwitch ? room.redSwitch->inverted : room.waterSwitch->inverted) {
                 button.rotateZ = true;
                 button.turn = {-4096, 0};
             } else {
@@ -6049,6 +6112,18 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     draw.anchor = {x, y, -1.f, 0.41f};
                 }
             }
+        }
+        for (const auto &s : stage.striders) {
+            using S = Stage::Strider;
+            if (s.bombAge) {
+                add(river->bomb[(s.bombAge - 1) & 7], s.bomb, 1, 0.44f);
+            }
+            if (s.phase == S::Waiting || s.phase == S::Gone) {
+                continue;
+            }
+            auto &frames = river->skater[s.phase - S::Skate];
+            unsigned age = s.phase == S::Turn ? s.age / 2 : s.age;
+            add(frames[std::min<size_t>(age, frames.size() - 1)], s.body, -s.direction, 0.44f, 32);
         }
         for (size_t i = 0; i < stage.surfaceFish.size(); ++i) {
             const auto &f = stage.surfaceFish[i];

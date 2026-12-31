@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **56 of 86**. The other 30 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish) and five [Warp Cannon courses](#warp-cannons) bring the total to **57 of 86**. The other 29 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1389,6 +1389,21 @@ build/linux/course/g3_course_tests --verify-maze "$rom" --scale 4 --compact
 ```
 
 The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins.
+
+### World 3-A water striders
+
+Use internal slot `3-4` to play World 3-A. Ride the rotating platforms or swim underneath. Hit the red switch from below to fill the dotted blocks. Hold Right against the side pipe at the end of the river. In the next room jump while holding Up under the overhead pipe to visit the optional fish room.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 3-4
+build/linux/course/g3_course --rom "$rom" --play --route striders --frames 3656
+build/linux/course/g3_course_tests --verify-striders "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-striders "$rom" --scale 4 --compact
+```
+
+The replay jumps the switch wall, takes the second Star Coin, visits the upper room and reaches the flag after four transfers, 15 coins, nine stomps and zero deaths. A separate contact test exercises the switch. The first and third Star Coins and the miniature passage remain unverified.
+
+The [three-arm lifts](../../src/ov086/wheel_lift.cpp) share their angle and platform offsets between collision and drawing. The [water striders](../../src/ov035/bomb_menbo.cpp) skate, turn and release [bombs](../../src/ov035/bakudan.cpp) that keep falling when the parent is defeated. The native simulation approximates the moving hitboxes and keeps one bomb per strider. Flying item blocks and some animation and splash effects are still missing. The tests check replay state and Vulkan redraw consistency. Pixel accuracy against DS footage is unverified.
 
 ### World 3-B pipe maze
 

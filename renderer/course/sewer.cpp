@@ -343,6 +343,23 @@ void Stage::advanceBarrels(const Body &before) {
     }
 }
 
+void Stage::hitCeilingSwitch(const Body &before, int column, int row) {
+    auto &p = player;
+    int x = column * unit;
+    bool pressed = switchContacts >= 2;
+    // The switch is on the ceiling. A single underside hit starts
+    // the animation, even when the player is swimming.
+    int bottom = (row + (pressed ? 4 : 16)) * unit;
+    if (p.vy < 0 && p.x >= x - 5 * unit && p.x < x + 21 * unit && before.y - height() >= bottom &&
+        p.y - height() <= bottom) {
+        p.y = bottom + height();
+        p.vy = 0;
+        if (!pressed) {
+            switchContacts = 2;
+        }
+    }
+}
+
 void Stage::advanceWater(const Body &before) {
     ++waterTicks;
     const auto &water = *course->water;
@@ -351,6 +368,9 @@ void Stage::advanceWater(const Body &before) {
         return;
     }
     if (!course->waterSwitch || course->waterSwitch->event != water.event) {
+        if (!barrels.empty()) {
+            advanceBarrels(before);
+        }
         return;
     }
     // Block::AdvanceActivate lowers the top to four pixels above
@@ -385,17 +405,7 @@ void Stage::advanceWater(const Body &before) {
     auto &p = player;
     int x = button.x * unit;
     if (button.inverted) {
-        // The switch is on the ceiling. A single underside hit starts
-        // the animation, even when the player is swimming.
-        int bottom = (button.y + (pressed ? 4 : 16)) * unit;
-        if (p.vy < 0 && p.x >= x - 5 * unit && p.x < x + 21 * unit && before.y - height() >= bottom &&
-            p.y - height() <= bottom) {
-            p.y = bottom + height();
-            p.vy = 0;
-            if (!pressed) {
-                switchContacts = 2;
-            }
-        }
+        hitCeilingSwitch(before, button.x, button.y);
         return;
     }
     int top = (button.y + (pressed ? 12 : 0)) * unit;
@@ -449,6 +459,10 @@ void Stage::advanceRedSwitch(const Body &before) {
         return;
     }
     auto at = *course->redSwitch;
+    if (at.inverted) {
+        hitCeilingSwitch(before, at.x, at.y);
+        return;
+    }
     auto &p = player;
     int top = (at.y + 1) * unit;
     if (p.vy >= 0 && before.y <= top && p.y >= top && p.x >= (at.x - 5) * unit && p.x < (at.x + 21) * unit) {

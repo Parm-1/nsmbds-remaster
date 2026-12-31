@@ -4148,6 +4148,8 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned striderTicks = 3656;
+    static Controls striders(unsigned tick);
     static Controls jumpingFish(unsigned tick);
     static constexpr unsigned pipeMazeTicks = 1871;
     static Controls pipeMaze(unsigned tick);
@@ -4265,7 +4267,14 @@ struct WheelLift {
     bool active = false;
     std::uint16_t angle = 0;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
+    unsigned arms() const {
+        return hub.river ? 3 : 4;
+    }
+    std::array<int, 2> riverOffset(unsigned arm) const;
     std::array<int, 2> offset(unsigned arm) const {
+        if (hub.river) {
+            return riverOffset(arm);
+        }
         int dx = 96 * turn[0], dy = -96 * turn[1];
         switch (arm) {
             case 0:
@@ -5571,6 +5580,7 @@ class Stage {
     bool advanceChute(const Body &before, bool diving);
     void followChute(int oldY, const Body &before, bool gateContact);
     void crossSideExit(const Body &before);
+    void hitCeilingSwitch(const Body &before, int x, int y);
     void advanceRedSwitch(const Body &before);
     void setRedTiles(bool solid);
     void setStairs(bool raised, unsigned step);
@@ -5603,6 +5613,7 @@ class Stage {
     void advanceBloopers(Course::ViewOrigin view);
     void spawnFish(int left);
     void advanceFish(int left, int top);
+    void advanceStriders(int left, const Body &before);
     void advanceSurfaceFish(int left, const Body &before, bool diving);
     void advanceChomp(int left);
     void advanceSchools(int left, int top);
@@ -5995,6 +6006,15 @@ public:
     std::uint8_t nextBooTarget = 0;
     std::vector<Blooper> bloopers;
     size_t firstBlooper = 0;
+    struct Strider {
+        enum Phase { Waiting, Skate, Turn, Drop, Gone };
+        Phase phase = Waiting;
+        Body body{}, bomb{};
+        int direction = 1, brake = 0;
+        unsigned age = 0, bombAge = 0;
+        bool hitWall = false;
+    };
+    std::vector<Strider> striders;
     std::vector<SurfaceFish> surfaceFish;
     int fishView = -1;
     CheepChomp chomp;

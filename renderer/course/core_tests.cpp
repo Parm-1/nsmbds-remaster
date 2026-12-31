@@ -1077,6 +1077,58 @@ static void underwaterContacts() {
     CHECK(s.dying());
 }
 
+static void riverContacts() {
+    constexpr int u = Body::unit;
+    WheelLift lift{{80, 80, -0x80, true}};
+    CHECK(lift.arms() == 3 && lift.offset(0)[0] == 40 * u && !lift.offset(0)[1]);
+    CHECK(lift.offset(1)[1] < -34 * u && lift.offset(2)[1] > 34 * u);
+    lift.angle = 0xc000;
+    CHECK(!lift.offset(0)[0] && lift.offset(0)[1] == 40 * u);
+
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 80;
+    room->water = {160, 0, 0, 0, 20};
+    room->striders.push_back({160, true});
+    Stage s(*room);
+    s.step({});
+    auto &strider = s.striders.front();
+    CHECK(strider.phase == Stage::Strider::Drop && !strider.age && !strider.bombAge);
+    strider.age = 67;
+    s.step({});
+    CHECK(!strider.bombAge);
+    s.step({});
+    CHECK(strider.bombAge == 1 && strider.bomb.row() == 168);
+    s.step({});
+    CHECK(strider.bombAge == 2 && strider.bomb.row() == 171 && strider.bomb.vy == 0x3000);
+    // Stomping the parent must leave an already released bomb active.
+    s.player = {160 * u, 143 * u, 0, 2 * u};
+    s.step({});
+    CHECK(s.stomps == 1 && s.player.vy < 0 && strider.phase == Stage::Strider::Gone && strider.bombAge == 3);
+    s.player = {160 * u, 182 * u};
+    s.step({});
+    CHECK(s.dying() && !strider.bombAge);
+
+    room->striders.clear();
+    room->redSwitch = {80, 112, true};
+    room->redTiles = {{9, 5, 0x1d}};
+    auto &cell = room->terrain.cells[5][9];
+    cell = 0x1d;
+    s.restart();
+    s.dirty.clear();
+    s.player = {88 * u, 145 * u, 0, -3 * u};
+    s.step({});
+    CHECK(s.switchContacts == 2 && s.dirty.empty());
+    for (int i = 0; i < 3; ++i) {
+        s.step({});
+    }
+    CHECK(s.redTicks == 540 && s.dirty.size() == 1 && cell == Course::redPanel);
+    s.restart();
+    CHECK(!s.redTicks && cell == 0x1d);
+}
+
 static void surfaceFishContacts() {
     using F = SurfaceFish;
     constexpr int unit = Body::unit;
@@ -12187,6 +12239,47 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static Address striderRoute(const Cartridge &cart) {
+    Level level(cart, {3, 4, 1});
+    Stage s(level);
+    CHECK(s.room().striderCourse() && s.striders.size() == 11 && s.wheels.size() == 3 && s.barrels.size() == 5);
+    CHECK(s.room().redSwitch && s.room().redSwitch->inverted && !s.room().redTiles.empty());
+    CHECK(s.room().water && s.waterLevel() == 400);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned rides = 0, barrels = 0, drops = 0, transfers = 0;
+    for (unsigned t = 0; t < Controls::striderTicks; ++t) {
+        s.step(Controls::striders(t));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t + 1 == Controls::striderTicks));
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        rides += s.onBoard();
+        for (auto &b : s.barrels) {
+            barrels += b.ridden;
+        }
+        for (auto &skater : s.striders) {
+            drops += skater.bombAge == 1;
+        }
+        if (s.transfers != transfers) {
+            ++transfers;
+            CHECK(transfers == s.transfers);
+            if (transfers == 1 || transfers == 3) {
+                CHECK(s.room().viewId == 1 && s.striders.size() == 4 && s.wheels.size() == 3 && s.barrels.empty());
+            } else if (transfers == 2) {
+                CHECK(s.room().viewId == 2 && s.striders.empty() && s.wheels.empty() && s.room().fish.size() == 5);
+            } else {
+                CHECK(s.room().address.area == 2 && s.striders.empty() && s.wheels.empty());
+            }
+        }
+    }
+    CHECK(rides == 41 && barrels == 5 && drops > 0);
+    CHECK(transfers == 4 && s.atCheckpoint() && s.starCoinMask == 2 && s.coins == 15 && s.stomps == 9);
+    CHECK(s.player.column() == 792 && s.player.row() == 224 && s.form == Form::Small);
+    return s.room().address;
+}
+
 static Address jumpingFishRoute(const Cartridge &cart) {
     Level level(cart, {3, 6, 1});
     Stage s(level);
@@ -12484,6 +12577,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(striderRoute(cart));
     clears.push_back(jumpingFishRoute(cart));
     clears.push_back(pipeMazeRoute(cart));
     clears.push_back(worldCannon(cart, {1, 9, 1}, 5));
@@ -12512,7 +12606,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=2 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=3 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -14010,6 +14104,7 @@ int main(int argc, char **argv) {
     cloudContacts();
     walkerActivation();
     underwaterContacts();
+    riverContacts();
     surfaceFishContacts();
     underwaterUpdates();
     booEncounters();

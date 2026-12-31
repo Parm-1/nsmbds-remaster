@@ -434,15 +434,16 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.lead = course->usesCameraLead();
     roomRules.walkingBounds = course->usesWalkingBounds();
     // The beach and submerged passage keep a fixed horizon.
-    bool fixedHorizon = roomRules.treetops || (course->beachCourse() && course->address.area == 1) ||
+    bool fixedHorizon = roomRules.treetops ||
+                        (course->beachCourse() && !course->striderCourse() && course->address.area == 1) ||
                         (course->coastCourse() && course->underwater);
     roomRules.followHeight = roomRules.walkingBounds && !fixedHorizon && !roomRules.nets;
     roomRules.insetProbes = roomRules.walkingBounds || roomRules.sewer;
     roomRules.funnels = !course->whirlpools.empty();
-    roomRules.aquatic = !course->surfaceJumpers.empty() || !course->spinyFishZones.empty() || course->morays ||
-                        course->fishCapacity() || !course->bloopers.empty() || !course->kelp.empty() ||
-                        !course->chomps.empty() || !course->currents.empty() || !course->angledCoins.empty() ||
-                        roomRules.funnels;
+    roomRules.aquatic = !course->striders.empty() || !course->surfaceJumpers.empty() ||
+                        !course->spinyFishZones.empty() || course->morays || course->fishCapacity() ||
+                        !course->bloopers.empty() || !course->kelp.empty() || !course->chomps.empty() ||
+                        !course->currents.empty() || !course->angledCoins.empty() || roomRules.funnels;
     auto at = entry ? entry->position() : Course::Spawn{course->spawnX + 8, course->spawnY + 16};
     player = {at.x * unit, at.y * unit};
     boss = {};
@@ -559,6 +560,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     bloopers.clear();
     bloopers.reserve(course->bloopers.size());
+    striders.assign(course->striders.size(), {});
     surfaceFish.assign(course->surfaceJumpers.size() + course->spinyFishZones.size(), {});
     fishView = -1;
     chomp = {};
@@ -831,8 +833,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.timedTerrain = !sandButtons.empty() || !dunes.empty();
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
-    roomRules.sewerActors = roomRules.chute || !course->beetles.empty() || !swoopers.empty() || course->waterSwitch ||
-                            roomRules.timedTerrain || !groundPlants.empty();
+    roomRules.sewerActors = !barrels.empty() || roomRules.chute || !course->beetles.empty() || !swoopers.empty() ||
+                            course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !brothers.empty() || !hoppers.empty() || !spiked.empty();
     chainChomps.clear();
@@ -11791,6 +11793,12 @@ void Stage::step(Controls input) {
         }
     }
     if (roomRules.aquatic && !chomp.caught) {
+        if (!striders.empty()) {
+            advanceStriders(old.x, before);
+            if (deathTicks || transform) {
+                return;
+            }
+        }
         if (!surfaceFish.empty()) {
             advanceSurfaceFish(old.x, before, diving);
             if (deathTicks || transform) {

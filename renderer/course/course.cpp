@@ -519,6 +519,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.chaseZones.clear();
     c.whirlpools.clear();
     c.drain.reset();
+    c.striders.clear();
     c.surfaceJumpers.clear();
     c.spinyFishZones.clear();
     c.chomps.clear();
@@ -1076,6 +1077,19 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.rightSigns.push_back({x + 8, y + 16, settings == 0x10001});
             }
         }
+        if (c.striderCourse() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            if (kind == 0x4f && param == 0x1010000) {
+                // WheelLift size zero, half speed, clockwise.
+                c.wheels.push_back({x + 8, y + 8, -0x80, true});
+            } else if (kind == 0x74 && param <= 1) {
+                c.striders.push_back({x + 8, param == 1});
+            } else if (kind == 0x6c && param == 0x1000101) {
+                c.redSwitch = {x, y, true};
+            } else if (kind == 0xf6 && !param) {
+                c.barrelCenters.push_back(x + 8);
+            }
+        }
         if (c.jumpingFishCourse() && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
             if (kind == 0x82 && !param) {
@@ -1121,7 +1135,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Placed Pukupuku and BigPukupuku. Chasers, trail fish
         // and schools have different creation parameters.
-        if (c.beachCourse() && address.area == 2 && (kind == 0x1f || kind == 0xcf) && !word(entry, 6)) {
+        if (((c.beachCourse() && address.area == 2) || c.striderCourse()) && (kind == 0x1f || kind == 0xcf) &&
+            !word(entry, 6)) {
             auto settings = dword(entry, 8);
             if (settings <= 1) {
                 c.fish.push_back({x + 8, y + 16, kind == 0xcf, 0x800, settings == 1});
@@ -1487,7 +1502,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         if (kind == 0xe7 &&
             (cistern || c.tideCourse() || c.sewerRoom() || c.duneCourse() || c.netArena() || c.skewerHall() ||
-             c.skipperRoom() || c.jumpingFishCourse() || (c.beachCourse() && address.area == 1))) {
+             c.skipperRoom() || c.striderCourse() || c.jumpingFishCourse() || (c.beachCourse() && address.area == 1))) {
             auto param = dword(entry, 8);
             c.water = {y,
                        int((param >> 8) & 255) * 16,
@@ -1821,7 +1836,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.goal = Course::Goal{x, y, (entry[11] >> 4) != 0};
         }
     }
-    require(c.barrelCenters.empty() || (c.water && c.waterSwitch && c.waterSwitch->event == c.water->event),
+    require(!c.striderCourse() || c.water || (c.wheels.empty() && c.striders.empty() && c.barrelCenters.empty()),
+            "Missing river surface");
+    require(c.striderCourse() || c.barrelCenters.empty() ||
+                (c.water && c.waterSwitch && c.waterSwitch->event == c.water->event),
             "Missing barrel surface or switch");
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
