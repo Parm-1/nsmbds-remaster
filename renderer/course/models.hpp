@@ -225,6 +225,8 @@ class Models {
     };
     std::unique_ptr<TankModels> tankModels;
     std::array<g3::Actor, 8> springs{};
+    std::vector<g3::Actor> pulsePoses;
+    std::vector<std::uint16_t> pulseIndex;
     struct RoomPoses {
         const Course *room;
         std::vector<g3::Actor> poses;

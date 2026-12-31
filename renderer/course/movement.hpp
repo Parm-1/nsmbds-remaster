@@ -4148,6 +4148,8 @@ struct Controls {
         return sprint<inputs>(tick);
     }
     static constexpr unsigned jumpingFishTicks = 3103;
+    static constexpr unsigned pulseCapsTicks = 1901;
+    static Controls pulseCaps(unsigned tick);
     static constexpr unsigned iceFieldsTicks = 3678;
     static Controls iceFields(unsigned tick);
     static constexpr unsigned spinRiverTicks = 2877, spinRiverSecretTicks = 2943;
@@ -4848,6 +4850,18 @@ struct DryBones {
         return (mNodeAngle + limit) / increment;
     }
     void advanceShake();
+};
+
+// PulsingMushroom::EnterStateByCyclePosition. All caps share the course clock.
+// Quivering changes the rendered cap without moving its walkable surface.
+struct PulseFrame {
+    static constexpr unsigned period = 348;
+    static constexpr unsigned count = period * 2;
+    static unsigned index(unsigned settings, unsigned tick) {
+        return (settings & 0x100 ? period : 0) + (tick + (settings & 0x10 ? period / 2 : 0)) % period;
+    }
+    int halfWidth, drawExtra, thickness;
+    static const PulseFrame &at(unsigned index);
 };
 
 // Fixed12, with upward heights measured from a stationary stem base.

@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-B](#world-5-b-ice-fields) and five [Warp Cannon courses](#warp-cannons) bring the total to **60 of 86**. The other 26 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields) and five [Warp Cannon courses](#warp-cannons) bring the total to **61 of 86**. The other 25 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1943,6 +1943,21 @@ python3 renderer/course/benchmark.py --player build/linux/course/g3_course --rom
 The standalone replay reaches the checkpoint at tick 1,112 and the door at tick 1,750 with 21 coins, the first Star Coin, ten stomps and no damage. All 1,750 ticks change the image. The `ice-gate` replay stops here. Use `petey` to continue through the door. The roulette block, remaining Star Coins and exact DS timing need further work.
 
 The build extracts both belt speeds in each direction from [TileContact](../../src/ov000/tile_contact.cpp) and the landing speed adjustment from [SlotPlayer](../../src/ov010/slot_player.cpp). Movement is relative to the belt while grounded. Takeoff carries its velocity into the jump. The player, Dry Bones and plants share the same terrain lookup. [Karon](../../src/ov024/karon.cpp) supplies the two collider sizes and the head motion. The renderer reuses the walking and collapse poses for both sizes, scales each instance in the vertex shader and prepares the reachable rotations of joint 3 when loading the room.
+
+### World 5-A pulsing mushrooms
+
+Use `--play --course 5-5` for World 5-A. Watch the blue caps wobble before they change width. After the checkpoint, take the lower path to the first Star Coin. Turn back left and jump up to the snow-covered ledge. Cross the next set of mushrooms and take the low path again for the third Star Coin.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --course 5-5
+build/linux/course/g3_course --rom "$rom" --play --route pulse-caps --frames 1901
+build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-pulse-caps "$rom" --scale 4 --compact
+```
+
+The [pulse-caps replay](movement.cpp) reaches the normal flag in 1,901 updates with ten ordinary coins, Star Coins 1 and 3, one stomp and no deaths. The vine entrance to the bonus room and the second Star Coin remain unsupported. The replay checks a single route. Comparisons with DS timing and pixels are still needed.
+
+All 22 mushrooms use the [decomp's 348-tick cycle](../../src/ov090/pulsing_mushroom.cpp). The warning wobble changes only the visible width and thickness. During expansion and contraction the cap carries riders along the flat centre and angled edges. Both sizes and both starting phases share a fixed-point table. The [renderer](models.cpp) uploads each distinct mesh once and selects a pose for each visible cap.
 
 ### World 5-B ice fields
 

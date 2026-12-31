@@ -1061,6 +1061,42 @@ struct Cache {
         return finish(a, base);
     }
 
+    g3::Actor pulse(const PulseFrame &frame, Material cap, Material stem) {
+        unsigned base = vertices.size();
+        g3::Actor a{unsigned(indices.size()), 0, {}};
+        auto strip = [&] {
+            for (auto offset : {0, 1, 2, 2, 1, 3}) {
+                indices.push_back(g3::Index(vertices.size() - base + offset));
+            }
+        };
+        // PulsingCapDrawer keeps both end sections sixteen pixels wide.
+        // Match its signed 1/64-pixel vertex truncation on each edge.
+        float left = (-frame.drawExtra >> 7) / 64.f;
+        float right = (frame.drawExtra >> 7) / 64.f;
+        float bottom = (-frame.thickness >> 6) / 64.f;
+        auto panel = [&](float x1, float x2, float u) {
+            strip();
+            for (float x : {x1, x2}) {
+                for (float v : {0.f, 16.f}) {
+                    vertices.push_back({{x, v ? bottom : 0, 0, 1}, u, v, 0xffffffffu, cap.texture, cap.palette});
+                }
+                u += 16;
+            }
+        };
+        panel(left - 16, left, 0);
+        if (left != right) {
+            panel(left, right, 16);
+        }
+        panel(right, right + 16, 48);
+        strip();
+        for (float y : {bottom + 8, -144.f}) {
+            for (float x : {-8.f, 8.f}) {
+                vertices.push_back({{x, y, -0.25f, 1}, bottom + 8 - y, 8 - x, 0xffffffffu, stem.texture, stem.palette});
+            }
+        }
+        return finish(a, base);
+    }
+
     g3::Actor spring(unsigned height, Material cap, Material stem) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
@@ -1664,8 +1700,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->kelp.size() + room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) +
                     room->koopas.size() + (room->maskedArena() ? 12 : 0) +
                     (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
-                    room->heightMushrooms.size() + room->launchers.size() + 12 * room->posts.size() +
-                    room->springs.size() + room->seesaws.size() +
+                    room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
+                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -3723,6 +3759,28 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     pose = cache.spring((height + 1) * 16 + 4, springCap, springStem);
                 }
             }
+            if (!room->pulses.empty() && pulsePoses.empty()) {
+                auto cap = Cache::platformTexture(cart.file(FILE_ENEMY_I_KINOKO_ASHIB_Y_NSBTX), gpu, 3);
+                auto stem = Cache::platformTexture(cart.file(0x543), gpu, 4);
+                // Share indexed geometry across holds, repeated quivers and all
+                // placements. No vertex uploads are needed as the width changes.
+                pulseIndex.reserve(PulseFrame::count);
+                std::vector<unsigned> unique;
+                for (unsigned i = 0; i < PulseFrame::count; ++i) {
+                    auto &f = PulseFrame::at(i);
+                    auto same = std::ranges::find_if(unique, [&](unsigned j) {
+                        auto &g = PulseFrame::at(j);
+                        return f.drawExtra == g.drawExtra && f.thickness == g.thickness;
+                    });
+                    if (same == unique.end()) {
+                        pulseIndex.push_back(std::uint16_t(pulsePoses.size()));
+                        unique.push_back(i);
+                        pulsePoses.push_back(cache.pulse(f, cap, stem));
+                    } else {
+                        pulseIndex.push_back(pulseIndex[*same]);
+                    }
+                }
+            }
             if (!room->heightMushrooms.empty()) {
                 if (!rideStem.texture) {
                     rideCaps[0] = rideTexture(FILE_ENEMY_I_KINOKO_ASHIB_U_NSBTX, 0);
@@ -4780,6 +4838,20 @@ void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
         draw.anchor = {x, y, 1, 0.65f};
         draw.scaleY = s.displacement / 4096.f;
         visible.push_back(draw);
+    }
+    if (auto &caps = stage.room().pulses; !caps.empty()) {
+        auto it = std::ranges::lower_bound(caps, int(view.x) - 80, {}, &Course::Mushroom::x);
+        for (; it != caps.end() && it->x < view.x + 336; ++it) {
+            float x = it->x - view.x, y = it->y - view.y;
+            unsigned i = PulseFrame::index(it->settings, stage.ticks);
+            float radius = 16 + PulseFrame::at(i).drawExtra / 8192.f;
+            if (x <= -radius || x >= 256 + radius || y <= -144 || y >= 192) {
+                continue;
+            }
+            auto draw = pulsePoses[pulseIndex[i]];
+            draw.anchor = {x, y, 1, 0.65f};
+            visible.push_back(draw);
+        }
     }
     if (auto active = stage.activeHeightMushrooms(); !active.empty()) {
         auto &poses = std::ranges::find(heightSets, &stage.room(), &RoomPoses::room)->poses;

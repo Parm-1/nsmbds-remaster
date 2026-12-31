@@ -491,6 +491,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.seesaws.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
+    c.pulses.clear();
     c.posts.clear();
     c.launchers.clear();
     c.springs.clear();
@@ -1323,7 +1324,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             if (((c.duneCourse() || c.iceHills() || c.spinCliffs()) && !settings) ||
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
-                ((c.ironHall() || c.iceFields()) && (settings == 0x10000000 || settings == 0x10001000)) ||
+                ((c.ironHall() || c.iceFields() || c.pulseCourse()) &&
+                 (settings == 0x10000000 || settings == 0x10001000)) ||
                 (c.balanceHall() && settings == 0x10000000u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
@@ -1734,6 +1736,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.pulleys.push_back({x, y, int(param & 15) * 16, left, right});
             }
         }
+        if (c.pulseCourse() && !word(entry, 6)) {
+            const unsigned settings = dword(entry, 8);
+            // Both cap sizes and both half-cycle offsets use a nine-tile stem here.
+            if (kind == 0xf2 && (settings & ~0x110u) == 7) {
+                c.pulses.push_back({x + 8, y, settings});
+            } else if (kind == 0x6c && settings == 0x20101) {
+                c.redSwitch = {x, y, true};
+            }
+        }
         // Only the reversible, unflagged RideHeightMushroom variant.
         if (c.mushroomRun() && kind == 0xef && !word(entry, 6) && (dword(entry, 8) & ~0xfffu) == 0x1000) {
             c.heightMushrooms.push_back({x + 8, y, dword(entry, 8)});
@@ -1869,6 +1880,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
     std::ranges::sort(c.islets, {}, &Course::Islet::x);
+    std::ranges::sort(c.pulses, {}, &Course::Mushroom::x);
     std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);
     if (!c.scrollPath.empty()) {
         // A forward-only camera crosses each activation edge once.
@@ -1904,10 +1916,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.duneCourse() ||
         c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() ||
-        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.iceFields() || c.cliffCourse() ||
-        c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
-        c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
-        c.snakeTower() || webs || !c.ropes.empty()) {
+        c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() || c.pulseCourse() || c.iceFields() ||
+        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() ||
+        c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() ||
+        c.crusherTower() || c.snakeTower() || webs || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

@@ -12318,6 +12318,88 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
 
 // Keep the denominator independent of the preload chain. A readable
 // area proves that the loader works, even in a course we cannot finish.
+static void pulseSurfaces() {
+    constexpr int u = Body::unit;
+    for (unsigned size : {0u, 0x100u}) {
+        int amplitude = size ? 24 : 64;
+        auto frame = [&](unsigned t) { return PulseFrame::at(PulseFrame::index(size, t)); };
+        CHECK(frame(0).halfWidth == 14 * u && !frame(0).drawExtra && frame(0).thickness == 32 * u);
+        CHECK(frame(88).drawExtra > 0 && frame(88).halfWidth == frame(0).halfWidth);
+        CHECK(frame(174).halfWidth == (14 + amplitude) * u && frame(174).thickness == 16 * u);
+        CHECK(frame(262).drawExtra < frame(174).drawExtra && frame(262).halfWidth == frame(174).halfWidth);
+        for (unsigned t = 0; t < PulseFrame::period; ++t) {
+            CHECK(PulseFrame::index(size | 0x10, t) == PulseFrame::index(size, t + 174));
+            CHECK(PulseFrame::index(size, t) == PulseFrame::index(size, t + 348));
+            if (t < 128) {
+                CHECK(frame(t).halfWidth == frame(0).halfWidth);
+            } else if (t < 174) {
+                CHECK(frame(t).halfWidth <= frame(t + 1).halfWidth);
+            } else if (t < 302) {
+                CHECK(frame(t).halfWidth == frame(174).halfWidth);
+            } else {
+                CHECK(frame(t).halfWidth >= frame(t + 1).halfWidth);
+            }
+        }
+    }
+    auto room = std::make_unique<Course>();
+    room->width = 256;
+    room->height = 192;
+    room->spawnX = 120;
+    room->spawnY = 112;
+    room->pulses.push_back({128, 128, 7});
+    for (int side : {-1, 1}) {
+        Stage s(*room);
+        s.player = {(128 + side * 18) * u, 131 * u, 0, 2 * u};
+        s.step({});
+        CHECK(s.onBoard() && std::abs(s.player.y - 132 * u) < 32);
+        s.player = {128 * u, 129 * u, 0, -3 * u};
+        s.step({});
+        CHECK(!s.onBoard() && s.player.y < 128 * u);
+        // Start ten pixels off-centre. The quiver cannot move the rider.
+        // A full expansion carries them out and contraction pulls them in.
+        Stage rider(*room);
+        rider.player = {(128 + side * 10) * u, 127 * u, 0, 2 * u};
+        for (unsigned t = 0; t < PulseFrame::period; ++t) {
+            rider.step({});
+            CHECK(rider.onBoard() && rider.player.y == 128 * u);
+            int x = (rider.player.x - 128 * u) * side;
+            if (rider.ticks <= 128) {
+                CHECK(x == 10 * u);
+            } else if (rider.ticks == 174) {
+                CHECK(x > 34 * u && x < 36 * u);
+            } else if (rider.ticks == 347) {
+                CHECK(std::abs(x) < u);
+            }
+        }
+    }
+}
+
+static Address pulseCapsRoute(const Cartridge &cart) {
+    Level level(cart, {5, 5, 1});
+    Stage s(level);
+    auto &room = s.room();
+    CHECK(room.pulseCourse() && room.pulses.size() == 22 && room.koopas.size() == 4);
+    CHECK(room.redSwitch && room.redSwitch->inverted && room.ring && room.starCoins.size() == 2);
+    CHECK(room.pulses.front().x == 168 && room.pulses.front().y == 416);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (unsigned t = 0; t < Controls::pulseCapsTicks; ++t) {
+        s.step(Controls::pulseCaps(t));
+        s.dirty.clear();
+        CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::pulseCapsTicks));
+        if (t == 79 || t == 135) {
+            CHECK(s.onBoard() && s.player.row() == (t == 79 ? 416 : 384));
+        }
+        for (auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+    }
+    CHECK(room.goal && !room.goal->secret && !s.transfers && s.atCheckpoint());
+    CHECK(s.starCoinMask == 5 && s.coins == 10 && s.stomps == 1 && s.form == Form::Small);
+    CHECK(s.player.column() == 3384 && s.player.row() == 480);
+    return room.address;
+}
+
 static Address iceFieldsRoute(const Cartridge &cart) {
     Level level(cart, {5, 6, 1});
     Stage s(level);
@@ -12864,6 +12946,7 @@ static void courseCoverage(const Cartridge &cart) {
         return actual.world == expected.world && actual.course == expected.course;
     }));
     // Optional map exits have their own replays and never change rescue-run.
+    clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
     clears.push_back(spinRiverRoute(cart, false));
     spinRiverRoute(cart, true);
@@ -12897,7 +12980,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=6 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=7 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -14334,6 +14417,7 @@ int main(int argc, char **argv) {
         }
         return help ? 0 : 2;
     }
+    pulseSurfaces();
     const auto progression = normalCourseOrder();
     CHECK(progression.size() == 49);
     for (auto stop : progression) {

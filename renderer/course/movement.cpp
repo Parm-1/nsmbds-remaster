@@ -113,6 +113,7 @@ enum PlatformMask : std::uint16_t {
     hasLogs = 1u << 12,
     hasIslets = 1u << 13,
     hasSnake = 1u << 14,
+    hasPulse = 1u << 15,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -411,7 +412,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.zones = !course->entranceZones.empty();
     roomRules.ledges = bool(course->hangTracks);
     roomRules.treetops = course->treetopsCourse();
-    roomRules.capWalkers = !course->islets.empty() || roomRules.treetops || !course->heightMushrooms.empty();
+    roomRules.capWalkers =
+        !course->islets.empty() || roomRules.treetops || !course->heightMushrooms.empty() || !course->pulses.empty();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
@@ -825,13 +827,13 @@ void Stage::place(const Course::Entrance *entry) {
         (!pulleys.empty() ? hasPulley : noPlatforms) | (!ropes.empty() ? hasRope : noPlatforms) |
         (!course->lifts.empty() ? hasLift : noPlatforms) | (!wheels.empty() ? hasWheel : noPlatforms) |
         (!squares.empty() ? hasSquareLift : noPlatforms) | (!hoppers.empty() ? hasBlockhopper : noPlatforms) |
-        (course->snow ? hasSnow : noPlatforms) | (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) |
-        (course->tiltPlatform ? hasTilt : noPlatforms) | (!islets.empty() ? hasIslets : noPlatforms) |
-        (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
+        (!course->pulses.empty() ? hasPulse : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
+        (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms) |
+        (!islets.empty() ? hasIslets : noPlatforms) | (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
-    roomRules.mushroomPlatforms =
-        !pulleys.empty() || !springs.empty() || !mushrooms.empty() || !heightMushrooms.empty();
+    roomRules.mushroomPlatforms = !pulleys.empty() || !springs.empty() || !mushrooms.empty() ||
+                                  !heightMushrooms.empty() || !course->pulses.empty();
     // Cache adjacent room-specific draws together. Keep live projectiles,
     // spawned coins and emerging ghosts independent of the room's spawns.
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
@@ -7000,7 +7002,93 @@ void Stage::selectHeightMushrooms(int viewX) {
     }
 }
 
+Controls Controls::pulseCaps(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {32, 1},       {40, 1, true},  {8, 1},  {56, 1, true}, {8, 1},   {80, 1, true},  {8, 1},        {8, 1, true},
+        {24, 1},       {104, 1, true}, {8, 1},  {16, 1, true}, {32, 1},  {80, 1, true},  {8, 1},        {16, 1, true},
+        {8, 1},        {116, 1, true}, {8, -1}, {8, -1, true}, {28, 0},  {8, 1},         {28, 1, true}, {24, -1},
+        {24, 0, true}, {12, 1, true},  {6, 0},  {34, 1, true}, {16, -1}, {12, 1, true},  {4, 1},        {104, 1, true},
+        {4, 1},        {136, 1, true}, {8, 1},  {48, 1, true}, {8, 1},   {16, 1, true},  {32, 1},       {72, 1, true},
+        {8, 1},        {64, 1, true},  {8, 1},  {8, 1, true},  {32, 1},  {488, 1, true}, {1, 1}};
+    return sprint<inputs>(tick);
+}
+
+const PulseFrame &PulseFrame::at(unsigned index) {
+    static const auto frames = [] {
+        std::array<PulseFrame, count> result{};
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned t = i % (period / 2);
+            int angle = i % period >= period / 2 ? 0x8000 : 0;
+            if (t >= 128) {
+                angle += (t - 128) * 712;
+            }
+            int amplitude = i >= period ? 24 : 64;
+            int c = fixedTurn(angle)[0];
+            int halfWidth = 14 * unit + amplitude * (unit - c) / 2;
+            if (t >= 80 && t < 112) {
+                int s = fixedTurn((t - 80) << 11)[1];
+                c = fixedTurn(angle + s + (s >> 2))[0];
+            }
+            result[i] = {halfWidth, amplitude * (unit - c), 24 * unit + 8 * c};
+        }
+        return result;
+    }();
+    return frames[index];
+}
+
 namespace {
+// Project onto the previous surface, then carry the attachment along the
+// new one. Widening scales the whole walkable line including both lips.
+// Narrowing pulls riders towards the centre using the extra width alone.
+template <typename Angle> bool landOnPulse(const Course &course, unsigned tick, Body &b, Angle &angle) {
+    constexpr int radius = 86 * unit, lip = 0xb509;
+    auto first = std::ranges::lower_bound(course.pulses, b.x - radius, {}, [](const auto &m) { return m.x * unit; });
+    for (auto it = first; it != course.pulses.end() && it->x * unit <= b.x + radius; ++it) {
+        int center = it->x * unit, top = it->y * unit;
+        int dx = b.x - center;
+        int prev = PulseFrame::at(PulseFrame::index(it->settings, tick ? tick - 1 : 0)).halfWidth;
+        Line line{center - prev, top, 2 * prev, 0, 0};
+        if (dx < -prev || dx >= prev) {
+            bool left = dx < 0;
+            line = {left ? center - prev - 8 * unit : center + prev, left ? top + 8 * unit : top, 8 * unit,
+                    left ? 8 * unit : -8 * unit, std::int16_t(left ? 0x2000 : -0x2000)};
+        }
+        int d = snapSloped(line, b);
+        if (d < 0) {
+            continue;
+        }
+        int next = PulseFrame::at(PulseFrame::index(it->settings, tick)).halfWidth;
+        if (prev != next) {
+            int oldWidth = prev * 2 - 28 * unit, width = next * 2 - 28 * unit;
+            bool narrowing = width < oldWidth && width != 0;
+            int offset = narrowing ? 0 : 0x32a12;
+            auto scale = (std::int64_t(width + offset) << 32) / std::max(unit, oldWidth + offset);
+            int origin = narrowing ? prev : -lip;
+            int target = narrowing ? next : -lip;
+            if (line.angle > 0) {
+                origin = narrowing ? prev + lip : 0;
+                target = narrowing ? next + lip : 0;
+            } else if (line.angle < 0) {
+                origin -= 2 * prev;
+                target -= 2 * next;
+            }
+            d = int((scale * (d - origin) + 0x80000000LL) >> 32) + target;
+        }
+        if (line.angle) {
+            int dir = line.angle > 0 ? -1 : 1;
+            int drop = scaled(std::clamp(dir < 0 ? lip - d : d, 0, lip), 2896);
+            b.x = center + dir * (next + drop);
+            b.y = top + drop;
+        } else {
+            b.x = center - next + d;
+            b.y = top;
+        }
+        b.grounded = true;
+        angle = line.angle;
+        return true;
+    }
+    return false;
+}
 // The three lines translate together. Choose the face from X once.
 // The outer lips have the same pitch as the rocking caps, but are shorter.
 bool landOnHeight(const RideHeightMushroom &m, int top, Body &b, std::int16_t &angle) {
@@ -7072,6 +7160,10 @@ bool Stage::walkOnPlatform(Body &b, std::int16_t &angle) {
     }
     if (!islets.empty()) {
         return landOnIslet(b, oldX, oldY, angle);
+    }
+    if (!course->pulses.empty() && landOnPulse(*course, ticks, b, angle)) {
+        b.vy = 0;
+        return true;
     }
     for (auto &m : activeHeightMushrooms()) {
         if (landOnHeight(m, m.previousTop, b, angle)) {
@@ -11447,6 +11539,12 @@ void Stage::step(Controls input) {
         }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);
+        }
+        if ((platforms & hasPulse) && !riding && p.vy >= 0 && landOnPulse(*course, ticks, p, boardAngle)) {
+            riding = true;
+            floorShape = boardShape(boardAngle);
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = p.vy ? SLOT_PLAYER_GROUND_CONTACT_FRAMES : 0;
         }
         if (platforms & hasHeightMushroom) {
             advanceHeightMushrooms(old.x);
