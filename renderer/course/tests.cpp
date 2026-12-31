@@ -3492,8 +3492,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     CHECK(full.terrainStats().atlasGroups == full.terrainStats().atlasBuilds * 3584);
     CHECK(stats.atlasGroups <= full.terrainStats().atlasGroups);
     CHECK(stage.deaths == unsigned(swimHit) && groups < (ticks - skipped) * 768u);
-    // Every tick changes the view or a visible actor on these short routes.
-    CHECK((iceGate || (skewers && !skipper && !fenceRun) || (hall && !stars && !bridge) ||
+    // Every tick changes the view or a visible actor on these routes.
+    // In 4-1 the poison wave keeps moving even when the camera stops.
+    CHECK((swampRide || iceGate || (skewers && !skipper && !fenceRun) || (hall && !stars && !bridge) ||
            (treetops && !fence && !skyway && !treetopsRun))
               ? skipped == 0
               : skipped > 0);
