@@ -1388,7 +1388,29 @@ build/linux/course/g3_course_tests --verify-maze "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-maze "$rom" --scale 4 --compact
 ```
 
-The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins. The last door and the final fight are unfinished, so the castle adds no clear to the 48-course sequence. The graphics checks compare incremental and full redraws within the port. Exact DS timing, visuals and sound cues still need comparison.
+The replay ends at (2624, 416) with the checkpoint, all three Star Coins, eight door transfers and no deaths. A retry from the checkpoint retains the first two Star Coins.
+
+### World 8 final bridge and rescue
+
+Press Up at the red door at the end of the maze. Run down the hall, jump onto the higher floor and approach the pot. When control returns, move left to make space. Run right, jump over Bowser Jr., then take a longer jump over Bowser and land on top of the switch. A side contact stops the player. After the bridge falls, the ledge above the switch breaks and Peach descends.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route rescue --frames 10827 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-rescue "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-rescue "$rom" --scale 4 --compact
+build/linux/course/g3_course_core_tests --benchmark-rescue "$rom"
+```
+
+| Replay | Start | Ticks | Clears | Coins | Star Coins | Final form |
+|---|---|---:|---:|---:|---:|---|
+| `rescue` | Final castle | 10,827 | 1 | 6 | 3 | Super |
+| `rescue-run` | World 1-1 | 227,692 | 49 | 39 | 52 | Fire |
+
+The linked route carries Super form into the castle. It takes the same inputs as the standalone replay and picks up a Fire Flower in the rotating room. Both end at (864, 416) with nine doors, no deaths and a 32,700-point time bonus. Use `--verify-rescue-run` for the full linked graphics comparison. The shorter verification covers every frame from the castle entrance.
+
+The [bridge update](bridge.cpp) reads the room's switch, pot, captive and arena bounds. The [scene timing](final_castle.hpp) follows [PotKoopaJr](../../src/ov043/pot_koopa_jr.cpp), [KoopaNew](../../src/ov013/koopa_new.cpp), [TileClearSwitch](../../src/ov013/tile_clear_switch.cpp) and [PeachAndSign](../../src/ov040/peach_and_sign.cpp). Seven throws use fixed-point coefficients. The simulation advances separately from drawing, including the 20 bridge tiles and four ledge tiles. The [model cache](models.cpp) shares the two bridge bosses' geometry and four bone models across courses.
+
+These checks cover a no-damage route and agreement between incremental rendering and a full redraw. The attack sequence is deterministic and uses a subset of the DS attacks. The camera, animation sampling, effects, sound, and final transitions still need parity work. The replay ends at the course clear before credits or postgame. The 49-course path follows the ordinary exits, skipping Worlds 4 and 7 and other optional courses.
 
 ### World 8 second tower
 

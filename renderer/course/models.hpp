@@ -191,6 +191,14 @@ class Models {
     std::unique_ptr<Dry> dry;
     g3::Actor triangleLift{}, rectangleLift{};
     std::unique_ptr<Bridge> bridge;
+    struct Reunion {
+        std::array<g3::Actor, 14> roar;
+        std::array<std::vector<g3::Actor>, 7> junior;
+        std::array<std::vector<g3::Actor>, 3> pot;
+        std::array<std::vector<g3::Actor>, 12> peach;
+        std::array<g3::Actor, 5> pieces;
+    };
+    std::unique_ptr<Reunion> reunion;
     struct Mummy {
         std::array<std::vector<g3::Actor>, 7> poses;
         std::array<unsigned, 4> defeatCounts{};

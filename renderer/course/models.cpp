@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "final_castle.hpp"
 #include "g3/vertex_table.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
@@ -10,6 +11,7 @@
 #include <stdexcept>
 
 namespace native {
+namespace fc = finalCastle;
 namespace {
 using g3::Word;
 #include "koopa.inc"
@@ -356,7 +358,8 @@ StoneMaterials loadStones(g3::ActorUpload &gpu, Bytes faces, std::array<Bytes, 4
 struct TextureBank {
     Resource tex;
     unsigned base, packedBase, palette;
-    TextureBank(g3::ActorUpload &gpu, Resource tex, unsigned textureOffset, unsigned paletteOffset)
+    TextureBank(g3::ActorUpload &gpu, Resource tex, unsigned textureOffset, unsigned paletteOffset,
+                unsigned packedOffset = 0)
         : tex(tex), base(textureOffset), palette(paletteOffset) {
         auto upload = [&](unsigned dst, unsigned src, unsigned size) {
             if (size) {
@@ -366,7 +369,7 @@ struct TextureBank {
         upload(base, tex.word(20), tex.u16(12) * 8);
         unsigned packed = tex.u16(28) * 8;
         // TEX0 stores separate offsets for standard and 4x4 textures.
-        packedBase = base + tex.u16(12) * 8;
+        packedBase = packedOffset ? packedOffset : base + tex.u16(12) * 8;
         upload(packedBase, tex.word(36), packed);
         // Compressed textures in slots 0 and 2 use the first and
         // second halves of slot 1 for their 4x4 palette selectors.
@@ -1521,9 +1524,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 if (!bridgeFight) {
                     Cache::switchColors(gpu, unpack(cart.file(room->enemyPalette)));
                 }
+                if (room->bridge->paired()) {
+                    reunion = std::make_unique<Reunion>();
+                    fight = true;
+                }
                 bridgeFight = true;
                 dryFight |= room->bridge->dry;
-                firstBridge |= !room->bridge->dry;
+                firstBridge |= !room->bridge->dry && !room->bridge->paired();
             }
             doors |= std::ranges::any_of(room->passages, [&](auto index) {
                 const auto &e = room->entrances[index];
@@ -2266,6 +2273,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bake(maskedBoss->hold, 6);
             bake(maskedBoss->toss, 4);
         }
+        if (reunion) {
+            clips = Resource{cart.file(FILE_ENEMY_KOOPAJR_DEMO_LAST_NSBCA)}.at(20);
+            for (unsigned k = 0; k < reunion->junior.size(); ++k) {
+                if (clips.item(k).u16(4) != fc::juniorFrames[k]) {
+                    throw std::runtime_error("Unexpected pot scene");
+                }
+                auto &frames = reunion->junior[k];
+                for (unsigned i = 0; i < fc::juniorFrames[k]; i += 3) {
+                    mask = k == 4 && i >= 9;
+                    frames.push_back(sample(k, i));
+                }
+            }
+        }
     }
     if (wormFight) {
         mummy = std::make_unique<Mummy>();
@@ -2347,16 +2367,19 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         // Compressed material and selectors stay in the second DS bank.
         // Only bake the samples used by this variant, once at level load.
         constexpr unsigned parent[] = {0, 0, 1, 2, 0, 4, 5, 0, 7, 8, 9, 7, 11, 12, 7, 14, 0, 16};
-        Model skeleton(gpu, cart.file(FILE_ENEMY_BONEKOOPA_NSBMD), 0, 0x58000, 0x12400);
+        std::optional<Model> skeleton;
+        if (firstBridge || dryFight) {
+            skeleton.emplace(gpu, cart.file(FILE_ENEMY_BONEKOOPA_NSBMD), 0, 0x58000, 0x12400);
+        }
         auto skeletalPose = [&](Resource clip, unsigned frame) {
             Pose p;
             p.animate(clip, frame, parent, true);
-            skeleton.shape(p, 14, 1, 1);
-            skeleton.shape(p, 15, 0, 0);
-            skeleton.shape(p, 7, 2, 0);
+            skeleton->shape(p, 14, 1, 1);
+            skeleton->shape(p, 15, 0, 0);
+            skeleton->shape(p, 7, 2, 0);
             return cache.append(p, 1.25f);
         };
-        if (firstBridge) {
+        if (firstBridge || reunion) {
             Model body(gpu, cart.file(FILE_ENEMY_KOOPA_NEW_NSBMD), 0, 0x54000, 0x10000);
             auto clips = Resource{cart.file(FILE_ENEMY_KOOPA_NEW_NSBCA)}.at(20);
             auto sample = [&](unsigned index, unsigned frame) {
@@ -2374,16 +2397,57 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             };
             bridge->idle = sample(0, 0);
             bake(bridge->walk, 1);
-            bake(bridge->roar, 15);
+            if (firstBridge) {
+                bake(bridge->roar, 15);
+            }
+            if (reunion) {
+                bake(reunion->roar, 16);
+            }
             bake(bridge->breathe, 6);
             bake(bridge->jump, 8);
             bake(bridge->defeat, 11);
-            bake(bridge->rise, 12);
-            // Both models share the skeleton. The second one separates
-            // the eyes and the last body strip into their own shapes.
-            auto finalClip = Resource{cart.file(FILE_ENEMY_BONEKOOPA2_NSBCA)}.at(20).item(0);
-            for (unsigned i = 0; i < bridge->bones.size(); ++i) {
-                bridge->bones[i] = skeletalPose(finalClip, i * (finalClip.u16(4) - 1) / (bridge->bones.size() - 1));
+            if (firstBridge) {
+                bake(bridge->rise, 12);
+                // Both models share the skeleton. The second one separates
+                // the eyes and the last body strip into their own shapes.
+                auto finalClip = Resource{cart.file(FILE_ENEMY_BONEKOOPA2_NSBCA)}.at(20).item(0);
+                for (unsigned i = 0; i < bridge->bones.size(); ++i) {
+                    bridge->bones[i] = skeletalPose(finalClip, i * (finalClip.u16(4) - 1) / (bridge->bones.size() - 1));
+                }
+            }
+        }
+        if (reunion) {
+            Model pot(gpu, cart.file(FILE_ENEMY_POT_NSBMD), 0, 0x4a200, 0x14e30);
+            auto clips = Resource{cart.file(FILE_ENEMY_POT_NSBCA)}.at(20);
+            constexpr unsigned potParents[] = {0, 0, 1};
+            for (unsigned i = 0; i < reunion->pot.size(); ++i) {
+                auto clip = clips.item(i);
+                if (clip.u16(4) != fc::potFrames[i]) {
+                    throw std::runtime_error("Unexpected pot animation");
+                }
+                auto &poses = reunion->pot[i];
+                poses.resize(fc::potFrames[i]);
+                bakeClip(poses, clip, Pose::View::Front, potParents, true, [&](Pose &p) {
+                    pot.shape(p, 2, 0, 0);
+                    return cache.append(p, 1.f);
+                });
+            }
+            // The face and compressed costume need separate free ranges
+            // when all 49 courses are resident. Selectors start at 0x34100.
+            auto data = cart.file(FILE_ENEMY_PEACH_NSBMD);
+            Resource file{data};
+            Model peach(data, 0, TextureBank(gpu, file.at(file.word(20)), 0x2d000, 0xf510, 0x48200));
+            auto scenes = Resource{cart.file(FILE_ENEMY_PEACH_NSBCA)}.at(20);
+            constexpr unsigned parents[] = {0, 0, 1, 2, 3, 1, 5, 6, 1, 8, 9, 1, 11, 12, 13, 11, 15, 16, 11, 18, 19};
+            for (unsigned k : {0, 1, 2, 3, 6, 7, 8, 9, 10, 11}) {
+                auto clip = scenes.item(k);
+                for (unsigned i = 0; i < clip.u16(4); i += 4) {
+                    Pose p(Pose::View::Walker);
+                    p.animate(clip, i, parents, true);
+                    peach.shape(p, 11, 0, 0);
+                    peach.shape(p, 18, 1, 1, 0x30000, 0);
+                    reunion->peach[k].push_back(cache.append(p, 1.f));
+                }
             }
         }
         if (dryFight) {
@@ -2401,8 +2465,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             bake(dry->jump, 7);
             bake(dry->defeat, 10);
             bake(dry->toss, 16);
-            constexpr unsigned bases[] = {0x4200, 0x4300, 0x4400, 0x5200, 0x5800};
-            for (unsigned i = 0; i < dry->pieces.size(); ++i) {
+        }
+        if (dry || reunion) {
+            // Both encounters reference bone1 through bone4. A linked
+            // run keeps one texture and one pose per distinct piece.
+            constexpr unsigned bases[] = {0x4200, 0x4300, 0x4400, 0x5200, 0x5800, 0x4aa00};
+            for (unsigned i = dry ? 0 : 1; i < (reunion ? 6u : 5u); ++i) {
                 Model piece(gpu, cart.file(FILE_ENEMY_BONE0_NSBMD + i), 0, bases[i], 0xd100 + i * 0x40);
                 Pose pose(Pose::View::Front);
                 pose.send(0x13, 0);
@@ -2410,8 +2478,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 if (i == 3) {
                     piece.shape(pose, 0, 1, 1);
                 }
-                dry->pieces[i] = cache.append(pose, 1.f);
-                dry->pieces[i].rotateZ = true;
+                auto mesh = cache.append(pose, 1.f);
+                mesh.rotateZ = true;
+                if (dry && i < 5) {
+                    dry->pieces[i] = mesh;
+                }
+                if (reunion && i > 0) {
+                    reunion->pieces[i - 1] = mesh;
+                }
             }
         }
         Model flame(gpu, cart.file(FILE_ENEMY_KOOPAFIRE1_NSBMD), 0, 0x57000, 0x11800);
@@ -3066,7 +3140,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Resource longModel{cart.file(FILE_ENEMY_BURNER1X6_RIGHT_NSBMD)};
         auto root = longModel.at(longModel.word(16)).item(0).at(64).item(0, 0);
         burners->stretch = root.word(4) / 4096.f;
-        Model flame(gpu, cart.file(FILE_ENEMY_BURNER1X3_RIGHT_NSBMD), 0, 0x49000, 0x7000);
+        Model flame(gpu, cart.file(FILE_ENEMY_BURNER1X3_RIGHT_NSBMD), 0, 0x49000, 0x7ea0);
         Pose pose(Pose::View::Front);
         pose.send(0x13, 0);
         flame.shape(pose, 0, 0, 0, 0x20000);
@@ -4974,15 +5048,124 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 Body button{room.button.x * Body::unit, room.button.y * Body::unit};
                 add(bridge->button[state], button, 1, 0.43f, 16);
             }
-            if (boss.phase == B::Approach || (boss.phase == B::Intro && t < 282)) {
-                Body visitor{room.boss.x * Body::unit, room.floor * Body::unit};
-                int step = std::max(0, int(t) - 230);
-                visitor.y -= std::min(192, step * 4) * Body::unit;
-                add(arena->run[(t / 6) % arena->run.size()], visitor, t < 210 ? -1 : 1, 0.45f, 32);
-            }
-            if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
-                boss.body.row() >= int(view.y)) {
-                add(room.dry ? dry->pose(boss) : bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+            if (room.paired()) {
+                constexpr int unit = Body::unit;
+                bool approach = boss.phase == B::Approach;
+                bool intro = boss.phase == B::Intro;
+                unsigned scene = approach ? 0 : intro ? t : fc::battle;
+                auto at = [](Course::Spawn s) { return Body{s.x * unit, s.y * unit}; };
+                Body pot = at(room.boss);
+                if (scene < fc::release) {
+                    Body jr = pot;
+                    jr.x -= 80 * unit;
+                    auto visitor = [&](unsigned k, unsigned age, int direction) {
+                        const auto &clip = reunion->junior[k];
+                        add(clip[std::min<size_t>(age / 6, clip.size() - 1)], jr, direction, 0.43f, 48);
+                    };
+                    if (approach) {
+                        visitor(5, stage.ticks % (2 * fc::juniorFrames[5]), 1);
+                    } else if (scene < fc::throwStart) {
+                        visitor(0, scene, 1);
+                    } else if (scene < fc::expand) {
+                        visitor(1, scene - fc::throwStart, scene < fc::turn + 8 ? 1 : -1);
+                    } else if (scene < fc::emerge) {
+                        visitor(6, (scene - fc::expand) % (2 * fc::juniorFrames[6]), -1);
+                    } else if (scene < fc::turnBack) {
+                        visitor(2, scene - fc::emerge, -1);
+                    } else if (scene < fc::laugh) {
+                        visitor(3, scene - fc::turnBack, scene < fc::turnBack + 8 ? -1 : 1);
+                    } else {
+                        visitor(4, scene - fc::laugh, 1);
+                    }
+                    if (scene < fc::turn) {
+                        // Evaluate the seven independent ParabolaSet tracks
+                        // directly. Drawing twice must not advance a throw.
+                        for (const auto &piece : fc::pieces) {
+                            int age = std::max(0, int(scene) - int(fc::launch));
+                            if (age >= piece.duration) {
+                                continue;
+                            }
+                            auto pos = piece.position(age);
+                            Body bone{pot.x + pos.x, pot.y - pos.y};
+                            auto mesh = reunion->pieces[piece.mesh];
+                            if (piece.spin) {
+                                mesh.turn = fixedTurn(age * 0x400);
+                            }
+                            add(mesh, bone, 1, 0.44f, 32);
+                        }
+                    }
+                    if (scene < fc::emerge) {
+                        unsigned k = 1, frame = 0;
+                        if (scene >= fc::crack) {
+                            k = 2;
+                            frame = (scene - fc::crack) / 2;
+                        } else if (scene >= fc::resume) {
+                            k = 0;
+                            frame = 27 + (scene - fc::resume) / 2;
+                        } else if (scene >= fc::shake) {
+                            frame = ((scene - fc::shake) / 2) % fc::potFrames[1];
+                        } else if (scene >= fc::expand) {
+                            k = 0;
+                            frame = (scene - fc::expand) / 2;
+                        } else if (scene >= fc::throwStart + 80) {
+                            frame = std::min(fc::potFrames[1] - 1, (scene - fc::throwStart - 80) / 2);
+                        }
+                        add(reunion->pot[k][frame], pot, 1, 0.42f, 48);
+                    }
+                }
+                auto peach = at(room.captive);
+                auto captive = [&](unsigned k, unsigned age, bool loop = false) {
+                    const auto &clip = reunion->peach[k];
+                    size_t i = loop ? (age / 4) % clip.size() : std::min<size_t>(age / 4, clip.size() - 1);
+                    add(clip[i], peach, 1, 0.45f, 56);
+                };
+                if (approach) {
+                    captive(2, stage.ticks, true);
+                } else if (scene < fc::emerge) {
+                    captive(3, scene);
+                } else if (scene < fc::release) {
+                    captive(1, scene - fc::emerge);
+                } else if (!boss.pressed()) {
+                    captive(0, stage.ticks, true);
+                } else if (boss.phase == B::Collapse || t <= fc::ledge) {
+                    captive(6, stage.ticks, true);
+                } else if (t < fc::descend) {
+                    captive(6, t - fc::ledge - 1);
+                } else if (t < fc::land) {
+                    peach.y += (t - fc::descend) * 0xc00;
+                    captive(7, t - fc::descend, true);
+                } else {
+                    peach.y = room.floor * unit;
+                    peach.x += std::clamp(int(t) - int(fc::thank) + 32, 0, 32) * 0x200;
+                    if (t < fc::land + 47) {
+                        captive(8, t - fc::land);
+                    } else if (t < fc::kiss) {
+                        captive(9, t - fc::land - 47, true);
+                    } else {
+                        captive(stage.form == Form::Small ? 11 : 10, t - fc::kiss);
+                    }
+                }
+                if (scene >= fc::emerge && boss.phase != B::Victory && boss.body.row() < room.floor + 96) {
+                    auto body =
+                        intro ? reunion->roar[(scene - fc::emerge) * reunion->roar.size() / (fc::battle - fc::emerge)]
+                              : bridge->pose(boss);
+                    // Share the walking, attack and defeat geometry. Scale
+                    // from the cached 1.25 to the third kind's 0x1b00.
+                    constexpr float scale = 0x1b00 / (4096.f * 1.25f);
+                    body.scaleY = scale;
+                    add(body, boss.body, boss.facing * scale, 0.47f, 96);
+                }
+            } else {
+                if (boss.phase == B::Approach || (boss.phase == B::Intro && t < 282)) {
+                    Body visitor{room.boss.x * Body::unit, room.floor * Body::unit};
+                    int step = std::max(0, int(t) - 230);
+                    visitor.y -= std::min(192, step * 4) * Body::unit;
+                    add(arena->run[(t / 6) % arena->run.size()], visitor, t < 210 ? -1 : 1, 0.45f, 32);
+                }
+                if (boss.phase != B::Approach && boss.phase != B::Victory && boss.fall != B::Gone &&
+                    boss.body.row() >= int(view.y)) {
+                    add(room.dry ? dry->pose(boss) : bridge->pose(boss), boss.body, boss.facing, 0.46f, 64);
+                }
             }
             if (room.dry) {
                 for (const auto &bone : boss.bones) {

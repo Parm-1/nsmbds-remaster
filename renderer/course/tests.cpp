@@ -2859,10 +2859,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool rectangles = mode == "--verify-rectangles" || mode == "--verify-rectangles-run";
     bool caps = mode == "--verify-caps" || mode == "--verify-caps-run";
     bool manor = mode == "--verify-manor" || mode == "--verify-manor-run";
-    bool maze = mode == "--verify-maze";
+    bool rescueRun = mode == "--verify-rescue-run";
+    bool rescue = rescueRun || mode == "--verify-rescue";
+    bool maze = rescue || mode == "--verify-maze";
     bool burner = mode == "--verify-burner";
     bool mirror = maze || burner || mode == "--verify-mirror";
-    bool snake = mode == "--verify-snake" || mode == "--verify-snake-run";
+    bool snake = rescueRun || mode == "--verify-snake" || mode == "--verify-snake-run";
     bool eruption = mode == "--verify-eruption" || mode == "--verify-eruption-run";
     bool brigade = mode == "--verify-brigade" || mode == "--verify-brigade-run";
     bool volcano = mode == "--verify-volcano" || mode == "--verify-volcano-run";
@@ -2919,10 +2921,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool doorway = mode == "--verify-doorway" || mode == "--verify-doorway-run";
     bool dodge = mode == "--verify-dodge" || mode == "--verify-dodge-run";
     bool fenceRun =
-        mode == "--verify-snake-run" || mode == "--verify-eruption-run" || mode == "--verify-brigade-run" ||
-        mode == "--verify-volcano-run" || mode == "--verify-balance-run" || mode == "--verify-dry-castle-run" ||
-        mode == "--verify-scuttle-run" || mode == "--verify-moray-run" || mode == "--verify-crusher-tower-run" ||
-        mode == "--verify-cistern-run" || mode == "--verify-graveyard-stars-run" || mode == "--verify-graveyard-run" ||
+        rescueRun || mode == "--verify-snake-run" || mode == "--verify-eruption-run" ||
+        mode == "--verify-brigade-run" || mode == "--verify-volcano-run" || mode == "--verify-balance-run" ||
+        mode == "--verify-dry-castle-run" || mode == "--verify-scuttle-run" || mode == "--verify-moray-run" ||
+        mode == "--verify-crusher-tower-run" || mode == "--verify-cistern-run" ||
+        mode == "--verify-graveyard-stars-run" || mode == "--verify-graveyard-run" ||
         mode == "--verify-tank-castle-run" || mode == "--verify-spin-cliffs-run" || mode == "--verify-whirlpool-run" ||
         mode == "--verify-lava-tower-run" || mode == "--verify-firebars-run" || mode == "--verify-forest-run" ||
         mode == "--verify-tower6-run" || mode == "--verify-tide-run" || mode == "--verify-cliff-run" ||
@@ -2977,8 +2980,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = mirror || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud ||
-                    chute || oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall ||
+                    walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -2996,8 +2999,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     Cartridge cart(path);
     Level level(
         cart,
-        {(mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher || cistern ||
-          graveyard) &&
+        {(mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray || crusher ||
+          cistern || graveyard) &&
                  !fenceRun
              ? 8u
          : (tank || spinCliffs || whirlpool || lavaTower || firebars || forest || tower6 || tide || cliff) && !fenceRun
@@ -3006,7 +3009,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
          : shore || (treetops && !treetopsRun)                                      ? 3u
          : (desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                     : 1u,
-         mirror                                   ? 12u
+         mirror && !rescueRun                     ? 12u
          : snake && !fenceRun                     ? 10u
          : eruption && !fenceRun                  ? 8u
          : brigade && !fenceRun                   ? 7u
@@ -3048,7 +3051,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                                   : 1u,
          shaft ? 2u : 1u});
     if (!isolated) {
-        level.preloadNext(cart, snake         ? 47
+        level.preloadNext(cart, rescueRun     ? 48
+                                : snake       ? 47
                                 : eruption    ? 46
                                 : brigade     ? 45
                                 : volcano     ? 44
@@ -3319,7 +3323,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : vault      ? Controls::castle
                     : summit     ? Controls::ascent
                                  : Controls::canopy;
-    if (maze) {
+    if (rescue) {
+        ticks = rescueRun ? Controls::rescueRunTicks : Controls::rescueTicks;
+        controls = rescueRun ? Controls::rescueRun : Controls::rescue;
+    } else if (maze) {
         ticks = Controls::mazeTicks;
         controls = Controls::maze;
     } else if (mirror) {
@@ -3427,6 +3434,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.storedPower() == Reward::None && stage.form == Form::Super && stage.items.empty() &&
               stage.coins == 16);
         CHECK(stage.player.x == 3328575 && stage.player.row() == 480);
+    } else if (rescue) {
+        CHECK(stage.room().finalArena() && stage.cleared() && !stage.deaths && stage.doors == 9);
+        CHECK(stage.starCoinMask == 7 && stage.castle.clearedTiles == 20 && stage.player.row() == 416);
     } else if (maze) {
         CHECK(!stage.cleared() && !stage.deaths && stage.atCheckpoint() && stage.doors == 8);
         CHECK(stage.room().finalMaze() && stage.form == Form::Super && stage.starCoinMask == 7);
@@ -4085,6 +4095,8 @@ static constexpr std::string_view verificationModes[]{
     "--verify-mirror",
     "--verify-burner",
     "--verify-maze",
+    "--verify-rescue",
+    "--verify-rescue-run",
     "--verify-snake",
     "--verify-snake-run",
     "--verify-eruption",

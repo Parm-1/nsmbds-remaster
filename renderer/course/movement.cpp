@@ -10171,7 +10171,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                 }
                 static constexpr const s32 *speeds[] = {gKoopaJrRunVelocityXOtherLow, gKoopaJrRunVelocityXOtherMid,
                                                         gKoopaJrRunVelocityXOtherHigh};
-                unsigned mode = course->towerBoss->runSpeed;
+                unsigned mode = course->towerBoss ? course->towerBoss->runSpeed : 0;
                 unsigned speed = mode == 0 ? level / 2 : std::min(mode, level);
                 static constexpr const s32 *masked[] = {gKoopaJrRunVelocityXKind03Level0,
                                                         gKoopaJrRunVelocityXKind03Level1,
@@ -10187,7 +10187,10 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             a.vx += std::clamp(target - a.vx, -step, step);
             a.x += a.vx;
             int left = (course->left + 22) * unit, right = (course->left + course->width - 22) * unit;
-            if (auto deck = course->tiltPlatform) {
+            if (course->finalArena()) {
+                left = (course->bridge->arenaLeft + 22) * unit;
+                right = (course->bridge->button.x - 48) * unit;
+            } else if (auto deck = course->tiltPlatform) {
                 int span = TiltPlatform::half * tilt.turn[0];
                 left = deck->x * unit - span;
                 right = deck->x * unit + span;
@@ -10247,6 +10250,15 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             }
             break;
         case B::Defeat:
+            // In the paired encounter the bridge switch owns the ending.
+            if (course->finalArena()) {
+                a.vy += 0x300;
+                a.y += a.vy;
+                if (a.y > b.floor + 64 * unit) {
+                    b = {};
+                }
+                return;
+            }
             if (fall()) {
                 static constexpr int rebound[] = {-0x3000, -0x1000, -0x800};
                 if (b.contacts < std::size(rebound)) {
@@ -10743,7 +10755,7 @@ void Stage::step(Controls input) {
             advanceBoss(p.x, p.y, false);
             return;
         }
-        if (boss.phase == TowerBoss::Defeat) {
+        if (boss.phase == TowerBoss::Defeat && !course->finalArena()) {
             input = {};
         }
     }

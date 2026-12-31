@@ -381,7 +381,7 @@ struct Controls {
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
                tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks ||
                tick == scuttleRunTicks || tick == dryCastleRunTicks || tick == balanceRunTicks ||
-               tick == volcanoRunTicks || tick == brigadeRunTicks || tick == eruptionRunTicks;
+               tick == volcanoRunTicks || tick == brigadeRunTicks || tick == eruptionRunTicks || tick == snakeRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -4059,6 +4059,17 @@ struct Controls {
                                          {20, 0}};
         return sprint<inputs>(tick - burnerTicks);
     }
+    // Final castle. Enter the last door, jump onto the bridge, make
+    // space for a run-up and vault both bosses onto the switch.
+    static constexpr unsigned rescueTicks = mazeTicks + 2677;
+    static Controls rescue(unsigned tick) {
+        if (tick < mazeTicks) {
+            return maze(tick);
+        }
+        static constexpr Run inputs[] = {{8, 0, false, -1}, {402, 1}, {24, 1, true}, {100, 1}, {779, 0},
+                                         {52, -1},          {35, 1},  {14, 1, true}, {33, 1},  {40, 1, true}};
+        return sprint<inputs>(tick - mazeTicks);
+    }
     // Second World 8 tower. Follow the Snake Block past the firebars
     // and land three stomps in the masked boss fight.
     static constexpr unsigned snakeTicks = 9086, snakeRunTicks = eruptionRunTicks + snakeTicks;
@@ -4134,6 +4145,10 @@ struct Controls {
                                          {33, 0},        {28, 1},        {8, 0, true},
                                          {24, -1}};
         return sprint<inputs>(tick);
+    }
+    static constexpr unsigned rescueRunTicks = snakeRunTicks + rescueTicks;
+    static Controls rescueRun(unsigned tick) {
+        return tick < snakeRunTicks ? snakeRun(tick) : rescue(tick - snakeRunTicks);
     }
     static Controls snakeRun(unsigned tick) {
         return tick < eruptionRunTicks ? eruptionRun(tick) : snake(tick - eruptionRunTicks);

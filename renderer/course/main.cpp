@@ -128,6 +128,8 @@ constexpr Route routes[] = {
     {"mirror", Controls::mirror, Controls::mirrorTicks, "8-12"},
     {"burner", Controls::burner, Controls::burnerTicks, "8-12"},
     {"maze", Controls::maze, Controls::mazeTicks, "8-12"},
+    {"rescue", Controls::rescue, Controls::rescueTicks, "8-12"},
+    {"rescue-run", Controls::rescueRun, Controls::rescueRunTicks, "1-1", 48},
     {"snake", Controls::snake, Controls::snakeTicks, "8-10"},
     {"snake-run", Controls::snakeRun, Controls::snakeRunTicks, "1-1", 47},
     {"eruption", Controls::eruption, Controls::eruptionTicks, "8-8"},
@@ -260,7 +262,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "mirror, burner, maze, snake, snake-run, eruption, eruption-run, brigade, brigade-run, "
+                        "mirror, burner, maze, rescue, rescue-run, snake, snake-run, eruption, eruption-run, brigade, "
+                        "brigade-run, "
                         "volcano, "
                         "volcano-run, "
                         "balance, balance-run, "
@@ -435,7 +438,7 @@ struct Options {
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
-                       "run|brigade|brigade-run|eruption|eruption-run|mirror|burner|maze|snake|snake-"
+                       "run|brigade|brigade-run|eruption|eruption-run|mirror|burner|maze|rescue|rescue-run|snake|snake-"
                        "run|"
                        "ice-"
                        "gate|shaft|"

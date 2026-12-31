@@ -134,6 +134,9 @@ struct Course {
     bool finalMaze() const {
         return address.world == 8 && address.course == 12 && address.area == 2;
     }
+    bool finalArena() const {
+        return address.world == 8 && address.course == 12 && address.area == 3;
+    }
     bool burnerHall() const {
         return finalHall() && (viewId == 2 || viewId == 3);
     }
@@ -342,6 +345,12 @@ struct Course {
         Spawn boss, button;
         int floor, trigger;
         bool dry = false;
+        // Only the last castle uses a pot, a captive and two bosses.
+        Spawn captive{};
+        int arenaLeft = 0;
+        bool paired() const {
+            return arenaLeft != 0;
+        }
     };
     std::optional<Bridge> bridge;
     struct SandArena {

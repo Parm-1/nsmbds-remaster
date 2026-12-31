@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "movement.hpp"
+#include "final_castle.hpp"
 #include <algorithm>
 #include <cstdlib>
 
 namespace native {
+namespace fc = finalCastle;
 namespace {
 constexpr int unit = Body::unit;
 constexpr int fallAcceleration = 0x300;
@@ -94,8 +96,8 @@ bool defeat(CastleBoss &b, int lava) {
 // even when the player waits on the bridge instead of taking the jump.
 void patrol(CastleBoss &b, const Course::Bridge &room, const Body &player) {
     auto &a = b.body;
-    int left = (room.boss.x - 86) * unit;
-    int right = (room.boss.x + 24) * unit;
+    int left = (room.paired() ? room.arenaLeft + 80 : room.boss.x - 86) * unit;
+    int right = (room.paired() ? room.boss.x : room.boss.x + 24) * unit;
     ++b.frame;
     switch (b.phase) {
         case B::Throw: {
@@ -145,7 +147,8 @@ void patrol(CastleBoss &b, const Course::Bridge &room, const Body &player) {
             }
             break;
         case B::Breathe:
-            if (b.frame == 80) {
+            // AdvanceObjectThenImpact emits at frame 0x24 at half speed.
+            if (b.frame == (room.paired() ? 72u : 80u)) {
                 b.flame = {a.x + b.facing * 50 * unit, a.y - 69 * unit, b.facing * 0x1400};
                 b.fire = true;
             }
@@ -157,7 +160,7 @@ void patrol(CastleBoss &b, const Course::Bridge &room, const Body &player) {
             // gJumpAirFramePosByKind, gJumpSpeedXByDirection and
             // gJumpSpeedYByKind in ov013/koopa_new.cpp.
             if (b.frame == (room.dry ? 16u : 35u)) {
-                a.vy = -0x6400;
+                a.vy = room.paired() ? -0x7400 : -0x6400;
             }
             if (b.frame >= (room.dry ? 16u : 35u)) {
                 a.vy += fallAcceleration;
@@ -202,11 +205,17 @@ void Stage::advanceBridge(const Body &before) {
     auto &b = castle;
     auto &p = player;
     const int right = room.button.x - 224;
+    const int left = room.paired() ? room.arenaLeft : room.trigger - 48;
     if (b.phase == B::Approach) {
         followHall(p.x, before.x, before.vx);
         // The camera leads farther into the arena as the corridor opens.
         int lead = std::clamp(((p.column() - (room.trigger - 312)) * 3 + 15) / 16, 0, 48);
         cameraX = std::min(cameraX + lead, right);
+        if (room.paired()) {
+            // Pan up as the corridor opens. Keep the high ledge and
+            // the player below the HUD in the same native view.
+            cameraY = room.floor - 160 - std::clamp((p.column() - room.arenaLeft) / 8, 0, 16);
+        }
         // Stop a running jump at the entrance until the player lands.
         p.x = std::min(p.x, (room.trigger + 3) * unit);
         if (p.x >= room.trigger * unit && p.grounded) {
@@ -214,12 +223,21 @@ void Stage::advanceBridge(const Body &before) {
             p.vx = 0;
             jumpChain = 0;
             cameraX = std::min(p.column() - 48, right);
+            if (room.paired()) {
+                p.vy = 0;
+                facing = 1;
+            }
         }
         return;
     }
 
-    cameraX = std::clamp(p.column() - 48, room.trigger - 48, right);
-    p.x = std::max(p.x, (room.trigger - 40) * unit);
+    if (room.paired()) {
+        int target = std::clamp(p.column() - 96, left, right);
+        cameraX += std::clamp(target - cameraX, -4, 4);
+    } else {
+        cameraX = std::clamp(p.column() - 48, left, right);
+    }
+    p.x = std::max(p.x, (left + 8) * unit);
     patrol(b, room, p);
     int button = room.button.x * unit;
     int surface = (room.button.y - 16) * unit;
@@ -233,6 +251,11 @@ void Stage::advanceBridge(const Body &before) {
         pound = {};
         b.start(B::Collapse);
         b.fire = false;
+        if (room.paired() && boss.phase != TowerBoss::Absent) {
+            boss.start(TowerBoss::Defeat);
+            boss.body.vx = -unit;
+            boss.body.vy = -0x6000;
+        }
         if (room.dry) {
             b.bones = {};
         }
@@ -278,6 +301,69 @@ void Stage::bridgeSequence() {
     auto &a = b.body;
     auto &p = player;
     unsigned t = ++b.frame;
+    if (room.paired()) {
+        ++ticks;
+        if (b.phase == B::Intro) {
+            // Stop the course clock throughout the pot scene. The two
+            // actors are handed to gameplay independently of draw calls.
+            if (t == fc::release) {
+                boss.start(TowerBoss::Ready);
+                boss.floor = room.floor * unit;
+                boss.body = {a.x - 80 * unit, boss.floor};
+                boss.runTimer = 0x20;
+            }
+            if (t == fc::battle) {
+                b.start(B::Walk);
+            }
+            return;
+        }
+        if (b.phase == B::Collapse) {
+            p.vy = std::min(p.vy + 0x580, 4 * unit);
+            p.y = std::min(p.y + p.vy, room.button.y * unit);
+            if (t == 13 + b.clearedTiles * 5 && b.clearedTiles < 20) {
+                int x = room.button.x - 48 - 16 * int(b.clearedTiles++);
+                replace(x * unit, room.floor * unit, 0);
+            }
+            if (boss.phase != TowerBoss::Absent) {
+                auto &jr = boss.body;
+                jr.vy += fallAcceleration;
+                jr.x += jr.vx;
+                jr.y += jr.vy;
+                ++boss.frame;
+                if (jr.row() > room.floor + 48) {
+                    boss = {};
+                }
+            }
+            if (t == fc::drop) {
+                a.vx = a.x < p.x ? -0x1400 : 0x1400;
+                a.vy = -0x2c00;
+            } else if (t > fc::drop && t <= fc::drop + 180) {
+                a.vx -= std::clamp(a.vx, -0x80, 0x80);
+                a.vy += fallAcceleration;
+                a.x += a.vx;
+                a.y += a.vy;
+            }
+            if (t == fc::defeated) {
+                b.start(B::Victory);
+                facing = -1;
+                p.vx = p.vy = 0;
+            }
+            return;
+        }
+        // The final room has no exit corridor. Clear the four support
+        // tiles above the switch before starting the rescue descent.
+        if (t == fc::ledge) {
+            for (int i = -2; i < 2; ++i) {
+                replace((room.captive.x + 16 * i) * unit, room.captive.y * unit, 0);
+            }
+        }
+        p.x += std::clamp(room.button.x * unit - p.x, -unit, unit);
+        cameraX = std::min(room.button.x - 128, cameraX + 2);
+        if (t == fc::clear) {
+            goal.phase = Finish::Clear;
+        }
+        return;
+    }
     // Landing and victory each hold the scene clock for three frames.
     unsigned pause = b.phase == B::Intro ? 380 : b.phase == B::Victory ? 11 : 0;
     // The exit fade holds the scenery while the player walks off.

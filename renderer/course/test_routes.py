@@ -57,8 +57,7 @@ for changed in (dict(stomps='0'), dict(star_mask='0'), dict(cleared='1')):
         raise AssertionError('Accepted an incorrect burner replay result')
 
 
-# The last door is still closed. Reaching it with all three coins is
-# distinct from clearing the course.
+# The maze replay stops outside the last door with all three Star Coins.
 maze_result = dict(castle, player='2624,416', stomps='3', final_area='2', final_view='0', doors='8',
                    star_mask='7', checkpoint='1', seconds='664')
 assert check_course_result('maze', maze_result)[-2:] == ('664', '0')
@@ -69,6 +68,20 @@ for changed in (dict(star_mask='3'), dict(checkpoint='0'), dict(cleared='1')):
         assert 'Unexpected' in str(error)
     else:
         raise AssertionError('Accepted an incorrect maze result')
+
+rescue_result = dict(maze_result, player='864,416', final_area='3', doors='9', cleared='1',
+                     seconds='0', time_bonus='32700', total_star_coins='3')
+for name, result in [('rescue', rescue_result),
+                     ('rescue-run', dict(rescue_result, coins='39', form='fire', bonus_lives='10',
+                                         total_star_coins='52'))]:
+    assert check_course_result(name, result)[-2:] == ('0', '32700')
+    for changed in (dict(total_star_coins='2'), dict(cleared='0'), dict(doors='8'), dict(deaths='1')):
+        try:
+            check_course_result(name, dict(result, **changed))
+        except SystemExit as error:
+            assert 'Unexpected' in str(error)
+        else:
+            raise AssertionError('Accepted an incorrect rescue result')
 
 
 # A ratio of medians would show a decrease here, even though most
@@ -338,14 +351,14 @@ shortcut_report = ''.join(f'route=shortcut-run section={name} ticks={n} {timings
 shortcut_report += f'route=shortcut-run ticks=80133 {timings}\n'
 assert parse_replay(shortcut_report, 'shortcut-run')['shortcut']['ticks'] == 6512
 normal_chain = haunt_chain.copy()
-for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798), ('brigade', 3618), ('eruption', 3360), ('snake', 9086)]:
+for section, ticks in [('skipper', 5389), ('snow', 2073), ('frost', 3095), ('tower5', 6627), ('glide', 2329), ('manor', 4944), ('caps', 8847), ('petey', 5908), ('cliff', 2286), ('tide', 4667), ('tower6', 4535), ('forest', 3647), ('firebars', 4706), ('lava-tower', 7101), ('whirlpool', 8357), ('spin-cliffs', 6157), ('tank-castle', 5615), ('graveyard', 1982), ('cistern', 5492), ('crusher-tower', 6178), ('moray', 6854), ('scuttle', 2436), ('dry-castle', 4361), ('balance', 2370), ('volcano', 3798), ('brigade', 3618), ('eruption', 3360), ('snake', 9086), ('rescue', 10827)]:
     normal_chain.append((section, ticks))
     key = section + '-run'
     report = ''.join(f'route={key} section={part} ticks={n} {timings}\n' for part, n in normal_chain)
     report += f'route={key} ticks={sum(n for _, n in normal_chain)} {timings}\n'
     assert parse_replay(report, key)[section]['ticks'] == ticks
 try:
-    parse_replay(report.replace('section=tower5', 'section=glide'), 'snake-run')
+    parse_replay(report.replace('section=tower5', 'section=glide'), 'rescue-run')
 except ValueError:
     pass
 else:
@@ -618,6 +631,9 @@ assert maze[:len(burner)] == burner
 snake = route('snake')
 snake_run = route('snake-run')
 assert len(snake) == 9086 and snake_run == eruption_run + snake
+rescue = route('rescue')
+rescue_run = route('rescue-run')
+assert rescue[:len(maze)] == maze and rescue_run == snake_run + rescue
 yard_stars = route('graveyard-stars')
 yard_stars_run = route('graveyard-stars-run')
 assert yard_stars[:600] == graveyard[:600] and yard_stars_run == tank_castle_run + yard_stars
@@ -765,6 +781,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('mirror', '8-12', 1450, mirror),
                                     ('burner', '8-12', 5030, burner),
                                     ('maze', '8-12', 8150, maze),
+                                    ('rescue', '8-12', 10827, rescue),
                                     ('snake', '8-10', 9086, snake),
                                     ('graveyard', '8-1', 1982, graveyard),
                                     ('graveyard-stars', '8-1', 2566, yard_stars),
@@ -858,6 +875,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
                        (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
                        (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
+                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5),
                        (snake, 0xa52fe3c2), (snake_run, 0x105573c1),
                        (eruption, 0xa43852bb), (eruption_run, 0x72fd0342),
                        (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),

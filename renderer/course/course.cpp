@@ -727,6 +727,34 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 "Missing castle bridge actors");
         c.bridge = bridge;
     }
+    if (c.finalArena()) {
+        Course::Bridge bridge{};
+        for (size_t i = 0; i < c.objects; ++i) {
+            auto entry = actors.subspan(12 * i, 12);
+            int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+            switch (word(entry, 0)) {
+                case 0x23: // PotKoopaJr releases KoopaNewThird at its own position.
+                    bridge.boss = {x + 8, y + 16};
+                    bridge.trigger = bridge.boss.x - 160;
+                    break;
+                case 0x29: // TileClearSwitch, leftward row at the switch height.
+                    require(word(entry, 6) && dword(entry, 8) == 1, "Unexpected final bridge switch");
+                    bridge.button = {x + 16, y + 16};
+                    bridge.floor = bridge.button.y;
+                    break;
+                case 0x1d:
+                    bridge.captive = {x + 16, y + 16};
+                    break;
+            }
+        }
+        auto zone = spawnZone(0, 0);
+        require(zone && zone->left > c.left && zone->left < bridge.trigger && zone->right == bridge.button.x + 8 &&
+                    bridge.boss.y == bridge.floor && bridge.boss.x < bridge.button.x && bridge.captive.y > c.top &&
+                    bridge.captive.x > bridge.boss.x,
+                "Invalid final bridge layout");
+        bridge.arenaLeft = zone->left;
+        c.bridge = bridge;
+    }
     c.checkpoint.reset();
     c.starCoins.clear();
     c.placedCoins.clear();
@@ -2274,13 +2302,15 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
         }
         for (auto index : room.passages) {
             const auto &e = room.entrances[index];
-            bool arena = e.door() && room.address.area == 1 &&
-                         ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
-                                                       (room.address.course == 8 && e.targetArea == 3))) ||
-                          (room.secondTower() && e.targetArea == 3) ||
-                          ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
-                            room.crusherTower() || room.snakeTower() || room.dryHall()) &&
-                           e.targetArea == 2));
+            bool arena =
+                e.door() && ((room.finalMaze() && e.targetArea == 3 && !e.targetId) ||
+                             (room.address.area == 1 &&
+                              ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
+                                                            (room.address.course == 8 && e.targetArea == 3))) ||
+                               (room.secondTower() && e.targetArea == 3) ||
+                               ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
+                                 room.crusherTower() || room.snakeTower() || room.dryHall()) &&
+                                e.targetArea == 2))));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&
                               e.targetArea == 2) ||
