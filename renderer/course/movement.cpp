@@ -907,11 +907,12 @@ void Stage::place(const Course::Entrance *entry) {
     pound = {};
     cameraX = at.x - 40;
     cameraY = at.y - 176;
-    // A pipe can leave the camera pinned. Restore the initial follow
-    // state before applying entrance overrides so returning riders use
-    // the same fractional view origin as on a fresh start.
-    cameraLead = 0;
-    leadLimited = false;
+    if (!roomRules.lead) {
+        // A pipe can leave the camera pinned. Restore the initial
+        // fractional view for riders outside lead-camera rooms.
+        cameraLead = 0;
+        leadLimited = false;
+    }
     sinking = sandJump = false;
     // The surface entrance accepts input before the first clock tick.
     entranceStep = (roomRules.lead || course->sewerCourse()) && course->address.area == 1 && entry && entry->type == 0;
@@ -6963,6 +6964,11 @@ void Stage::advanceSprings(int oldY, bool pressed) {
         p.y = s.y * unit;
         p.vy = -0x4000;
         p.grounded = riding = startFall = spin.diving = false;
+        if (spin.active) {
+            // A spring ends a dive. Resume the ordinary platform spin
+            // instead of carrying the accelerated turn into the rebound.
+            spin.speed = spinSpeed;
+        }
         groundTimer = 0;
         forcedRise = springFrames - 1;
         boostWindow = spin.active ? 0 : springBoost;

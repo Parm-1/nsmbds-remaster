@@ -2087,7 +2087,10 @@ static void launchers() {
     p = {256 * u, 510 * u, 0, 4 * u};
     wait(1);
     CHECK(stage.spin.active && !stage.spin.diving && p.y == 512 * u && p.vy == -0x4000);
-    wait(15);
+    auto reboundAngle = stage.spin.angle;
+    wait(1);
+    CHECK(stage.spin.speed == 0x1200 && stage.spin.angle == std::uint16_t(reboundAngle + 0x1200));
+    wait(14);
     CHECK(p.y == 452 * u && p.vy == -0x4000);
     wait(1);
     CHECK(p.vy == -0x3f00);
