@@ -24,6 +24,11 @@ class PanDamage {
     // A set bit means the last view published a single static offset
     // for every row. The same map can have different rates elsewhere.
     unsigned uniformLayers = 0;
+    // A horizontal pass over every band establishes all reusable rows.
+    // Vertical passes split bands at both old and new rate boundaries,
+    // and stationary passes can skip static bands. Neither is sufficient
+    // to establish this bit after a reset.
+    unsigned projectedLayers = 0;
     // While only the distant layer moves, the same near tiles occlude
     // it on every tick. Rebuild lazily after the camera moves.
     g3::TerrainDamage visible;
@@ -460,18 +465,22 @@ class PanDamage {
     // a zero return means that no band needed a mask update.
     template <bool stationary, bool vertical>
     unsigned project(unsigned i, unsigned top, g3::Camera before, g3::Camera after, g3::TerrainDamage &damage,
-                     g3::TerrainScroll &scroll) const {
+                     g3::TerrainScroll &scroll) {
         const auto &layer = terrain->layers[i];
         const auto &m = maps[i];
+        const bool cached = !vertical && (projectedLayers & (1u << i));
         scroll.top[i] = top;
         unsigned line = top, prior = vertical ? firstLine(layer, before.y) : top;
         if constexpr (vertical) {
             // Rate boundaries moved. A formerly complete row can now
             // straddle two bands and must return to per-line sampling.
+            projectedLayers &= ~(1u << i);
             scroll.rows[i] = {};
             if (i == 1) {
                 scroll.emptyNear = {};
             }
+        } else if constexpr (!stationary) {
+            projectedLayers |= 1u << i;
         }
         unsigned upper = prior, dy = vertical ? distance(upper, top) : 0;
         if (dy > 8) {
@@ -489,38 +498,7 @@ class PanDamage {
         if (repeated(layer, prior)) {
             prior = 0;
         }
-        auto band = [&](unsigned y, unsigned end, unsigned delay) {
-            if constexpr (stationary) {
-                if (!layer.rows[line].velocity) {
-                    return;
-                }
-            }
-            auto shift = [&](g3::Camera v, unsigned j, unsigned tick) {
-                auto rate = layer.rows[j];
-                unsigned dx = (v.x - layer.left) * rate.horizontalRate + (v.frame + tick) * rate.velocity;
-                return (dx >> 12) & 511u;
-            };
-            unsigned old = shift(before, vertical ? prior : line, delay);
-            unsigned next = shift(after, line, delay);
-            // Publish the projection already needed for the damage test.
-            // Horizontal blank can change the rate mid-tile. Only whole
-            // tile rows contained in this band have a common X offset.
-            unsigned first = (y + 7) / 8;
-            // Scanline zero precedes HBlank. Keep the shared offset
-            // only when the delayed rate gives the same whole texel.
-            if (y == 1 && end >= 8) {
-                if (next == shift(after, line, 0)) {
-                    first = 0;
-                } else {
-                    scroll.rows[i][0] = 0;
-                    if (i == 1) {
-                        scroll.emptyNear[0] = 0;
-                    }
-                }
-            }
-            if (!folded) {
-                publish(scroll, i, next, first, end / 8);
-            }
+        auto markBand = [&](unsigned y, unsigned end, unsigned old, unsigned next) {
             unsigned left = old, dx = distance(left, next);
             if (dx > 8) {
                 damage.add(0, y, 256, end);
@@ -540,17 +518,56 @@ class PanDamage {
                 }
             }
         };
-        if (uniformBand(i, line) && (!vertical || uniformBand(i, prior))) {
-            band(0, 192, 0);
-            return bottom;
-        }
-        band(0, 1, 0);
+        auto band = [&](unsigned y, unsigned end) {
+            const auto rate = layer.rows[line];
+            if constexpr (stationary) {
+                if (!rate.velocity) {
+                    return;
+                }
+            }
+            const auto prev = vertical ? layer.rows[prior] : rate;
+            unsigned oldPhase = (before.x - layer.left) * prev.horizontalRate + before.frame * prev.velocity;
+            unsigned nextPhase = (after.x - layer.left) * rate.horizontalRate + after.frame * rate.velocity;
+            auto texel = [](unsigned phase) { return (phase >> 12) & 511u; };
+            unsigned old = texel(oldPhase + prev.velocity);
+            unsigned next = texel(nextPhase + rate.velocity);
+            unsigned first = (y + 7) / 8;
+            if (y == 1) {
+                // Lines 0 and 1 use the same rate. Project the leading
+                // line separately only if the extra tick after HBlank
+                // changes the sampled column in either view.
+                if (texel(oldPhase) != old || texel(nextPhase) != next) {
+                    markBand(0, 1, texel(oldPhase), texel(nextPhase));
+                } else if (cached && old == next) {
+                    return;
+                }
+                // Only publish a complete first tile row. A transition
+                // from split to uniform must restore its coverage too.
+                if (end >= 8) {
+                    if (texel(nextPhase) == next) {
+                        first = 0;
+                    } else {
+                        scroll.rows[i][0] = 0;
+                        if (i == 1) {
+                            scroll.emptyNear[0] = 0;
+                        }
+                    }
+                }
+            } else if (cached && old == next) {
+                return;
+            }
+            // Leave partial tile rows to the shader's scanline lookup.
+            if (!folded) {
+                publish(scroll, i, next, first, end / 8);
+            }
+            markBand(y, end, old, next);
+        };
         for (unsigned y = 1; y < 192;) {
             unsigned n = m.run[line];
             if constexpr (vertical) {
                 n = std::min<unsigned>(n, m.run[prior]);
             }
-            band(y, std::min(192u, y + n), 1);
+            band(y, std::min(192u, y + n));
             y += n;
             line = (line + n) & 511;
             prior = (prior + n) & 511;
@@ -896,7 +913,7 @@ public:
     void resetScroll(g3::Camera view, g3::TerrainScroll &scroll) {
         cover = Cover::Unknown;
         haveForeground = false;
-        uniformLayers = 0;
+        projectedLayers = uniformLayers = 0;
         scroll = {};
         if (!enabled && !scrolling) {
             return;
@@ -927,6 +944,7 @@ public:
                     // No distant samples until the next camera move.
                     // Retire the old offsets before skipping projection.
                     scroll.rows[0] = {};
+                    projectedLayers &= ~1u;
                     uniformLayers &= ~1u;
                     cover = Cover::Complete;
                 }

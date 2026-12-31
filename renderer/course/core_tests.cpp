@@ -3789,6 +3789,48 @@ static void scrollOffsets() {
     CHECK(update({702, 1, 3, 1}).rows[0].back() == 191);
 }
 
+static void cachedScrollBands() {
+    auto t = std::make_unique<g3::Terrain>();
+    auto &near = t->layers[1];
+    near.verticalRate = 4096;
+    for (unsigned y = 0; y < 10; ++y) {
+        near.rows[y].velocity = 2048;
+    }
+    // Only the top-left texel has ink. On odd frames line zero
+    // samples a different column from the next seven scanlines.
+    t->near[0] = 1;
+    t->characters[32768 + 64] = 1;
+    for (bool mask : {false, true}) {
+        FrameChanges tracker(*t, mask);
+        auto update = [&](g3::Camera camera, bool dirty = false) {
+            tracker.update(camera, {}, dirty);
+            checkProjection(*t, tracker.projection(), camera);
+            return tracker.projection().rows[1];
+        };
+        update({0, 0, 0});
+        CHECK(!update({1, 0, 1})[0]);
+        // Both delayed offsets equal one. The old leading line still
+        // needs a redraw, and the new first row is now uniform.
+        CHECK(update({2, 0, 2})[0] == 2);
+        CHECK(tracker.sceneryDamage().tiles[0] == 1);
+        CHECK(tracker.projection().emptyNear[0] == (mask ? ~1u : 0u));
+        CHECK(!update({2, 0, 3})[0]);
+        CHECK(!tracker.projection().emptyNear[0]);
+        CHECK(update({2, 0, 4})[0] == 3);
+
+        // Moving down shifts the rate boundary from line 11 to 8.
+        // The vertical comparison splits row one at the old boundary.
+        // A stationary tick cannot fill in the missing static rows.
+        CHECK(!update({2, 3, 5})[1]);
+        CHECK(!update({2, 3, 6})[1]);
+        CHECK(update({3, 3, 7})[1] == 1);
+        CHECK(tracker.projection().emptyNear[1] == (mask ? ~0u : 0u));
+        CHECK(update({4, 3, 8})[1] == 1);
+        CHECK(!update({4, 3, 9}, true)[1]);
+        CHECK(update({5, 3, 10})[1] == 1);
+    }
+}
+
 static void fractionalScroll() {
     auto t = std::make_unique<g3::Terrain>();
     auto &far = t->layers[0];
@@ -14654,6 +14696,7 @@ int main(int argc, char **argv) {
     plantAndLiftVisibility();
     trackedActors();
     actorProjection();
+    cachedScrollBands();
     fractionalScroll();
     retainedBackdrop();
     retainedBackdrop(true);
