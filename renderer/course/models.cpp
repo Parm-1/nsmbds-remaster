@@ -6118,17 +6118,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             draw.anchor = {x / float(Body::unit), y / float(Body::unit), float(-shark.sign), 0.44f};
             draw.turn = fixedTurn(shark.angle);
         }
-        if (!stage.bumpers.empty()) {
-            auto &q = stage.pursuit;
-            for (size_t i = q.first; i < q.last; ++i) {
-                auto at = stage.room().bumpers[i];
-                auto &b = stage.bumpers[i];
-                auto &draw = visible.emplace_back(sea->bumper);
-                draw.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), b.sx / float(Body::unit), 0.40f};
-                draw.scaleY = b.sy / float(Body::unit);
-            }
-        }
-        if (stage.room().morays) {
+        if (stage.room().morays || !stage.bumpers.empty()) {
+            // Preserve the submission order of the swimming eels, bubble
+            // bumpers and pursuing eel when sharing the bumper pass.
             using E = Stage::Moray;
             for (auto &e : stage.morays) {
                 float x = float(e.x) / Body::unit - view.x, y = float(e.y) / Body::unit - view.y;
@@ -6139,6 +6131,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 draw.anchor = {x, y, e.clip == E::Swim && !e.left ? -1.f : 1.f, 0.44f};
             }
             auto &q = stage.pursuit;
+            for (size_t i = q.first; i < q.last; ++i) {
+                auto at = stage.room().bumpers[i];
+                auto &b = stage.bumpers[i];
+                auto &draw = visible.emplace_back(sea->bumper);
+                draw.anchor = {float(at.x - int(view.x)), float(at.y - int(view.y)), b.sx / float(Body::unit), 0.40f};
+                draw.scaleY = b.sy / float(Body::unit);
+            }
             if (q.chasing) {
                 float x = float(q.x) / Body::unit - view.x, y = float(q.y) / Body::unit - view.y;
                 if (x >= -200 && x <= 500 && y >= -100 && y <= 292) {
