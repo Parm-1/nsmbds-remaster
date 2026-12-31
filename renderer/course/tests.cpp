@@ -3320,7 +3320,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                          ? 0u
                      : (i == Controls::dunesTicks || i == Controls::lagoonRunTicks) ? 1u
                      : (i == Controls::castleClearTicks || i == Controls::skywayRunTicks ||
-                        i == Controls::tower5RunTicks)
+                        i == Controls::tower5RunTicks || i == Controls::tankRunTicks)
                          ? 2u
                      : (i == Controls::skyTicks || i == Controls::hauntRunTicks) ? 3u
                      : i == Controls::ridgeTicks                                 ? 0u
