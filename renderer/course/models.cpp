@@ -1378,8 +1378,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          fight = false;
     bool rollingShots = false;
     int maxBend = 0;
+    unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
-         batteries = false, columns = false, ledges = false, missiles = false, nets = false;
+         columns = false, ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
          hasTilt = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false;
@@ -1485,7 +1486,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (const auto &mount : room->batteries) {
                 columns |= mount.segments != 0;
                 magnum |= mount.magnum;
-                batteries |= !mount.magnum && !mount.segments;
+                if (!mount.magnum && !mount.segments) {
+                    batteryHeights |= 1u << mount.extensions;
+                }
                 batteryActors += mount.segments ? mount.segments : 3;
             }
             missiles |= room->bulletCapacity() != 0;
@@ -2697,7 +2700,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         bill.shape(missile, 0, 0, 0);
         battery->largeBullet = cache.append(missile, 5.f);
     }
-    if (batteries) {
+    if (batteryHeights) {
         // Keep the barrel in the same indexed draw as the stand except
         // during recoil, when its scale changes independently.
         auto footData = unpack(cart.file(0x52f).subspan(4));
@@ -2707,6 +2710,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Model body(gpu, bodyData, 0, 0x14600, 0x16b20);
         Model barrel(gpu, barrelData, 0, 0x14680, 0x16b40);
         for (unsigned height = 0; height < battery->idle.size(); ++height) {
+            // Keep the taller 8-1 stands out of the castle-only pose bank.
+            if (!(batteryHeights & (1u << height))) {
+                continue;
+            }
             Pose mount(Pose::View::Front);
             mount.send(0x13, 0);
             auto place = [&](Model &part, int y) {
