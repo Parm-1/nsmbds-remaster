@@ -1378,7 +1378,7 @@ build/linux/course/g3_course_core_tests --benchmark-crusher-tower "$rom"
 | `crusher-tower` | 8-9 | 6,178 | 797 | 22 | 0 | 0 |
 | `crusher-tower-run` | 1-1 | 180,982 | 16,707 | 94 | 8 | 31 |
 
-Both replays use one door, avoid the shell, land three stomps on the boss and earn a 19,150-point time bonus. The linked run keeps all 31 earlier Star Coins. Neither replay collects the tower’s three Star Coins. A separate test takes a hit and checks that the checkpoint reloads the hall without the boss or shell. These checks cover the normal clear and one retry. Alternate fights and optional encounters still need comparison with the original.
+Both replays use one door, avoid the shell, land three stomps on the boss and earn a 19,150-point time bonus. The linked run keeps all 31 earlier Star Coins. Neither replay collects the tower’s three Star Coins. A separate test takes a hit and checks that the checkpoint reloads the hall without the boss or shell. A second test jumps on the incoming shell, kicks it back and checks both outcomes. The boss takes damage from a stomp while stunned or recovers after 256 ticks if the player waits. Other attack sequences and optional encounters still need comparison with the original.
 
 ### World 8-2 cistern
 

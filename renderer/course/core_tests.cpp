@@ -8673,6 +8673,32 @@ static void crusherTowerRetry(const Cartridge &cart) {
     CHECK(s.room().crusherTower() && s.atCheckpoint() && !s.dying() && s.deaths == 1);
     CHECK(s.boss.phase == TowerBoss::Absent && s.koopas.empty());
     CHECK(s.player.x == 792 * Body::unit && s.player.y == 1872 * Body::unit);
+
+    // Stomp the incoming shell and kick it back. Branch at impact
+    // to check both recovery and an attack during the stun window.
+    static constexpr Controls::Run counter[] = {{8, 1, true}, {4, 1}, {16, 1, true}, {32, -1},      {4, 0},
+                                                {4, 1, true}, {8, 0}, {20, -1},      {4, -1, true}, {16, -1}};
+    Stage kick(level);
+    for (unsigned t = 0; t < 5110; ++t) {
+        kick.step(t < 5038 ? Controls::crusherTower(t) : Controls::sprint<counter>(t - 5038));
+        if (t == 5077) {
+            CHECK(kick.koopas.size() == 1 && kick.koopas[0].phase == Koopa::Phase::Rest);
+        } else if (t == 5101) {
+            CHECK(kick.koopas.size() == 1 && kick.koopas[0].phase == Koopa::Phase::Slide && kick.koopas[0].body.vx < 0);
+        }
+    }
+    CHECK(kick.boss.phase == TowerBoss::Stunned && kick.boss.frame == 1 && kick.koopas.empty());
+    Stage wait = kick;
+    for (unsigned i = 1; i < 255; ++i) {
+        wait.step({0, true});
+    }
+    CHECK(wait.boss.phase == TowerBoss::Stunned && !wait.boss.damage);
+    wait.step({0, true});
+    CHECK(wait.boss.phase == TowerBoss::Ready && !wait.deaths);
+    for (unsigned t = 5110; t < 5154; ++t) {
+        kick.step(Controls::sprint<counter>(t - 5038));
+    }
+    CHECK(kick.boss.phase == TowerBoss::Hurt && kick.boss.damage == 0x30 && !kick.deaths);
 }
 
 static Address cisternRoute(const Cartridge &cart, bool linked) {
