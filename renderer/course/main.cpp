@@ -129,6 +129,7 @@ constexpr Route routes[] = {
     {"swing-path", Controls::swingPath, Controls::swingPathTicks, "6-8"},
     {"swamp-ride", Controls::swampRide, Controls::swampRideTicks, "4-1"},
     {"cloud-climb", Controls::cloudClimb, Controls::cloudClimbTicks, "4-2"},
+    {"eel-crossing", Controls::eelCrossing, Controls::eelCrossingTicks, "4-3"},
     {"brick-run", Controls::brickRun, Controls::brickRunTicks, "5-7"},
     {"pulse-caps-stars", Controls::vineRoom, Controls::vineRoomTicks, "5-5"},
     {"pulse-caps", Controls::pulseCaps, Controls::pulseCapsTicks, "5-5"},
@@ -281,7 +282,8 @@ struct Options {
                         "forest-run, firebars, firebars-run, lava-tower, lava-tower-run, whirlpool, whirlpool-run, "
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
-                        "sand-spin, swing-path, swamp-ride, cloud-climb, brick-run, pulse-caps-stars, pulse-caps, "
+                        "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, brick-run, pulse-caps-stars, "
+                        "pulse-caps, "
                         "ice-fields, "
                         "spin-river, "
                         "spin-river-secret, sharks, "
@@ -471,7 +473,7 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
-                       "brick-run|pulse-"
+                       "eel-crossing|brick-run|pulse-"
                        "caps-stars|"
                        "pulse-caps|"
                        "ice-fields|"

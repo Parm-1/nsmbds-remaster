@@ -1126,6 +1126,22 @@ void Stage::place(const Course::Entrance *entry) {
                 break;
         }
     }
+    if (course->eelCourse() && !course->scrollPath.empty()) {
+        // PathScrollMarker selects point 1 at the saved checkpoint.
+        // On return from the bonus pipe, resume at the exit's X. A
+        // scroll reset to point zero would pull the swimmer through tiles.
+        bool retry = entry && course->checkpoint && entry->id == course->checkpoint->entry;
+        auto &path = course->scrollPath;
+        scroll.segment = retry ? course->retrySegment : 0;
+        cameraX = retry ? path[scroll.segment].x - 128 : std::max(course->left, at.x - 128);
+        cameraY = path.front().y - 96;
+        while (scroll.segment + 2 < path.size() && path[scroll.segment + 1].x <= cameraX + 128) {
+            ++scroll.segment;
+        }
+        scroll.x.pos = cameraX * unit;
+        scroll.y.pos = cameraY * unit;
+        scroll.select(path);
+    }
     if (roomRules.opening || (course->beachCourse() && course->goal)) {
         cameraY = course->top + course->height - 192;
     }
@@ -2250,7 +2266,7 @@ void Stage::advancePipe() {
                            : motion.ApproachTargetPosYWithOffset(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL, offset);
     player.x = motion.mPos.x;
     player.y = -motion.mPos.y;
-    if (!transit.destination && !course->scrollPath.empty()) {
+    if (!transit.destination && !course->scrollPath.empty() && !course->eelCourse()) {
         // The pipe starts the path when the camera centre reaches its first marker.
         cameraX = std::min(player.column(), course->scrollPath.front().x) - 128;
     }
@@ -2295,7 +2311,7 @@ void Stage::advancePipe() {
                 }
             }
         }
-        if (!course->scrollPath.empty()) {
+        if (!course->scrollPath.empty() && !course->eelCourse()) {
             // RiderStartedQuad attaches on the last exit step. The
             // first carry is on the first tick with player control.
             advanceLifts(cameraX, player.y);
@@ -2748,6 +2764,10 @@ void Stage::advanceCurrentSwitch(const Body &before) {
     bool pressed = switchContacts >= 2;
     if (pressed && switchContacts < 5 && ++switchContacts == 4) {
         currentPause = currentPauseTicks;
+    }
+    if (at.inverted) {
+        hitCeilingSwitch(before, at.x, at.y);
+        return;
     }
     auto &p = player;
     int x = at.x * unit;
@@ -7232,6 +7252,238 @@ Controls Controls::brickRun(unsigned tick) {
                                      {360, 1},
                                      {467, 1, true}};
     return sprint<inputs>(tick);
+}
+
+// World 4-3. Swim to the ceiling switch, then take the bonus
+// pipe for the last Star Coin. Split the replay at the switch
+// so both sections use byte indices.
+Controls Controls::eelCrossing(unsigned tick) {
+    static constexpr Run crossing[] = {{10, 1, true, 1}, {65, 1, false, 1},
+                                       {5, 1, true, 1},  {15, 1, false, 1},
+                                       {5, 1, true, 1},  {5, 1, false, 1},
+                                       {291, 1},         {11, 1, true},
+                                       {11, 1},          {121, 1, true},
+                                       {11, 1},          {11, 1, true},
+                                       {11, 1},          {77, 1, true},
+                                       {11, 0},          {11, 1, true},
+                                       {11, 1},          {165, 1, true},
+                                       {22, 1},          {11, 1, true},
+                                       {11, -1},         {11, 0, true},
+                                       {11, 0},          {187, 1, true},
+                                       {11, 1},          {11, 1, true},
+                                       {11, -1},         {11, 1, true},
+                                       {11, -1},         {11, 0, true},
+                                       {11, 1},          {110, 1, true},
+                                       {11, 1},          {11, 1, true},
+                                       {11, -1},         {11, 1, true},
+                                       {11, -1},         {11, 1, true},
+                                       {11, 1},          {33, 1, true},
+                                       {11, -1},         {154, 0, true},
+                                       {11, 1},          {11, 0, true},
+                                       {11, 0},          {11, 1, true},
+                                       {11, -1},         {33, 0, true},
+                                       {11, 1},          {98, 1, true},
+                                       {7, 1},           {14, 1, true},
+                                       {7, 1},           {21, 1, true},
+                                       {7, 1},           {84, 1, true},
+                                       {7, 1},           {7, -1, true},
+                                       {7, 0},           {35, 0, true},
+                                       {7, -1, true},    {14, 1, true},
+                                       {7, -1},          {35, 0},
+                                       {54, -1},         {10, -1, true},
+                                       {5, 1},           {15, -1, true},
+                                       {10, 0},          {5, -1, true},
+                                       {10, 0},          {5, 1, true},
+                                       {40, 1},          {14, -1},
+                                       {14, 1},          {21, 1, true},
+                                       {14, 1},          {7, 1, true},
+                                       {7, 1},           {7, 1, true},
+                                       {7, -1},          {28, 1, true},
+                                       {7, -1},          {21, 1, true},
+                                       {7, -1},          {28, 1, true},
+                                       {7, 1},           {28, 1, true},
+                                       {7, -1, true},    {30, 1, true},
+                                       {24, 1},          {156, 1, true},
+                                       {6, 1},           {6, -1, true},
+                                       {6, 0},           {6, 0, true},
+                                       {6, 0},           {42, 1, true},
+                                       {6, -1},          {240, 1, true},
+                                       {6, 1},           {6, 0, true},
+                                       {6, 1, true},     {8, 0},
+                                       {232, 1, true},   {8, -1},
+                                       {8, 1, true},     {8, 1},
+                                       {88, 1, true},    {8, 1},
+                                       {8, 1, true},     {8, -1},
+                                       {8, 0, true},     {8, 0},
+                                       {32, 0, true},    {32, 1},
+                                       {24, 1, true},    {8, -1},
+                                       {96, 1, true},    {8, 1},
+                                       {8, 1, true},     {8, -1},
+                                       {8, 0, true},     {8, 0},
+                                       {24, 0, true},    {32, 1, true},
+                                       {8, 1},           {56, 1, true},
+                                       {40, 1},          {8, 1, true},
+                                       {9, -1},          {9, 0, true},
+                                       {9, 0},           {18, 1, true},
+                                       {9, 1},           {18, 1, true},
+                                       {9, 1},           {144, 1, true},
+                                       {9, 1},           {27, 1, true},
+                                       {9, 1},           {135, 1, true},
+                                       {9, 1},           {18, 1, true},
+                                       {9, 1},           {9, -1, true},
+                                       {18, 1},          {9, -1, true},
+                                       {9, 1},           {9, 1, true},
+                                       {27, 1},          {45, 1, true},
+                                       {9, -1},          {45, 0, true},
+                                       {9, -1},          {63, 0, true},
+                                       {9, -1},          {18, 0, true},
+                                       {9, -1},          {18, -1, true},
+                                       {9, 1},           {9, 1, true},
+                                       {9, 1},           {45, 0, true},
+                                       {9, 0},           {72, 0, true},
+                                       {6, 1},           {6, 1, true},
+                                       {6, 1},           {12, 1, true},
+                                       {6, 1},           {6, 1, true},
+                                       {6, 1},           {18, 1, true},
+                                       {6, 1},           {6, -1, true},
+                                       {6, 1, true},     {6, 1}};
+    static constexpr Run bonus[] = {{8, -1, false, 1},
+                                    {48, 1, false, 1},
+                                    {96, 1, true, 1},
+                                    {8, 1, false, 1},
+                                    {8, -1, true, 1},
+                                    {228, 1, true, 1},
+                                    {70, 0},
+                                    {30, 1, false, 1},
+                                    {126, 0},
+                                    {70, 1},
+                                    {21, -1},
+                                    {21, -1, true},
+                                    {7, 1},
+                                    {7, -1, true},
+                                    {7, 1, true},
+                                    {14, -1, true},
+                                    {14, 0},
+                                    {7, 1},
+                                    {7, -1, true},
+                                    {14, 1},
+                                    {7, -1, true},
+                                    {35, 0, true},
+                                    {21, 1},
+                                    {42, 1, true},
+                                    {6, -1, true},
+                                    {12, 1},
+                                    {42, 0},
+                                    {18, 1},
+                                    {5, 1, true, -1},
+                                    {5, 0, false, -1},
+                                    {25, 1, false, -1},
+                                    {5, 1, true, -1},
+                                    {5, 1, false, -1},
+                                    {10, 0, true, -1},
+                                    {5, 0, false, -1},
+                                    {10, 1, true, -1},
+                                    {5, 1, false, -1},
+                                    {5, 1, true, -1},
+                                    {5, -1, false, -1},
+                                    {5, -1, true, -1},
+                                    {5, -1, false, -1},
+                                    {10, 0, true, -1},
+                                    {5, 1, false, -1},
+                                    {5, 1, true, -1},
+                                    {193, 0},
+                                    {126, 1, false, -1},
+                                    {90, 1, true, -1},
+                                    {9, 1, false, -1},
+                                    {18, 1, true, -1},
+                                    {9, 1, false, -1},
+                                    {27, 1, true, -1},
+                                    {9, 1, false, -1},
+                                    {72, 1, true, -1},
+                                    {18, 1, false, -1},
+                                    {18, 1, true, -1},
+                                    {9, 1, false, -1},
+                                    {9, 1, true, -1},
+                                    {9, -1, false, -1},
+                                    {32, 1, true},
+                                    {8, -1},
+                                    {8, 0, true},
+                                    {8, 1},
+                                    {8, -1, true},
+                                    {8, -1},
+                                    {16, 1, true},
+                                    {8, 1},
+                                    {16, 1, true},
+                                    {8, 1},
+                                    {24, 1, true},
+                                    {8, 1},
+                                    {136, 1, true},
+                                    {8, 1},
+                                    {8, 1, true},
+                                    {8, 1},
+                                    {8, -1, true},
+                                    {8, 0},
+                                    {192, 1, true},
+                                    {8, 1},
+                                    {8, -1, true},
+                                    {8, 0},
+                                    {32, 0, true},
+                                    {8, -1},
+                                    {56, 0, true},
+                                    {8, -1},
+                                    {16, 0, true},
+                                    {8, 0},
+                                    {70, 1, false, -1},
+                                    {21, 1, true, -1},
+                                    {7, 1, false, -1},
+                                    {35, 1, true, -1},
+                                    {7, 1, false, -1},
+                                    {14, 1, true, -1},
+                                    {7, 1, false, -1},
+                                    {7, 1, true, -1},
+                                    {7, -1, true, -1},
+                                    {12, 0},
+                                    {6, 0, true},
+                                    {6, 0},
+                                    {6, 1, true},
+                                    {6, 1},
+                                    {36, 1, true},
+                                    {6, 1},
+                                    {6, -1, true},
+                                    {180, 1, true},
+                                    {6, -1},
+                                    {18, 1, true},
+                                    {24, 0, false, -1},
+                                    {84, 1, true, -1},
+                                    {66, 1, false, -1},
+                                    {6, -1, true, -1},
+                                    {32, 0},
+                                    {24, 1},
+                                    {32, 0, true},
+                                    {8, -1},
+                                    {48, -1, true},
+                                    {8, -1},
+                                    {8, -1, true},
+                                    {6, 1, false, -1},
+                                    {18, 1, true, -1},
+                                    {6, 1, false, -1},
+                                    {78, 1, true, -1},
+                                    {6, 1, false, -1},
+                                    {24, 1, true, -1},
+                                    {6, -1, false, -1},
+                                    {6, 1, true, -1},
+                                    {234, 1},
+                                    {56, 1, true},
+                                    {7, 0},
+                                    {21, 1, true},
+                                    {28, -1},
+                                    {7, -1, true},
+                                    {7, 0},
+                                    {63, 1, true},
+                                    {7, 1},
+                                    {518, 1, true},
+                                    {12, 1}};
+    return tick < 4724 ? sprint<crossing>(tick) : sprint<bonus>(tick - 4724);
 }
 
 // World 4-2. Cross the seesaw mushrooms, grow both vines and

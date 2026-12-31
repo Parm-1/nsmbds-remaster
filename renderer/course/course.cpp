@@ -1084,12 +1084,18 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sharkAmbushes.push_back(x);
             }
         }
-        if (c.morayCourse() && address.area == 2 && !word(entry, 6) && (kind == 0xfb || kind == 0x5c)) {
+        if ((c.morayCourse() || c.eelCourse()) && address.area == 2 && !word(entry, 6) &&
+            (kind == 0xfb || kind == 0x5c)) {
             if (!morays) {
                 morays = std::make_shared<Course::MorayRoom>();
             }
             unsigned flags = dword(entry, 8);
-            if (kind == 0xfb) {
+            if (kind == 0xfb && c.eelCourse()) {
+                // Unbound giants swim left at constant speed. Unlike
+                // the World 8-3 pursuer, several can be alive at once.
+                require(flags == 0x10, "Unsupported crossing moray");
+                morays->eels.push_back({x, y + 32, false, true, false, true});
+            } else if (kind == 0xfb) {
                 require(flags == 0x10000, "Unsupported giant moray");
                 auto zone = spawnZone((flags >> 8) & 255, 0);
                 require(zone.has_value(), "Missing moray trigger");
@@ -1142,8 +1148,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.whirlpools.push_back({x + 8, y + 16, bool(dword(entry, 8))});
         }
         // ObjWakame uses an anchor four pixels below the tile.
-        if ((c.sharkCourse() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) && address.area == 2 &&
-            kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.sharkCourse() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse() || c.eelCourse()) &&
+            address.area == 2 && kind == 0x60 && !word(entry, 6) && !dword(entry, 8)) {
             c.kelp.push_back({x + 8, y + 20});
         }
         if ((c.ghostHouse() || c.ghostSideRoom() || c.ghostStairwell() || c.winterHouse() || c.graveyard()) &&
@@ -1394,12 +1400,13 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The remembered-start marker selects a later point on the
         // same path. Keep one copy even if the markers are out of order.
-        if (c.mushroomRun() && kind == 0xda && !word(entry, 6) && dword(entry, 8) == 0x1020101) {
+        if (kind == 0xda && !word(entry, 6) &&
+            ((c.mushroomRun() && dword(entry, 8) == 0x1020101) || (c.eelCourse() && dword(entry, 8) == 0x1000000))) {
             c.retrySegment = entry[11];
         }
         if (kind == 0xda && !word(entry, 6) &&
             (((c.skyLiftCourse() || c.mushroomRun()) && dword(entry, 8) == 0x20101) ||
-             (c.liftTower() && dword(entry, 8) == 0x20000))) {
+             (c.liftTower() && dword(entry, 8) == 0x20000) || (c.eelCourse() && dword(entry, 8) == 0x20100))) {
             // StartPathScroll selects a path by ID. Block 9 contains
             // progress markers, while blocks 10 and 12 drive the camera.
             auto paths = block(10);
@@ -1567,11 +1574,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (c.sewerRoom() && kind == 0x6b && word(entry, 6) < 256 && dword(entry, 8) == 0x2f000200) {
             c.waterSwitch = {{x, y, word(entry, 6)}};
         }
-        // The reef's repeatable blue switch clears an initially set
-        // current flag for the standard timed interval.
-        if (c.reefCourse() && address.area == 2 && kind == 0x6b && dword(entry, 8) == 0x1100 && word(entry, 6) &&
-            word(entry, 6) <= 16) {
-            c.waterSwitch = {{x, y, word(entry, 6)}};
+        // Both switches clear an initially set current flag for the
+        // standard timed interval. Bit zero mounts the cap upside down.
+        if (address.area == 2 && kind == 0x6b && word(entry, 6) && word(entry, 6) <= 16 &&
+            ((c.reefCourse() && dword(entry, 8) == 0x1100) || (c.eelCourse() && dword(entry, 8) == 0x1101))) {
+            c.waterSwitch = {{x, y, word(entry, 6)}, 0, bool(entry[8] & 1)};
         }
         // ScrollingQuadGrid sets both surface heights to zero on
         // creation of either sea layer. Resolve it once per view.
@@ -1864,14 +1871,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // WaterCurrent starts at the centre of a two-tile pipe rim.
         if (((c.beachCourse() && address.area == 2 && kind >= 0x30 &&
-              kind <= ((c.reefCourse() || c.morayCourse()) ? 0x33 : 0x31)) ||
+              kind <= ((c.reefCourse() || c.morayCourse() || c.eelCourse()) ? 0x33 : 0x31)) ||
              (cistern && kind == 0x32)) &&
             !dword(entry, 8)) {
             // CourseTableRecord::mCourseFlags enables the first group
             // of pipe jets on entry to the reef. Later switches are separate.
             unsigned event = word(entry, 6);
             if (!event || (cistern && event == 48) ||
-                (c.reefCourse() && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
+                ((c.reefCourse() || c.eelCourse()) && event <= 16 && (word(settings, 0x18) & (1u << (event - 1))))) {
                 static constexpr int dx[] = {16, 16, 32, 0}, dy[] = {0, 32, 16, 16};
                 auto direction = static_cast<Course::Current::Direction>(kind - 0x30);
                 c.currents.push_back({x + dx[direction], y + dy[direction], direction, std::uint8_t(event)});
@@ -2034,7 +2041,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     std::ranges::sort(c.bumpers, {}, &Course::Spawn::x);
     std::ranges::sort(c.sharkAmbushes);
     if (morays) {
-        require(morays->zone.right > morays->zone.left && morays->eels.size() <= 32, "Invalid moray room");
+        require((c.eelCourse() || morays->zone.right > morays->zone.left) && morays->eels.size() <= 32,
+                "Invalid moray room");
         sampleMorays(*morays);
         c.morays = std::move(morays);
     }

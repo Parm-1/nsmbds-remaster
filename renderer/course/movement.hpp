@@ -4154,6 +4154,8 @@ struct Controls {
     static Controls sandSpin(unsigned tick);
     static constexpr unsigned cloudClimbTicks = 3450;
     static Controls cloudClimb(unsigned tick);
+    static constexpr unsigned eelCrossingTicks = 9034;
+    static Controls eelCrossing(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
     static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;

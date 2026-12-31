@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **66 of 86**. The other 20 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **67 of 86**. The other 19 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -2197,6 +2197,20 @@ The replay crosses all four [seesaw mushroom](../../src/ov090/seesaw_mushroom.cp
 [CloudPlatform](../../src/ov060/cloud_platform.cpp) uses different heights for collision and drawing. The native simulation updates only the points underfoot and those still recovering. [Vulkan](../shaders/actor.vert) uses the same quadratic strip as snow, scaled to sixteen pixels per span. The [model cache](models.cpp) combines adjacent flat spans and skips the rod and hub assets used by World 6-B.
 
 The clear covers one path. Flying random blocks and scrolling cloud decorations are still missing. Mushroom contacts, timing and appearance need a direct comparison with DS gameplay.
+
+### World 4-3 morays
+
+Use `--play --course 4-3` for manual play. Press Down on the first pipe and tap Jump to swim. After the checkpoint, hit the blue ceiling switch from below to stop six currents. Enter the pipe below the row of coins before the switch resets. The bonus room has a separate current. Swim around the left side of the blocks to reach the third Star Coin, then press Up under the entrance pipe to return.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route eel-crossing --frames 9034
+build/linux/course/g3_course_tests --verify-eel-crossing "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-eel-crossing "$rom" --scale 4 --compact
+```
+
+The replay reaches the flag with all three Star Coins, 26 regular coins and no deaths. The [core tests](core_tests.cpp) check the five giant [morays](../../src/ov079/moray.cpp), four pipe transfers and a separate checkpoint retry. The camera resumes from the saved path point on retry and from the exit pipe after the bonus room.
+
+The [native collision code](moray.cpp) mirrors the player position into the same sampled skeleton used for World 8-3. The giants in this course swim left at constant speed. Their meshes reuse the existing Vulkan animation frames. The replay verifies one route. Enemy activation, camera timing and appearance still need comparison with DS gameplay.
 
 ### World 5-1 snow
 

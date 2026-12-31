@@ -248,6 +248,9 @@ struct Course {
     bool reefCourse() const {
         return address.world == 3 && address.course == 3;
     }
+    bool eelCourse() const {
+        return address.world == 4 && address.course == 3;
+    }
     bool whirlpoolCourse() const {
         return address.world == 6 && address.course == 5;
     }
@@ -256,7 +259,7 @@ struct Course {
     }
     bool beachCourse() const {
         return sharkCourse() || striderCourse() || jumpingFishCourse() || coastCourse() || reefCourse() ||
-               whirlpoolCourse() || morayCourse();
+               whirlpoolCourse() || morayCourse() || eelCourse();
     }
     static bool isNet(unsigned flags) {
         return (flags & 0x4000000) && flags >= 0x4000002;
@@ -744,7 +747,7 @@ struct Course {
     struct MorayRoom {
         struct Eel {
             int x, y;
-            bool ambush, left, patrol;
+            bool ambush, left, patrol, giant = false;
         };
         std::vector<Eel> eels;
         SpawnZone zone{};

@@ -703,6 +703,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for cloud-climb')
 
+eel_crossing = route('eel-crossing')
+assert eel_crossing == route('eel-crossing', '--course', '4-3')
+result = dict(player='680,240', coins='26', stomps='1', deaths='0', form='small', bonus_lives='0',
+              final_course='4-3', final_area='1', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='4', side_exits='0')
+check_course_result('eel-crossing', result)
+for key in result:
+    try:
+        check_course_result('eel-crossing', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for eel-crossing')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1055,6 +1067,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (swing_path, 0x9a03d9c2),
                        (swamp_ride, 0xaf47acc1),
                        (cloud_climb, 0xf5477cc6),
+                       (eel_crossing, 0xac9f03bb),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

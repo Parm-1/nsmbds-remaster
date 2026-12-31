@@ -1492,7 +1492,8 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
     // RefreshNodePositionsAfterDraw supplies six head contacts and
     // five tapered segments from the same skeleton as the visible mesh.
     constexpr unsigned head[] = {8, 10, 9, 11, 13, 12}, spine[] = {7, 2, 3, 4, 5, 6};
-    for (unsigned i = 0; i < room.chase.size(); ++i) {
+    bool giant = room.zone.right > room.zone.left || std::ranges::any_of(room.eels, &Course::MorayRoom::Eel::giant);
+    for (unsigned i = 0; giant && i < room.chase.size(); ++i) {
         Pose p(Pose::View::Flag);
         poseMoray(p, chase, i, true);
         auto point = [&](unsigned joint) {
@@ -1728,12 +1729,12 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 cloudPieces + 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) +
                     room->rightSigns.size() + room->surfaceJumpers.size() + room->spinyFishZones.size() +
                     !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
-                    room->bloopers.size() + room->pumpkins.size() + room->broozers.size() + room->boos.size() +
-                    room->ghostSideRoom() + room->kelp.size() + room->whirlpools.size() + room->walkers.size() +
-                    (room->walkerPipe ? 8 : 0) + room->koopas.size() + (room->maskedArena() ? 12 : 0) +
-                    (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
-                    room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
-                    12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
+                    room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
+                    room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
+                    room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
+                    (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
+                    room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
+                    room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
@@ -6408,6 +6409,13 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             using E = Stage::Moray;
             for (auto &e : stage.morays) {
                 float x = float(e.x) / Body::unit - view.x, y = float(e.y) / Body::unit - view.y;
+                if (e.clip == E::Chase) {
+                    if (x >= -244 && x <= 456 && y >= -100 && y <= 292) {
+                        auto &draw = visible.emplace_back(sea->clips[E::Chase][e.frame()]);
+                        draw.anchor = {x, y, 1, 0.41f};
+                    }
+                    continue;
+                }
                 if (x < -92 || x > 348 || y < -48 || y > 240) {
                     continue;
                 }

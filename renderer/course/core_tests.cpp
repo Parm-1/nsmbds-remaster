@@ -12757,6 +12757,81 @@ static Address cloudClimbRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static Address eelCrossingRoute(const Cartridge &cart) {
+    Level level(cart, {4, 3, 1});
+    CHECK(level.areas().size() == 4);
+    for (const auto &room : level.areas()) {
+        CHECK(room->eelCourse());
+        if (room->address.area == 1) {
+            CHECK(!room->morays && room->currents.empty());
+        } else if (room->scrollPath.empty()) {
+            CHECK(room->morays && room->morays->eels.size() == 2 && room->starCoins.size() == 1);
+            CHECK(room->currents.size() == 1 && room->currents[0].horizontal() && !room->currents[0].event);
+        } else {
+            CHECK(room->scrollPath.size() == 3 && room->retrySegment == 1);
+            CHECK(room->morays && room->morays->eels.size() == 16 && room->fish.size() == 21);
+            CHECK(std::ranges::count_if(room->morays->eels, &Course::MorayRoom::Eel::giant) == 5);
+            CHECK(room->currents.size() == 6 && room->waterSwitch && room->waterSwitch->inverted);
+            CHECK(
+                std::ranges::all_of(room->currents, [&](auto &jet) { return jet.event == room->waterSwitch->event; }));
+        }
+    }
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned giants = 0;
+    for (unsigned t = 1; t <= Controls::eelCrossingTicks; ++t) {
+        s.step(Controls::eelCrossing(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::eelCrossingTicks));
+        CHECK(s.atCheckpoint() == (t >= 3119));
+        CHECK(s.starCoinMask == (t < 2133 ? 0u : t < 3733 ? 1u : t < 5717 ? 3u : 7u));
+        CHECK(!s.pursuit.chasing);
+        for (auto &e : s.morays) {
+            if (e.clip == Stage::Moray::Chase) {
+                auto &at = s.room().morays->eels[e.index];
+                CHECK(e.left && at.giant && !e.cooldown);
+                CHECK(e.x == (at.x + 256 - int(e.age)) * Body::unit && e.y == at.y * Body::unit);
+                if (e.age == 1) {
+                    ++giants;
+                }
+            }
+        }
+        if (t == 4724) {
+            CHECK(s.currentPause == Stage::currentPauseTicks);
+        } else if (t == 5190) {
+            CHECK(s.currentPause == 74 && s.player.grounded);
+        } else if (t == 5315) {
+            CHECK(s.transfers == 2 && !s.currentPause && s.room().currents.size() == 1);
+        } else if (t == 5943) {
+            CHECK(s.transfers == 3 && !s.currentPause && s.camera().x == 2800 && s.camera().y == 320);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(giants == 5 && s.transfers == 4 && !s.sideExits && s.room().goal && !s.room().goal->secret);
+    CHECK(s.coins == 26 && s.stomps == 1 && s.player.column() == 680 && s.player.row() == 240);
+
+    // Stop swimming after the bonus pipe. Only the first Star Coin
+    // predates the checkpoint. Resume at path point one with live jets.
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && s.morays.empty());
+    for (unsigned t = 0; t < 6500; ++t) {
+        s.step(Controls::eelCrossing(t));
+        s.dirty.clear();
+    }
+    CHECK(s.starCoinMask == 7 && !s.deaths);
+    for (unsigned i = 0; i < 1450 && (!s.deaths || s.dying()); ++i) {
+        s.step({});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.player.column() == 1608 && s.player.row() == 432 && !s.currentPause);
+    CHECK(s.camera().x == 1600 && s.camera().y == 320);
+    return level.start().address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13451,6 +13526,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(swingRoute(cart));
     clears.push_back(swampRoute(cart));
     clears.push_back(cloudClimbRoute(cart));
+    clears.push_back(eelCrossingRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13486,7 +13562,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=12 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=13 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

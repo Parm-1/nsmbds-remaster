@@ -126,7 +126,8 @@ void Stage::advanceMorays(int left, int top) {
     int center = py - box.y;
     if (!q.chasing) {
         const auto &r = room.zone;
-        if (px >= r.left * unit && px <= r.right * unit && py >= r.top * unit && py <= r.bottom * unit) {
+        if (r.right > r.left && px >= r.left * unit && px <= r.right * unit && py >= r.top * unit &&
+            py <= r.bottom * unit) {
             q.x = room.home.x * unit + gMorayStartOffsetX[0];
             q.y = room.home.y * unit;
             q.chasing = true;
@@ -191,6 +192,15 @@ void Stage::advanceMorays(int left, int top) {
             if (at.x < left - 80 || at.x > left + 336 || at.y < top - 48 || at.y > top + 240) {
                 continue;
             }
+            if (at.giant) {
+                // The 2x2 object enters the spawn window one screen
+                // before the offset model. Never restart a passed eel.
+                if (at.x >= left - 32 && at.x <= left + 288) {
+                    morays.push_back({at.x * unit + gMorayStartOffsetX[1], at.y * unit, i, 0, 0, Moray::Chase, true});
+                    q.active |= 1u << i;
+                }
+                continue;
+            }
             if (!at.ambush && !at.patrol && !at.left) {
                 continue;
             }
@@ -202,6 +212,24 @@ void Stage::advanceMorays(int left, int top) {
     }
     std::erase_if(morays, [&](Moray &e) {
         auto &at = room.eels[e.index];
+        if (e.clip == Moray::Chase) {
+            // AdvanceChasePlayer adjusts velocity only when facing right.
+            // Mirror the player into the right-facing skeleton so both
+            // directions share the same sampled head and spine bounds.
+            if (e.x <= (left - 360) * unit) {
+                return true;
+            }
+            if (e.cooldown) {
+                --e.cooldown;
+            } else {
+                e.x += gMorayChaseVelocitySpeedKindZero[1];
+            }
+            if (!star && contact(room.chase[e.frame()], e.x - px, center - e.y, box) && hitHazard()) {
+                e.cooldown = 120;
+            }
+            ++e.age;
+            return false;
+        }
         if (at.y < top - 96 || at.y > top + 288 || e.x < (left - 192) * unit || e.x > (left + 448) * unit) {
             q.active &= ~(1u << e.index);
             return true;
