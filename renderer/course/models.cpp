@@ -1432,7 +1432,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
          columns = false, ledges = false, missiles = false, nets = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
-         hasTilt = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
+         hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
          railHall = false;
     bool swimming = false, hasRightSign = false, hasAngledCoins = false, hasCurrents = false;
@@ -1540,6 +1540,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasWhomps |= !room->whomps.empty() || room->whompPatrol.has_value();
             hasSkewers |= !room->skewers.empty();
             hasTilt |= room->tiltPlatform.has_value();
+            for (auto pivot : room->islets) {
+                hasTilt |= pivot.wide;
+                hasIslets |= !pivot.wide;
+            }
             hasLogs |= !room->rollingLogs.empty();
             unsigned flames = 0;
             for (auto bar : room->firebars) {
@@ -1602,9 +1606,10 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + room->rollingLogs.size() +
-                    bool(room->poison) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
-                    room->ironBalls.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
+                    flames + room->skewers.size() + 2 * room->tiltPlatform.has_value() + 2 * room->islets.size() +
+                    room->rollingLogs.size() + bool(room->poison) +
+                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
+                    5 * room->wheels.size() + room->jumpBoard.has_value() +
                     (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
                     room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
                     room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
@@ -3011,6 +3016,14 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         auto data = unpack(cart.file(FILE_ENEMY_DOKU_TEXANIM1_NSBTX).subspan(4));
         Cache::uploadWave(gpu, Cache::waveFrames(data, false), 24, WaveTexture::poisonBase);
         poison = cache.wave(poisonWave, {}, WaveTexture::poisonBase);
+    }
+    if (hasIslets) {
+        Model model(gpu, cart.file(FILE_ENEMY_BALANCEA_NSBMD), 0, 0x7800, 0x1ac0);
+        Pose pose(Pose::View::Front);
+        pose.send(0x13, 0);
+        model.shape(pose, 0, 0, 0);
+        balanceIslet = cache.append(pose, 2.f);
+        balanceIslet.rotateZ = true;
     }
     if (hasTilt) {
         Model deck(gpu, cart.file(FILE_ENEMY_W_RIFT_NSBMD), 0, 0x15400, 0x6100);
@@ -4620,14 +4633,27 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         hidden = age < door.opening;
     }
+    auto drawDeck = [&](int cx, int cy, const TiltPlatform &deck, bool wide) {
+        float x = float(cx) - float(view.x);
+        float y = float(cy) - float(view.y) - deck.offset / float(Body::unit);
+        if (wide) {
+            visible.emplace_back(tiltChain).anchor = {x, y + 4, 1, 0.66f};
+        }
+        auto &draw = visible.emplace_back(wide ? tiltDeck : balanceIslet);
+        draw.anchor = {x, y, 1, 0.65f};
+        draw.turn = deck.turn;
+    };
+    for (size_t i = stage.firstIslet; i < stage.lastIslet; ++i) {
+        auto [x, y, wide] = stage.room().islets[i];
+        const auto &deck = stage.islets[i].deck;
+        int margin = wide ? 112 : 64;
+        if (std::abs(x - int(view.x) - 128) <= 128 + margin && y - int(view.y) - (deck.offset >> 12) <= 192 + margin) {
+            drawDeck(x, y, deck, wide);
+        }
+    }
     if (stage.hasEncounter()) {
         if (auto pivot = stage.room().tiltPlatform) {
-            float x = float(pivot->x) - float(view.x);
-            float y = float(pivot->y) - float(view.y) - stage.tilt.offset / float(Body::unit);
-            visible.emplace_back(tiltChain).anchor = {x, y + 4, 1, 0.66f};
-            auto &draw = visible.emplace_back(tiltDeck);
-            draw.anchor = {x, y, 1, 0.65f};
-            draw.turn = stage.tilt.turn;
+            drawDeck(pivot->x, pivot->y, stage.tilt, true);
         }
         if (auto &boss = stage.boss; boss.phase != TowerBoss::Absent && boss.phase != TowerBoss::Gone) {
             auto draw = boss.masked ? maskedBoss->pose(boss) : arena->pose(boss);

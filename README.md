@@ -24,7 +24,7 @@ Both options share the goal of keeping every part of the original image visible 
 
 ### Standalone port coverage
 
-**43 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and six in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 43 courses remain unverified.
+**44 of 86 main-world course slots have a verified clear.** The linked replay clears seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and seven in World 8. After the [World 3 Tower](renderer/course/README.md#world-3-tower-climbing-nets), it reaches the [3-3 beach flag](renderer/course/README.md#world-3-3-underwater-entrance), takes the normal [Ghost House exit](renderer/course/README.md#ghost-house-exits) and defeats Cheepskipper. In World 5 the route goes from the snowfields through the ice cave, Tower and ice hills to the Ghost House, then across the moving mushrooms in 5-4 to Petey Piranha in the castle. [Print the course order](renderer/course/README.md#normal-course-order) without a ROM or GPU. Both World 3 Ghost House exits count toward the same slot. The other 42 courses remain unverified.
 
 Start the [World 5 Ghost House](renderer/course/README.md#world-5-ghost-house) with `--play --course 5-8` or press Enter after 5-3. Lure the Broozers into punching through the bricks, climb the stairwell and ride the lift to the normal exit. Watch from the entrance with `--route manor --frames 4945` or replay the first 26 clears with `--route manor-run --frames 105504`. The separate `shaft` replay begins inside the second area and reaches the secret flag.
 
@@ -46,7 +46,7 @@ In [World 6-3](renderer/course/README.md#world-6-3-rolling-logs), take the pipes
 
 [World 6 Castle](renderer/course/README.md#world-6-castle-monty-tank) follows 6-6. Start with `--play --course 6-11` to cross the lava, climb the shaft and fight Monty Tank. The `tank-castle` replay collects the second Star Coin and the key. The linked replay reaches the same ending from World 1-1 in 167,330 ticks.
 
-[World 8’s first castle](renderer/course/README.md#world-8-first-castle) is the latest verified clear. Use `--play --course 8-11` to ride the switch platforms, swing over lava and face Dry Bowser. The `dry-castle-run` replay starts in World 1-1 and clears 43 courses in 194,633 ticks with 35 Star Coins.
+[World 8-5](renderer/course/README.md#world-8-5-balancing-platforms) is the latest verified clear. Use `--play --course 8-5` to cross the lava or `--play --route balance` to watch all three Star Coin pickups. The `balance-run` replay starts in World 1-1 and clears 44 courses in 197,003 ticks with 38 Star Coins.
 
 For [World 8-2](renderer/course/README.md#world-8-2-cistern), use `--play --course 8-2` to swim through the caves, trigger timed water switches and cross the floating barrels. The `cistern-run` replay reaches the flag from World 1-1 in 174,804 ticks with 31 Star Coins. It takes the normal exit without collecting the Star Coins in 8-2.
 
@@ -249,6 +249,8 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`scuttle-run`](renderer/course/README.md#world-8-4-scuttlebugs) | World 1-1 through 42 native clears | 190,272 |
 | [`dry-castle`](renderer/course/README.md#world-8-first-castle) | World 8 first castle through the Dry Bowser bridge switch | 4,361 |
 | [`dry-castle-run`](renderer/course/README.md#world-8-first-castle) | World 1-1 through 43 native clears | 194,633 |
+| [`balance`](renderer/course/README.md#world-8-5-balancing-platforms) | World 8-5 with all three Star Coins and the flag | 2,370 |
+| [`balance-run`](renderer/course/README.md#world-8-5-balancing-platforms) | World 1-1 through 44 native clears | 197,003 |
 | [`shaft`](renderer/course/README.md#world-5-ghost-house-lifts) | World 5 Ghost House alternate lift to the secret flag | 2,786 |
 | [`glide`](renderer/course/README.md#world-5-3-ice-hills) | World 5-3 through the normal flag | 2,312 |
 | [`glide-run`](renderer/course/README.md#world-5-3-ice-hills) | World 1-1 through 25 native clears | 100,560 |

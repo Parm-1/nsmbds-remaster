@@ -380,7 +380,7 @@ struct Controls {
                tick == firebarsRunTicks || tick == lavaTowerRunTicks || tick == whirlpoolRunTicks ||
                tick == spinCliffsRunTicks || tick == tankRunTicks || tick == graveyardRunTicks ||
                tick == cisternRunTicks || tick == crusherTowerRunTicks || tick == morayRunTicks ||
-               tick == scuttleRunTicks;
+               tick == scuttleRunTicks || tick == dryCastleRunTicks;
     }
     // World 2-2. Stomp the cloud rider, then cross the cannon and both
     // rocking mushrooms. Release the controls on the pole.
@@ -3466,6 +3466,25 @@ struct Controls {
     static Controls dryCastleRun(unsigned tick) {
         return tick < scuttleRunTicks ? scuttleRun(tick) : dryCastle(tick - scuttleRunTicks);
     }
+    // World 8-5. Take all three Star Coins over the tipping platforms,
+    // then enter the right-hand pipe and reach the flag.
+    static constexpr unsigned balanceTicks = 2370, balanceRunTicks = dryCastleRunTicks + balanceTicks;
+    static Controls balance(unsigned tick) {
+        static constexpr Run inputs[] = {
+            {48, 1},       {56, 1, true}, {8, 1},        {32, 1, true},  {8, 1},         {8, 1, true}, {24, 1},
+            {32, 1, true}, {8, 1},        {8, 1, true},  {40, 1},        {56, 1, true},  {8, 1},       {24, 1, true},
+            {56, 1},       {8, 1, true},  {40, 1},       {4, -1, true},  {52, -1},       {8, 1},       {4, 1, true},
+            {8, 1},        {16, 1, true}, {8, -1},       {116, 1, true}, {8, 1},         {8, 1, true}, {32, 1},
+            {16, 1, true}, {40, 1},       {56, 1, true}, {4, 1},         {4, -1, true},  {16, 1},      {48, 1, true},
+            {4, -1},       {4, -1, true}, {20, -1},      {68, 1, true},  {24, -1, true}, {20, 0},      {8, -1, true},
+            {16, 1},       {4, -1, true}, {48, 1, true}, {8, 1},         {96, 1, true},  {8, 1},       {16, 1, true},
+            {48, 1},       {64, 1, true}, {8, 1},        {16, 1, true},  {32, 1},        {8, 1, true}, {24, 1},
+            {40, 1, true}, {8, 1},        {8, 1, true},  {8, -1, true},  {40, -1},       {343, 1},     {57, 1, true}};
+        return sprint<inputs>(tick);
+    }
+    static Controls balanceRun(unsigned tick) {
+        return tick < dryCastleRunTicks ? dryCastleRun(tick) : balance(tick - dryCastleRunTicks);
+    }
     static Controls morayRun(unsigned tick) {
         return tick < crusherTowerRunTicks ? crusherTowerRun(tick) : moray(tick - crusherTowerRunTicks);
     }
@@ -4191,10 +4210,11 @@ struct Koopa {
 };
 
 struct StarCoin {
-    enum class Phase { Spin, Rise, Hold, Fall };
+    enum class Phase : unsigned char { Spin, Rise, Hold, Fall };
     Course::StarCoin spawn;
     int y, vy = 0; // fixed12, positive down
     Phase phase = Phase::Spin;
+    bool shellContact = false;
     unsigned turn = 0, hold = 0;
 };
 
@@ -4285,7 +4305,15 @@ struct TiltPlatform {
     int offset = 0, velocity = 0, force = 0;
     static constexpr int half = 100;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
-    void advance(bool occupied, int delta);
+    void advance(bool occupied, int delta, bool wide = false);
+};
+
+struct Islet {
+    static constexpr int half = 36, rise = 38, limit = 0x2a00;
+    TiltPlatform deck{};
+    int previousOffset = 0, previousAngle = 0;
+    std::array<std::int16_t, 2> previousTurn{Body::unit, 0};
+    void advance(bool wide, bool occupied, int delta);
 };
 
 struct TowerBoss {
@@ -4767,6 +4795,8 @@ class Stage {
     bool riding = false;
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
+    void advanceIslets(int viewX, const Body &before);
+    bool landOnIslet(Body &body, int oldX, int oldY, std::int16_t &angle) const;
     void advanceTilt(const Body &before);
     void advanceLogs(const Body &before);
     void firePlantShot(int x, int y);
@@ -4939,12 +4969,14 @@ class Stage {
     void replace(int x, int y, std::uint16_t tile);
     void spawn(Course::ViewOrigin);
     bool treetopsBeat() const;
-    bool walkOnMushroom(Body &, std::int16_t &);
+    bool walkOnPlatform(Body &, std::int16_t &);
 
 public:
     Body player;
     TowerBoss boss;
     TiltPlatform tilt;
+    std::vector<Islet> islets;
+    size_t firstIslet = 0, lastIslet = 0;
     std::vector<RollingLog> rollingLogs;
     CastleBoss castle;
     SandWorm worm;

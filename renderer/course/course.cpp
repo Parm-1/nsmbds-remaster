@@ -575,6 +575,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.koopas.clear();
     c.goal.reset();
     c.towerBoss.reset();
+    c.islets.clear();
     c.tiltPlatform.reset();
     c.bridge.reset();
     auto spawnZone = [&](unsigned id, int altitude) -> std::optional<Course::SpawnZone> {
@@ -1145,6 +1146,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.blockCourse() && (settings == 0x1100 || settings == 0x1010)) ||
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 (c.ironHall() && (settings == 0x10000000 || settings == 0x10001000)) ||
+                (c.balanceHall() && settings == 0x10000000u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
@@ -1414,7 +1416,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // The first castle has a fixed surface and unlinked ropes.
         // Other worlds can move the surface with events and switches.
-        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall() || rails) &&
+        if (((address.world == 1 && address.course == 8) || c.lavaArena() || c.tankHall() || rails ||
+             c.balanceHall()) &&
             !word(entry, 6)) {
             unsigned settings = dword(entry, 8);
             if (kind == 0xea && settings == ((c.lavaArena() || c.tankHall()) ? 0u : 0x1f0000u)) {
@@ -1446,6 +1449,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         bool tiltArena = address.world == 6 && address.course == 9 && address.area == 2;
+        // WRift and BalanceA use different model origins and rider lines.
+        if (c.balanceHall() && (kind == 0x49 || kind == 0x4a) && !word(entry, 6) && !dword(entry, 8)) {
+            bool wide = kind == 0x49;
+            c.islets.push_back({x + (wide ? 96 : 32), y + (wide ? 0 : 32), wide});
+        }
         if ((tiltArena || c.lavaArena()) && kind == 0x49 && !word(entry, 6) && dword(entry, 8) == 2) {
             c.tiltPlatform = Course::Spawn{x + 96, y};
         }
@@ -1616,6 +1624,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             "Missing barrel surface or switch");
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
+    std::ranges::sort(c.islets, {}, &Course::Islet::x);
     std::ranges::sort(c.heightMushrooms, {}, &Course::Mushroom::x);
     if (!c.scrollPath.empty()) {
         // A forward-only camera crosses each activation edge once.

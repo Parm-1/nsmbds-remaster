@@ -111,6 +111,7 @@ enum PlatformMask : std::uint16_t {
     hasHeightMushroom = 1u << 10,
     hasTilt = 1u << 11,
     hasLogs = 1u << 12,
+    hasIslets = 1u << 13,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -405,7 +406,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.zones = !course->entranceZones.empty();
     roomRules.ledges = bool(course->hangTracks);
     roomRules.treetops = course->treetopsCourse();
-    roomRules.capWalkers = roomRules.treetops || !course->heightMushrooms.empty();
+    roomRules.capWalkers = !course->islets.empty() || roomRules.treetops || !course->heightMushrooms.empty();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
@@ -701,6 +702,8 @@ void Stage::place(const Course::Entrance *entry) {
         }
     }
     cloud = {};
+    islets.assign(course->islets.size(), {});
+    firstIslet = lastIslet = 0;
     rollingLogs.assign(course->rollingLogs.size(), {});
     plants.clear();
     plants.reserve(course->pipePlants.size());
@@ -782,7 +785,7 @@ void Stage::place(const Course::Entrance *entry) {
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
         (!hoppers.empty() ? hasBlockhopper : noPlatforms) | (course->snow ? hasSnow : noPlatforms) |
         (!heightMushrooms.empty() ? hasHeightMushroom : noPlatforms) | (course->tiltPlatform ? hasTilt : noPlatforms) |
-        (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
+        (!islets.empty() ? hasIslets : noPlatforms) | (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
     roomRules.mushroomPlatforms =
@@ -822,10 +825,11 @@ void Stage::place(const Course::Entrance *entry) {
     for (auto coin : course->starCoins) {
         if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
             starCoins.push_back({coin, coin.y * unit});
-            // Cover the inclusive reach of either form. This interval
+            // Cover either player form and a kicked shell. This interval
             // spans at most two bands, even at a fractional player X.
             constexpr int reach = gStarCoinColliderParams.halfWidth +
-                                  std::max(gPowerBoundsRectRow0.halfWidth, gPowerBoundsRectRows1256.halfWidth);
+                                  std::max({gPowerBoundsRectRow0.halfWidth, gPowerBoundsRectRows1256.halfWidth,
+                                            gKoopaTroopaColliderParams.halfWidth});
             static_assert(!gStarCoinColliderParams.x && !gPowerBoundsRectRow0.x && !gPowerBoundsRectRows1256.x);
             static_assert(2 * reach < 128 * unit && reach % unit == 0);
             starCoinBands |= pickupBand(coin.x - reach / unit) | pickupBand(coin.x + reach / unit);
@@ -2233,9 +2237,9 @@ void Stage::advanceWalker(Walker &e) {
         if (e.turn) {
             e.vx = 0;
         }
-        if (roomRules.treetops) {
-            walkOnMushroom(e, e.groundAngle);
-            if (treetopsBeat() && e.grounded) {
+        if (roomRules.treetops || !islets.empty()) {
+            walkOnPlatform(e, e.groundAngle);
+            if (roomRules.treetops && treetopsBeat() && e.grounded) {
                 e.vy = -2 * unit;
             }
         } else {
@@ -6841,7 +6845,8 @@ void Stage::advanceHeightMushrooms(int viewX) {
     }
 }
 
-bool Stage::walkOnMushroom(Body &b, std::int16_t &angle) {
+bool Stage::walkOnPlatform(Body &b, std::int16_t &angle) {
+    int oldX = b.x, oldY = b.y;
     // Project scalar walking speed using the last contact angle, even
     // on the first airborne step. Tile walls can still reverse the walker.
     int v = b.vx;
@@ -6858,6 +6863,9 @@ bool Stage::walkOnMushroom(Body &b, std::int16_t &angle) {
     }
     if (b.grounded || b.vy < 0) {
         return false;
+    }
+    if (!islets.empty()) {
+        return landOnIslet(b, oldX, oldY, angle);
     }
     for (auto &m : activeHeightMushrooms()) {
         if (landOnHeight(m, m.previousTop, b, angle)) {
@@ -6985,14 +6993,14 @@ void Stage::advanceShaftLift(const Body &before) {
 
 // WRift samples rider weight after advancing each spring. Only the
 // player contributes torque. Course Y points down, offset points up.
-void TiltPlatform::advance(bool occupied, int delta) {
+void TiltPlatform::advance(bool occupied, int delta, bool wide) {
     auto decay = [](int &speed, int &value, int step) {
         speed -= speed >> 5;
         if (std::abs(speed) < step) {
             value -= std::clamp(value, -step, step);
         }
     };
-    constexpr int limit = gWRiftTiltAngleLimits[2];
+    const int limit = gWRiftTiltAngleLimits[wide ? 0 : 2];
     speed = std::clamp(speed + acceleration, -127, 127);
     decay(speed, angle, 8);
     angle = std::clamp(angle + speed, -limit, limit);
@@ -7059,6 +7067,112 @@ void Stage::advanceLogs(const Body &before) {
     // the wave origin. This is fatal even for a powered-up player.
     if (course->poison && p.y >= (*course->poison + 8) * unit) {
         die();
+    }
+}
+
+// BalanceA integrates the previous angular speed before sampling the
+// player. At the stop the angle locks and the fall starts next tick.
+void Islet::advance(bool wide, bool occupied, int delta) {
+    auto &d = deck;
+    previousAngle = d.angle;
+    previousTurn = d.turn;
+    previousOffset = d.offset;
+    if (wide) {
+        d.advance(occupied, delta >> 12, true);
+    } else if (std::abs(d.angle) == limit) {
+        d.velocity = std::max(-0x2000, d.velocity - 0x300);
+        d.offset += d.velocity;
+    } else {
+        d.angle = std::clamp(d.angle + d.speed, -limit, limit);
+        d.turn = turnAt(d.angle);
+        if (occupied) {
+            d.speed = std::clamp(d.speed + std::clamp(delta >> 13, -64, 64), -96, 96);
+        }
+    }
+}
+
+namespace {
+int isletContact(Course::Islet pivot, int offset, int angle, std::array<std::int16_t, 2> turn, const Body &body,
+                 int oldX, int oldY) {
+    int half = pivot.wide ? TiltPlatform::half : Islet::half;
+    int rise = pivot.wide ? 0 : Islet::rise;
+    auto [c, s] = turn;
+    Line line{pivot.x * unit - half * c - rise * s, pivot.y * unit - offset + half * s - rise * c, 2 * half * c,
+              2 * half * s, angle};
+    return snap(line, body, oldX, oldY);
+}
+
+void carryOnIslet(Course::Islet pivot, const TiltPlatform &d, Body &body, int along) {
+    int distance = along - (pivot.wide ? TiltPlatform::half : Islet::half) * unit;
+    int rise = pivot.wide ? 0 : Islet::rise;
+    auto [c, s] = d.turn;
+    body.x = pivot.x * unit + scaled(distance, c) - rise * s;
+    body.y = pivot.y * unit - d.offset - scaled(distance, s) - rise * c;
+    body.grounded = true;
+    body.vy = 0;
+}
+} // namespace
+
+// Enemies sample the same pre-step line and are carried by its new
+// transform. Only group 1 riders contribute torque to either model.
+bool Stage::landOnIslet(Body &body, int oldX, int oldY, std::int16_t &angle) const {
+    for (size_t i = firstIslet; i < lastIslet; ++i) {
+        auto pivot = course->islets[i];
+        if (std::abs(body.x - pivot.x * unit) > TiltPlatform::half * unit) {
+            continue;
+        }
+        const auto &m = islets[i];
+        int along = isletContact(pivot, m.previousOffset, m.previousAngle, m.previousTurn, body, oldX, oldY);
+        if (along >= 0) {
+            carryOnIslet(pivot, m.deck, body, along);
+            angle = m.deck.angle;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Stage::advanceIslets(int viewX, const Body &before) {
+    // Sorted pivots include a full deck half-width beyond the spawn margin.
+    const auto &pivots = course->islets;
+    int left = viewX - 192, right = viewX + 256 + 192;
+    while (firstIslet && pivots[firstIslet - 1].x >= left) {
+        --firstIslet;
+    }
+    while (firstIslet < pivots.size() && pivots[firstIslet].x < left) {
+        islets[firstIslet++] = {};
+    }
+    while (lastIslet && pivots[lastIslet - 1].x > right) {
+        islets[--lastIslet] = {};
+    }
+    while (lastIslet < pivots.size() && pivots[lastIslet].x <= right) {
+        ++lastIslet;
+    }
+    auto &p = player;
+    for (size_t i = firstIslet; i < lastIslet; ++i) {
+        auto pivot = pivots[i];
+        auto &m = islets[i];
+        auto &d = m.deck;
+        if (d.offset < -256 * unit) {
+            continue;
+        }
+        int delta = pivot.x * unit - p.x;
+        int along = riding || p.vy < 0 || std::abs(delta) > TiltPlatform::half * unit
+                        ? -1
+                        : isletContact(pivot, d.offset, d.angle, d.turn, p, before.x, before.y);
+        if (along < 0 && !d.speed && !d.angle && !d.offset && !d.velocity && !d.force && !d.acceleration &&
+            !m.previousAngle && !m.previousOffset) {
+            continue;
+        }
+        m.advance(pivot.wide, along >= 0, delta);
+        if (along >= 0) {
+            carryOnIslet(pivot, d, p, along);
+            riding = true;
+            boardAngle = d.angle;
+            floorShape = boardShape(boardAngle);
+            p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+            groundTimer = 0;
+        }
     }
 }
 
@@ -8262,13 +8376,13 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     b.vx = scaled(b.vx, slopeSteps[shape].cosine);
                 }
             }
-            if (roomRules.capWalkers && !winged) {
+            if (roomRules.capWalkers && (!winged || !islets.empty())) {
                 if (roomRules.treetops && k.phase == Phase::Walk && old.grounded && treetopsBeat()) {
                     b = old;
                     b.vx = 0;
                     k.dance = 14;
                 } else {
-                    onCap = walkOnMushroom(b, k.capAngle);
+                    onCap = walkOnPlatform(b, k.capAngle);
                     if (k.dance && !--k.dance) {
                         b.vx = gGroundVelocityXByDirection[k.direction < 0];
                     }
@@ -8316,7 +8430,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     if (roomRules.capWalkers) {
                         b.vx = 0;
                         b.vy = 0x300;
-                        walkOnMushroom(b, k.capAngle);
+                        walkOnPlatform(b, k.capAngle);
                         b.vy = 0x300;
                     }
                 }
@@ -8334,6 +8448,23 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             }
         } else {
             k.direction = b.vx < 0 ? -1 : 1;
+            // StartSlideFromStriker assigns the player's slot.
+            // StarCoin::ReactToEnemyContact requires that owner, so a walking or
+            // resting Koopa must never trigger the pickup.
+            if (!k.buzzy && (starCoinBands & pickupBand(b.column()))) {
+                for (auto &coin : starCoins) {
+                    auto &s = coin.spawn;
+                    if (coin.phase != StarCoin::Phase::Spin || coin.shellContact || s.behind) {
+                        continue;
+                    }
+                    auto target = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
+                    if (std::abs(b.x + box.x - (s.x * unit + target.x)) <= box.halfWidth + target.halfWidth &&
+                        std::abs(b.y - box.y - (coin.y - target.y)) <= box.halfHeight + target.halfHeight) {
+                        coin.shellContact = true;
+                        ++movingCoins;
+                    }
+                }
+            }
             std::erase_if(enemies, [&](const Body &enemy) {
                 return std::abs(b.x - enemy.x) < 15 * unit && std::abs(b.y - enemy.y) < 16 * unit;
             });
@@ -8795,24 +8926,28 @@ void Stage::updateStarCoins() {
     advanceAndErase(starCoins, [&](StarCoin &coin) {
         auto &s = coin.spawn;
         if (coin.phase == Phase::Spin) {
-            if (s.behind != net.behind) {
-                return false;
-            }
-            // Both coin types have the same horizontal reach. Test
-            // that first, before selecting either vertical collider.
-            static_assert(gStarCoinRaisedColliderParams.x == gStarCoinColliderParams.x &&
-                          gStarCoinRaisedColliderParams.halfWidth == gStarCoinColliderParams.halfWidth);
-            int dx = player.x + body.x - (s.x * unit + gStarCoinColliderParams.x);
-            if (std::abs(dx) > gStarCoinColliderParams.halfWidth + body.halfWidth) {
-                return false;
-            }
-            auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
-            int dy = player.y - body.y - (coin.y - box.y);
-            if (std::abs(dy) > box.halfHeight + body.halfHeight) {
-                return false;
+            if (coin.shellContact) {
+                coin.shellContact = false;
+            } else {
+                if (s.behind != net.behind) {
+                    return false;
+                }
+                // Both coin types have the same horizontal reach. Test
+                // that first, before selecting either vertical collider.
+                static_assert(gStarCoinRaisedColliderParams.x == gStarCoinColliderParams.x &&
+                              gStarCoinRaisedColliderParams.halfWidth == gStarCoinColliderParams.halfWidth);
+                int dx = player.x + body.x - (s.x * unit + gStarCoinColliderParams.x);
+                if (std::abs(dx) > gStarCoinColliderParams.halfWidth + body.halfWidth) {
+                    return false;
+                }
+                auto box = s.raised ? gStarCoinRaisedColliderParams : gStarCoinColliderParams;
+                int dy = player.y - body.y - (coin.y - box.y);
+                if (std::abs(dy) > box.halfHeight + body.halfHeight) {
+                    return false;
+                }
+                ++movingCoins;
             }
             starCoinMask |= gStarCoinBitByIndex[s.index];
-            ++movingCoins;
             coin.turn = spinningTurn;
             coin.phase = Phase::Rise;
             coin.vy = -0x3800;
@@ -10538,6 +10673,9 @@ void Stage::step(Controls input) {
             if (deathTicks) {
                 return;
             }
+        }
+        if (platforms & hasIslets) {
+            advanceIslets(old.x, before);
         }
         if (platforms & hasTilt) {
             advanceTilt(before);

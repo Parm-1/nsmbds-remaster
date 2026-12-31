@@ -101,7 +101,7 @@ class Models {
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{}, shaftLift{};
     std::array<g3::Actor, 2> ironBalls{};
     std::array<g3::Actor, 4> firebar{};
-    g3::Actor skewer{}, tiltDeck{}, tiltChain{}, rollingLog{}, poison{};
+    g3::Actor skewer{}, tiltDeck{}, tiltChain{}, balanceIslet{}, rollingLog{}, poison{};
     using WhompPoses = std::array<g3::Actor, Whomp::poseCount + WhompPatrol::walkFrames>;
     std::unique_ptr<WhompPoses> whomp;
     g3::Actor swingSpan{};
