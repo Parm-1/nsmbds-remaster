@@ -4152,6 +4152,8 @@ struct Controls {
     static Controls vineRoom(unsigned tick);
     static constexpr unsigned sandSpinTicks = 2971;
     static Controls sandSpin(unsigned tick);
+    static constexpr unsigned cloudClimbTicks = 3450;
+    static Controls cloudClimb(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
     static Controls swampRide(unsigned tick);
     static constexpr unsigned swingPathTicks = 3771;
@@ -4702,6 +4704,15 @@ struct SpikedEnemy {
     int segmentX(int i) const;
     int segmentY(int i) const;
     int turn(int i) const;
+};
+
+// CloudPlatform uses two extra control points for the rounded ends.
+// Store positive sink distances from the resting surface in fixed12.
+struct CloudPlatform {
+    static constexpr unsigned maxSpans = 34;
+    std::array<int, maxSpans + 2> floor{}, draw{};
+    std::uint64_t changed = 0;
+    bool advance(const Course::CloudSpan &, Body &, const Body &before, bool diving);
 };
 
 struct SwingPlatform {
@@ -5546,7 +5557,7 @@ class Stage {
         bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1;
         bool pushRight, timedTerrain, rightStop, skewers, icy, canCrouch, housePatrols, bulletSources, conveyors,
             ledges, chute, zones, climbable;
-        std::uint16_t movingPlatforms;
+        std::uint32_t movingPlatforms;
     } roomRules{};
     bool enterPassage(Controls);
     bool enterZone();
@@ -6112,6 +6123,7 @@ public:
     std::vector<CloudRider> clouds;
     std::vector<Seesaw> seesaws;
     std::vector<SwingPlatform> swings;
+    std::vector<CloudPlatform> cloudPlatforms;
     std::vector<RockingMushroom> mushrooms;
     std::vector<RideHeightMushroom> heightMushrooms;
     auto activeHeightMushrooms() const {

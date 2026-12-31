@@ -245,6 +245,11 @@ class Models {
         std::array<g3::Actor, 4> caps{};
     };
     std::unique_ptr<SwingMeshes> swingMeshes;
+    struct CloudMeshes {
+        std::array<g3::Actor, CloudPlatform::maxSpans - 1> flat{};
+        std::array<g3::Actor, 3> bent{};
+    };
+    std::unique_ptr<CloudMeshes> cloudMeshes;
     std::array<std::array<g3::Actor, 8>, 2> platforms{};
     std::array<g3::Actor, 30> flag[2];
     std::array<g3::Actor, 15> checkpoint{};

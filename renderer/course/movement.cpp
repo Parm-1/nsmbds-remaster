@@ -96,7 +96,7 @@ constexpr int unit = Body::unit;
 constexpr int tileSize = 16 * unit;
 // The set of platform types is fixed at room entry. Keep it in a
 // single load for the player step, including offscreen spawns.
-enum PlatformMask : std::uint16_t {
+enum PlatformMask : std::uint32_t {
     noPlatforms = 0,
     hasShaftLift = 1u << 0,
     hasSeesaw = 1u << 1,
@@ -114,6 +114,7 @@ enum PlatformMask : std::uint16_t {
     hasIslets = 1u << 13,
     hasSnake = 1u << 14,
     hasPulse = 1u << 15,
+    hasCloudPlatform = 1u << 16,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -412,8 +413,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.zones = !course->entranceZones.empty();
     roomRules.ledges = bool(course->hangTracks);
     roomRules.treetops = course->treetopsCourse();
-    roomRules.capWalkers =
-        !course->islets.empty() || roomRules.treetops || !course->heightMushrooms.empty() || !course->pulses.empty();
+    roomRules.capWalkers = course->seesawCourse() || !course->islets.empty() || roomRules.treetops ||
+                           !course->heightMushrooms.empty() || !course->pulses.empty();
     roomRules.nets = course->netTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
@@ -612,7 +613,7 @@ void Stage::place(const Course::Entrance *entry) {
     facing = 1;
     hanging = false;
     net = {};
-    net.vine = course->pulseCourse() || course->vineRoom();
+    net.vine = course->hasVine();
     roomRules.climbable = net.vine || roomRules.nets;
     netKoopas.assign(course->netKoopas.size(), {});
     for (const auto &spark : course->sparks) {
@@ -793,6 +794,7 @@ void Stage::place(const Course::Entrance *entry) {
         bubbles.push_back({spawn});
     }
     riding = false;
+    cloudPlatforms.assign(course->cloudSpans.size(), {});
     swings.assign(course->swings.size(), {});
     seesaws.clear();
     seesaws.reserve(course->seesaws.size());
@@ -829,6 +831,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.movingPlatforms =
         (!course->snake.cells.empty() ? hasSnake : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
         (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
+        (!cloudPlatforms.empty() ? hasCloudPlatform : noPlatforms) |
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
         (!ropes.empty() ? hasRope : noPlatforms) | (!course->lifts.empty() ? hasLift : noPlatforms) |
         (!wheels.empty() ? hasWheel : noPlatforms) | (!squares.empty() ? hasSquareLift : noPlatforms) |
@@ -838,8 +841,8 @@ void Stage::place(const Course::Entrance *entry) {
         (!rollingLogs.empty() || course->poison ? hasLogs : noPlatforms);
     // Models may be resident for the entire replay. Skip whole groups
     // of draws based on this room's spawns, including delayed ones.
-    roomRules.mushroomPlatforms = !swings.empty() || !pulleys.empty() || !springs.empty() || !mushrooms.empty() ||
-                                  !heightMushrooms.empty() || !course->pulses.empty();
+    roomRules.mushroomPlatforms = !cloudPlatforms.empty() || !swings.empty() || !pulleys.empty() || !springs.empty() ||
+                                  !mushrooms.empty() || !heightMushrooms.empty() || !course->pulses.empty();
     // Cache adjacent room-specific draws together. Keep live projectiles,
     // spawned coins and emerging ghosts independent of the room's spawns.
     roomRules.pipeModels = course->bellows || !course->cannons.empty();
@@ -1065,6 +1068,11 @@ void Stage::place(const Course::Entrance *entry) {
             cameraX = at.x - 128;
             cameraY = at.y - 96;
         }
+    } else if (entry && course->seesawCourse() && entry->y < course->top) {
+        cameraX = at.x - 128;
+        cameraY = course->top;
+        player.grounded = false;
+        entranceStep = false;
     } else if (entry && course->graveyard() && entry->y < course->top) {
         cameraX = entry->cameraOrigin.x;
         cameraY = entry->cameraOrigin.y;
@@ -2310,6 +2318,11 @@ bool Stage::enterZone() {
     const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
     const int y = player.y - box.y;
     for (auto &zone : course->entranceZones) {
+        // EntranceCollider::TryStartOnPlayerContact rejects a plain
+        // jump through the top of a pea-plant entrance.
+        if (zone.climbing && !net.active) {
+            continue;
+        }
         if (player.x <= zone.left * unit - box.halfWidth || player.x >= zone.right * unit + box.halfWidth ||
             y <= zone.top * unit - box.halfHeight || y >= zone.bottom * unit + box.halfHeight) {
             continue;
@@ -2362,7 +2375,7 @@ void Stage::transfer() {
     }
     bool swap = transit.swapScreens, bottom = transit.fromBottom;
     place(transit.exit);
-    if (changeRoom && (slideDrop || course->brickCave())) {
+    if (changeRoom && (slideDrop || course->brickCave() || course->seesawCourse())) {
         transit.wait = transit.timing(*course).open;
     } else if ((swap || changeRoom) && transit.mouth != Pipe::None) {
         transit.swapScreens = swap;
@@ -7221,6 +7234,145 @@ Controls Controls::brickRun(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4-2. Cross the seesaw mushrooms, grow both vines and
+// return through the pipe with all three Star Coins.
+Controls Controls::cloudClimb(unsigned tick) {
+    static constexpr Run inputs[] = {{54, 1, true},
+                                     {6, 1},
+                                     {6, 1, true},
+                                     {54, 1},
+                                     {84, 1, true},
+                                     {6, 1},
+                                     {66, 1, true},
+                                     {6, 1},
+                                     {12, 1, true},
+                                     {42, 1},
+                                     {78, 1, true},
+                                     {6, 1},
+                                     {42, 1, true},
+                                     {6, 0},
+                                     {6, 1},
+                                     {72, 1, true},
+                                     {6, 1},
+                                     {36, 1, true},
+                                     {6, 1},
+                                     {18, 1, true},
+                                     {48, 1},
+                                     {30, 1, true},
+                                     {3, 1},
+                                     {3, 1, true},
+                                     {12, 1},
+                                     {59, 1, true},
+                                     {4, 1},
+                                     {16, 1, true},
+                                     {4, -1, true},
+                                     {4, -1},
+                                     {4, 1},
+                                     {4, -1},
+                                     {4, 1, true},
+                                     {4, 1},
+                                     {8, 1, true},
+                                     {4, 1},
+                                     {4, 1, true},
+                                     {24, 0},
+                                     {8, -1},
+                                     {4, 1},
+                                     {16, 0},
+                                     {4, 1},
+                                     {78, 1, true},
+                                     {6, 1},
+                                     {6, 1, true},
+                                     {48, 1},
+                                     {48, 1, true},
+                                     {6, 1},
+                                     {12, 1, true},
+                                     {42, 1},
+                                     {6, 1, true},
+                                     {78, 1},
+                                     {18, 1, true},
+                                     {12, 1},
+                                     {6, 1, true},
+                                     {4, 1},
+                                     {24, 1, true},
+                                     {24, -1},
+                                     {23, 1},
+                                     {5, 1, true},
+                                     {10, 1},
+                                     {5, 0, true},
+                                     {30, -1},
+                                     {6, 0},
+                                     {9, -1},
+                                     {21, -1, true},
+                                     {15, 0, true},
+                                     {9, 1},
+                                     {3, -1, true},
+                                     {3, 1, true},
+                                     {9, 0, true},
+                                     {6, -1, true},
+                                     {12, 0, true},
+                                     {3, -1},
+                                     {3, 0, true},
+                                     {3, 1},
+                                     {25, 1, false, -1},
+                                     {25, -1, true, -1},
+                                     {5, 0, true, -1},
+                                     {65, 1, true, -1},
+                                     {5, 1, false, -1},
+                                     {192, 0},
+                                     {4, 1},
+                                     {28, 1, true},
+                                     {4, 1},
+                                     {12, 1, true},
+                                     {8, 1},
+                                     {10, 1, false, -1},
+                                     {35, -1, false, -1},
+                                     {5, -1, true, -1},
+                                     {5, 0, true, -1},
+                                     {20, -1, true, -1},
+                                     {10, 1, true, -1},
+                                     {5, 1, false, -1},
+                                     {10, 1, true, -1},
+                                     {5, -1, true, -1},
+                                     {10, -1, false, -1},
+                                     {5, 1, true, -1},
+                                     {10, -1, true, -1},
+                                     {5, -1, false, -1},
+                                     {5, 1, false, -1},
+                                     {146, 0, false, -1},
+                                     {5, -1},
+                                     {25, -1, true},
+                                     {5, -1},
+                                     {15, -1, true},
+                                     {10, 0, true},
+                                     {5, 1},
+                                     {12, -1, false, 1},
+                                     {36, 1, false, 1},
+                                     {6, 1, true, 1},
+                                     {54, 1, false, 1},
+                                     {42, -1, true, 1},
+                                     {6, -1, false, 1},
+                                     {6, 1, false, 1},
+                                     {118, 0},
+                                     {120, 1},
+                                     {72, 1, true},
+                                     {8, -1},
+                                     {16, 1, true},
+                                     {24, -1},
+                                     {24, 1},
+                                     {32, 0, true},
+                                     {32, 1},
+                                     {16, -1, true},
+                                     {16, 0},
+                                     {8, 1},
+                                     {48, 1, true},
+                                     {8, 1},
+                                     {16, 1, true},
+                                     {16, 1},
+                                     {504, 1, true},
+                                     {10, 1}};
+    return sprint<inputs>(tick);
+}
+
 // World 4-1. Ride across the poison, collect all three Star Coins
 // and use a ground pound to accelerate the crossing.
 Controls Controls::swampRide(unsigned tick) {
@@ -7517,6 +7669,30 @@ void Stage::advanceHeightMushrooms(int viewX) {
     }
 }
 
+// SeesawMushroom::RefreshLinesAtAngle uses a central line and two
+// independently angled lips. Distances are measured from each line's left end.
+static Line seesawLine(const SwingPlatform &s, int half, int side) {
+    auto [c, sn] = turnAt(s.angle);
+    Line line{s.x - half * c - 62 * sn, s.y + half * sn - 62 * c, 2 * half * c, 2 * half * sn, s.angle};
+    if (side) {
+        if (side > 0) {
+            line.left += line.dx;
+            line.top -= line.dy;
+        }
+        if (side * s.angle >= -0x1800) {
+            line.angle -= side * 0x12e4;
+        }
+        auto [cosine, sine] = turnAt(line.angle);
+        line.dx = scaled(0x14330, cosine);
+        line.dy = scaled(0x14330, sine);
+        if (side < 0) {
+            line.left -= line.dx;
+            line.top += line.dy;
+        }
+    }
+    return line;
+}
+
 bool Stage::walkOnPlatform(Body &b, std::int16_t &angle) {
     int oldX = b.x, oldY = b.y;
     // Project scalar walking speed using the last contact angle, even
@@ -7542,6 +7718,24 @@ bool Stage::walkOnPlatform(Body &b, std::int16_t &angle) {
     if (!course->pulses.empty() && landOnPulse(*course, ticks, b, angle)) {
         b.vy = 0;
         return true;
+    }
+    for (std::size_t i = 0; i < swings.size(); ++i) {
+        auto &s = swings[i];
+        auto &at = course->swings[i];
+        if (!s.direction || !at.mushroom || std::abs(b.x - s.x) > 128 * unit) {
+            continue;
+        }
+        for (int side : {0, 1, -1}) {
+            auto line = seesawLine(s, 14 + 16 * at.widthIndex(), side);
+            int rise;
+            if (projectSloped(line, b, rise)) {
+                b.y = line.top - rise;
+                b.grounded = true;
+                b.vy = 0;
+                angle = line.angle;
+                return true;
+            }
+        }
     }
     for (auto &m : activeHeightMushrooms()) {
         if (landOnHeight(m, m.previousTop, b, angle)) {
@@ -8311,6 +8505,53 @@ void SwingPlatform::advance(const Course::Swing &at, const Body *rider, Controls
     }
 }
 
+bool CloudPlatform::advance(const Course::CloudSpan &at, Body &p, const Body &before, bool diving) {
+    // CloudPlatform::InitPoints shortens only the two collision ends.
+    int offset = p.x - (at.x - 8) * unit;
+    unsigned segment = 0;
+    int fraction = 0;
+    auto surface = [&] { return at.y * unit + floor[segment] + scaled(floor[segment + 1] - floor[segment], fraction); };
+    bool contact = false;
+    if (p.vy >= 0 && offset >= 4 * unit && offset < int(at.spans * 16 + 12) * unit) {
+        segment = unsigned(offset) / tileSize;
+        int dx = offset % tileSize;
+        fraction = !segment ? (dx - 4 * unit) / 12 : segment == at.spans ? dx / 12 : dx / 16;
+        int top = surface();
+        contact = before.y <= top + unit && p.y >= top - unit && (!p.grounded || p.y > top);
+    }
+    // Only visit the footprint and points that are still recovering.
+    // The regular player's four floor targets sink ten pixels. The two
+    // visual control points sink five, with a slower response.
+    std::uint64_t footprint = contact ? (15ull << segment) >> 1 : 0;
+    footprint &= (1ull << (at.spans + 2)) - 1;
+    auto pending = changed | footprint;
+    changed = 0;
+    for (; pending; pending &= pending - 1) {
+        unsigned i = std::countr_zero(pending);
+        auto approach = [diving](int &value, int target, int shift, int step, int limit) {
+            if (value < target) {
+                value = diving
+                            ? target
+                            : std::min(target,
+                                       value + std::min(limit, ((target - value + (1 << shift) - 1) >> shift) + step));
+            } else {
+                value = std::max(target, value - std::min(limit, ((value - target) >> (shift + 1)) + step));
+            }
+        };
+        approach(floor[i], (footprint >> i & 1) ? 10 * unit : 0, 2, 0x200, 4 * unit);
+        approach(draw[i], contact && i - segment < 2 ? 5 * unit : 0, 3, 0x100, 2 * unit);
+        if (floor[i] || draw[i]) {
+            changed |= 1ull << i;
+        }
+    }
+    if (contact) {
+        p.y = surface();
+        p.grounded = true;
+        p.vy = 2 * unit;
+    }
+    return contact;
+}
+
 void Stage::advanceSwings(const Body &before, Controls input) {
     auto view = viewOrigin();
     auto &p = player;
@@ -8376,15 +8617,26 @@ void Stage::advanceSwings(const Body &before, Controls input) {
             }
             continue;
         }
-        auto surface = [&]() -> Line {
-            auto [c, sn] = turnAt(s.angle);
-            int half = 14 + 16 * at.widthIndex();
-            return {s.x - half * c - 62 * sn, s.y + half * sn - 62 * c, 2 * half * c, 2 * half * sn, s.angle};
-        };
-        int d = riding || line.grip || p.vy < 0 ? -1 : snap(surface(), p, before.x, before.y);
+        int half = 14 + 16 * at.widthIndex();
+        int d = -1, side = 0;
+        if (!riding && !line.grip && p.vy >= 0 && std::abs(p.x - s.x) <= 128 * unit) {
+            d = snap(seesawLine(s, half, 0), p, before.x, before.y);
+            if (d < 0 && course->seesawCourse()) {
+                for (int edge : {1, -1}) {
+                    d = snap(seesawLine(s, half, edge), p, before.x, before.y);
+                    if (d >= 0) {
+                        side = edge;
+                        break;
+                    }
+                }
+            }
+        }
+        if (d < 0 && !s.occupied && !s.angle && !s.speed) {
+            continue;
+        }
         s.advance(at, d < 0 ? nullptr : &p, input);
         if (d >= 0) {
-            auto line = surface();
+            auto line = seesawLine(s, half, side);
             auto [c, sn] = turnAt(line.angle);
             p.x = line.left + scaled(d, c);
             p.y = line.top - scaled(d, sn);
@@ -9816,7 +10068,7 @@ void Stage::strike(int x, int y, unsigned info) {
             result = course->terrain.cells[y >> 16][x >> 16];
             break;
         case CONTENT_GROW_TILE_TRAIL:
-            if (!isBrick || !course->pulseCourse() || net.tip > net.stop) {
+            if (!isBrick || !net.vine || net.tip > net.stop) {
                 return;
             }
             net.vineX = (column >> 12) + 8;
@@ -12368,6 +12620,16 @@ void Stage::step(Controls input) {
         }
         if (platforms & hasTilt) {
             advanceTilt(before);
+        }
+        if (platforms & hasCloudPlatform) {
+            for (std::size_t i = 0; i < cloudPlatforms.size(); ++i) {
+                if (cloudPlatforms[i].advance(course->cloudSpans[i], p, before, diving)) {
+                    riding = true;
+                    boardAngle = 0;
+                    floorShape = flat;
+                    groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+                }
+            }
         }
         if (platforms & hasSeesaw) {
             advanceBoards(old.x, before.x, before.y);

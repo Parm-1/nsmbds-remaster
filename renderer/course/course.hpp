@@ -119,8 +119,17 @@ struct Course {
     bool liftArena() const {
         return address.world == 5 && address.course == 9 && address.area == 2;
     }
+    bool seesawCourse() const {
+        return address.world == 4 && address.course == 2 && address.area == 1;
+    }
+    bool cloudSteps() const {
+        return address.world == 4 && address.course == 2 && address.area == 2;
+    }
+    bool hasVine() const {
+        return pulseCourse() || seesawCourse() || vineRoom();
+    }
     bool vineRoom() const {
-        return address.world == 5 && address.course == 5 && address.area == 2;
+        return cloudSteps() || (address.world == 5 && address.course == 5 && address.area == 2);
     }
     bool pulseCourse() const {
         return address.world == 5 && address.course == 5 && address.area == 1;
@@ -289,29 +298,30 @@ struct Course {
         return address.world == 8 && address.course == 11 && address.area == 2;
     }
     bool usesCameraLead() const {
-        return swingCourse() || openingCourse() || firstDesertCourse() || cloudCourse() || duneCourse() ||
-               blockCourse() || skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() || batteryHall() ||
-               mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() || ghostSideRoom() ||
-               ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() || snowCourse() ||
-               frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() || brickCourse() ||
-               winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() ||
-               spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || eruptionCourse() || graveyard() || swampCourse() || scuttleCourse() || peteyRoom() ||
-               liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
-               netArena() || (sewerCourse() && address.area == 1 && goal);
+        return swingCourse() || seesawCourse() || openingCourse() || firstDesertCourse() || cloudCourse() ||
+               duneCourse() || blockCourse() || skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() ||
+               batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() ||
+               ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() ||
+               snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() ||
+               brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
+               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
+               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || swampCourse() ||
+               scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() ||
+               snakeTower() || finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
     }
     bool usesWalkingBounds() const {
-        return swingCourse() || duneCourse() || blockCourse() || skyLiftCourse() || secondTower() || ironHall() ||
-               batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() || ghostHouse() ||
-               ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() || skipperRoom() ||
-               snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() || iceFields() ||
-               brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() || firebarCourse() ||
-               spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() || balanceHall() ||
-               brothersCourse() || eruptionCourse() || graveyard() || swampCourse() || scuttleCourse() ||
-               spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
+        return swingCourse() || seesawCourse() || duneCourse() || blockCourse() || skyLiftCourse() || secondTower() ||
+               ironHall() || batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || pipeMaze() ||
+               ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() ||
+               skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
+               iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
+               firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
+               balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || swampCourse() ||
+               scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -321,7 +331,7 @@ struct Course {
     struct EntranceZone {
         int left, top, right, bottom;
         unsigned area, entry;
-        bool immediate;
+        bool immediate, climbing;
     };
     std::vector<EntranceZone> entranceZones;
     struct SideExit {
@@ -484,6 +494,11 @@ struct Course {
         }
     };
     std::vector<Swing> swings;
+    struct CloudSpan {
+        int x, y;
+        unsigned spans;
+    };
+    std::vector<CloudSpan> cloudSpans;
     void prepareSwingTracks();
     std::vector<Spawn> seesaws, launchers, whomps, posts;
     struct BoneSpawn {

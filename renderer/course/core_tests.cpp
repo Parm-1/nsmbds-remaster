@@ -12659,6 +12659,104 @@ static Address swampRoute(const Cartridge &cart) {
     return room.address;
 }
 
+static void cloudSurfaces() {
+    constexpr int u = Body::unit;
+    // The collision line extends four pixels beyond the visible ends.
+    // Check both truncated edge segments on the widest possible cloud.
+    Course::CloudSpan at{32, 64, CloudPlatform::maxSpans};
+    for (int x : {28, 96, 579}) {
+        CloudPlatform cloud;
+        Body before{x * u, 63 * u};
+        Body p{x * u, 65 * u, 0, 2 * u};
+        CHECK(cloud.advance(at, p, before, false));
+        CHECK(p.grounded && p.y == 64 * u + 0x2a00);
+        CHECK(std::ranges::max(cloud.draw) == 0xb00);
+        CHECK(std::popcount(cloud.changed) == (x == 96 ? 4 : 3));
+        p.vy = -u;
+        for (unsigned i = 0; i < 64; ++i) {
+            CHECK(!cloud.advance(at, p, before, false));
+        }
+        CHECK(!cloud.changed && !std::ranges::max(cloud.floor) && !std::ranges::max(cloud.draw));
+        p = {x * u, 67 * u, 0, 4 * u};
+        CHECK(cloud.advance(at, p, before, true));
+        CHECK(p.y == 74 * u && std::ranges::max(cloud.draw) == 5 * u);
+    }
+    for (int x : {27, 580}) {
+        CloudPlatform cloud;
+        Body p{x * u, 65 * u, 0, 2 * u};
+        CHECK(!cloud.advance(at, p, Body{x * u, 63 * u}, false) && !cloud.changed);
+    }
+}
+
+static Address cloudClimbRoute(const Cartridge &cart) {
+    Level level(cart, {4, 2, 1});
+    auto &room = level.start();
+    CHECK(room.seesawCourse() && room.swings.size() == 19 && room.koopas.size() == 11 && room.ring);
+    CHECK(room.entranceZones.size() == 1 && room.entranceZones.front().climbing);
+    CHECK(level.areas().size() == 2);
+    auto &upper = *level.areas().back();
+    CHECK(upper.cloudSteps() && upper.cloudSpans.size() == 5 && upper.passages.size() == 1);
+    CHECK(upper.entranceZones.size() == 1 && !upper.entranceZones.front().climbing);
+    CHECK(std::ranges::any_of(upper.cloudSpans, [](auto &at) { return at.x == 240 && at.spans == 34; }));
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    unsigned widths = 0;
+    for (unsigned t = 1; t <= Controls::cloudClimbTicks; ++t) {
+        s.step(Controls::cloudClimb(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::cloudClimbTicks));
+        CHECK(s.atCheckpoint() == (t >= 757));
+        CHECK(s.starCoinMask == (t < 695 ? 0u : t < 882 ? 1u : t < 2197 ? 3u : 7u));
+        CHECK(s.room().cloudSteps() == (t >= 1604 && t < 2492));
+        for (std::size_t i = 0; i < s.swings.size(); ++i) {
+            if (s.swings[i].occupied) {
+                widths |= 1u << room.swings[i].widthIndex();
+            }
+        }
+        if (t == 1026) {
+            CHECK(s.ring.active());
+        } else if (t == 1476 || t == 1848) {
+            CHECK(s.net.tip == (t == 1476 ? 608 : 304));
+        } else if (t == 1560 || t == 2040) {
+            CHECK(s.net.active && s.net.vine);
+        } else if (t == 1604) {
+            CHECK(s.net.entrance == 155 && s.sideExits == 1 && s.cloudPlatforms.size() == 5);
+        } else if (t == 1827) {
+            auto &cloud = s.cloudPlatforms.front();
+            CHECK(s.onBoard() && std::ranges::max(cloud.floor) == 0x2a00 && std::ranges::max(cloud.draw) == 0xb00);
+        } else if (t == 2041) {
+            CHECK(std::ranges::none_of(s.cloudPlatforms, [](auto &cloud) { return cloud.changed; }));
+        } else if (t == 2492) {
+            CHECK(s.transfers == 1 && s.cloudPlatforms.empty() && !s.player.grounded);
+            CHECK(s.player.column() == 3848 && s.player.row() == 528);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(widths == 15 && s.sideExits == 1 && s.transfers == 1 && room.goal && !room.goal->secret);
+    CHECK(s.coins == 29 && !s.stomps && s.player.column() == 5096 && s.player.row() == 736);
+    s.restart();
+    CHECK(!s.atCheckpoint() && !s.starCoinMask && !s.net.active && !s.net.tip);
+    CHECK(room.terrain.cells[38][220] == 0x56 && upper.terrain.cells[19][24] == 0x56);
+    CHECK(!room.terrain.cells[36][220] && !upper.terrain.cells[17][24]);
+    // Missing the next jump after the second Star Coin must restore
+    // the first coin only, with the upper room's pipe and vine reset.
+    for (unsigned t = 0; t < 892; ++t) {
+        s.step(Controls::cloudClimb(t));
+        s.dirty.clear();
+    }
+    CHECK(s.starCoinMask == 3);
+    for (unsigned i = 0; i < 305 && (!s.deaths || s.dying()); ++i) {
+        s.step({1, true});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.player.column() == 2008 && s.player.row() == 720);
+    return room.address;
+}
+
 static Address brickRoute(const Cartridge &cart) {
     Level level(cart, {5, 7, 1});
     CHECK(level.areas().size() == 3);
@@ -13352,6 +13450,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(tornadoRoute(cart));
     clears.push_back(swingRoute(cart));
     clears.push_back(swampRoute(cart));
+    clears.push_back(cloudClimbRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
     clears.push_back(iceFieldsRoute(cart));
@@ -13387,7 +13486,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=11 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=12 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -14825,6 +14924,7 @@ int main(int argc, char **argv) {
         }
         return help ? 0 : 2;
     }
+    cloudSurfaces();
     pulseSurfaces();
     const auto progression = normalCourseOrder();
     CHECK(progression.size() == 49);

@@ -2862,6 +2862,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool sandSpin = mode == "--verify-sand-spin";
     bool swingPath = mode == "--verify-swing-path";
     bool swampRide = mode == "--verify-swamp-ride";
+    bool cloudClimb = mode == "--verify-cloud-climb";
     bool brickRun = mode == "--verify-brick-run";
     bool vineRoom = mode == "--verify-pulse-caps-stars";
     bool pulseCaps = mode == "--verify-pulse-caps";
@@ -2994,10 +2995,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = swingPath || swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver ||
-                    sharks || striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate ||
-                    shaft || reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute ||
-                    oasis || wheels || blocks || drift || iron || shore;
+    bool isolated = swingPath || cloudClimb || swampRide || sandSpin || brickRun || vineRoom || pulseCaps ||
+                    iceFields || spinRiver || sharks || striders || jumpingFish || pipeMaze || warp ||
+                    (mirror && !rescueRun) || iceGate || shaft || reserve || (treetops && !treetopsRun) || hall ||
+                    walls || desert || cloud || chute || oasis || wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3022,11 +3023,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                                !fenceRun
                            ? 6u
                        : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun) ? 5u
-                       : swampRide                                                                                 ? 4u
+                       : cloudClimb || swampRide                                                                   ? 4u
                        : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                ? 3u
                        : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron)     ? 2u
                                                                                                                    : 1u,
                        swingPath                                ? 8u
+                       : cloudClimb                             ? 2u
                        : sandSpin || brickRun                   ? 7u
                        : vineRoom                               ? 5u
                        : pulseCaps                              ? 5u
@@ -3354,6 +3356,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     if (swingPath) {
         ticks = Controls::swingPathTicks;
         controls = Controls::swingPath;
+    } else if (cloudClimb) {
+        ticks = Controls::cloudClimbTicks;
+        controls = Controls::cloudClimb;
     } else if (swampRide) {
         ticks = Controls::swampRideTicks;
         controls = Controls::swampRide;
@@ -3507,6 +3512,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
         CHECK(stage.starCoinMask == 0 && stage.coins == 59 && stage.stomps == 4);
         CHECK(stage.player.column() == 7368 && stage.player.row() == 752);
+    } else if (cloudClimb) {
+        CHECK(stage.cleared() && stage.room().seesawCourse() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 1 && stage.sideExits == 1);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 29 && stage.stomps == 0);
+        CHECK(stage.player.column() == 5096 && stage.player.row() == 736);
     } else if (swampRide) {
         CHECK(stage.cleared() && stage.room().viewId == 0 && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && !stage.transfers && !stage.sideExits);
@@ -4225,6 +4235,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-sand-spin",
     "--verify-swing-path",
     "--verify-swamp-ride",
+    "--verify-cloud-climb",
     "--verify-brick-run",
     "--verify-pulse-caps-stars",
     "--verify-pulse-caps",

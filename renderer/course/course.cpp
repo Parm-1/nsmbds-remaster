@@ -491,6 +491,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.walkerPipe.reset();
     c.seesaws.clear();
     c.swings.clear();
+    c.cloudSpans.clear();
     c.mushrooms.clear();
     c.heightMushrooms.clear();
     c.pulses.clear();
@@ -839,7 +840,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         }
         // Overhead EntranceColliders and their return zones
         // sit outside the actor filter. Width and height are stored minus one.
-        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.pulseCourse() || c.vineRoom()) &&
+        if (((address.world == 8 && address.course == 1) || c.volcanoShaft() || c.hasVine()) &&
             word(entry, 0) == 0x9b && !word(entry, 6)) {
             auto param = dword(entry, 8);
             unsigned target = (param >> 20) & 15;
@@ -847,7 +848,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             int bottom = y + 16 * (1 + int((param >> 4) & 15));
             if ((address.area == 1 && target == 2 && bottom <= c.top) ||
                 (address.area == 2 && target == 1 && y >= c.top + c.height)) {
-                c.entranceZones.push_back({x, y, right, bottom, target, param & 15, bool(param & 0xf000000)});
+                c.entranceZones.push_back(
+                    {x, y, right, bottom, target, param & 15, bool(param & 0xf000000), ((param >> 16) & 3) == 1});
             }
             continue;
         }
@@ -869,6 +871,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         unsigned kind = word(entry, 0);
+        // CloudPlatform's first control point lies eight pixels left of
+        // the sprite. The wide landing cloud begins outside the view.
+        if (kind == 0x143 && c.cloudSteps() && !word(entry, 6) && dword(entry, 8) <= 15) {
+            c.cloudSpans.push_back({x, y, 4 + 2 * dword(entry, 8)});
+            continue;
+        }
         // EntranceCollider sits below the submerged view. A type 10
         // arrival drops directly into the lower chamber without a pipe.
         if (kind == 0x9b && c.whirlpoolCourse() && y == c.top + c.height + 16 && x >= c.left && x < c.left + c.width &&
@@ -1774,7 +1782,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
             }
         }
-        if (c.swingCourse() && !word(entry, 6) && (kind == 0xe9 || kind == 0xee)) {
+        if (!word(entry, 6) && ((c.swingCourse() && (kind == 0xe9 || kind == 0xee)) ||
+                                (c.seesawCourse() && kind == 0xee && !(dword(entry, 8) & ~0x31u)))) {
             c.swings.push_back({{x, y}, dword(entry, 8), kind == 0xee, {}});
         }
         // A checkpoint detects a change in sign along its selected axis.
@@ -1985,9 +1994,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.pulseCourse() || c.vineRoom() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
-        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
-        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        c.hasVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() ||
+        c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
+        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
@@ -2345,7 +2354,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     bakePipes(t, [this](unsigned id) { return file(id); }, writer.used);
 
-    if (!c.swings.empty()) {
+    if (c.swingCourse() && !c.swings.empty()) {
         c.prepareSwingTracks();
     }
     // Each patrol follows one fixed strip. Resolve both probes once
@@ -2408,12 +2417,18 @@ void Level::preloadNext(const Cartridge &cart, unsigned count) {
     }
 }
 
+// A return pipe can lead to a free drop above the view. Keep
+// ordinary standing entrances unavailable to unrelated pipe pairs.
+static bool plainPipeExit(const Course &room, const Course::Entrance &entry) {
+    return !entry.type && (room.brickCave() || (room.seesawCourse() && entry.y < room.top));
+}
+
 Course *Level::destination(unsigned area, unsigned id, bool door) const {
     for (auto &room : rooms) {
         if (room->address.area == area) {
             auto entry = room->find(id);
             if (entry && entry->view == room->viewId &&
-                (entry->acceptsPassage(door) || (!door && room->brickCave() && !entry->type) ||
+                (entry->acceptsPassage(door) || (!door && plainPipeExit(*room, *entry)) ||
                  (!door && entry->type == 21 && room->vineRoom() && !room->entranceZones.empty()) ||
                  (!door && entry->type == 20 &&
                   (!room->entranceZones.empty() ||
@@ -2522,7 +2537,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
             cart.load({address.world, address.course, e.targetArea}, *target, e.targetId);
             auto exit = target->find(e.targetId);
             if (exit && exit->view == target->viewId &&
-                (exit->acceptsPassage(door) || (!door && target->brickCave() && !exit->type)) &&
+                (exit->acceptsPassage(door) || (!door && plainPipeExit(*target, *exit))) &&
                 (!arena || target->towerBoss || target->bridge) &&
                 (!stairwell || (target->ghostStairwell() && !exit->type)) &&
                 (!outside || (target->ghostExit() && exit->door() && target->viewId == e.targetId && target->goal &&

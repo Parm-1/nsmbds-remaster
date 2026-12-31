@@ -941,7 +941,7 @@ struct Cache {
         return result;
     }
 
-    g3::Actor snowStrip(Material material, unsigned length, bool bend = false) {
+    g3::Actor surfaceStrip(Material material, unsigned length, bool bend = false, bool cloud = false) {
         unsigned base = vertices.size();
         g3::Actor actor{unsigned(indices.size()), 0, {}};
         unsigned steps = bend ? 4 : 1;
@@ -952,8 +952,11 @@ struct Cache {
                 }
             }
             float x = float(i * length) / steps;
-            for (float v : {0.f, 35.f}) {
-                vertices.push_back({{x, 16 - v, 0, 1}, x, v, 0xffffffffu, material.texture, material.palette});
+            // The surface shader samples eight local units. A cloud
+            // spans sixteen pixels, with matching texture coordinates.
+            for (float v : {0.f, cloud ? 32.f : 35.f}) {
+                vertices.push_back(
+                    {{x, 16 - v, 0, 1}, cloud ? 2 * x : x, v, 0xffffffffu, material.texture, material.palette});
             }
         }
         return finish(actor, base);
@@ -1561,7 +1564,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 maxBend = std::max(maxBend, std::abs(pipe.bend()));
             }
             nets |= room->netTower();
-            vines |= room->pulseCourse() || room->vineRoom();
+            vines |= room->hasVine();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
             hasBarrels |= !room->barrelCenters.empty();
@@ -1716,14 +1719,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 Cache::spritePalettes(gpu, *room, unpack(cart.file(room->enemyPalette)));
                 palettes |= 1u << room->paletteIndex;
             }
+            size_t cloudPieces = 0;
+            for (auto &at : room->cloudSpans) {
+                cloudPieces += at.spans;
+            }
             capacity = std::max(
                 capacity,
-                4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
-                    room->surfaceJumpers.size() + room->spinyFishZones.size() + !room->chomps.empty() +
-                    room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() + room->bloopers.size() +
-                    room->pumpkins.size() + room->broozers.size() + room->boos.size() + room->ghostSideRoom() +
-                    room->kelp.size() + room->whirlpools.size() + room->walkers.size() + (room->walkerPipe ? 8 : 0) +
-                    room->koopas.size() + (room->maskedArena() ? 12 : 0) +
+                cloudPieces + 4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) +
+                    room->rightSigns.size() + room->surfaceJumpers.size() + room->spinyFishZones.size() +
+                    !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
+                    room->bloopers.size() + room->pumpkins.size() + room->broozers.size() + room->boos.size() +
+                    room->ghostSideRoom() + room->kelp.size() + room->whirlpools.size() + room->walkers.size() +
+                    (room->walkerPipe ? 8 : 0) + room->koopas.size() + (room->maskedArena() ? 12 : 0) +
                     (room->snake.cells.empty() ? 0 : Course::SnakePath::length) + room->mushrooms.size() +
                     room->heightMushrooms.size() + room->pulses.size() + room->launchers.size() +
                     12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
@@ -3870,43 +3877,68 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     poses.push_back(cache.heightMushroom(platform, rideCaps[!platform.rising()], rideStem));
                 }
             }
+            if (!room->cloudSpans.empty() && !cloudMeshes) {
+                cloudMeshes = std::make_unique<CloudMeshes>();
+                auto data = unpack(cart.file(FILE_ENEMY_I_KUMO_NSBTX).subspan(4));
+                Resource root{data};
+                TextureBank bank(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+                unsigned longest = 0;
+                for (auto &at : room->cloudSpans) {
+                    longest = std::max(longest, at.spans - 2);
+                }
+                for (unsigned i = 0; i < cloudMeshes->bent.size(); ++i) {
+                    auto material = bank.material(i, i ? 0 : 0x10000, 0);
+                    cloudMeshes->bent[i] = cache.surfaceStrip(material, 8, true, true);
+                    if (!i) {
+                        for (unsigned j = 1; j <= longest; ++j) {
+                            cloudMeshes->flat[j] = cache.surfaceStrip(material, 8 * j, false, true);
+                        }
+                    }
+                }
+            }
             if (!room->swings.empty() && !swingMeshes) {
                 swingMeshes = std::make_unique<SwingMeshes>();
                 auto &meshes = *swingMeshes;
                 auto cap = Cache::platformTexture(cart.file(FILE_ENEMY_I_KINOKO_ASHIB_S_NSBTX), gpu, 0);
                 auto stalk = Cache::platformTexture(cart.file(0x53d), gpu, 2);
-                Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, 0x7c000, 0x15d00);
-                Pose pose(Pose::View::Front);
-                pose.send(0x13, 0);
-                hub.shape(pose, 0, 0, 0, 0x100400);
-                meshes.hub = cache.append(pose, 1.f);
-                meshes.hub.rotateZ = true;
-                Resource root{cart.file(FILE_ENEMY_W_BOU_NSBTX)};
-                TextureBank rod(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
                 for (auto &at : room->swings) {
                     if (at.mushroom) {
                         auto &mesh = meshes.caps[at.widthIndex()];
                         if (!mesh.count) {
                             mesh = cache.platform(at.widthIndex(), cap, stalk);
                         }
-                        continue;
                     }
-                    auto &mesh = meshes.rods[at.settings & 7];
-                    if (mesh.count) {
-                        continue;
+                }
+                if (room->swingCourse()) {
+                    Model hub(gpu, cart.file(FILE_ENEMY_W_NEGI_NSBMD), 0, 0x7c000, 0x15d00);
+                    Pose pose(Pose::View::Front);
+                    pose.send(0x13, 0);
+                    hub.shape(pose, 0, 0, 0, 0x100400);
+                    meshes.hub = cache.append(pose, 1.f);
+                    meshes.hub.rotateZ = true;
+                    Resource root{cart.file(FILE_ENEMY_W_BOU_NSBTX)};
+                    TextureBank rod(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+                    for (auto &at : room->swings) {
+                        if (at.mushroom) {
+                            continue;
+                        }
+                        auto &mesh = meshes.rods[at.settings & 7];
+                        if (mesh.count) {
+                            continue;
+                        }
+                        // WBouDrawer uses two texels per pixel along the rod.
+                        unsigned base = cache.vertices.size();
+                        unsigned first = cache.indices.size();
+                        int length = at.length() - 8;
+                        cache.rectangle(base, rod.material(0, 0x20000), -4, 0, 4, length);
+                        cache.rectangle(base, rod.material(1, 0), -4, length, 4, length + 8);
+                        for (unsigned i = base; i < cache.vertices.size(); ++i) {
+                            cache.vertices[i].s *= 2;
+                            cache.vertices[i].t *= 2;
+                        }
+                        mesh = cache.finish({first, 0, {}}, base);
+                        mesh.rotateZ = true;
                     }
-                    // WBouDrawer uses two texels per pixel along the rod.
-                    unsigned base = cache.vertices.size();
-                    unsigned first = cache.indices.size();
-                    int length = at.length() - 8;
-                    cache.rectangle(base, rod.material(0, 0x20000), -4, 0, 4, length);
-                    cache.rectangle(base, rod.material(1, 0), -4, length, 4, length + 8);
-                    for (unsigned i = base; i < cache.vertices.size(); ++i) {
-                        cache.vertices[i].s *= 2;
-                        cache.vertices[i].t *= 2;
-                    }
-                    mesh = cache.finish({first, 0, {}}, base);
-                    mesh.rotateZ = true;
                 }
             }
             for (auto spawn : room->mushrooms) {
@@ -4145,11 +4177,11 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         TextureBank bank(gpu, data.at(data.word(16)), 0x3000, 0xb20);
         auto strip = bank.material(0, 0x10000);
         for (unsigned i = 1; i < winter->strips.size(); ++i) {
-            winter->strips[i] = cache.snowStrip(strip, 8 * i);
+            winter->strips[i] = cache.surfaceStrip(strip, 8 * i);
         }
-        winter->bend = cache.snowStrip(strip, 8, true);
+        winter->bend = cache.surfaceStrip(strip, 8, true);
         for (unsigned i = 0; i < 2; ++i) {
-            winter->caps[i] = cache.snowStrip(bank.material(i + 1, 0), 16);
+            winter->caps[i] = cache.surfaceStrip(bank.material(i + 1, 0), 16);
         }
     }
     if (hasBeetles || hasSnails || hasBurners || maze) {
@@ -4905,6 +4937,39 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
 }
 
 void Models::drawMushrooms(const Stage &stage, g3::Camera view) {
+    for (std::size_t i = 0; i < stage.cloudPlatforms.size(); ++i) {
+        auto &at = stage.room().cloudSpans[i];
+        int y = at.y + 16 - int(view.y);
+        if (y <= -16 || y >= 208) {
+            continue;
+        }
+        auto &platform = stage.cloudPlatforms[i];
+        // CloudSurfaceDrawer and SurfaceDrawer use the same quadratic
+        // weights. Merge level interior spans into a single repeating quad.
+        auto mask = platform.changed;
+        mask |= (mask >> 1) | (mask >> 2);
+        for (unsigned j = 0; j < at.spans;) {
+            int x = at.x + int(j * 16) - int(view.x);
+            if (x >= 256) {
+                break;
+            }
+            unsigned part = !j ? 1 : j == at.spans - 1 ? 2 : 0;
+            unsigned flat = part ? 0 : std::min(at.spans - 1 - j, unsigned(std::countr_zero(mask >> j)));
+            unsigned count = flat ? flat : 1;
+            if (x + int(count * 16) > 0) {
+                auto &a = visible.emplace_back(flat ? cloudMeshes->flat[flat] : cloudMeshes->bent[part]);
+                a.anchor = {float(x), float(y), 2, 0.23f};
+                if (!flat || !(j & 1)) {
+                    a.curved = true;
+                    a.effect = g3::Actor::Effect::Rope;
+                    a.paletteShift = !part && !(j & 1) ? 16 : 0;
+                    a.turn = {std::int16_t(platform.draw[j]), std::int16_t(platform.draw[j + 2])};
+                    a.scaleY = platform.draw[j + 1];
+                }
+            }
+            j += count;
+        }
+    }
     for (std::size_t i = 0; i < stage.swings.size(); ++i) {
         auto &s = stage.swings[i];
         if (!s.direction) {
