@@ -2923,7 +2923,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool striders = mode == "--verify-striders";
     bool jumpingFish = mode == "--verify-jumping-fish";
     bool pipeMaze = mode == "--verify-pipe-maze";
-    bool warp = mode == "--verify-warp";
+    bool spareWarp = mode == "--verify-warp-6";
+    bool warp = mode == "--verify-warp" || spareWarp;
     bool rescueRun = mode == "--verify-rescue-run";
     bool rescue = rescueRun || mode == "--verify-rescue";
     bool maze = rescue || mode == "--verify-maze";
@@ -3077,8 +3078,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     crusher || cistern || graveyard) &&
                          !fenceRun
                      ? 8u
-                 : (swingPath || sandSpin || tank || spinCliffs || whirlpool || lavaTower || firebars || forest ||
-                    tower6 || tide || cliff) &&
+                 : (spareWarp || swingPath || sandSpin || tank || spinCliffs || whirlpool || lavaTower || firebars ||
+                    forest || tower6 || tide || cliff) &&
                          !fenceRun
                      ? 6u
                  : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun)        ? 5u
@@ -3116,6 +3117,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : striders                               ? 4u
                  : jumpingFish                            ? 6u
                  : pipeMaze                               ? 5u
+                 : spareWarp                              ? 12u
                  : warp                                   ? 9u
                  : mirror && !rescueRun                   ? 12u
                  : snake && !fenceRun                     ? 10u
@@ -3529,8 +3531,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = Controls::pipeMazeTicks;
         controls = Controls::pipeMaze;
     } else if (warp) {
-        ticks = Controls::warpTicks;
-        controls = Controls::warp;
+        ticks = spareWarp ? Controls::spareWarpTicks : Controls::warpTicks;
+        controls = spareWarp ? Controls::spareWarp : Controls::warp;
     } else if (rescue) {
         ticks = rescueRun ? Controls::rescueRunTicks : Controls::rescueTicks;
         controls = rescueRun ? Controls::rescueRun : Controls::rescue;
@@ -3826,7 +3828,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.cleared() && stage.room().pipeMaze() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.player.column() == 3352 && stage.player.row() == 480 && stage.coins == 3);
     } else if (warp) {
-        CHECK(stage.cleared() && !stage.deaths && stage.room().warp && stage.room().warp->world == 5);
+        CHECK(stage.cleared() && !stage.deaths && stage.room().warp && stage.room().warp->world == (spareWarp ? 8u : 5u));
         CHECK(stage.warp.phase == WorldCannon::Hidden && stage.camera().wipePhase() == g3::Camera::blackPhase);
     } else if (rescue) {
         CHECK(stage.room().finalArena() && stage.cleared() && !stage.deaths && stage.doors == 9);
@@ -4528,6 +4530,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-jumping-fish",
     "--verify-pipe-maze",
     "--verify-warp",
+    "--verify-warp-6",
     "--verify-rescue",
     "--verify-rescue-run",
     "--verify-snake",

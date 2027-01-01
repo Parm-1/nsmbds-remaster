@@ -53,6 +53,23 @@ def normal_course_order(last):
             flat += next(areas)
 
     has_course = flag('NODE_BIT_HAS_COURSE_BITS')
+    # Ordinary courses carry course bits. Cannon nodes use a separate
+    # kind instead. World 6 node 16 references the first area of 6-12
+    # but has neither marker. Keep coverage of that room separate.
+    cannon = flag('NODE_KIND_FIRST_KIND_HIGH_SET')
+    node_tables = {w: records(f'gWorld{w}Nodes') for w in range(1, 9)}
+    mapped = set()
+    for w, nodes in node_tables.items():
+        for i, row in enumerate(nodes):
+            bits = int(row[4], 0) if len(row) > 4 else 0
+            if bits & has_course or int(row[3], 0) == cannon:
+                course_id = starts.get(int(row[1], 0))
+                if not course_id or course_id[0] != w:
+                    raise SystemExit(f'Course outside world {w} at node {i}')
+                mapped.add(course_id)
+    if set(starts.values()) - mapped != {(6, 12)}:
+        raise SystemExit('Expected 6-12 to be the only spare main-world course')
+
     travel = flag('NODE_BIT_NEXT_WORLD_TRAVEL')
     reverse = flag('EXIT_BIT_CURSOR_REVERSED')
     end = flag('NODE_EXIT_LIST_END')
@@ -60,7 +77,7 @@ def normal_course_order(last):
     world = 1
     seen = set()
     while True:
-        nodes = records(f'gWorld{world}Nodes')
+        nodes = node_tables[world]
         node = 0
         while True:
             if (world, node) in seen or node >= len(nodes):
@@ -69,9 +86,7 @@ def normal_course_order(last):
             row = nodes[node]
             bits = int(row[4], 0) if len(row) > 4 else 0
             if bits & has_course:
-                w, slot = starts[int(row[1], 0)]
-                if w != world:
-                    raise SystemExit(f'Course outside world {world} at node {node}')
+                _, slot = starts[int(row[1], 0)]
                 yield world, slot, node
                 if (world, slot) == last:
                     return

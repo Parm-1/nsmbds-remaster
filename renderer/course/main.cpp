@@ -168,6 +168,7 @@ constexpr Route routes[] = {
     {"warp-3", Controls::warp, Controls::warpTicks, "3-10"},
     {"warp-4", Controls::warp, Controls::warpTicks, "4-11"},
     {"warp-5", Controls::warp, Controls::warpTicks, "5-11"},
+    {"warp-6", Controls::spareWarp, Controls::spareWarpTicks, "6-12"},
     {"mirror", Controls::mirror, Controls::mirrorTicks, "8-12"},
     {"burner", Controls::burner, Controls::burnerTicks, "8-12"},
     {"maze", Controls::maze, Controls::mazeTicks, "8-12"},
@@ -326,7 +327,7 @@ struct Options {
                         "jumping-fish, "
                         "pipe-maze, warp-1 "
                         "through "
-                        "warp-5, mirror, burner, maze, "
+                        "warp-6, mirror, burner, maze, "
                         "rescue, "
                         "rescue-run, "
                         "snake, snake-run, "
@@ -528,7 +529,7 @@ struct Options {
                        "jumping-fish|pipe-maze|warp-1|"
                        "warp-2|"
                        "warp-3|warp-"
-                       "4|warp-5|"
+                       "4|warp-5|warp-6|"
                        "mirror|burner|"
                        "maze|rescue|rescue-run|snake|snake-"
                        "run|"

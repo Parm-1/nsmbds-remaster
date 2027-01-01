@@ -4270,6 +4270,8 @@ struct Controls {
     static Controls pipeMaze(unsigned tick);
     static constexpr unsigned warpTicks = 726;
     static Controls warp(unsigned tick);
+    static constexpr unsigned spareWarpTicks = 786;
+    static Controls spareWarp(unsigned tick);
     static constexpr unsigned rescueRunTicks = snakeRunTicks + rescueTicks;
     static Controls rescueRun(unsigned tick) {
         return tick < snakeRunTicks ? snakeRun(tick) : rescue(tick - snakeRunTicks);

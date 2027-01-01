@@ -1174,9 +1174,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.snake.second = std::move(extra);
             }
         }
-        // Only Worlds 1 through 5 have a cannon node with the course flag.
-        // The spare World 6 slot references the actor but has no course node.
-        if (kind == 0x80 && address.world <= 5) {
+        // WCannon reads its destination from the actor even in the spare
+        // 6-12 room. Loading that room directly does not add a map node.
+        if (kind == 0x80) {
             unsigned target = dword(entry, 8) >> 28;
             require(target >= 5 && target <= 8 && !c.warp, "Unexpected world cannon");
             c.warp = Course::Warp{x + 24, y, target};

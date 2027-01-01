@@ -15400,6 +15400,13 @@ static Address pipeMazeRoute(const Cartridge &cart) {
 
 static Address worldCannon(const Cartridge &cart, Address start, unsigned target) {
     using W = WorldCannon;
+    const bool spare = start.world == 6;
+    const auto controls = spare ? Controls::spareWarp : Controls::warp;
+    const unsigned ticks = spare ? Controls::spareWarpTicks : Controls::warpTicks;
+    const unsigned enter = spare ? 227 : 169;
+    // The approach and centering differ. The barrel animation and flight
+    // share the same timeline from the instant the player is inside.
+    const unsigned carry = spare ? 297 : 237;
     Level level(cart, start);
     level.preloadNext(cart, normalCourseOrder().size());
     Stage s(level);
@@ -15412,8 +15419,8 @@ static Address worldCannon(const Cartridge &cart, Address start, unsigned target
         }
     };
     // The rim supports a landing without claiming a player who released Down.
-    for (unsigned i = 0; i < 180; ++i) {
-        auto input = Controls::warp(i);
+    for (unsigned i = 0; i < enter + 11; ++i) {
+        auto input = controls(i);
         input.vertical = 0;
         s.step(input);
         s.dirty.clear();
@@ -15421,33 +15428,33 @@ static Address worldCannon(const Cartridge &cart, Address start, unsigned target
     CHECK(s.warp.phase == W::Free && !s.cleared());
     s.restart();
     unsigned clock = 0;
-    for (unsigned t = 1; t <= Controls::warpTicks; ++t) {
-        s.step(Controls::warp(t - 1));
+    for (unsigned t = 1; t <= ticks; ++t) {
+        s.step(controls(t - 1));
         s.dirty.clear();
-        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::warpTicks));
-        if (t == 169) {
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
+        if (t == enter) {
             CHECK(s.warp.phase == W::Center && s.player.row() == 408);
             clock = s.remainingFixed();
         }
-        if (t >= 169) {
+        if (t >= enter) {
             CHECK(clock && clock == s.remainingFixed());
         }
-        if (t == 237) {
+        if (t == carry) {
             CHECK(s.warp.phase == W::Carry && s.player.column() == 408 && s.player.row() == 440);
         }
-        if (t == 290) {
+        if (t == carry + 53) {
             CHECK(W::extension(s.warp.pose()) == 48);
         }
-        if (t == 415) {
+        if (t == carry + 178) {
             CHECK(W::pitch(s.warp.pose()) == 0x11c00 && W::tilt(s.warp.pose()) == -0x4000);
         }
-        if (t == 462) {
+        if (t == carry + 225) {
             CHECK(W::tilt(s.warp.pose()) == -0x2000);
         }
-        if (t == 478) {
+        if (t == carry + 241) {
             CHECK(s.warp.phase == W::Flight && s.player.vx == 8190 && s.player.vy == -11584);
         }
-        if (t == 604) {
+        if (t == carry + 367) {
             CHECK(s.warp.phase == W::Hidden && s.player.column() == 659 && s.player.row() == 236);
         }
         checkDraw();
@@ -15605,6 +15612,10 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(worldCannon(cart, {3, 10, 1}, 6));
     clears.push_back(worldCannon(cart, {4, 11, 1}, 7));
     clears.push_back(worldCannon(cart, {5, 11, 1}, 8));
+    // There is no map node for this room. Verify it by direct selection
+    // and keep it out of the five mapped cannon exits.
+    const auto mapped = clears.size();
+    clears.push_back(worldCannon(cart, {6, 12, 1}, 8));
     auto room = std::make_unique<Course>();
     unsigned slots = 0, loaded = 0, verified = 0;
     for (unsigned world = 1; world <= 8; ++world) {
@@ -15625,9 +15636,10 @@ static void courseCoverage(const Cartridge &cart) {
         loaded += areas;
         verified += exits;
     }
-    CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=31 loaded_areas=" << loaded
-              << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
+    CHECK(slots == 86 && loaded == 176 && verified == slots && verified == clears.size() && mapped == 85);
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=31 spare_courses=1 mapped_clears=" << mapped
+              << " loaded_areas=" << loaded << " course_slots=" << slots
+              << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
 

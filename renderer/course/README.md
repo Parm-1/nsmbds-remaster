@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), the [World 4 Ghost House](#world-4-ghost-house), the [World 4 Tower](#world-4-tower), [World 4 Castle](#world-4-castle), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-2](#world-7-2-steerable-lift), [World 7-3](#world-7-3-giant-wiggler), [World 7-7](#world-7-7-rail-climb), [World 7-A](#world-7-a-pipe-maze), the [World 7 Ghost House](#world-7-ghost-house), the [World 7 tower](#world-7-tower), [World 7 Castle](#world-7-castle) and five [Warp Cannon courses](#warp-cannons) bring the total to **85 of 86**. Only 6-12 remains unverified. It is a spare cannon room with no course node on the map. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), the [World 4 Ghost House](#world-4-ghost-house), the [World 4 Tower](#world-4-tower), [World 4 Castle](#world-4-castle), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-2](#world-7-2-steerable-lift), [World 7-3](#world-7-3-giant-wiggler), [World 7-7](#world-7-7-rail-climb), [World 7-A](#world-7-a-pipe-maze), the [World 7 Ghost House](#world-7-ghost-house), the [World 7 tower](#world-7-tower), [World 7 Castle](#world-7-castle) and five [Warp Cannon courses](#warp-cannons) bring the total to **85 mapped courses**. Direct selection of the spare cannon room in 6-12 brings coverage to **86 of 86 main-world course slots**. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1560,16 +1560,29 @@ Start a course by its internal slot. Jump onto the center of the cannon rim and 
 | World 3 | `--course 3-10` | `--route warp-3` | 6-1 |
 | World 4 | `--course 4-11` | `--route warp-4` | 7-1 |
 | World 5 | `--course 5-11` | `--route warp-5` | 8-1 |
+| World 6 spare room | `--course 6-12` | `--route warp-6` | 8-1 |
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 1-9
 build/linux/course/g3_course --rom "$rom" --play --route warp-1 --frames 726
+build/linux/course/g3_course --rom "$rom" --play --course 6-12
+build/linux/course/g3_course --rom "$rom" --play --route warp-6 --frames 786
+build/linux/course/g3_course_tests --verify-warp-6 "$rom" --scale 4 --compact
 build/linux/course/g3_course_tests --verify-warp "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-warp "$rom" --scale 4 --compact
 build/linux/course/g3_course_core_tests --coverage "$rom"
 ```
 
-Each replay uses the same 726 controller ticks. The coverage test also checks destination loading and state transfer. The count includes the five cannon exits. The [World 7-1 replays](#world-7-1-cloud-rails) test the destination course separately. World 6's extra placement lacks the map course flag and is excluded.
+The five mapped rooms share a 726-tick replay. In 6-12, drop onto the lower floor, run right, jump up the steps, then jump again and steer left to land near the center of the rim. The 786-tick replay enters on tick 227, launches on tick 538 and clears after the fade. The [coverage test](core_tests.cpp) checks all six launches and verifies that the next course retains the player’s form, coins and extra lives. The [World 7-1 replays](#world-7-1-cloud-rails) test that destination separately.
+
+[World 6 node 16](../../src/ov008/world_map_scene.cpp) references the room data but has neither the course flag nor the cannon type. The [build script](port.py) checks all eight map tables to keep this room separate from the 85 mapped courses. The destination comes from the [cannon actor](../../src/ov089/w_cannon.cpp). The normal 49-course route stays unchanged.
+
+Use the native benchmark to measure the spare room on your GPU.
+
+```sh
+python3 -B renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course \
+  --route warp-6 --scale 1 --compare-redraw --runs 4
+```
 
 [WorldCannon](world_cannon.cpp) follows the [original actor](../../src/ov089/w_cannon.cpp) for centering, lowering, extension, spin, aim and launch. The simulation computes the barrel pivot in fixed point. It can run headlessly without a render callback or GPU readback. When a cannon room loads, [Models](models.cpp) prepares the barrel poses, recoil and one destination sign from the cartridge. Hold frames reuse the same pose. The Vulkan checks compare incremental and full redraws. Exact DS camera motion, contact timing, launch particles and audio still need work.
 

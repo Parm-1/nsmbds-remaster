@@ -14,6 +14,14 @@ Controls Controls::warp(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// The spare 6-12 entrance drops the player onto the lower floor. Jump
+// up the steps, turn back in the air and press Down on the rim.
+Controls Controls::spareWarp(unsigned tick) {
+    static constexpr Run inputs[] = {{122, 1},       {38, 1, true}, {12, 1},    {2, -1},
+                                     {31, -1, true}, {20, -1},      {3, -1, false, 1}};
+    return sprint<inputs>(tick);
+}
+
 void Stage::touchWarp(const Body &before, Controls input) {
     // WCannon::SetupLinesAndAddToList and RecordWCannonNearbyPlayer.
     const auto &gate = *course->warp;

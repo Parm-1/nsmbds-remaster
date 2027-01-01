@@ -1060,9 +1060,11 @@ for key in result:
     raise AssertionError(f'Accepted incorrect {key} for pipe-maze')
 
 warp = route('warp-1')
-for world, slot, target in [(1, 9, 5), (2, 10, 5), (3, 10, 6), (4, 11, 7), (5, 11, 8)]:
+spare_warp = route('warp-6')
+assert len(spare_warp) == 786 and spare_warp[225:228] == [1887] * 3
+for world, slot, target in [(1, 9, 5), (2, 10, 5), (3, 10, 6), (4, 11, 7), (5, 11, 8), (6, 12, 8)]:
     name = f'warp-{world}'
-    assert route(name, '--course', f'{world}-{slot}') == warp
+    assert route(name, '--course', f'{world}-{slot}') == (spare_warp if world == 6 else warp)
     result = dict(player='659,236', coins='0', stomps='0', deaths='0', form='small', bonus_lives='0',
                   final_course=f'{world}-{slot}', cleared='1', warp_world=str(target))
     check_course_result(name, result)
@@ -1353,7 +1355,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (spin_river_secret, 0xdd98d3ea), (sharks, 0xea5ae577),
                        (striders, 0xc0c02657),
                        (jumping_fish, 0xb8529036),
-                       (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb),
+                       (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb), (spare_warp, 0xbbb92a2e),
                        (snake, 0xa52fe3c2), (snake_run, 0xd8a0d3c1),
                        (eruption, 0xa43852bb), (eruption_run, 0xa2676342),
                        (brigade, 0x8584d095), (brigade_run, 0x3c24c3b8),
