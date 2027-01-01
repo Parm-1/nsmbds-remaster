@@ -204,6 +204,14 @@ struct Course {
     bool burnerHall() const {
         return finalHall() && (viewId == 2 || viewId == 3);
     }
+    // Movement and the resident player pose bank must agree even when
+    // a course is loaded in isolation with no neighboring level assets.
+    bool icy() const {
+        return iceCave() || iceHills() || iceFields() || iceCastleHall() || peteyRoom();
+    }
+    bool canCrouch() const {
+        return icy() || burnerHall() || finalMaze();
+    }
     bool mirrorChamber() const {
         return finalHall() && (viewId == 1 || viewId == 4 || viewId == 5);
     }

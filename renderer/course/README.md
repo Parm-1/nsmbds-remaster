@@ -34,6 +34,8 @@ build/linux/course/g3_course_tests --verify-progression "$rom" --scale 4 --compa
 
 The Vulkan checks play through both exits in World 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They compare each of seven destination frames with an independent renderer initialized for that course.
 
+The full ROM test (`g3_course_core_tests "$rom"`) replays the 49-course rescue run twice in lockstep. It compares the live player and camera with the preloaded run at every update and checks every live actor draw against the current model bank. This catches missing poses such as crouching and sliding in World 5 Castle that earlier courses could supply in a preloaded run.
+
 ## Normal course order
 
 Run `build/linux/course/g3_course_core_tests --course-order` to list the 49 course slots and map nodes in the linked replay without a ROM or graphics device. Cartridge slots start at one and nodes start at zero.

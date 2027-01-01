@@ -1648,7 +1648,7 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
 
 Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
     unsigned palettes = 0;
-    bool hasBurners = false, maze = false;
+    bool hasBurners = false, crouch = false, icy = false;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
          fight = false, maskedFight = false;
     bool rollingShots = false;
@@ -1820,7 +1820,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             hasFirebars |= flames != 0;
             hasBurners |= !room->burners.empty();
-            maze |= room->finalMaze();
+            crouch |= room->canCrouch();
+            icy |= room->icy();
             hasPoison |= room->poison.has_value();
             ledges |= bool(room->hangTracks);
             size_t batteryActors = 0;
@@ -2085,7 +2086,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             character.grab[i] = player(finishing, 5, 6 * i);
             character.leap[i] = player(finishing, 27, 8 * i);
         }
-        if (chute || stairs || hasSnails) {
+        if (chute || stairs || hasSnails || icy) {
             // PLAYER_ANIMATION_SLIP in gStartAnimationTable.
             character.slip = player(finishing, 0, 0);
         }
@@ -4722,7 +4723,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             winter->caps[i] = cache.surfaceStrip(bank.material(i + 1, 0), 16);
         }
     }
-    if (hasBeetles || hasSnails || hasBurners || maze) {
+    if (crouch) {
         poses(small, false, true);
         poses(large, true, true);
     }

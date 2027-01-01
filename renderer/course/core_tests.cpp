@@ -1,6 +1,6 @@
 #include "test_scene.hpp"
 #include "final_castle.hpp"
-#include "frame_changes.hpp"
+#include "course_session.hpp"
 #include "g3/actor_history.hpp"
 #include "g3/actor_vertices.hpp"
 #include "frame_clock.hpp"
@@ -12200,6 +12200,11 @@ static Address peteyRoute(const Cartridge &cart, bool linked) {
         }
         auto f = changes->prepare(models, s, s.camera(), !s.dirty.empty());
         s.dirty.clear();
+        // The castle hall needs crouch and slope poses on its own.
+        // A linked run also has earlier ice levels in the same bank.
+        for (const auto &actor : f.actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
         auto &k = s.petey;
         for (int x : {int(k.phase), k.body.x, k.body.y, k.yaw, int(k.clip), int(k.pose()), int(k.frame), int(k.damage),
                       k.key.x, k.key.y, s.player.x, s.player.y, int(f.actors.size())}) {
@@ -15511,6 +15516,55 @@ static Address worldCannon(const Cartridge &cart, Address start, unsigned target
     return start;
 }
 
+// The linked model bank can hide a missing pose in a standalone course.
+// Replay the same inputs with only the current course resident, including
+// every handoff, and compare the simulation with the preloaded reference.
+static void liveCampaign(const Cartridge &cart) {
+    Address start{1, 1, 1};
+    Level chain(cart, start);
+    chain.preloadNext(cart, normalCourseOrder().size() - 1);
+    Stage reference(chain);
+    Resources gpu;
+    CourseSession live(cart, gpu, std::make_unique<Level>(cart, start));
+    auto &s = live.stage;
+    const Course *room = &s.room();
+    std::optional<FrameChanges> changes(std::in_place, room->terrain);
+    unsigned transitions = 0;
+    for (unsigned t = 0; t < Controls::rescueRunTicks; ++t) {
+        if (Controls::startsNextCourse(t)) {
+            gpu = Resources{};
+            CHECK(reference.advance() && live.advance(cart, gpu, changes, true));
+            room = &s.room();
+            ++transitions;
+        }
+        auto input = Controls::rescueRun(t);
+        reference.step(input);
+        s.step(input);
+        if (room != &s.room()) {
+            room = &s.room();
+            FrameChanges::enter(changes, room->terrain);
+        }
+        const auto &expected = reference.room();
+        CHECK(room->address.world == expected.address.world && room->address.course == expected.address.course &&
+              room->address.area == expected.address.area && room->viewId == expected.viewId);
+        CHECK(s.player.x == reference.player.x && s.player.y == reference.player.y &&
+              s.player.vx == reference.player.vx && s.player.vy == reference.player.vy);
+        CHECK(s.form == reference.form && s.storedPower() == reference.storedPower() && s.coins == reference.coins &&
+              s.extraLives == reference.extraLives && s.completedStars == reference.completedStars &&
+              s.starCoinMask == reference.starCoinMask && s.remainingFixed() == reference.remainingFixed());
+        auto view = s.camera(), other = reference.camera();
+        CHECK(view.x == other.x && view.y == other.y && s.cleared() == reference.cleared());
+        auto frame = changes->prepare(*live.models, s, view, !s.dirty.empty());
+        for (const auto &actor : frame.actors) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+        reference.dirty.clear();
+    }
+    CHECK(transitions == 48 && !s.deaths && s.cleared() && !s.nextAddress());
+    CHECK(s.completedStars + std::popcount(s.starCoinMask) == 52);
+}
+
 static void courseCoverage(const Cartridge &cart) {
     skewerRetry(cart);
     reserveRoute(cart);
@@ -17294,6 +17348,7 @@ int main(int argc, char **argv) {
         oasisRun(cart);
         wheelsRun(cart);
         blocksRun(cart);
+        liveCampaign(cart);
         courseCoverage(cart);
         // Exercise the benchmark replays once in the ROM suite. This
         // checks the state and frame counts without comparing timings.
