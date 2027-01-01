@@ -5704,7 +5704,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
     }
     auto &door = stage.door;
-    bool hidden = stage.cannon.phase == Stage::Cannon::Carry || stage.chomp.hidden;
+    bool hidden = stage.cannon.phase == Stage::Cannon::Carry || stage.chomp.hidden || stage.insidePipe();
     if (door.entering) {
         Body origin{stage.doorCenter() * Body::unit, p.y};
         bool closing = door.age >= door.closeAt;
@@ -6511,10 +6511,10 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 mesh.anchor = {x, y, float(scale), 0.43f};
             }
         }
+        for (size_t i = 0; i < stage.growingBlocks.size(); ++i) {
+            drawGrowing(room.growingBlocks[i], stage.growingBlocks[i], view);
+        }
         if (room.waterSwitch || !stage.barrels.empty()) {
-            for (size_t i = 0; i < stage.growingBlocks.size(); ++i) {
-                drawGrowing(room.growingBlocks[i], stage.growingBlocks[i], view);
-            }
             for (const auto &barrel : stage.barrels) {
                 int x = (barrel.x >> 12) - int(view.x), y = (barrel.y >> 12) - int(view.y);
                 if (x > -32 && x < 288 && y > -24 && y < 216) {

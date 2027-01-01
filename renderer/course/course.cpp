@@ -444,6 +444,55 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.entrances.push_back(
             {word(e, 0), word(e, 2), e[8], e[18], e[14], e[15], dest, e[12], {word(e, 4), word(e, 6)}});
     }
+    c.pipePoints.clear();
+    if (c.skyPipes() && address.area == 2) {
+        // Path entrances repurpose the area and course bytes for direction
+        // and path ID. Keep the two ends on one copy of the point list.
+        auto paths = block(10);
+        for (size_t j = 0; j + 8 <= paths.size(); j += 8) {
+            auto id = word(paths, j);
+            Course::Entrance *ends[2]{};
+            for (size_t k = 0; k < c.entrances.size(); ++k) {
+                auto e = entries.subspan(k * 20, 20);
+                if ((e[15] & 8) && e[10] == id && e[9] <= 1 && c.entrances[k].pipe() != Pipe::None) {
+                    ends[e[9]] = &c.entrances[k];
+                }
+            }
+            if (!ends[0] || !ends[1]) {
+                continue; // Mini pipes and other actions have separate probes.
+            }
+            int count = word(paths, j + 4);
+            require(count >= 2, "Missing pipe path endpoint");
+            auto points = slice(block(12), word(paths, j + 2) * 16, count * 16);
+            int first = int(c.pipePoints.size());
+            for (int i = 0; i < count; ++i) {
+                Course::Spawn p{word(points, i * 16), word(points, i * 16 + 2)};
+                if (i) {
+                    auto prev = c.pipePoints.back();
+                    require(prev.x == p.x || prev.y == p.y, "Expected straight pipe segments");
+                }
+                c.pipePoints.push_back(p);
+            }
+            for (int i : {0, 1}) {
+                auto &e = *ends[i];
+                // StartExitPipeByCode uses the endpoint bits. Path 12's
+                // side opening faces right despite its left-entry type.
+                constexpr unsigned exitTypes[]{4, 6, 3, 5};
+                auto code = word(points, i * (count - 1) * 16 + 14);
+                require(code < 4, "Unknown pipe exit direction");
+                e.type = exitTypes[code];
+                auto p = c.pipePoints[first + i * (count - 1)];
+                auto at = e.position();
+                require(at.x == p.x && at.y == p.y && ends[1 - i]->view == e.view, "Invalid pipe endpoints");
+                if (!(e.flags & 0x80)) {
+                    e.targetArea = address.area;
+                    e.targetId = ends[1 - i]->id;
+                    e.pathStart = first + i * (count - 1);
+                    e.pathSteps = i ? 1 - count : count - 1;
+                }
+            }
+        }
+    }
     auto start = c.find(entrance.value_or(settings[0]));
     require(start || !entrance, "No such entrance in this area");
     if (!start) {
@@ -1628,7 +1677,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
-             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp() || c.skyVine()) &&
+             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp() || c.skyVine() ||
+             c.skyPipes()) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1649,7 +1699,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // World 8-2 uses repeatable flag switches. Decode orientation and
         // the delay before the button can be pressed again once per view.
         const bool cistern = address.world == 8 && address.course == 2 && address.area == 2;
-        if (cistern && kind == 0x121 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((cistern || c.skyPipes()) && kind == 0x121 && !word(entry, 6) && !dword(entry, 8)) {
             c.growingBlocks.push_back({x + 8, y + 16});
         }
         if (cistern && kind == 0xf6 && !word(entry, 6) && dword(entry, 8) == 1) {

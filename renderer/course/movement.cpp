@@ -57,7 +57,7 @@ struct TileContact {
             bool side = e.pipe() == Pipe::Left || e.pipe() == Pipe::Right;
             if (unsigned(px - e.x) < (side ? 16u : 32u) && unsigned(py - e.y) < (side ? 32u : 16u)) {
                 source = &e;
-                return 1;
+                return e.pathSteps ? 2 : 1;
             }
         }
         return 0;
@@ -75,6 +75,12 @@ constexpr int scaled(int value, int scale) {
 constexpr int pixelRatio(int minor, int major) {
     return int(((std::int64_t(minor) << 12) + major / 2) / major);
 }
+// FX_Div rounds its signed 32.32 quotient to 20.12.
+int divideFixed(int value, int span) {
+    auto numerator = std::int64_t(value) << 32;
+    return int(((numerator / span) + (1 << 19)) >> 20);
+}
+
 struct PointRecord {
     int mX, mY, mTargetY;
 };
@@ -901,7 +907,8 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.rightStop = course->cameraFence && (course->wheelRoom() || course->ghostHouse() || course->dryHall());
     roomRules.chute = roomRules.sewer || course->redSwitch;
     roomRules.sewerActors = !barrels.empty() || roomRules.chute || !course->beetles.empty() || !swoopers.empty() ||
-                            course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty();
+                            course->waterSwitch || roomRules.timedTerrain || !groundPlants.empty() ||
+                            !growingBlocks.empty();
     roomRules.desert = !course->platforms.empty() || !course->lifts.empty() || course->boomerangBro ||
                        !brothers.empty() || !hoppers.empty() || !spiked.empty();
     chainChomps.clear();
@@ -1158,10 +1165,7 @@ void Stage::place(const Course::Entrance *entry) {
         pound = {GroundPound::Phase::Halt, 1, 0, true};
     }
     if (entry && entry->pipe() != Pipe::None) {
-        transit.mouth = entry->pipe();
-        transit.edge = entry->edge(transit.mouth);
-        transit.targetX = player.x;
-        transit.targetY = player.y;
+        startPipeExit(*entry);
         cameraLead = 0;
         leadLimited = true;
         cameraX = at.x - 128;
@@ -1170,25 +1174,8 @@ void Stage::place(const Course::Entrance *entry) {
             cameraX = entry->cameraOrigin.x;
             cameraY = entry->cameraOrigin.y;
         }
-        switch (transit.mouth) {
-            case Pipe::Up:
-                transit.targetY -= 32 * unit;
-                player.y += 2 * unit; // SetupExitPipeUp offsets the starting position only.
-                break;
-            case Pipe::Down:
-                transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
-                player.y -= 2 * unit; // SetupExitPipeDown
-                cameraY = entry->y - course->downPipeCameraOffset();
-                break;
-            case Pipe::Left:
-                transit.targetX -= 24 * unit;
-                facing = -1;
-                break;
-            case Pipe::Right:
-                transit.targetX += 24 * unit;
-                break;
-            default:
-                break;
+        if (transit.mouth == Pipe::Down) {
+            cameraY = entry->y - course->downPipeCameraOffset();
         }
     }
     if (course->eelCourse() && !course->scrollPath.empty()) {
@@ -1332,6 +1319,8 @@ bool Stage::beginPassage(const Course::Entrance &source, Pipe mouth, int x, int 
     transit.swapScreens = source.flags & 0x10;
     transit.fromBottom = source.flags & 1;
     transit.exit = destination->find(source.targetId);
+    transit.pathIndex = source.pathStart;
+    transit.pathSteps = source.pathSteps;
     transit.targetX = x;
     transit.targetY = y;
     if (source.door()) {
@@ -2299,6 +2288,75 @@ void Stage::advanceDoor() {
     }
 }
 
+void Stage::startPipeExit(const Course::Entrance &entry) {
+    transit.mouth = entry.pipe();
+    transit.edge = entry.edge(transit.mouth);
+    transit.targetX = player.x;
+    transit.targetY = player.y;
+    switch (transit.mouth) {
+        case Pipe::Up:
+            transit.targetY -= 32 * unit;
+            player.y += 2 * unit; // SetupExitPipeUp offsets the starting position only.
+            break;
+        case Pipe::Down:
+            transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
+            player.y -= 2 * unit; // SetupExitPipeDown
+            break;
+        case Pipe::Left:
+            transit.targetX -= 24 * unit;
+            facing = -1;
+            break;
+        case Pipe::Right:
+            transit.targetX += 24 * unit;
+            facing = 1;
+            break;
+        default:
+            break;
+    }
+}
+
+// StartMoveToFirstPathPoint and FollowPath. Most segments are axial,
+// but the entry probe allows four pixels of lateral misalignment.
+// Quantize the distance to whole pixels before computing the two-pixel
+// step. Only the first, off-centre leg needs a square root.
+void Stage::startPipeSegment() {
+    transit.pathIndex += transit.pathSteps < 0 ? -1 : 1;
+    auto next = course->pipePoints[transit.pathIndex];
+    int dx = next.x * unit - player.x, dy = player.y - next.y * unit;
+    int distance = dx && dy ? int(std::sqrt(double(dx) * dx + double(dy) * dy)) : std::abs(dx) + std::abs(dy);
+    distance &= -unit;
+    transit.pathTicks = distance / (2 * unit);
+    if (transit.pathTicks) {
+        transit.pathDx = 2 * divideFixed(dx, distance);
+        transit.pathDy = -2 * divideFixed(dy, distance);
+    }
+}
+
+void Stage::followPipe() {
+    if (transit.pathTicks) {
+        --transit.pathTicks;
+        player.x += transit.pathDx;
+        player.y += transit.pathDy;
+    } else {
+        // Snapping to a bend consumes a separate tick. Stay in this
+        // Stage so the checkpoint, actors and spent tiles survive.
+        auto next = course->pipePoints[transit.pathIndex];
+        player.x = next.x * unit;
+        player.y = next.y * unit;
+        transit.pathSteps += transit.pathSteps < 0 ? 1 : -1;
+        if (transit.pathSteps) {
+            startPipeSegment();
+        } else {
+            auto exit = transit.exit;
+            transit = {};
+            ++transfers;
+            startPipeExit(*exit);
+        }
+    }
+    cameraX = std::clamp(cameraX, player.column() - 144, player.column() - 112);
+    cameraY = std::clamp(cameraY, player.row() - 128, player.row() - 80);
+}
+
 // World 1-1 swaps screens. World 1-2 keeps the same display during
 // its return to the surface, with a different close and reveal length.
 void Stage::advancePipe() {
@@ -2309,6 +2367,10 @@ void Stage::advancePipe() {
     } else {
         // Music continues while the pipe transition pauses the course clock.
         ++musicDelay;
+    }
+    if (insidePipe()) {
+        followPipe();
+        return;
     }
     if (transit.wait) {
         if (!--transit.wait) {
@@ -2330,6 +2392,11 @@ void Stage::advancePipe() {
     }
     bool horizontal = transit.mouth == Pipe::Left || transit.mouth == Pipe::Right;
     int offset = transit.destination ? (transit.mouth == Pipe::Up ? -2 : 2) * unit : 0;
+    if (transit.pathSteps) {
+        // Path probes leave a floor opening at the player's feet and
+        // already account for the rim of a ceiling opening.
+        offset = transit.mouth == Pipe::Up ? -34 * unit : 0;
+    }
     bool done = horizontal ? motion.ApproachTargetPosX(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL)
                            : motion.ApproachTargetPosYWithOffset(SLOT_PLAYER_PIPE_DISTANCE_PER_CALL, offset);
     player.x = motion.mPos.x;
@@ -2346,7 +2413,12 @@ void Stage::advancePipe() {
     if (!done) {
         return;
     }
-    if (transit.destination) {
+    if (transit.pathSteps) {
+        player.grounded = false;
+        startPipeSegment();
+        cameraLead = 0;
+        leadLimited = true;
+    } else if (transit.destination) {
         if (transit.swapScreens || transit.destination != course) {
             transit.wait = transit.timing(*transit.destination).close;
         } else {
@@ -6697,12 +6769,6 @@ template <bool deep = false> int snap(const Line &line, const Body &p, int oldX,
     return d;
 }
 
-// FX_Div rounds its signed 32.32 quotient to 20.12.
-int divideFixed(int value, int span) {
-    auto numerator = std::int64_t(value) << 32;
-    return int(((numerator / span) + (1 << 19)) >> 20);
-}
-
 // LineAttachment::TrySnapToSlopedLine projects vertically, then holds
 // the distance along the segment through the next rotation. Preserve the
 // fixed12 intermediate rounding, even for nearly horizontal platforms.
@@ -8091,6 +8157,188 @@ Controls Controls::bombBatterySecret(unsigned tick) {
                                      {12, 1},
                                      {475, 1, true}};
     return sprint<inputs>(tick - fork);
+}
+
+// World 7-A. Climb through the connected pipes in the vertical room,
+// then leave through the side opening and take the flag.
+Controls Controls::skyPipes(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {7, 1},
+        {70, 1, true},
+        {7, 1},
+        {216, 0},
+        {85, 1},
+        {38, -1, true},
+        {5, -1},
+        {33, 1, true},
+        {5, -1},
+        {42, -1, true},
+        {112, -1},
+        {42, -1, true},
+        {7, -1},
+        {17, 1},
+        {25, 1, true},
+        {75, 1},
+        {90, 0},
+        {14, 1, true},
+        {7, 1},
+        {7, 1, true},
+        {7, 1},
+        {28, -1},
+        {7, -1, true},
+        {14, -1},
+        {7, -1, true},
+        {7, -1},
+        {99, 0},
+        {12, -1},
+        {10, -1, true, -1},
+        {30, -1, false, -1},
+        {5, -1, true, -1},
+        {5, -1, false, -1},
+        {5, 1, false, -1},
+        {108, 0},
+        {7, 1, true},
+        {28, 1},
+        {7, 1, true},
+        {7, 1},
+        {114, 0},
+        {6, 1},
+        {18, 1, true},
+        {24, 1},
+        {12, 1, true},
+        {34, 1},
+        {32, 1, true},
+        {19, 1, false, 1},
+        {200, 0},
+        {14, 1, false, -1},
+        {14, -1, false, -1},
+        {14, 0, true, -1},
+        {14, -1, true, -1},
+        {7, -1, false, -1},
+        {7, 1, true, -1},
+        {14, 1, false, -1},
+        {14, -1, false, -1},
+        {7, 1, true, -1},
+        {7, 1, false, -1},
+        {272, 0},
+        {15, 1},
+        {35, 1, true},
+        {5, 1},
+        {15, 1, true},
+        {5, 1},
+        {5, -1},
+        {5, 1, true},
+        {5, 1},
+        {56, -1, false, -1},
+        {7, -1, true, -1},
+        {7, 1, false, -1},
+        {258, 0},
+        {66, -1},
+        {4, -1, false, -1},
+        {4, 1, true, -1},
+        {28, 1, false, -1},
+        {16, 1, true, -1},
+        {8, 1, false, -1},
+        {4, 0, false, -1},
+        {12, -1, true, -1},
+        {4, -1, false, -1},
+        {4, 1, true, -1},
+        {8, 1, false, -1},
+        {8, -1, false, -1},
+        {12, 0, true, -1},
+        {4, 1, false, -1},
+        {16, 1, true, -1},
+        {4, 1, false, -1},
+        {4, 1, true, -1},
+        {4, -1, false, -1},
+        {160, 0},
+        {15, -1},
+        {5, -1, true},
+        {5, 0, true},
+        {25, -1, true},
+        {5, -1},
+        {5, -1, true},
+        {5, 0, true},
+        {10, -1, true},
+        {12, 1},
+        {28, -1},
+        {21, 1, true},
+        {7, 0},
+        {42, -1, true},
+        {7, -1},
+        {7, -1, true},
+        {7, -1},
+        {7, 1},
+        {14, -1, false, -1},
+        {7, 0, true, -1},
+        {14, 0, false, -1},
+        {21, 1, false, -1},
+        {7, 1, true, -1},
+        {7, -1, true, -1},
+        {7, 1, false, -1},
+        {114, 0},
+        {112, 1, true},
+        {7, 1},
+        {7, 1, true},
+        {14, 1},
+        {5, -1},
+        {15, -1, true},
+        {25, -1},
+        {5, -1, true},
+        {25, -1},
+        {15, 0},
+        {25, -1, true},
+        {5, 0, true},
+        {5, 1},
+        {10, -1},
+        {10, 1, true},
+        {10, 0, true},
+        {15, -1},
+        {5, 0, true},
+        {5, 0},
+        {7, 1, true},
+        {7, 0},
+        {7, -1},
+        {21, -1, true},
+        {22, 1},
+        {20, 1, true},
+        {5, 1},
+        {5, -1},
+        {15, -1, true},
+        {5, 1, true},
+        {20, 1},
+        {10, 1, true},
+        {20, 1},
+        {10, 1, true},
+        {5, 1},
+        {15, -1},
+        {20, 1, true},
+        {20, 1},
+        {45, 1, true},
+        {36, 1},
+        {14, -1},
+        {9, 1},
+        {11, 0},
+        {25, 0, true},
+        {5, 0},
+        {25, 0, true},
+        {5, 0},
+        {25, 0, true},
+        {6, 0},
+        {30, -1, true},
+        {6, -1},
+        {6, 1, true},
+        {6, 0, true},
+        {6, 1, true},
+        {6, -1},
+        {24, 1},
+        {30, 1, true},
+        {12, 1},
+        {215, 0},
+        {62, 1},
+        {490, 1, true},
+    };
+    return sprint<inputs>(tick);
 }
 
 // World 7-3. Drop off the starting ledge onto the Wiggler,
@@ -14681,11 +14929,11 @@ void Stage::step(Controls input) {
     }
     if (course->water) {
         advanceWater(before);
-        if (!growingBlocks.empty()) {
-            advanceBlocks(before, old.x, diving);
-        }
     } else if (course->waterSwitch && course->underwater) {
         advanceCurrentSwitch(before);
+    }
+    if (!growingBlocks.empty()) {
+        advanceBlocks(before, old.x, diving);
     }
     if (lowering && before.grounded && !p.grounded && p.vy > 0 && !groundTimer) {
         // Losing the step against a wall starts a fall without the usual grace period.

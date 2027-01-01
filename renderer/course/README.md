@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-2](#world-7-2-steerable-lift), [World 7-3](#world-7-3-giant-wiggler), [World 7-7](#world-7-7-rail-climb), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **79 of 86**. The other seven slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-4](#world-7-4-spinning-platforms), [World 7-5](#world-7-5-bob-ombs-and-cannons), [World 7-6](#world-7-6-vine-and-clouds), [World 7-1](#world-7-1-cloud-rails), [World 7-2](#world-7-2-steerable-lift), [World 7-3](#world-7-3-giant-wiggler), [World 7-7](#world-7-7-rail-climb), [World 7-A](#world-7-a-pipe-maze), the [World 7 tower](#world-7-tower) and five [Warp Cannon courses](#warp-cannons) bring the total to **80 of 86**. The other six slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1952,6 +1952,20 @@ done
 ```
 
 Both replays finish without a death. The CPU checks cover brick and vine changes, the moving mushroom, room transfers, both flags and restart state. The Vulkan checks compare every frame with a full native redraw. These checks leave map progression, map-dependent enemies, flying blocks, cloud decoration and exact DS timing unverified.
+
+### World 7-A pipe maze
+
+Use `--play --course 7-8`. Walk right into side pipes, jump while holding Up under a ceiling pipe, or press Down on a floor opening. For the first Star Coin, hit the hidden blocks from below to make a floor in front of the side pipe. Press Down on the cannon to launch past the checkpoint. The pipe below the checkpoint leads to the second Star Coin. Near the top of the maze, hit the growing block three times from below to reach the exit on the right.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sky-pipes --frames 4985 --window-height 720 --scale 4
+build/linux/course/g3_course_tests --verify-sky-pipes "$rom" --scale 1 --compact
+python3 renderer/course/benchmark.py --rom "$rom" --player build/linux/course/g3_course --route sky-pipes --scale 1 --compare-redraw --runs 4
+```
+
+The replay collects 21 coins and the first two Star Coins without dying. Eight of its ten pipe trips stay inside the same room. The loader shares one point list between both directions of each path. During travel the camera follows the hidden player while the room clock pauses. A separate test checks that a death after collecting the second Star Coin restores the first one at the checkpoint.
+
+The native runtime handles 17 standard paths in this room. The three Mini and special paths, the third Star Coin and exact DS camera timing remain outside this check.
 
 ### World 7-3 giant Wiggler
 

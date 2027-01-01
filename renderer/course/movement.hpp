@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned skyPipesTicks = 4985;
+    static Controls skyPipes(unsigned tick);
     static constexpr unsigned waveRideTicks = 6614;
     static Controls waveRide(unsigned tick);
     static constexpr unsigned steerTicks = 10170;
@@ -5540,6 +5542,8 @@ class Stage {
         Course *destination = nullptr;
         const Course::Entrance *exit = nullptr;
         bool aligning = false;
+        int pathIndex = 0, pathSteps = 0;
+        int pathTicks = -1, pathDx = 0, pathDy = 0;
         // The two DS displays trade roles during an ordinary cross-screen pipe.
         bool swapScreens = false, fromBottom = false, sceneStep = false;
         unsigned wait = 0;
@@ -5674,6 +5678,9 @@ class Stage {
     unsigned wallGrace = 0, wallCooldown = 0;
     bool wallLaunch = false, wallRising = false;
     int slideSide = 0;
+    void startPipeExit(const Course::Entrance &entry);
+    void startPipeSegment();
+    void followPipe();
     void advancePipe();
     void transfer();
     bool downHeld = false;
@@ -6467,6 +6474,9 @@ public:
     }
     Pipe pipe() const {
         return transit.mouth;
+    }
+    bool insidePipe() const {
+        return transit.pathTicks >= 0;
     }
     int pipeEdge() const {
         return transit.edge;

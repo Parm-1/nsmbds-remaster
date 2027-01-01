@@ -13019,6 +13019,77 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address skyPipesRoute(const Cartridge &cart) {
+    Level level(cart, {7, 8, 1});
+    CHECK(level.areas().size() == 3);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned frozen = 0;
+    for (unsigned t = 1; t <= Controls::skyPipesTicks; ++t) {
+        s.step(Controls::skyPipes(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::skyPipesTicks));
+        CHECK(s.atCheckpoint() == (t >= 1736));
+        CHECK(s.starCoinMask == (t < 906 ? 0u : t < 2226 ? 1u : 3u));
+        CHECK((s.room().address.area == 2) == (t >= 195 && t < 4328));
+        if (t == 300) {
+            auto &room = s.room();
+            CHECK(room.pipePoints.size() == 47 && room.passages.size() == 32 && room.pipePlants.size() == 8);
+            CHECK(room.find(30)->targetId == 31 && !room.find(31)->targetArea);
+            CHECK(!room.find(25)->targetArea && !room.find(39)->targetArea);
+        } else if (t == 811) {
+            frozen = s.ticks;
+        }
+        if (t >= 811 && t <= 876) {
+            CHECK(s.ticks == frozen && s.insidePipe() == (t < 844));
+            CHECK(s.room().terrain.cells[105][24] == 0x18 && s.coins == 2);
+            if (t < 844) {
+                CHECK(s.player.column() == 432 + 2 * int(t - 811) && s.player.row() == 1680);
+            }
+        }
+        // The two bends in the Star Coin pipe are crossed in reverse
+        // order coming back. Each bend takes one extra tick to snap.
+        if (t == 2010 || t == 2059 || t == 2366 || t == 2415) {
+            CHECK(s.insidePipe() && s.player.row() == 864);
+            CHECK(s.player.column() == (t == 2010 || t == 2415 ? 576 : 672));
+            CHECK(s.camera().y == 784 && s.coins == 18);
+        } else if (t == 4216) {
+            CHECK(s.growingBlocks.size() == 1 && s.growingBlocks.front().level == 3);
+            CHECK(s.pipe() == Pipe::Left && s.player.row() == 432);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 10 && s.room().viewId == 1 && !s.stomps && s.coins == 21);
+    CHECK(s.player.column() == 1048 && s.player.row() == 240 && s.goal.timeBonus == 21800);
+
+    // A retry after the second Star Coin restores just the first.
+    s.restart();
+    for (unsigned t = 0; t < 2558; ++t) {
+        s.step(Controls::skyPipes(t));
+    }
+    CHECK(s.starCoinMask == 3 && s.atCheckpoint());
+    s.player.y = (s.room().top + s.room().height + 100) * Body::unit;
+    for (unsigned t = 0; t < 180 && (!s.deaths || s.dying()); ++t) {
+        s.step({});
+    }
+    CHECK(s.deaths == 1 && s.atCheckpoint() && s.starCoinMask == 1 && !s.insidePipe());
+    CHECK(s.player.column() == 424 && s.player.row() == 1104);
+
+    // Path 12 uses the endpoint direction even though the record for
+    // entrance 23 describes a left-facing opening.
+    s.player = {496 * Body::unit, 496 * Body::unit, 0, 2 * Body::unit, true};
+    s.step({0, true, false, 1});
+    CHECK(s.pipe() == Pipe::Up);
+    for (unsigned t = 0; t < 160 && s.pipe() == Pipe::Up; ++t) {
+        s.step({});
+    }
+    CHECK(s.pipe() == Pipe::Right && s.player.column() == 528 && s.player.row() == 608);
+    return level.start().address;
+}
+
 static Address waveRideRoute(const Cartridge &cart) {
     Level level(cart, {7, 3, 1});
     CHECK(level.areas().size() == 3 && level.start().wigglers.size() == 2);
@@ -14468,6 +14539,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(skyPipesRoute(cart));
     clears.push_back(waveRideRoute(cart));
     clears.push_back(steerRoute(cart));
     clears.push_back(cloudRailsRoute(cart));
@@ -14512,7 +14584,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=25 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=26 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
