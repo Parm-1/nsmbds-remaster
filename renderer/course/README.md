@@ -12,9 +12,31 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 Press **Enter** after a clear to follow the exit you reached. **Home** restarts the current course. The native player goes directly to the destination. It carries form, reserve item, coins, bonus lives and the running Star Coin count. The course clock, checkpoint and local Star Coin mask reset.
 
+### Native course saves
+
+Use the same command to start a new campaign or continue the last one. Choose a different filename for another player.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --progress player1.g3progress
+```
+
+The player writes the file when you clear a course, before the Enter prompt. Once the title says **Saved**, you can quit. The next launch starts at the destination entrance with your form, reserve item, regular coins, bonus lives, death count and earned Star Coins. The final castle resumes at its own entrance. Mid-course checkpoints and temporary changes to blocks stay in memory for the current attempt.
+
+Add `--course 7-4` to revisit a course using your saved inventory. Your next clear becomes the new resume point. Without `--progress`, play stays in memory. Scripted routes, headless benchmarks, finite frame counts and custom entrances cannot use a progress file.
+
+**If saving fails**, the game stays open. Check the terminal, fix the problem and press **S** at the clear prompt. Keep the file in a writable directory. The player creates an adjacent `.tmp` file exclusively, closes it, checks that the previous record is unchanged and renames it into place. If a crash leaves a temporary file, close all players and move the temporary file aside before retrying. A changed or damaged record is never silently reset. Use a different filename to start fresh.
+
+The [native format](progress.cpp) is separate from the DS player's `.g3.sav`. Version 1 uses a 124-byte little-endian record for the USA A2DE cartridge. It stores normal and secret clears and three Star Coin bits per course, plus a CRC-32 for accidental corruption. The flags record exits taken. Map navigation and unlock rules remain incomplete.
+
+```sh
+build/linux/course/g3_course_progress_tests "$rom"
+```
+
+The [progress tests](progress_tests.cpp) cover corrupt and partial files, concurrent writers and both exit types. With a cartridge they save after 1-1, reopen the file, and compare all 2,956 updates of 1-2 with uninterrupted play before checking the saved destination in 1-3.
+
 ### Revisiting a course
 
-Start with `--play --course 7-4` and follow the normal flags through **7-4 → 7-5 → 7-6 → 7-4**. The native player remembers which Star Coins you earned in each course for the rest of the session. **Home** before a clear discards this attempt's pickups. **Home** after a clear keeps the earned Star Coins for the replay. Closing the program ends the session.
+Start with `--play --course 7-4` and follow the normal flags through **7-4 → 7-5 → 7-6 → 7-4**. The native player remembers which Star Coins you earned in each course for the rest of the session. **Home** before a clear discards this attempt's pickups. **Home** after a clear keeps the earned Star Coins for the replay. Use [native course saves](#native-course-saves) to keep this progress when you quit.
 
 The [save code](../../src/main/save_blocks.cpp) combines three bits per course. The port keeps those bits separate from the checkpoint snapshot and the pickups on this visit. The [Star Coin actor](../../src/ov054/star_coin.cpp) uses the cartridge's alternate model for a previously earned coin. It disappears on contact without the normal rise and fall. Interactive play loads both models once for courses with Star Coins so replaying requires no extra upload.
 
@@ -31,7 +53,7 @@ The exit report's `star_mask` and `star_coins` describe this attempt. `total_sta
 | 7-5 | 7-6 | World 7-A (`7-8`) |
 | 7-6 | Back to 7-4 | 7-7 |
 
-The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. This shortcut leaves free map navigation, unlock history, coin gates, Mini Mario branches and saving for future work. Some secret flags still need playable routes.
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. This shortcut leaves free map navigation, unlock rules, coin gates and Mini Mario branches for future work. Some secret flags still need playable routes.
 
 [Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
 
@@ -152,7 +174,7 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Some shell contacts, Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Some shell contacts, Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ### Reserve items
 
@@ -194,6 +216,7 @@ Use the matching uncompressed USA A2DE dump. The program checks its contents aga
 | Enter | Continue after a [normal or secret clear](#interactive-course-progression) |
 | R | Release the [reserve item](#reserve-items) shown between the counters |
 | Home | Restart the current course at its entrance |
+| S | Retry a failed [native save](#native-course-saves) at the clear prompt |
 | P | Pause or resume |
 | C | Tint terrain with the base solid flag (`0x10000`) |
 | F11 | Toggle full-screen with 4:3 framing |

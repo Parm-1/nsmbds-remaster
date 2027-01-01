@@ -5761,6 +5761,7 @@ struct SandWorm {
 };
 
 class Stage {
+    friend struct CourseProgress;
     Course *home;
     Course *course;
     const Level *level = nullptr;

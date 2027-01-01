@@ -435,6 +435,13 @@ for args in (['--print-inputs', '--route', 'run'], ['--rom', 'unused.nds', '--he
              ['--rom', 'unused.nds', '--play']):
     result = subprocess.run([*player, *args, '--frame-times', 'unused.csv'], capture_output=True, text=True)
     assert result.returncode != 0 and '--frame-times' in result.stderr
+# Timed and scripted runs must never load or modify personal progress.
+for args in ([], ['--play', '--route', 'fire'], ['--play', '--headless'], ['--play', '--frames', '10'],
+             ['--play', '--entrance', '0'], ['--play', '--course', '1-1-2'],
+             ['--play', '--progress', 'second.g3progress'], ['--print-inputs', '--route', 'run']):
+    result = subprocess.run([*player, '--rom', 'unused.nds', *args, '--progress', 'unused.g3progress'],
+                            capture_output=True, text=True)
+    assert result.returncode != 0 and '--progress' in result.stderr
 hill = route('hill')
 damage = route('damage')
 triple = route('triple')

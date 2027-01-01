@@ -5,6 +5,8 @@
 *.sav
 *.g3trace
 *.g3input
+*.g3progress
+*.g3progress.tmp
 *.ppm
 *.g3.sav.tmp
 extract/*

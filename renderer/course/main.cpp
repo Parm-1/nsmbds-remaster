@@ -1,4 +1,5 @@
 #include "course_session.hpp"
+#include "progress.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -244,7 +245,7 @@ constexpr Route routes[] = {
 };
 
 struct Options {
-    const char *rom = nullptr, *dump = nullptr, *frameTimes = nullptr;
+    const char *rom = nullptr, *dump = nullptr, *frameTimes = nullptr, *progress = nullptr;
     const Route *route = nullptr;
     g3::DevicePreference gpu = g3::DevicePreference::LowPower;
     g3::WindowTileMode windowTiles = g3::WindowTileMode::Auto;
@@ -261,8 +262,8 @@ struct Options {
     std::optional<unsigned> entrance;
     unsigned frames = 0, scale = 1;
     bool play = false, collision = false, fullscreen = false, headless = false, timestamps = false;
+    bool courseSelected = false;
     Options(int argc, char **argv) {
-        bool courseSelected = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view key = argv[i];
             auto value = [&]() {
@@ -273,6 +274,11 @@ struct Options {
             };
             if (key == "--rom") {
                 rom = value();
+            } else if (key == "--progress") {
+                if (progress) {
+                    throw std::invalid_argument("Choose one --progress file");
+                }
+                progress = value();
             } else if (key == "--course") {
                 address = native::Address::parse(value());
                 courseSelected = true;
@@ -482,7 +488,7 @@ struct Options {
                 }
             } else if (key == "--help") {
                 std::cout
-                    << "g3_course --rom GAME.nds [--play] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
+                    << "g3_course --rom GAME.nds [--play] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
                        "[--actor-images 1|3]\n"
@@ -541,11 +547,16 @@ struct Options {
                        "[--dump "
                        "NEW.ppm]\n"
                        "g3_course --print-inputs --route NAME [--frames N]\n"
+                       "--progress FILE resumes native play and saves at each clear. --course overrides the start.\n"
                        "During interactive play press R to release the item between the counters.\n";
                 std::exit(0);
             } else {
                 throw std::invalid_argument("Unknown option " + std::string(key));
             }
+        }
+        if (progress && (!*progress || !play || headless || route || printInputs || frames || entrance ||
+                         address.area != 1)) {
+            throw std::invalid_argument("--progress FILE requires interactive --play at a course entrance");
         }
         if (printInputs && !route) {
             throw std::invalid_argument("--print-inputs requires --route");
@@ -650,6 +661,13 @@ int main(int argc, char **argv) try {
         return std::cout ? 0 : 1;
     }
     auto cart = std::make_unique<native::Cartridge>(opt.rom);
+    std::optional<native::ProgressFile> progress;
+    if (opt.progress) {
+        progress.emplace(opt.progress);
+        if (progress->saved() && !opt.courseSelected) {
+            opt.address = progress->saved()->next;
+        }
+    }
     auto level = std::make_unique<native::Level>(*cart, opt.address, opt.entrance, opt.play);
     if (opt.play && opt.route) {
         level->preloadNext(*cart, opt.route->exits);
@@ -679,6 +697,25 @@ int main(int argc, char **argv) try {
         session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level), live);
     }
     auto *stage = session ? &session->stage : nullptr;
+    if (progress && progress->saved()) {
+        progress->saved()->restore(*stage);
+        std::cout << "progress=loaded total_star_coins=" << stage->totalStars() << '\n';
+    }
+    auto finish = [&]() {
+        std::string title = "Course clear! ";
+        if (progress) {
+            try {
+                progress->save(*stage);
+                title += "Saved. ";
+                std::cout << "progress=saved total_star_coins=" << stage->totalStars() << std::endl;
+            } catch (const std::exception &error) {
+                std::cerr << "Native progress was not saved: " << error.what() << '\n';
+                title += "Save failed. Press S to retry. ";
+            }
+        }
+        title += stage->nextAddress() ? "Press Enter for the next course or Home to replay" : "Press Home to replay";
+        SDL_SetWindowTitle(window->handle(), title.c_str());
+    };
     // Replays finish all cartridge reads before the timer starts. Live
     // play needs the cartridge again only when Enter confirms a clear.
     if (!live) {
@@ -784,6 +821,9 @@ int main(int argc, char **argv) try {
                             SDL_SetWindowTitle(window->handle(), "Native course");
                         }
                     }
+                    if (e.key.keysym.sym == SDLK_s && progress && !paused && !hidden() && stage->cleared()) {
+                        finish();
+                    }
                     if (e.key.keysym.sym == SDLK_HOME) {
                         if (stage) {
                             stage->replay();
@@ -829,10 +869,7 @@ int main(int argc, char **argv) try {
             bool wasClear = stage->cleared();
             stage->step(input);
             if (window && !wasClear && stage->cleared() && !opt.frames) {
-                SDL_SetWindowTitle(window->handle(),
-                                   stage->nextAddress()
-                                       ? "Course clear! Press Enter for the next course or Home to replay"
-                                       : "Course clear! Press Home to replay");
+                finish();
             }
             if (course != &stage->room()) {
                 course = &stage->room();

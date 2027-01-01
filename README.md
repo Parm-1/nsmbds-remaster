@@ -80,7 +80,7 @@ To play the tower, use `--play --course 3-8`. Launch from the middle pipe, hold 
 
 In [World 3-1](renderer/course/README.md#world-3-1-beach-and-underwater-opening), the player dives through the beach pipe, swims past two schools of Cheep Cheeps, crosses the checkpoint and navigates seven pipe currents. The route collects four coins and takes the overhead pipe back to dry land. Cheep Chomp pursues the swimmer and can swallow the player. Separate tests cover two captures and an ordinary fish collision through the underwater checkpoint retry.
 
-The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, saves and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
+The loader reads all 176 areas across eight worlds. A course can contain several areas, and a clear verifies one path through it. Later worlds, alternate exits, some enemy interactions, menus, world map, sound, DS save compatibility and second display still need work in the port. The [DS matching report](#progress) measures the reconstruction of the original program.
 
 ### Required ROM
 
@@ -118,9 +118,17 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-1
 
 Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. Hold Run when touching a resting shell to pick it up, then release to throw. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** follows the [normal or secret exit](renderer/course/README.md#interactive-course-progression) after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
-Interactive play loads one course and its connected rooms at a time. Try `--play --course 2-7` for World 2-A. The normal flag leads through a map pipe to World 2 Castle. The secret flag opens the cannon course. Launch and press Enter after the fade to continue into World 5-1. The player skips the map screen and does not save unlocks.
+Interactive play loads one course and its connected rooms at a time. Try `--play --course 2-7` for World 2-A. The normal flag leads through a map pipe to World 2 Castle. The secret flag opens the cannon course. Launch and press Enter after the fade to continue into World 5-1. The player skips the map screen and its unlock rules.
 
-[Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once per session, even if you follow the World 7 loop or press Home after a clear. Closing the game resets this progress.
+[Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once, even if you follow the World 7 loop or press Home after a clear.
+
+For [native course saves](renderer/course/README.md#native-course-saves), run the following command each time you play. After a clear, wait for **Saved** in the window title. The next launch starts at the destination course with your inventory and earned Star Coins.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --progress player1.g3progress
+```
+
+Without `--progress`, closing the native player resets progress. The native file and the DS player's `.g3.sav` use separate formats.
 
 On Linux with GCC 11 or newer, the optional [profile-guided build](renderer/course/README.md#profile-guided-linux-build) uses the course replays to optimize CPU work during gameplay. The guide includes a paired comparison against the standard Release build.
 
