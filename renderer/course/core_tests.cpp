@@ -12981,7 +12981,8 @@ static Address capsRoute(const Cartridge &cart, bool linked) {
         skipped += !changes->prepare(models, s, view, !s.dirty.empty()).changed;
         s.dirty.clear();
     }
-    CHECK(hash == (linked ? 0xb5f3d7f5u : 0x042e5de0u) && skipped == 394 && launches == 9);
+    // A resting Koopa shaking before wake-up changes five otherwise identical frames.
+    CHECK(hash == (linked ? 0xb5f3d7f5u : 0x042e5de0u) && skipped == 389 && launches == 9);
     CHECK(s.atCheckpoint() && s.starCoinMask == 4 && s.player.column() == 4120 && s.player.row() == 480);
     CHECK(s.goal.timeBonus == 10600 && s.goal.points == 200 && !s.canAdvance());
     CHECK(s.stomps == 6 && s.coins == (linked ? 36u : 12u) && s.form == (linked ? Form::Super : Form::Small));

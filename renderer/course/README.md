@@ -2255,7 +2255,7 @@ build/linux/course/g3_course_core_tests --benchmark-caps "$rom"
 | `caps` | Small at 5-4 | 8,848 | 8,848 | 12 | 1 |
 | `caps-run` | World 1-1, Super on arrival | 8,847 | 114,351 | 36 | 21 |
 
-Both runs trigger nine Bullet Bill launches, stomp six enemies in 5-4, collect the third Star Coin and finish without taking damage. The linked run uses the same controls after `manor-run` and finishes its time bonus one tick earlier. Both skip 394 unchanged frames in 5-4 when frame reuse is enabled.
+Both runs trigger nine Bullet Bill launches, stomp six enemies in 5-4, collect the third Star Coin and finish without taking damage. The linked run uses the same controls after `manor-run` and finishes its time bonus one tick earlier. Both skip 389 unchanged frames in 5-4 when frame reuse is enabled. A resting shell shakes just before the Koopa wakes up.
 
 Each of the three [Bullet Bill generators](../../src/ov042/killer_creator.cpp) counts down independently while the player is inside its rectangle. The first shot fires after 31 ticks inside. Later shots take 240 to 303 ticks. A missile aims at the centre of the current player form once, then travels straight left. Jumping over the second shot matters. Without the jump, Small Mario dies at tick 1,109 and Super Mario takes damage at tick 1,107. The native replay uses a room-local random stream, so later shot times can differ from a DS playthrough.
 

@@ -612,6 +612,10 @@ dry_castle = route('dry-castle')
 dry_castle_run = route('dry-castle-run')
 assert len(dry_castle) == 4361 and dry_castle_run == scuttle_run + dry_castle
 balance = route('balance')
+balance_toss = route('balance-toss')
+assert len(balance_toss) == len(balance)
+assert [(i, a ^ b) for i, (a, b) in enumerate(zip(balance, balance_toss)) if a != b] == [
+    (1059, 2048), (1076, 2048)]
 balance_run = route('balance-run')
 assert len(balance) == 2370 and balance_run == dry_castle_run + balance
 volcano = route('volcano')
@@ -619,7 +623,11 @@ volcano_run = route('volcano-run')
 assert len(volcano) == 3798 and volcano_run == balance_run + volcano
 brigade = route('brigade')
 brigade_run = route('brigade-run')
-assert len(brigade) == 3618 and brigade_run == volcano_run + brigade
+assert len(brigade) == 3618 and brigade_run[:-len(brigade)] == volcano_run
+# The linked start reaches both shells earlier. Verify every Run
+# change and the two Right corrections on the standalone landing.
+assert [(i, a ^ b) for i, (a, b) in enumerate(zip(brigade, brigade_run[-len(brigade):])) if a != b] == [
+    (318, 2048), (350, 2048), (628, 2048), (646, 2048), (647, 2048), (649, 16), (657, 16)]
 eruption = route('eruption')
 eruption_run = route('eruption-run')
 assert len(eruption) == 3360 and eruption_run == brigade_run + eruption
@@ -1206,6 +1214,7 @@ for name, start, ticks, suffix in (('hall', '1-8', 1988, castle[len(sky):]),
                                     ('scuttle', '8-4', 2436, scuttle),
                                     ('dry-castle', '8-11', 4361, dry_castle),
                                     ('balance', '8-5', 2370, balance),
+                                    ('balance-toss', '8-5', 2370, balance_toss),
                                     ('volcano', '8-6', 3798, volcano),
                                     ('brigade', '8-7', 3618, brigade),
                                     ('eruption', '8-8', 3360, eruption),
@@ -1292,21 +1301,21 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (snow, 0x368a26ed), (snow_run, 0xe4084a72),
                        (shaft, 0x9a00ba38),
                        (tower5, 0xe5aecece), (tower5_run, 0x630beb76),
-                       (glide, 0x369db47d), (glide_run, 0xc1cbe392),
-                       (manor, 0x7d31d55f), (manor_run, 0x76e5264c),
-                       (caps, 0xd10fcdf5), (caps_run, 0x5a64d7ab), (ice_gate, 0xdd4e7d45),
-                       (petey, 0xbf67e489), (petey_run, 0x6c66fd8d),
-                       (cliff, 0x55cba55a), (cliff_run, 0xb05338e2),
-                       (tide, 0x1db531c4), (tide_run, 0x1c41c7c8),
-                       (tower6, 0x2bab0628), (tower6_run, 0xc80db84b),
-                       (forest, 0x98281f82), (forest_run, 0xbee4e8c8),
-                       (firebars, 0x7cc85bf0), (firebars_run, 0x44b759cf),
-                       (lava_tower, 0x58f68f16), (lava_tower_run, 0x160d09c3),
-                       (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x3fdeb637),
-                       (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xa86fd27a),
-                       (tank_castle, 0x5a1e7105), (tank_castle_run, 0x84b68994),
+                       (glide, 0x89283c7d), (glide_run, 0xf1504b92),
+                       (manor, 0x7d31d55f), (manor_run, 0x26db8e4c),
+                       (caps, 0x28a73df5), (caps_run, 0x7d80afab), (ice_gate, 0xdd4e7d45),
+                       (petey, 0xbf67e489), (petey_run, 0x8563558d),
+                       (cliff, 0x55cba55a), (cliff_run, 0xfb9d80e2),
+                       (tide, 0x1db531c4), (tide_run, 0xe2ba8fc8),
+                       (tower6, 0x2bab0628), (tower6_run, 0xd51ca04b),
+                       (forest, 0x98281f82), (forest_run, 0x7adef0c8),
+                       (firebars, 0x7cc85bf0), (firebars_run, 0xe66f21cf),
+                       (lava_tower, 0x58f68f16), (lava_tower_run, 0x9af761c3),
+                       (whirlpool, 0xe8dd5db1), (whirlpool_run, 0x8a7bbe37),
+                       (spin_cliffs, 0x5ff34270), (spin_cliffs_run, 0xfacfea7a),
+                       (tank_castle, 0x5a1e7105), (tank_castle_run, 0x7f9c6194),
                        (mirror, 0xd5eec401), (burner, 0x395bf2c9), (maze, 0x172ca276),
-                       (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (pulse_caps_stars, 0xc4c45539),
+                       (rescue, 0xf3b88ac9), (rescue_run, 0x09b876d5), (pulse_caps_stars, 0xc4c45539),
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
                        (swing_path, 0xe3b71aa0),
@@ -1315,7 +1324,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
                        (bomb_bridges, 0x51f9a54f),
-                       (deep_swamp, 0xe319c92d),
+                       (deep_swamp, 0xc25e612d),
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
@@ -1330,30 +1339,30 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),
                        (wave_ride, 0x25809b0c),
-                       (steer, 0x233961cc),
+                       (steer, 0xe815f9cc),
                        (cloud_rails, 0x1ec389b6),
                        (cloud_bonus, 0xb6c70b0c),
                        (sky_rails, 0x11a60e70),
                        (sky_spin, 0xb9a0d177),
                        (pulse_caps, 0xaceac354),
-                       (ice_fields, 0xeebd4fcc),
+                       (ice_fields, 0x286877cc),
                        (spin_river, 0x225814ec),
                        (spin_river_secret, 0xdd98d3ea), (sharks, 0xea5ae577),
                        (striders, 0xc0c02657),
                        (jumping_fish, 0xb8529036),
                        (pipe_maze, 0x708a64e9), (warp, 0xb6b6e9bb),
-                       (snake, 0xa52fe3c2), (snake_run, 0x105573c1),
-                       (eruption, 0xa43852bb), (eruption_run, 0x72fd0342),
-                       (brigade, 0x4c6acbf5), (brigade_run, 0xc0ea63b8),
-                       (volcano, 0xe71ddd86), (volcano_run, 0x57ab3a54),
-                       (balance, 0x121a420c), (balance_run, 0x48fd5d03),
-                       (dry_castle, 0xb1acd89e), (dry_castle_run, 0xdafad46),
-                       (scuttle, 0xfd9d243d), (scuttle_run, 0x7e12f92d),
-                       (moray, 0x84a35297), (moray_run, 0x8e57e555),
-                       (crusher, 0x8f0a6201), (crusher_run, 0x1aa41cf3),
-                       (cistern, 0x171af910), (cistern_run, 0xb9fa9127),
-                       (graveyard, 0x7c61f97b), (graveyard_run, 0xcb6a42ca),
-                       (yard_stars, 0xe1da6827), (yard_stars_run, 0x95900b8e),
+                       (snake, 0xa52fe3c2), (snake_run, 0xd8a0d3c1),
+                       (eruption, 0xa43852bb), (eruption_run, 0xa2676342),
+                       (brigade, 0x8584d095), (brigade_run, 0x3c24c3b8),
+                       (volcano, 0xe71ddd86), (volcano_run, 0xa1505a54),
+                       (balance, 0xa46c3a0c), (balance_toss, 0xff8a9a0c), (balance_run, 0x2e2b7d03),
+                       (dry_castle, 0xb1acd89e), (dry_castle_run, 0x12cfe546),
+                       (scuttle, 0xfd9d243d), (scuttle_run, 0x3779e12d),
+                       (moray, 0x84a35297), (moray_run, 0x88fe7d55),
+                       (crusher, 0x8f0a6201), (crusher_run, 0x7e8d74f3),
+                       (cistern, 0x171af910), (cistern_run, 0xb1522927),
+                       (graveyard, 0x7c61f97b), (graveyard_run, 0x271e5aca),
+                       (yard_stars, 0xe1da6827), (yard_stars_run, 0x4a5a238e),
                        (frost, 0xb56302b4), (frost_run, 0x8d2eaccd),
                        (skipper, 0xc2ae66f8), (skipper_run, 0x313b28e4),
                        (castle_gate, 0xf03c448e), (castle_gate_run, 0x15de879a),
