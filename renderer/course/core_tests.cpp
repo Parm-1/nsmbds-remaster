@@ -11284,8 +11284,20 @@ static void spinCliffsRetry(const Cartridge &cart) {
         }
     }
     CHECK(s.atCheckpoint() && s.blueActive);
+    // With Run held the shell stays in hand past the original
+    // death tick. Release at contact to kick it into the wall.
     for (unsigned i = 0; i < 155; ++i) {
-        s.step({-1, true});
+        if (i == 29) {
+            Stage carry = s;
+            for (unsigned t = i; t < 155; ++t) {
+                carry.step({-1, true});
+                CHECK(carry.hasShell() && !carry.dying() && !carry.deaths);
+            }
+        }
+        s.step({-1, i != 29});
+        if (i == 29) {
+            CHECK(!s.hasShell() && s.koopas.at(0).playerKick);
+        }
     }
     CHECK(s.dying() && s.deaths == 1);
     for (unsigned i = 0; i < 300 && s.dying(); ++i) {
