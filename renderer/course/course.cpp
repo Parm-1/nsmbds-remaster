@@ -879,7 +879,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         unsigned kind = word(entry, 0);
         // CloudPlatform's first control point lies eight pixels left of
         // the sprite. The wide landing cloud begins outside the view.
-        if (kind == 0x143 && c.cloudSteps() && !word(entry, 6) && dword(entry, 8) <= 15) {
+        if (kind == 0x143 && (c.cloudSteps() || (c.skyVine() && c.vineRoom())) && !word(entry, 6) &&
+            dword(entry, 8) <= 15) {
             c.cloudSpans.push_back({x, y, 4 + 2 * dword(entry, 8)});
             continue;
         }
@@ -1574,7 +1575,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
-             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp()) &&
+             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp() || c.skyVine()) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1870,9 +1871,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // only this view's platforms in the simulation and pose list.
         // TravelingRockingMushroom shares the crown and stem. The
         // moving caps here are wall-driven, without a tile follower.
-        bool travel = kind == 0xae && c.treetopsCourse() && !(dword(entry, 8) & 0x10000000u);
-        if ((kind == 0xa2 || travel) && (!c.treetopsCourse() || (x + 16 >= c.left && x + 16 < c.left + c.width &&
-                                                                 y >= c.top && y < c.top + c.height))) {
+        bool capRoom = c.treetopsCourse() || c.skyVine();
+        bool travel = kind == 0xae && capRoom && !(dword(entry, 8) & 0x10000000u);
+        if ((kind == 0xa2 || travel) &&
+            (!capRoom || (x + 16 >= c.left && x + 16 < c.left + c.width && y >= c.top && y < c.top + c.height))) {
             c.mushrooms.push_back({x + 16, y, dword(entry, 8), travel});
         }
         // Both use the top surface as their origin in course space.
@@ -2060,10 +2062,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
-        c.hasVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() ||
-        c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
-        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
-        !c.ropes.empty()) {
+        c.hasVine() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
+        c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() ||
+        c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        c.vineSwamp() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {

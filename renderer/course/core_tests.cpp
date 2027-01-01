@@ -12860,6 +12860,56 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address skyVineRoute(const Cartridge &cart) {
+    Level level(cart, {7, 6, 1});
+    auto &main = level.start();
+    CHECK(level.areas().size() == 4 && main.skyVine() && main.hasVine());
+    CHECK(main.koopas.size() == 45 && main.pipePlants.size() == 4 && main.starCoins.size() == 2);
+    auto &cells = main.terrain.cells;
+    auto brick = cells[54][132], vine = cells[58][132];
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (bool secret : {false, true}) {
+        unsigned ticks = secret ? Controls::skyVineSecretTicks : Controls::skyVineTicks;
+        auto controls = secret ? Controls::skyVineSecret : Controls::skyVine;
+        for (unsigned t = 1; t <= ticks; ++t) {
+            s.step(controls(t - 1));
+            CHECK(!s.dying() && !s.deaths && s.cleared() == (t == ticks));
+            CHECK(s.atCheckpoint() == (t >= 771));
+            CHECK(s.starCoinMask == (t < 2437 ? 0u : secret || t < 2873 ? 1u : t < 3800 ? 3u : 7u));
+            if (t == 933) {
+                CHECK(s.form == Form::Super);
+            } else if (t == 1107) {
+                CHECK(cells[54][132] != brick && cells[58][132] == vine);
+            } else if (t == 1422) {
+                CHECK(s.net.active && s.net.vine && cells[58][132] != vine);
+            } else if (t == 1540) {
+                CHECK(s.room().vineRoom() && s.net.entrance == 155 && s.sideExits == 1);
+                CHECK(s.room().cloudSpans.size() == 1 && s.mushrooms.size() == 1);
+            } else if (t == 2000 || t == 2260) {
+                CHECK(s.player.grounded && s.mushrooms.front().moving());
+                CHECK(s.player.column() == (t == 2000 ? 644 : 955));
+            } else if (t == 2646) {
+                CHECK(s.room().address.area == 1 && s.room().viewId == (secret ? 3u : 0u));
+            } else if (t == 3285 && !secret) {
+                CHECK(s.room().address.area == 3 && s.transfers == 1);
+            }
+            for (const auto &actor : models.draw(s, s.camera())) {
+                CHECK(gpu.coverage.valid(actor));
+            }
+            s.dirty.clear();
+        }
+        CHECK(s.room().goal && s.room().goal->secret == secret && !s.coins && !s.extraLives);
+        CHECK(s.transfers == (secret ? 1u : 2u) && s.sideExits == s.transfers);
+        CHECK(s.goal.points == (secret ? 400u : 100u) && s.stomps == (secret ? 4u : 6u));
+        s.restart();
+        CHECK(&s.room() == &main && !s.net.active && !s.net.tip && !s.starCoinMask && !s.atCheckpoint());
+        CHECK(cells[54][132] == brick && cells[58][132] == vine);
+    }
+    return main.address;
+}
+
 static Address vineWheelsRoute(const Cartridge &cart) {
     Level level(cart, {4, 7, 1});
     auto &room = level.start();
@@ -13906,6 +13956,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
+    clears.push_back(skyVineRoute(cart));
     clears.push_back(vineWheelsRoute(cart));
     clears.push_back(deepSwampRoute(cart));
     clears.push_back(brickRoute(cart));
@@ -13943,7 +13994,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=17 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=18 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **71 of 86**. The other 15 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods), [World 7-6](#world-7-6-vine-and-clouds) and five [Warp Cannon courses](#warp-cannons) bring the total to **72 of 86**. The other 14 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -1902,6 +1902,25 @@ build/linux/course/g3_course_tests --verify-sand-spin "$rom" --scale 4 --compact
 The `sand-spin` replay takes 2,971 updates, uses both tornadoes and reaches the flag with 20 regular coins, one Star Coin, one stomp and no deaths. Each of the eight [Lakitu zones](../../src/ov066/jugem_creator.cpp) has its own rider, timers and Spiny slots. Their bounds overlap. The [tornado contact](../../src/ov086/sand_tornado.cpp) and [spin release](../../src/ov010/slot_player.cpp) run in fixed point. The [model loader](models.cpp) prepares 40 poses with the two shells’ texture transforms for playback at half speed. The [tests](core_tests.cpp) restart during the first lift and check the player and riders reset.
 
 The other two Star Coins, alternate entrances, Hammer Bros., flying blocks and some coin placements remain incomplete. Rider movement, tornado contact timing and appearance still need DS comparisons. The rendering checks compare incremental and full Vulkan output.
+
+### World 7-6 vine and clouds
+
+Start with `--play --course 7-6`. Just past the checkpoint, collect the mushroom and break the central brick above the vine block. Hit the block below the opening, press Up to climb the vine and ride the moving mushroom to the first Star Coin. The two replays split just after this jump.
+
+- **Normal exit** — Drop through the gap below the clouds. Approach the enclosure from below, jump through its floor for the second Star Coin and leave through the ceiling. Press Down on the tall pipe, cross the room with the flying Koopas and jump into the right ceiling pipe while holding Up. Jump again for the last Star Coin.
+- **Secret exit** — Stay above the clouds and jump into the ceiling pipe while holding Up. This leads to a separate flag in the starting area.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route sky-vine --frames 4683
+build/linux/course/g3_course --rom "$rom" --play --route sky-vine-secret --frames 3358
+for route in sky-vine sky-vine-secret; do
+    for scale in 1 4; do
+        build/linux/course/g3_course_tests --verify-"$route" "$rom" --scale "$scale" --compact
+    done
+done
+```
+
+Both replays finish without a death. The CPU checks cover brick and vine changes, the moving mushroom, room transfers, both flags and restart state. The Vulkan checks compare every frame with a full native redraw. These checks leave map progression, map-dependent enemies, flying blocks, cloud decoration and exact DS timing unverified.
 
 ### World 6-B swinging rods
 

@@ -751,6 +751,23 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for deep-swamp')
 
+sky_vine = route('sky-vine')
+sky_secret = route('sky-vine-secret')
+for name, inputs, position, stomps, view, coin_mask, transfers in (
+        ('sky-vine', sky_vine, '4376,992', '6', '0', '7', '2'),
+        ('sky-vine-secret', sky_secret, '5608,992', '4', '3', '1', '1')):
+    assert inputs == route(name, '--course', '7-6')
+    result = dict(player=position, coins='0', stomps=stomps, deaths='0', form='small', bonus_lives='0',
+                  final_course='7-6', final_area='1', final_view=view, cleared='1', checkpoint='1',
+                  star_mask=coin_mask, pipes=transfers, side_exits=transfers)
+    check_course_result(name, result)
+    for key in result:
+        try:
+            check_course_result(name, dict(result, **{key: 'wrong'}))
+        except SystemExit:
+            continue
+        raise AssertionError(f'Accepted incorrect {key} for {name}')
+
 vine_wheels = route('vine-wheels')
 assert vine_wheels == route('vine-wheels', '--course', '4-7')
 result = dict(player='4328,1264', coins='34', stomps='5', deaths='0', form='small', bonus_lives='0',
@@ -1119,6 +1136,8 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (wiggler_trail, 0x81077888),
                        (bomb_bridges, 0x51f9a54f),
                        (deep_swamp, 0x62adcdfe),
+                       (sky_vine, 0x9ac708b7),
+                       (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),

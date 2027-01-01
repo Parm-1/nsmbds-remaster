@@ -7854,6 +7854,127 @@ Controls Controls::deepSwamp(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 7-6. Open the brick above the vine, climb to the clouds
+// and ride the mushroom. Drop back to the main path for the
+// second Star Coin and take the lower pipe for the third.
+Controls Controls::skyVine(unsigned tick) {
+    static constexpr Run inputs[] = {{20, 1, true},
+                                     {10, 1},
+                                     {50, 1, true},
+                                     {10, 1},
+                                     {20, 1, true},
+                                     {30, 1},
+                                     {70, 1, true},
+                                     {30, 1},
+                                     {140, 1, true},
+                                     {10, 0},
+                                     {20, 0, true},
+                                     {20, 0},
+                                     {10, -1},
+                                     {20, 1, true},
+                                     {30, 0},
+                                     {40, 1, true},
+                                     {10, 0},
+                                     {20, 1, true},
+                                     {50, 1},
+                                     {60, 1, true},
+                                     {10, 1},
+                                     {110, 1, true},
+                                     {32, 1},
+                                     {27, 1, true},
+                                     {4, 1},
+                                     {12, 1, true},
+                                     {52, 1},
+                                     {8, 1, true},
+                                     {4, -1, true},
+                                     {4, 1},
+                                     {82, -1},
+                                     {5, 1, true},
+                                     {15, 0, true},
+                                     {40, -1, true},
+                                     {20, 1, true},
+                                     {5, -1},
+                                     {12, 1, true},
+                                     {70, 1},
+                                     {52, -1},
+                                     {14, -1, true},
+                                     {70, -1},
+                                     {8, 0, true},
+                                     {16, 0},
+                                     {4, -1},
+                                     {16, 1, true},
+                                     {4, 1},
+                                     {28, -1, true},
+                                     {4, 1},
+                                     {4, 0, true},
+                                     {9, 0, false, -1},
+                                     {10, 1},
+                                     {325, 0, false, -1},
+                                     {48, 1},
+                                     {8, 0, true},
+                                     {24, 0},
+                                     {14, -1, true},
+                                     {580, 0},
+                                     {50, 1, true},
+                                     {120, 1},
+                                     {40, 0},
+                                     {6, -1, true},
+                                     {66, -1},
+                                     {30, 1, true},
+                                     {88, 1},
+                                     {52, -1, true},
+                                     {44, 1, true},
+                                     {4, 1},
+                                     {20, 1, true},
+                                     {4, -1, true},
+                                     {42, 1},
+                                     {6, 0},
+                                     {126, 1, true},
+                                     {6, 1},
+                                     {6, 1, true},
+                                     {24, 1},
+                                     {6, 0},
+                                     {50, 0, false, 1},
+                                     {210, 0},
+                                     {15, 1, false, -1},
+                                     {40, 1, true, -1},
+                                     {20, 1, false, -1},
+                                     {10, -1, true, -1},
+                                     {5, -1, false, -1},
+                                     {5, 1, true, -1},
+                                     {5, 0, true, -1},
+                                     {5, 1, true, -1},
+                                     {255, 0},
+                                     {18, 1},
+                                     {36, 1, true},
+                                     {9, 0},
+                                     {18, 1, true},
+                                     {45, 1},
+                                     {9, 1, true},
+                                     {99, 1},
+                                     {36, 1, true},
+                                     {36, -1},
+                                     {18, 1},
+                                     {9, 1, true},
+                                     {90, 1},
+                                     {9, 1, true},
+                                     {9, 1},
+                                     {462, 1, true}};
+    return sprint<inputs>(tick);
+}
+
+// Take the ceiling pipe instead of dropping through the clouds.
+Controls Controls::skyVineSecret(unsigned tick) {
+    constexpr unsigned fork = 2470;
+    if (tick < fork) {
+        return skyVine(tick);
+    }
+    static constexpr Run inputs[] = {
+        {9, 1},   {42, 1, true, -1}, {6, 1, false, -1}, {6, 1, true, -1}, {6, 1, false, -1},
+        {248, 1}, {59, 1, true},     {44, 1},           {150, 1, true},   {318, 1}};
+    return sprint<inputs>(tick - fork);
+}
+
 // World 4-A. Swing between the vines and ride the rolling wheels.
 // Enter the high pipe for the P Switch, then wall jump in the
 // second bonus room to collect the last Star Coin.
