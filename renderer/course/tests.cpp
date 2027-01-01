@@ -2933,7 +2933,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool eruption = mode == "--verify-eruption" || mode == "--verify-eruption-run";
     bool brigade = mode == "--verify-brigade" || mode == "--verify-brigade-run";
     bool volcano = mode == "--verify-volcano" || mode == "--verify-volcano-run";
-    bool balance = mode == "--verify-balance" || mode == "--verify-balance-run";
+    bool toss = mode == "--verify-balance-toss";
+    bool balance = toss || mode == "--verify-balance" || mode == "--verify-balance-run";
     bool dryCastle = mode == "--verify-dry-castle" || mode == "--verify-dry-castle-run";
     bool scuttle = mode == "--verify-scuttle" || mode == "--verify-scuttle-run";
     bool moray = mode == "--verify-moray" || mode == "--verify-moray-run";
@@ -3340,6 +3341,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                     : eruption   ? (fenceRun ? Controls::eruptionRun : Controls::eruption)
                     : brigade    ? (fenceRun ? Controls::brigadeRun : Controls::brigade)
                     : volcano    ? (fenceRun ? Controls::volcanoRun : Controls::volcano)
+                    : toss       ? Controls::balanceToss
                     : balance    ? (fenceRun ? Controls::balanceRun : Controls::balance)
                     : dryCastle  ? (fenceRun ? Controls::dryCastleRun : Controls::dryCastle)
                     : scuttle    ? (fenceRun ? Controls::scuttleRun : Controls::scuttle)
@@ -4526,6 +4528,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-volcano",
     "--verify-volcano-run",
     "--verify-balance",
+    "--verify-balance-toss",
     "--verify-balance-run",
     "--verify-dry-castle",
     "--verify-dry-castle-run",

@@ -2923,6 +2923,103 @@ static void stompChains() {
     CHECK(!s.stompChain() && s.stomps == 1);
 }
 
+static void carryShell() {
+    using Phase = Koopa::Phase;
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 64;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    Stage s(*room);
+    auto pickUp = [&](unsigned age, bool buzzy = false) {
+        s.restart();
+        s.player = {96 * u, 160 * u, 0, 0, true};
+        s.koopas.push_back({{108 * u, 160 * u}, false, 1, Phase::Rest});
+        auto &k = s.koopas[0];
+        k.age = age;
+        k.buzzy = buzzy;
+        s.step({0, true});
+        CHECK(s.hasShell() && s.koopas.size() == 1 && k.phase == Phase::Carried);
+        CHECK(!k.playerKick && !k.chain && !s.stompChain() && k.age == age + 1);
+    };
+
+    // 97 ticks left at pickup pauses for 97 more. At 96, the
+    // same shell continues counting down in the player's hands.
+    for (bool buzzy : {false, true}) {
+        for (unsigned left : {97u, 96u}) {
+            pickUp(510 - left, buzzy);
+            for (unsigned i = 1; i < (left > 96 ? 2 * left : left); ++i) {
+                s.step({0, true});
+                CHECK(s.hasShell() && s.koopas[0].phase == Phase::Carried);
+            }
+            s.step({0, true});
+            CHECK(!s.hasShell() && s.koopas[0].phase == Phase::Walk);
+        }
+    }
+
+    pickUp(10);
+    s.step({0, false});
+    CHECK(s.koopas[0].throwDelay == 5);
+    for (unsigned i = 1; i <= 5; ++i) {
+        // Turning back and pressing Run cannot cancel or redirect a throw.
+        s.step({-1, true});
+        CHECK(s.hasShell() == (i < 5));
+    }
+    CHECK(s.koopas[0].phase == Phase::Slide && s.koopas[0].playerKick);
+    CHECK(s.koopas[0].body.vx == 0x2800 && !s.stompChain());
+    s.enemies.emplace_back(s.koopas[0].body.x + 9 * u, 160 * u);
+    s.step({});
+    CHECK(s.enemies.empty() && s.koopas[0].chain == 1);
+
+    // Releasing while running adds half the same-direction velocity.
+    pickUp(10, true);
+    for (unsigned i = 0; i <= 5; ++i) {
+        s.step({1});
+    }
+    CHECK(!s.hasShell() && s.player.vx > 0 && s.koopas[0].body.vx == 0x2800 + (s.player.vx >> 1));
+
+    pickUp(10);
+    room->underwater = true;
+    s.player.grounded = false;
+    s.player.y = 96 * u;
+    s.step({});
+    CHECK(s.swimming && s.koopas[0].throwDelay == 12);
+    for (unsigned i = 1; i <= 12; ++i) {
+        s.step({});
+        CHECK(s.hasShell() == (i < 12));
+    }
+    CHECK(s.koopas[0].phase == Phase::Slide);
+    room->underwater = false;
+
+    // A wall occupying the hand position defeats the shell on release.
+    pickUp(10);
+    s.player.x = 102 * u;
+    room->terrain.cells[9][7] = 1;
+    for (unsigned i = 0; i <= 5; ++i) {
+        s.step({});
+    }
+    CHECK(!s.hasShell() && s.koopas[0].phase == Phase::Flipped);
+    room->terrain.cells[9][7] = 0;
+
+    // A shield hit consumes both actors without starting a slide chain.
+    pickUp(10);
+    s.enemies.emplace_back(119 * u, 160 * u);
+    s.step({0, true});
+    CHECK(!s.hasShell() && s.enemies.empty() && s.koopas[0].phase == Phase::Flipped && !s.dying());
+    pickUp(10, true);
+    s.koopas.push_back({{119 * u, 160 * u}, true, -1});
+    s.step({0, true});
+    CHECK(!s.hasShell() && s.koopas.size() == 2);
+    CHECK(s.koopas[0].phase == Phase::Flipped && s.koopas[1].phase == Phase::Flipped);
+
+    pickUp(10);
+    s.restart();
+    CHECK(!s.hasShell() && s.koopas.empty());
+}
+
 static void shellChains() {
     using Phase = Koopa::Phase;
     constexpr int u = Body::unit;
@@ -9999,7 +10096,7 @@ static Address brigadeRoute(const Cartridge &cart, bool linked) {
     CHECK(s.form == Form::Super && s.stomps == 10 && s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
     CHECK(s.goal.points == 800 && s.goal.timeBonus == 16450 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 79u : 9u) && s.extraLives == (linked ? 9u : 0u));
-    CHECK(skipped == (linked ? 23u : 53u) && hash == (linked ? 0x178dbcc2u : 0x435306cau));
+    CHECK(skipped == (linked ? 23u : 53u) && hash == (linked ? 0x178dbcc2u : 0x5db25a50u));
     return s.room().address;
 }
 static void brigadeRetry(const Cartridge &cart) {
@@ -10139,7 +10236,7 @@ static void volcanoRetry(const Cartridge &cart) {
     CHECK(!room->walkerPipe && !room->lavaSpeed && room->wrapMask == -1);
 }
 
-static Address balanceRoute(const Cartridge &cart, bool linked) {
+static Address balanceRoute(const Cartridge &cart, bool linked, bool toss = false) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 5, 1});
     if (linked) {
         level.preloadNext(cart, 43);
@@ -10170,7 +10267,20 @@ static Address balanceRoute(const Cartridge &cart, bool linked) {
     auto mix = [&](unsigned v) { hash = (hash ^ v) * 16777619u; };
     bool wide = false, narrow = false, kicked = false;
     for (unsigned t = 0; t < Controls::balanceTicks; ++t) {
-        s.step(linked ? Controls::balanceRun(Controls::dryCastleRunTicks + t) : Controls::balance(t));
+        s.step(linked ? Controls::balanceRun(Controls::dryCastleRunTicks + t)
+                      : toss ? Controls::balanceToss(t) : Controls::balance(t));
+        CHECK(s.hasShell() == (toss && t >= 1059 && t < 1081));
+        if (toss && t == 1076) {
+            const auto &shell = s.koopas.at(0);
+            CHECK(shell.phase == Koopa::Phase::Carried && shell.age == 24 && shell.throwDelay == 5);
+        }
+        if (toss && t == 1081) {
+            // Throw left while moving right. Only movement in the
+            // throw direction may contribute to the launch velocity.
+            const auto &shell = s.koopas.at(0);
+            CHECK(s.player.vx > 0 && shell.phase == Koopa::Phase::Slide && shell.playerKick);
+            CHECK(shell.body.vx == -0x2800 && !shell.age && !shell.chain);
+        }
         CHECK(!s.deaths && !s.dying() && !s.transform && s.cleared() == (t + 1 == Controls::balanceTicks));
         if (room != &s.room()) {
             room = &s.room();
@@ -10198,10 +10308,13 @@ static Address balanceRoute(const Cartridge &cart, bool linked) {
         if (t == 1075) {
             wide = s.onBoard() && s.islets[12].deck.offset < 0;
             CHECK(s.starCoinMask == 1 && s.player.column() > 2650);
+        }
+        if (t == (toss ? 1097 : 1075)) {
+            CHECK(s.starCoinMask == 1);
             kicked =
                 std::ranges::any_of(s.starCoins, [](auto &coin) { return coin.spawn.index == 1 && coin.shellContact; });
         }
-        if (t == 1076) {
+        if (t == (toss ? 1098 : 1076)) {
             CHECK(s.starCoinMask == 3 && s.movingCoins == 1);
         }
     }
@@ -10211,7 +10324,7 @@ static Address balanceRoute(const Cartridge &cart, bool linked) {
     CHECK(s.stomps == 4 && !s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
     CHECK(s.goal.points == 400 && s.goal.timeBonus == 13100 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 65u : 18u) && s.extraLives == (linked ? 9u : 0u));
-    CHECK(skipped == 108 && hash == 0x6fc60809u);
+    CHECK(skipped == 108 && hash == (toss ? 0x14ebcba9u : 0x6fc60809u));
     return s.room().address;
 }
 
@@ -10672,7 +10785,11 @@ static void crusherTowerRetry(const Cartridge &cart) {
                                                 {4, 1, true}, {8, 0}, {20, -1},      {4, -1, true}, {16, -1}};
     Stage kick(level);
     for (unsigned t = 0; t < 5110; ++t) {
-        kick.step(t < 5038 ? Controls::crusherTower(t) : Controls::sprint<counter>(t - 5038));
+        auto input = t < 5038 ? Controls::crusherTower(t) : Controls::sprint<counter>(t - 5038);
+        if (t == 5093) {
+            input.run = false; // Return the shell to the boss immediately.
+        }
+        kick.step(input);
         if (t == 5077) {
             CHECK(kick.koopas.size() == 1 && kick.koopas[0].phase == Koopa::Phase::Rest);
         } else if (t == 5101) {
@@ -12483,7 +12600,7 @@ static Address glideRoute(const Cartridge &cart, bool linked) {
         }
         s.dirty.clear();
     }
-    CHECK(hash == (linked ? 0x5064714au : 0x7c108a17u));
+    CHECK(hash == (linked ? 0x5064714au : 0x3ceca017u));
     CHECK(slip == 287 && duck == 87 && s.slideHits == 6 && s.stomps == 8);
     for (auto phase : {Snailicorn::Patrol, Snailicorn::Jump, Snailicorn::Charge, Snailicorn::Slide, Snailicorn::Recover,
                        Snailicorn::Gone}) {
@@ -15214,6 +15331,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(dryCastleRoute(cart, true));
     dryCastleRetry(cart);
     balanceRoute(cart, false);
+    balanceRoute(cart, false, true);
     clears.push_back(balanceRoute(cart, true));
     balanceRetry(cart);
     volcanoRoute(cart, false);
@@ -16830,6 +16948,7 @@ int main(int argc, char **argv) {
     shells();
     attackChains();
     stompChains();
+    carryShell();
     shellChains();
     starContacts();
     groundPound();

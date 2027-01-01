@@ -429,6 +429,11 @@ star_end = select(player, r'if \(gInvincibleTimers\[mOwnerSlot\] > (\d+)\) \{\s+
 parts.append(f'constexpr unsigned starDuration = {star_ticks}, starChainEnd = {star_end};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
+pause = select(koopa, r'void KoopaTroopa::StartBeingCarried\(\) \{.*?if \(mStateCounter > (0x[0-9a-f]+)\) \{\s+mCounterPauseTimer = mStateCounter;')
+throw = select(player, r'BOOL SlotPlayer::AdvanceCarryThrow\(.*?mThrowAnimationFrame = (\d+);.*?mThrowAnimationFrame = (\d+);')
+reach = select(reactive, r'BOOL ReactiveObject::AdvanceBeingCarriedState\(\).*?mPos.x \+= gSignByDirection\[mFacing\] \* (0x[0-9a-f]+);')
+parts.append(f'constexpr unsigned shellWarning = {pause}, swimThrowFrame = {throw[0]}, throwFrame = {throw[1]};')
+parts.append(f'constexpr int throwReach = {reach};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')
 for field, pattern in [('hopGravity', r'mVerticalAcceleration = -(0x\w+);'),
                        ('hopVelocity', r'mVelocity.y = (0x\w+);'),
@@ -722,7 +727,8 @@ Path(sys.argv[1]).with_name('movement.inc').write_text('\n'.join(parts) + '\n')
 # Compile slot 17's OBJ records to a resident pose table. Offsets are in
 # 128-byte character units. Two poses reuse a previous tile with a flip.
 file_id = select(oam, r'^FileTableEntry gFileTableSlot17Table\[2\] = \{\{(0x\w+),')
-parts = [f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
+parts = [f'constexpr unsigned shellWarningAge = {rest} - {pause}, shellWakeAge = {rest};',
+         f'constexpr unsigned koopaFile = {int(file_id, 16) & 0xffff};',
          'constexpr struct { unsigned offset, height; int left; bool flip; } koopaFrames[] = {']
 for i in range(23):
     row = select(oam, rf'^OamSourceEntry gFileTableSlot17Tables0Entry{i} = \{{([^}}]+)\}};')

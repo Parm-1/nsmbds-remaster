@@ -725,6 +725,8 @@ void Stage::place(const Course::Entrance *entry) {
     ceilingPipes = {};
     pipeTimer = 60;
     pipeStep = 0;
+    carryingShell = false;
+    shellPause = 0;
     koopas.clear();
     koopas.reserve(boss.masked ? 11 : course->koopas.size());
     nextKoopa = recovery = 0;
@@ -8263,7 +8265,7 @@ Controls Controls::deepSwamp(unsigned tick) {
         {12, 0, true},    {34, 0, false, 1}, {484, 0},       {12, 0, true}, {33, 0, false, 1},
         {205, 0},         {40, 1},           {40, 1, true},  {10, 0},       {10, 1, true},
         {30, 1},          {20, -1, true},    {140, 0, true}, {20, 1},       {10, -1, true},
-        {100, 0},         {22, -1},          {57, 0, true},  {1, 0},        {20, 0, true},
+        {100, 0},         {13, -1}, {1, -1, false, 0, false}, {8, -1},          {57, 0, true},  {1, 0},        {20, 0, true},
         {36, 1},          {54, -1},          {36, 1},        {6, -1},       {158, 0},
         {12, 0, true},    {36, 0, false, 1}, {722, 0},       {80, 1, true}, {8, -1},
         {64, 1, true},    {24, -1, true},    {56, 0, true},  {8, 1, true},  {505, 0},
@@ -9662,7 +9664,7 @@ Controls Controls::steer(unsigned tick) {
         {40, -1},
         {30, 1},
         {200, 0},
-        {110, 0, true},
+        {101, 0, true}, {1, 0, true, 0, false}, {8, 0, true},
         {10, 1},
         {96, 0},
         {16, -1},
@@ -12496,7 +12498,7 @@ void Stage::advanceJumpBoard(Controls input) {
             --boardMotion.release;
         }
         const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
-        if (!boardMotion.carried && !boardMotion.release && input.run && pound.phase == GroundPound::Phase::None &&
+        if (!carryingShell && !boardMotion.carried && !boardMotion.release && input.run && pound.phase == GroundPound::Phase::None &&
             std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
             std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
             boardMotion.carried = true;
@@ -13958,7 +13960,10 @@ void Stage::resolveShellHits(bool afterPlayer) {
             ++extraLives;
         }
     };
-    auto flip = [](Koopa &k, int direction) {
+    auto flip = [&](Koopa &k, int direction) {
+        if (k.phase == Phase::Carried) {
+            carryingShell = false;
+        }
         // ReactToEnemyContact enters defeated flight. Reuse the
         // existing upside-down pose and collision-free fall.
         k.phase = Phase::Flipped;
@@ -13971,7 +13976,8 @@ void Stage::resolveShellHits(bool afterPlayer) {
         k.body.grounded = false;
     };
     for (auto &shell : koopas) {
-        if (shell.phase != Phase::Slide || !shell.age || shell.afterPlayer != afterPlayer) {
+        bool carried = shell.phase == Phase::Carried;
+        if ((!carried && (shell.phase != Phase::Slide || !shell.age)) || shell.afterPlayer != afterPlayer) {
             continue;
         }
         const auto box = koopaBox(shell);
@@ -13984,7 +13990,12 @@ void Stage::resolveShellHits(bool afterPlayer) {
             enemies, [&](const Walker &e) { return !e.emerging && overlaps(e, gGoombaColliderParams); });
         if (walker != enemies.end()) {
             enemies.erase(walker);
-            hit(shell);
+            if (carried) {
+                // ResolveCarriedContact consumes the held shell and its target.
+                flip(shell, -shell.direction);
+            } else {
+                hit(shell);
+            }
             continue;
         }
         for (auto &other : koopas) {
@@ -13994,7 +14005,7 @@ void Stage::resolveShellHits(bool afterPlayer) {
             // Active slides share the same update pass. An earlier
             // shell already tested this pair or spent its hit on a
             // walker. Newly kicked shells (age zero) skipped that test.
-            if (other.phase == Phase::Slide && other.age && &other < &shell) {
+            if (!carried && other.phase == Phase::Slide && other.age && &other < &shell) {
                 continue;
             }
             int dx = other.body.x - b.x;
@@ -14003,7 +14014,9 @@ void Stage::resolveShellHits(bool afterPlayer) {
                 dx = ((dx + half) & course->wrapMask) - half;
             }
             int direction = dx ? (dx < 0 ? -1 : 1) : shell.direction;
-            if (other.phase == Phase::Slide) {
+            if (carried || other.phase == Phase::Carried) {
+                flip(shell, -direction);
+            } else if (other.phase == Phase::Slide) {
                 // The longer chain wins the score. Both shells fall.
                 hit(other.chain > shell.chain ? other : shell);
                 flip(shell, -direction);
@@ -14019,9 +14032,9 @@ void Stage::resolveShellHits(bool afterPlayer) {
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
 // AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
 // shell keeps its position until kicked or its wake-up timer expires.
-bool Stage::updateKoopas(int viewX, bool afterPlayer) {
+bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
     using Phase = Koopa::Phase;
-    bool pending = false, sliding = false;
+    bool pending = false, shellContacts = false;
     auto &p = player;
     const bool descending = !p.grounded && p.vy > 0;
     advanceAndErase(koopas, [&](Koopa &k) {
@@ -14034,16 +14047,13 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             // so the rebound takes effect immediately. Side hits and
             // kicked shells keep their earlier contact order.
             int top = b.y - box.y - box.halfHeight;
-            k.afterPlayer = roomRules.capWalkers || winged ||
+            k.afterPlayer = roomRules.capWalkers || winged || k.phase == Phase::Carried ||
                             (descending && k.phase == Phase::Walk && b.grounded && unsigned(top - p.y) < 4 * unit &&
                              std::abs(p.x - b.x) < 24 * unit);
             pending |= k.afterPlayer;
         }
         if (k.afterPlayer != afterPlayer) {
             return false;
-        }
-        if (k.grace) {
-            --k.grace;
         }
         auto set = [&](Phase phase, int speed) {
             k.phase = phase;
@@ -14054,6 +14064,68 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         auto walk = [&] {
             set(Phase::Walk, k.buzzy ? k.direction * 0x800 : gGroundVelocityXByDirection[k.direction < 0]);
         };
+        auto launch = [&] {
+            int speed = gSlideVelocityXLowByFacing[k.direction < 0];
+            if (p.vx * k.direction > 0) {
+                speed += p.vx >> 1;
+            }
+            set(Phase::Slide, speed);
+            k.playerKick = true;
+            k.grace = 16;
+        };
+        auto follow = [&] {
+            // Approximate the hand anchor with the same horizontal
+            // offset as the jump board. Freeze facing for the throw.
+            if (!k.throwDelay) {
+                k.direction = facing;
+            }
+            b = {(p.x + k.direction * 14 * unit) & course->wrapMask, p.y - (form == Form::Small ? 4 : 12) * unit};
+            shellContacts = true;
+        };
+        if (k.phase == Phase::Carried) {
+            follow();
+            if (k.grace) {
+                // The first pass picked it up before the player moved.
+                k.grace = 0;
+                return false;
+            }
+            bool awake = false;
+            if (shellPause) {
+                --shellPause;
+            } else {
+                awake = ++k.age == shellDuration;
+            }
+            if (!awake) {
+                if (!k.throwDelay) {
+                    if (!run) {
+                        k.throwDelay = swimming ? swimThrowFrame : throwFrame;
+                    }
+                    return false;
+                }
+                if (--k.throwDelay) {
+                    return false;
+                }
+            }
+            carryingShell = false;
+            // A shell trapped inside terrain falls away on wake or throw.
+            if (flags(b.x, b.y - 8 * unit) & solid) {
+                set(Phase::Flipped, 0);
+                k.flightStep = 0;
+                b.vy = -3 * unit;
+            } else if (awake) {
+                walk();
+            } else {
+                int next = (b.x + k.direction * throwReach) & course->wrapMask;
+                if (!(flags(next, b.y - 8 * unit) & solid)) {
+                    b.x = next;
+                }
+                launch();
+            }
+            return false;
+        }
+        if (k.grace) {
+            --k.grace;
+        }
         auto old = b;
         ++k.age;
         if (slipping && !star && k.phase == Phase::Walk && std::abs(b.x - p.x) < 15 * unit &&
@@ -14220,7 +14292,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     }
                 }
             }
-            sliding = true;
+            shellContacts = true;
         }
 
         // Flying Koopas retain the original collider. A small player
@@ -14248,17 +14320,27 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         }
         bool dive = pound.phase == GroundPound::Phase::Dive;
         if (k.phase == Phase::Rest) {
-            // ReactiveObject::StartSlideFromStriker transfers half the
-            // player's speed only when moving in the kick direction.
-            k.direction = p.x <= b.x ? 1 : -1;
-            int speed = gSlideVelocityXLowByFacing[k.direction < 0];
-            if (p.vx * k.direction > 0) {
-                speed += p.vx >> 1;
+            if (run && !carryingShell && !boardMotion.carried && !slipping && !crouched && !net.active &&
+                !this->ledge.attached() && pound.phase == GroundPound::Phase::None && cannon.phase == Cannon::Free) {
+                // StartBeingCarried pauses recovery for the remaining
+                // countdown only before the shell starts shaking.
+                carryingShell = true;
+                unsigned remaining = shellDuration - k.age;
+                shellPause = remaining > shellWarning ? remaining : 0;
+                k.phase = Phase::Carried;
+                k.throwDelay = 0;
+                k.chain = 0;
+                k.playerKick = false;
+                follow();
+                if (!afterPlayer) {
+                    k.grace = 1;
+                    k.afterPlayer = pending = true;
+                }
+                return false;
             }
-            set(Phase::Slide, speed);
-            k.playerKick = true;
+            k.direction = p.x <= b.x ? 1 : -1;
+            launch();
             advanceChain(stompChainCount);
-            k.grace = 16;
         } else if (dive || (!p.grounded && (winged ? p.y - top < gStompReachLimits[p.vy >= 0][1]
                                                    : p.vy > 0 && p.y - p.vy <= top + unit))) {
             scoreStomp();
@@ -14292,7 +14374,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
     });
     // Only visit other Koopas after advanceAndErase has finished
     // compacting the vector. The two player passes update disjoint sets.
-    if (sliding && (!enemies.empty() || koopas.size() > 1)) {
+    if (shellContacts && (!enemies.empty() || koopas.size() > 1)) {
         resolveShellHits(afterPlayer);
     }
     return pending;
@@ -14667,7 +14749,8 @@ void Stage::updateShots(bool fire) {
                 }
             }
             auto koopa = std::find_if(koopas.begin(), koopas.end(), [&](const Koopa &k) {
-                return k.phase != Koopa::Phase::Flipped && std::abs(k.body.x - b.x) < 12 * unit &&
+                return k.phase != Koopa::Phase::Flipped && k.phase != Koopa::Phase::Carried &&
+                       std::abs(k.body.x - b.x) < 12 * unit &&
                        std::abs(k.body.y - b.y - 4 * unit) < 12 * unit;
             });
             if (koopa == koopas.end()) {
@@ -15927,7 +16010,7 @@ void Stage::step(Controls input) {
     }
     bool pendingKoopas = false;
     if (!koopas.empty()) {
-        pendingKoopas = updateKoopas(old.x, false);
+        pendingKoopas = updateKoopas(old.x, false, input.run);
         if (deathTicks || transform) {
             return;
         }
@@ -16024,7 +16107,7 @@ void Stage::step(Controls input) {
         }
     }
     bool pounding = !crouched && !controlled && !pendulum.grip && !jumpBoard.timer && !hanging && !submerged &&
-                    !spinning && !dropping && advancePound(input);
+                    !spinning && !dropping && !carryingShell && advancePound(input);
     if (pounding) {
         jumpChain = 0;
         jumping = false;
@@ -16292,7 +16375,7 @@ void Stage::step(Controls input) {
     downHeld = !input.direction && input.vertical > 0;
     // A fireball can still be in flight after losing the power-up.
     if (form == Form::Fire || fireDelay || !shots.empty()) {
-        updateShots(!controlled && !pounding && input.run && !runHeld);
+        updateShots(!controlled && !pounding && !carryingShell && input.run && !runHeld);
     }
     runHeld = input.run;
     // Release the stair collision before probing the leading foot.
@@ -16880,7 +16963,7 @@ void Stage::step(Controls input) {
     }
     // Skip the second pass unless a flier or possible landing needs it.
     if (pendingKoopas) {
-        updateKoopas(old.x, true);
+        updateKoopas(old.x, true, input.run);
         if (deathTicks || transform) {
             return;
         }

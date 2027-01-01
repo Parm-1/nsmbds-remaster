@@ -7345,15 +7345,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
         // The current entry is displayed before the walking timer advances.
         unsigned age = k.age ? k.age - 1 : 0;
+        int shake = 0;
+        if ((k.phase == Phase::Rest || k.phase == Phase::Carried) && k.age > shellWarningAge) {
+            shake = ((shellWakeAge - k.age) & 2) ? -0xa00 : 0xa00;
+        }
         if (k.buzzy) {
             bool ceiling = k.phase == Phase::Ceiling;
             bool shell = !ceiling && k.phase != Phase::Walk && k.phase != Phase::Turn;
             auto &draw = visible.emplace_back(shell ? buzzyShell : buzzyFrames[(age * 7 / 4) % buzzyFrames.size()]);
             int tilt = shell || ceiling ? 0x8000 : 0;
-            if (k.phase == Phase::Rest && k.age > 0x1ff - 96) {
-                tilt += ((0x1ff - k.age) & 2) ? -0xa00 : 0xa00;
-            }
-            draw.turn = fixedTurn(tilt);
+            draw.turn = fixedTurn(tilt + shake);
             // Rotate the shell about a point six pixels above its base.
             draw.anchor = {x - 6.f * k.direction * draw.turn[1] / 4096.f, y - 6.f + 6.f * draw.turn[0] / 4096.f,
                            float(k.direction), 0.75f};
@@ -7380,9 +7381,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         int direction = k.phase == Phase::Horizontal && k.turnDirection ? k.turnDirection : k.direction;
         draw.anchor = {x, y, float(direction), 0.75f};
         draw.paletteShift = shift + (k.red ? 64 : 0);
-        if (flipped) {
+        if (flipped || shake) {
             draw.rotateZ = true;
-            draw.turn = fixedTurn(0x8000);
+            draw.turn = fixedTurn(flipped ? 0x8000 : shake);
         }
         if (stage.room().shiftingShaft() && (x < 20 || x > 236)) {
             auto copy = draw;

@@ -38,9 +38,13 @@ Landing, wall jumping, starting to swim, grabbing a net, vine or overhead bar, a
 
 The [Star pickup](../../src/ov010/content_object.cpp) supplies a 600-update timer. Picking up another Star refreshes that timer and preserves the chain until the [player update](../../src/ov010/slot_player.cpp) clears it during the last ten updates. The [World 8-4 test](#world-8-4-scuttlebugs) follows a separate path to check the countdown and three enemy contacts. The [build script](port.py) checks all three player counters against the score tables.
 
-**Shell chains and 1-Ups** — Stomp a Koopa, then touch the resting shell to kick it. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
+**Carrying shells** — Stomp a Koopa or Buzzy Beetle. Touch the resting shell with Run held (X or Left Shift) to pick it up. Release Run to throw it in the direction you face, or touch it without Run for an immediate kick. A held shell can absorb one contact with a Goomba or another Koopa. It can also wake up in your hands.
 
-The [build script](port.py) checks the chain limit against the 1-Up index in [ReactiveObject](../../src/ov000/reactive_object.cpp). The [native simulation](movement.cpp) checks enemy contacts after removing offscreen actors, only when a shell is sliding and a target exists. It accepts one hit per attacking shell per update and uses the existing flipped pose for defeated Koopas. World 8-5 still lets a kicked shell collect a Star Coin. The native player handles the extra lives. Intermediate score popups, carrying and throwing shells, and contacts with other enemy families remain incomplete.
+[KoopaTroopa](../../src/ov010/koopa_troopa.cpp) pauses the recovery timer for its remaining duration if more than 96 updates remain at pickup. Once the countdown drops below 96, the shell shakes. [SlotPlayer](../../src/ov010/slot_player.cpp) locks the throw direction on release and launches on frame 5, or frame 12 while swimming. The shell inherits half your horizontal speed when moving in the throw direction. The hand position is approximate. The native port still lacks the original carrying and throwing character animations.
+
+**Shell chains and 1-Ups** — A kick or throw starts a sliding shell. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
+
+The [build script](port.py) checks the chain limit against the 1-Up index in [ReactiveObject](../../src/ov000/reactive_object.cpp). The [native simulation](movement.cpp) checks enemy contacts after removing offscreen actors, only when a shell is sliding or held and a target exists. It accepts one hit per attacking shell per update and uses the existing flipped pose for defeated Koopas. The native player handles the extra lives. Intermediate score popups and contacts with other enemy families remain incomplete.
 
 **Paratroopas** — The [course loader](course.cpp) reads the motion, initial direction and acceleration fields from each placement. [KoopaTroopa](../../src/ov010/koopa_troopa.cpp) uses the direction field for left or right on hopping and horizontal paths, and up or down on vertical paths. When the field is zero the starting direction depends on the player. A vertical patrol still faces the player horizontally when it spawns.
 
@@ -1604,9 +1608,17 @@ The [course wrap flag](../../src/ov052/course_scene_upper_file_setup.cpp) enable
 
 Start with `--play --course 8-5` or use `--play --route balance` to replay the three Star Coins. Drop through the gap on the right of the high platform, stomp the red Koopa and kick its shell left to collect the second coin over lava. Hold Right at the horizontal pipe to reach the flag.
 
+To throw the shell instead, keep Run held at the red Koopa. Release Run while jumping left from the tilting platform. The `balance-toss` replay picks up the shell on update 1,060, releases Run on 1,077, throws on 1,082 and collects the coin on 1,099. Only two Run inputs change between these two replays.
+
+```sh
+./g3_course --rom "$rom" --play --route balance-toss --frames 2370 --window-height 720 --scale 4
+./g3_course_tests --verify-balance-toss "$rom" --scale 4 --compact
+```
+
 | Route | Ticks | Coins | Star Coins | Time bonus |
 |---|---:|---:|---:|---:|
 | `balance` | 2,370 | 18 | 3 | 13,100 |
+| `balance-toss` | 2,370 | 18 | 3 | 13,100 |
 | `balance-run` | 197,003 | 65 | 38 | 13,100 |
 
 The five wide platforms share the [WRift springs](../../src/ov048/w_rift.cpp) with the tower arenas and use the wider angle limit from the course. The 17 [BalanceA platforms](../../src/ov048/balance_a.cpp) keep turning after the player leaves. When a platform reaches its limit, the angle locks and gravity takes over. [Movement](movement.cpp) advances a camera-sized range of sorted platforms, carries walkers using the same rotating surface as the player and applies torque only for the player. [Models](models.cpp) uploads the meshes once and supplies the current position and rotation to the existing Vulkan actor pass.

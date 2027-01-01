@@ -181,6 +181,7 @@ constexpr Route routes[] = {
     {"volcano", Controls::volcano, Controls::volcanoTicks, "8-6"},
     {"volcano-run", Controls::volcanoRun, Controls::volcanoRunTicks, "1-1", 44},
     {"balance", Controls::balance, Controls::balanceTicks, "8-5"},
+    {"balance-toss", Controls::balanceToss, Controls::balanceTicks, "8-5"},
     {"balance-run", Controls::balanceRun, Controls::balanceRunTicks, "1-1", 43},
     {"dry-castle", Controls::dryCastle, Controls::dryCastleTicks, "8-11"},
     {"dry-castle-run", Controls::dryCastleRun, Controls::dryCastleRunTicks, "1-1", 42},
@@ -333,7 +334,7 @@ struct Options {
                         "brigade-run, "
                         "volcano, "
                         "volcano-run, "
-                        "balance, balance-run, "
+                        "balance, balance-toss, balance-run, "
                         "dry-castle, dry-castle-run, "
                         "scuttle, scuttle-run, "
                         "moray, moray-run, "
@@ -504,7 +505,7 @@ struct Options {
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
-                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
+                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|"

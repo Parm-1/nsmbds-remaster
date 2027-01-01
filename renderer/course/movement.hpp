@@ -1518,7 +1518,9 @@ struct Controls {
                     hold(1369, 1377);
         jump |= powered ? hold(1411, 1421) || hold(1508, 1528) || hold(1626, 1651) || hold(1683, 1713)
                         : hold(1407, 1417) || hold(1492, 1497) || hold(1597, 1622) || hold(1680, 1710);
-        return {hold(1318, 1362) ? -1 : 1, true, jump, hold(94, 400) || hold(1049, 1128) ? 1 : 0};
+        // Release Run for one tick to kick the resting shell.
+        bool run = t != (powered ? 1584u : 1524u);
+        return {hold(1318, 1362) ? -1 : 1, run, jump, hold(94, 400) || hold(1049, 1128) ? 1 : 0};
     }
     static Controls glide(unsigned t) {
         return iceHills(t, false);
@@ -1853,7 +1855,9 @@ struct Controls {
             {60, 1},
             {10, 1, true},
             {40, -1, true},
-            {300, 0},
+            {23, 0},
+            {2, 0, false, 0, false},
+            {275, 0},
             {90, 1, true},
             {30, -1, true},
             {260, 0, true},
@@ -3479,11 +3483,21 @@ struct Controls {
             {56, 1},       {8, 1, true},  {40, 1},       {4, -1, true},  {52, -1},       {8, 1},       {4, 1, true},
             {8, 1},        {16, 1, true}, {8, -1},       {116, 1, true}, {8, 1},         {8, 1, true}, {32, 1},
             {16, 1, true}, {40, 1},       {56, 1, true}, {4, 1},         {4, -1, true},  {16, 1},      {48, 1, true},
-            {4, -1},       {4, -1, true}, {20, -1},      {68, 1, true},  {24, -1, true}, {20, 0},      {8, -1, true},
+            {4, -1},       {4, -1, true}, {20, -1},      {68, 1, true},  {24, -1, true}, {20, 0},      {7, -1, true},
+            {1, -1, true, 0, false},
             {16, 1},       {4, -1, true}, {48, 1, true}, {8, 1},         {96, 1, true},  {8, 1},       {16, 1, true},
             {48, 1},       {64, 1, true}, {8, 1},        {16, 1, true},  {32, 1},        {8, 1, true}, {24, 1},
             {40, 1, true}, {8, 1},        {8, 1, true},  {8, -1, true},  {40, -1},       {343, 1},     {57, 1, true}};
         return sprint<inputs>(tick);
+    }
+    // Same route, but hold Run past pickup. Release once on the
+    // tilting platform to send the shell back for the second Star Coin.
+    static Controls balanceToss(unsigned tick) {
+        auto key = balance(tick);
+        if (tick == 1059 || tick == 1076) {
+            key.run = tick == 1059;
+        }
+        return key;
     }
     static Controls balanceRun(unsigned tick) {
         return tick < dryCastleRunTicks ? dryCastleRun(tick) : balance(tick - dryCastleRunTicks);
@@ -3633,7 +3647,7 @@ struct Controls {
     // World 8-7. Cross the patrolled ledges and moving lifts,
     // then launch diagonally across the last gap.
     static constexpr unsigned brigadeTicks = 3618, brigadeRunTicks = volcanoRunTicks + brigadeTicks;
-    static Controls brigade(unsigned tick) {
+    static Controls brigadeInputs(unsigned tick, bool linked) {
         static constexpr Run inputs[] = {{7, 1},
                                          {100, 1, true},
                                          {12, -1, true},
@@ -3727,10 +3741,26 @@ struct Controls {
                                          {57, 1, true},
                                          {9, 1},
                                          {57, 1, true}};
-        return sprint<inputs>(tick);
+        auto key = sprint<inputs>(tick);
+        // Release Run at the shell contacts. The linked route reaches
+        // both earlier. In the standalone route, ease off Right for a
+        // tick on landing and tap it again before the next jump.
+        if (linked) {
+            if (tick == 318 || tick == 628) {
+                key.run = false;
+            }
+        } else if (tick == 350 || tick == 646 || tick == 647) {
+            key.run = false;
+        } else if (tick == 649 || tick == 657) {
+            key.direction = tick == 657 ? 1 : 0;
+        }
+        return key;
+    }
+    static Controls brigade(unsigned tick) {
+        return brigadeInputs(tick, false);
     }
     static Controls brigadeRun(unsigned tick) {
-        return tick < volcanoRunTicks ? volcanoRun(tick) : brigade(tick - volcanoRunTicks);
+        return tick < volcanoRunTicks ? volcanoRun(tick) : brigadeInputs(tick - volcanoRunTicks, true);
     }
     // World 8-8. Dodge the falling rocks, bounce off the Kab-ombs
     // and break into the final Star Coin enclosure.
@@ -5070,7 +5100,8 @@ struct Koopa {
         Horizontal,
         Flipped,
         Ceiling,
-        Drop
+        Drop,
+        Carried
     };
     Body body;
     bool red;
@@ -5085,6 +5116,7 @@ struct Koopa {
     std::int16_t capAngle = 0;
     std::uint8_t dance = 0;
     bool afterPlayer = false, buzzy = false;
+    std::uint8_t throwDelay = 0;
     void startFlight(int sign, bool accelerate);
     void advanceFlight();
     bool winged() const {
@@ -5960,6 +5992,8 @@ class Stage {
     unsigned forcedRise = 0, boostWindow = 0, recentJump = 0;
     bool boost = false, springRise = false, alwaysRise = false, enteringWater = false;
     bool swimRebound = false;
+    bool carryingShell = false;
+    std::uint16_t shellPause = 0;
     std::int32_t remaining = 0; // fixed12 seconds, shared across pipe transfers
     void place(const Course::Entrance *entry);
     struct Change {
@@ -6009,7 +6043,7 @@ class Stage {
     void updateRewards();
     void collectCoins(int contactX, int contactY);
     void updateShots(bool fire);
-    bool updateKoopas(int viewX, bool afterPlayer);
+    bool updateKoopas(int viewX, bool afterPlayer, bool run);
     void resolveShellHits(bool afterPlayer);
     void updateStarCoins();
     void updateRing();
@@ -6472,6 +6506,9 @@ public:
     }
     unsigned starChain() const {
         return starChainCount;
+    }
+    bool hasShell() const {
+        return carryingShell;
     }
     unsigned slideChain() const {
         return slipChainCount;

@@ -116,7 +116,7 @@ sha1sum "$rom"
 build/linux/course/g3_course --rom "$rom" --play --course 1-1
 ```
 
-Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
+Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. Hold Run when touching a resting shell to pick it up, then release to throw. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
 To play World 3-2 in a 1080p window, run
 
@@ -281,6 +281,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`dry-castle`](renderer/course/README.md#world-8-first-castle) | World 8 first castle through the Dry Bowser bridge switch | 4,361 |
 | [`dry-castle-run`](renderer/course/README.md#world-8-first-castle) | World 1-1 through 43 native clears | 194,633 |
 | [`balance`](renderer/course/README.md#world-8-5-balancing-platforms) | World 8-5 with all three Star Coins and the flag | 2,370 |
+| [`balance-toss`](renderer/course/README.md#world-8-5-balancing-platforms) | World 8-5 with a shell throw for the second Star Coin | 2,370 |
 | [`balance-run`](renderer/course/README.md#world-8-5-balancing-platforms) | World 1-1 through 44 native clears | 197,003 |
 | [`volcano`](renderer/course/README.md#world-8-6-volcano) | World 8-6 with all three Star Coins and the flag | 3,798 |
 | [`volcano-run`](renderer/course/README.md#world-8-6-volcano) | World 1-1 through 45 native clears | 200,801 |
