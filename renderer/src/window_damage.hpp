@@ -125,14 +125,23 @@ struct WindowPlan {
 
 // Presentation hints for integral tile edges. The GPU already clips the
 // draw, so the number of rectangles here does not affect command reuse.
-// Combine identical rows and keep the first gap in each band. Bounding
-// the remaining runs together limits even a checkerboard to 48 rectangles.
+// Split each band at its widest clean gap. Two spans per row bound even
+// a checkerboard to 48 rectangles. Extend matching spans independently
+// when a moving object changes only one side of the band.
 struct WindowRegions {
     static constexpr unsigned capacity = 24 * 2;
 
     template <class Emit> static void visit(const TerrainDamage &damage, LCDRect lcd, Emit emit) {
         int dx = lcd.w / 32, dy = lcd.h / 24;
         const auto &rows = damage.tiles;
+        std::array<LCDRect, 2> pending{};
+        auto flush = [&] {
+            for (auto b : pending) {
+                if (b.w) {
+                    emit(b);
+                }
+            }
+        };
         for (unsigned row = 0; row < rows.size();) {
             unsigned top = row;
             auto bits = rows[row++];
@@ -142,18 +151,38 @@ struct WindowRegions {
             while (row < rows.size() && rows[row] == bits) {
                 ++row;
             }
-            auto span = [&](int left, int right) {
-                emit(LCDRect{lcd.x + left * dx, lcd.y + int(top) * dy, (right - left) * dx, int(row - top) * dy});
-            };
             int left = std::countr_zero(bits);
             int right = 32 - std::countl_zero(bits);
-            int gap = left + std::countr_one(bits >> left);
-            if (gap < right) {
-                span(left, gap);
-                left = gap + std::countr_zero(bits >> gap);
+            int end = right, resume = right;
+            // Walk runs, not columns. Each shift starts at a live bit
+            // or a gap strictly before the last live bit.
+            for (int x = left + std::countr_one(bits >> left); x < right;) {
+                int width = std::countr_zero(bits >> x);
+                if (width > resume - end) {
+                    end = x;
+                    resume = x + width;
+                }
+                x += width;
+                x += std::countr_one(bits >> x);
             }
-            span(left, right);
+            auto span = [&](int start, int stop) {
+                LCDRect b{lcd.x + start * dx, lcd.y + int(top) * dy, (stop - start) * dx, int(row - top) * dy};
+                for (auto &old : pending) {
+                    if (old.x == b.x && old.w == b.w && old.y + old.h == b.y) {
+                        b.y = old.y;
+                        b.h += old.h;
+                        old.w = 0;
+                        break;
+                    }
+                }
+                return b;
+            };
+            auto first = span(left, end);
+            auto second = resume < right ? span(resume, right) : LCDRect{};
+            flush();
+            pending = {first, second};
         }
+        flush();
     }
 };
 

@@ -4,6 +4,7 @@
 layout(local_size_x=64) in;
 // At higher scales actors have their own attachment. Only the native
 // scenery needs a snapshot. The 1x composite can contain arbitrary RGBA.
+// It has no overlay, so specialize away the actor list and mask accesses.
 layout(constant_id=0) const bool pairedHistory=false;
 layout(binding=0) uniform sampler2D lcd;
 layout(std140,binding=3) uniform Camera {
@@ -103,7 +104,7 @@ int shiftEdge(uint boundary) {
     // Restoring the previous actor image needs the entire tile even
     // where the LCD comparison found no difference.
     if ((left&0x8000u)==0u || (right&0x100u)==0u ||
-        (former&(3u<<(boundary-1u)))!=0u) return 0;
+        (pairedHistory && (former&(3u<<(boundary-1u)))!=0u)) return 0;
     uint a=left&255u, b=right&255u;
     int delta=bitCount(a)-bitCount(b);
     if (delta==0) return 0;
@@ -175,26 +176,30 @@ void main() {
             // Sparse groups come in pairs in a single uniform word.
             // Reuse its other half only for a live group on this row.
             // Gaps stay zero. No previous-frame padding can extend a run.
-            uint other=(pair>>(((group&1u)^1u)*16u))&65535u;
             mask=(entry&255u)<<((entry>>8&3u)*8u);
-            if ((group^1u)<camera.windowGrid.x && (entry>>10)==(other>>10))
-                mask|=(other&255u)<<((other>>8&3u)*8u);
+            if (pairedHistory) {
+                uint other=(pair>>(((group&1u)^1u)*16u))&65535u;
+                if ((group^1u)<camera.windowGrid.x && (entry>>10)==(other>>10))
+                    mask|=(other&255u)<<((other>>8&3u)*8u);
+            }
             group=entry>>8;
         }
     }
     uint row=group>>2, first=(group&3u)*8u;
     uint x=first*8u+lane;
     uint bits=(mask>>first)&255u;
-    uint activeRow=mode.layered!=0u ? mask & camera.rows[row>>2][row&3u] : 0u;
+    uint activeRow=pairedHistory && mode.layered!=0u ? mask & camera.rows[row>>2][row&3u] : 0u;
     uint covered=(activeRow>>first)&255u;
-    bool actorOnly=mode.reset==0u && covered==bits;
+    bool actorOnly=pairedHistory && mode.reset==0u && covered==bits;
     // One owner per group. Keep the overlay state of undamaged tiles
     // until this particular swapchain image needs them again.
     if (lane==0u) {
-        uint old=mode.reset!=0u ? 0u : prev.overlaid[group];
-        former=old;
-        uint next=(old&~bits)|covered;
-        if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
+        if (pairedHistory) {
+            uint old=mode.reset!=0u ? 0u : prev.overlaid[group];
+            former=old;
+            uint next=(old&~bits)|covered;
+            if (mode.reset!=0u || old!=next) prev.overlaid[group]=next;
+        }
         if (mode.pitch!=0u) {
             // At most 768 overlay tiles, 768 snapshot reads in tile
             // units and 96 actor-only groups. A reset needs no reads.
@@ -237,9 +242,9 @@ void main() {
         uint bit=1u<<lane;
         uvec2 boxes=uvec2(0u);
         if ((bits&bit)!=0u) {
-            if ((covered&bit)!=0u) {
+            if (pairedHistory && (covered&bit)!=0u) {
                 actorRun(row*32u+first+lane,activeRow);
-            } else if (mode.reset!=0u || (former&bit)!=0u) {
+            } else if (mode.reset!=0u || (pairedHistory && (former&bit)!=0u)) {
                 // Removing an overlay always restores the whole tile.
                 boxes.x=0xffffu;
             } else {

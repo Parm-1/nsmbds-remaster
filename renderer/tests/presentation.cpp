@@ -184,17 +184,19 @@ void checkWindowRegions() {
             for (unsigned row = 0; row < damage.tiles.size(); ++row) {
                 auto bits = damage.tiles[row];
                 CHECK((bits & covered.tiles[row]) == bits);
-                // Only gaps after the second run begins may be filled.
-                unsigned runs = 0;
+                // An independent column scan gives the minimum width
+                // possible with at most two intervals on this row.
+                int left = 32, right = -1, widest = 0;
                 for (int x = 0; x < 32; ++x) {
-                    unsigned bit = 1u << x;
-                    if ((bits & bit) && !(bits & (bit >> 1))) {
-                        ++runs;
-                    }
-                    if (runs < 2 || !(bits >> x)) {
-                        CHECK((bits & bit) == (covered.tiles[row] & bit));
+                    if (bits & (1u << x)) {
+                        if (right >= 0) {
+                            widest = std::max(widest, x - right - 1);
+                        }
+                        left = std::min(left, x);
+                        right = x;
                     }
                 }
+                CHECK(std::popcount(covered.tiles[row]) == (bits ? right + 1 - left - widest : 0));
             }
         };
         check({}, 0);
@@ -202,6 +204,18 @@ void checkWindowRegions() {
         TerrainDamage damage;
         damage.tiles[0] = damage.tiles[1] = damage.tiles.back() = 0x80000001u;
         check(damage, 4);
+        // Skip the wider second gap, even at the rightmost column.
+        // The same span can change sides or continue on its own.
+        damage = {};
+        damage.tiles[0] = 0x80000005u;
+        damage.tiles[1] = 0x80000001u;
+        damage.tiles[2] = 0x00000001u;
+        damage.tiles[3] = 0x00000011u;
+        check(damage, 4);
+        damage = {};
+        damage.tiles[0] = 0x00000011u;
+        damage.tiles[1] = 0x00000110u;
+        check(damage, 3);
         for (unsigned i = 0; i < damage.tiles.size(); ++i) {
             damage.tiles[i] = i % 2 ? 0x55555555u : 0xaaaaaaaau;
         }
