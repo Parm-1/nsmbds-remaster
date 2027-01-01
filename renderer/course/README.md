@@ -2054,12 +2054,14 @@ The loader converts the connected straight and curved tiles into half-pixel samp
 Start with `--play --course 7-11`. Stay on the moving blocks above the spike floor. Watch the swinging spike balls and time your jumps between the burners. Use a wall jump to return from the last Star Coin, then press Up at the door. Jump as the boss dives and land on the cloud from above. After three hits, collect the key on the right.
 
 ```sh
-build/linux/course/g3_course --rom "$rom" --play --route thunder-castle --frames 9350 --skip-unchanged
+build/linux/course/g3_course --rom "$rom" --play --route thunder-castle --frames 9514 --skip-unchanged
 build/linux/course/g3_course_tests --verify-thunder-castle "$rom" --scale 1 --compact
 build/linux/course/g3_course_tests --verify-thunder-castle "$rom" --scale 4 --compact
 ```
 
-The replay takes the checkpoint, collects 11 regular coins and all three Star Coins, and clears without dying. Each [Snake Block](../../src/ov109/path_tile_chain.cpp) follows its own path. Only the ends move continuously. The interior updates two terrain cells per tile step. The [boss](../../src/ov017/thunder_jugem.cpp) uses fixed-point movement and nine animation clips sampled at load time. The thrown egg can hurt the player in flight. Walking Spinies after landing, alternate attacks, camera movement, effects and exact DS timing still need work.
+The replay takes the checkpoint, collects 11 regular coins and all three Star Coins, and clears without dying. Each [Snake Block](../../src/ov109/path_tile_chain.cpp) follows its own path. Only the ends move continuously. The interior updates two terrain cells per tile step. The [boss](../../src/ov017/thunder_jugem.cpp) uses fixed-point movement and nine animation clips sampled at load time. The boss throws two eggs after the first stomp. Move before release to change their horizontal speed. A [Spiny](../../src/ov042/togezo.cpp) can bounce off a wall, fall through a gap or land, bounce and start walking. Keep moving after the second stomp. The boss can be recovering while the Spiny is still dangerous.
+
+The player and the renderer use the same 56 hand positions sampled from joint 5 at load time. Both releases occur on animation frame 55. The course test also checks a second input sequence where the first Spiny walks while the second egg is still in flight. The port limits this encounter to four live Spinies. Exact DS timing, enemy interactions, alternate attacks, camera movement and effects still need verification.
 
 ### World 7 tower
 

@@ -486,6 +486,7 @@ void Stage::place(const Course::Entrance *entry) {
     }
     thunder = {};
     if (auto &room = course->thunderArena) {
+        thunder.spinies.reserve(Thunder::capacity);
         thunder.start(Thunder::Approach);
         thunder.body = {room->home.x * unit, room->home.y * unit};
     }
@@ -8891,7 +8892,7 @@ Controls Controls::swingCastle(unsigned tick) {
 // World 7 Castle. Ride both block chains and collect the Star Coins.
 // Stomp during three swoops, then follow the key to the right.
 Controls Controls::thunderCastle(unsigned tick) {
-    static constexpr Run inputs[] = {
+    static constexpr Run hall[] = {
         {24, 1},
         {64, 1, true},
         {8, 1},
@@ -9107,42 +9108,19 @@ Controls Controls::thunderCastle(unsigned tick) {
         {39, 1},
         {6, 1, false, -1},
         {3, 0, false, -1},
-        {261, 0},
-        {28, -1, true},
-        {7, 1},
-        {7, -1},
-        {28, 1, true},
-        {7, -1},
-        {21, 0, true},
-        {14, 1, true},
-        {7, 1},
-        {7, 1, true},
-        {14, 1},
-        {7, 0},
-        {28, 1, true},
-        {7, 1},
-        {14, 1, true},
-        {23, 1},
-        {8, 1, true},
-        {24, 1},
-        {8, 1, true},
-        {56, 1},
-        {8, 1, true},
-        {570, 0},
-        {15, -1},
-        {28, 0, true},
-        {315, 0},
-        {28, 0, true},
-        {395, 0},
-        {65, 1},
-        {15, -1},
-        {32, 0, true},
-        {198, 0},
-        {4, 1, true},
-        {192, 1},
-        {494, 0},
     };
-    return sprint<inputs>(tick);
+    // Dodge the two eggs between the first and second stomps.
+    static constexpr Run arena[] = {
+        {261, 0},      {28, -1, true}, {7, 1},        {7, -1},  {28, 1, true}, {7, -1},       {21, 0, true},
+        {14, 1, true}, {7, 1},         {7, 1, true},  {14, 1},  {7, 0},        {28, 1, true}, {7, 1},
+        {14, 1, true}, {23, 1},        {8, 1, true},  {24, 1},  {8, 1, true},  {56, 1},       {8, 1, true},
+        {570, 0},      {15, -1},       {28, 0, true}, {279, 0}, {49, -1},      {75, 1},       {34, -1, true},
+        {37, 1},       {25, 0},        {19, -1},      {41, 1},  {63, -1},      {42, 1},       {57, -1},
+        {70, 0},       {39, -1},       {44, 1},       {40, -1}, {31, 1, true}, {12, -1},      {198, 0},
+        {236, 1},      {511, 0},
+    };
+    constexpr unsigned door = 6415;
+    return tick < door ? sprint<hall>(tick) : sprint<arena>(tick - door);
 }
 
 // World 7 Ghost House. Follow the hands to the moving switch block,

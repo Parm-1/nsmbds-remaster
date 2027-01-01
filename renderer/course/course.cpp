@@ -757,7 +757,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     c.thunderArena.reset();
     if (c.thunderRoom()) {
-        castle(c.thunderArena.emplace(), 0x2f, 1, 0);
+        auto arena = std::make_shared<Course::ThunderArena>();
+        castle(*arena, 0x2f, 1, 0);
+        readThunder(*arena);
+        c.thunderArena = std::move(arena);
     }
     std::shared_ptr<Course::KuriboArena> kuribo;
     if (c.kuriboRoom()) {

@@ -851,9 +851,9 @@ for key in result:
 
 thunder_castle = route('thunder-castle')
 assert thunder_castle == route('thunder-castle', '--course', '7-11')
-result = dict(player='1172,224', coins='11', stomps='3', deaths='0', form='small', bonus_lives='0',
+result = dict(player='1173,224', coins='11', stomps='3', deaths='0', form='small', bonus_lives='0',
               final_course='7-11', final_area='2', final_view='0', cleared='1', checkpoint='1',
-              star_mask='7', pipes='0', doors='1', side_exits='0', time_bonus='16400')
+              star_mask='7', pipes='0', doors='1', side_exits='0', time_bonus='16250')
 check_course_result('thunder-castle', result)
 for key in result:
     try:
@@ -1325,7 +1325,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (turntable_house, 0x2d609327),
                        (frame_tower, 0x16faf84d),
                        (swing_castle, 0xa0c664a9),
-                       (thunder_castle, 0x56edd6ac),
+                       (thunder_castle, 0xa4da2fb5),
                        (finger_house, 0xf9d981b4),
                        (finger_secret, 0xbccfeffc),
                        (sky_pipes, 0x25dfb564),

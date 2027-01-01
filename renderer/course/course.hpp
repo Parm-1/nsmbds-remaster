@@ -518,7 +518,12 @@ struct Course {
             int x, y, z;
         };
     };
-    std::optional<CastleArena> thunderArena;
+    struct ThunderArena : CastleArena {
+        static constexpr unsigned release = 0x37;
+        // Hand joint in fixed12 course coordinates, through the release frame.
+        std::array<Spawn, release + 1> hand;
+    };
+    std::shared_ptr<const ThunderArena> thunderArena;
     struct KuriboArena : CastleArena {
         int right = 0;
         Spawn button{};
@@ -1267,6 +1272,7 @@ class Cartridge {
     void readBitePath(Course &room) const;
     void readSnowSpike(Course::Snowfield &field) const;
     void readHangTracks(Course::HangTracks &tracks) const;
+    void readThunder(Course::ThunderArena &room) const;
     void readKuribo(Course::KuriboArena &room) const;
     void readPetey(Course::PeteyArena &room) const;
     void readSkipper(Course::SkipperArena &room) const;

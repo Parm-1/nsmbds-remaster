@@ -13029,35 +13029,69 @@ static Address thunderCastleRoute(const Cartridge &cart) {
     Resources gpu;
     Models models(cart, gpu, level);
     Stage s(level);
-    bool bolt = false, egg = false;
+    bool bolt = false;
+    using Spiny = Thunder::Spiny;
     for (unsigned t = 1; t <= Controls::thunderCastleTicks; ++t) {
         s.step(Controls::thunderCastle(t - 1));
         CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::thunderCastleTicks));
         CHECK(s.atCheckpoint() == (t >= 2513));
         CHECK(s.starCoinMask == (t < 755 ? 0 : t < 4061 ? 1 : t < 6309 ? 3 : 7));
         auto &boss = s.thunder;
+        CHECK(boss.spinies.size() == unsigned((t >= 7800 && t < 7867) || (t >= 7912 && t < 8424)));
         if (t == 755) {
             CHECK(s.snake.running && !s.secondSnake.running);
         } else if (t == 4061) {
             CHECK(s.secondSnake.running);
         } else if (t == 7027) {
             CHECK(s.room().thunderRoom() && boss.phase == Thunder::Intro);
-        } else if (t == 8638) {
+        } else if (t == 7770) {
+            // Run into the first throw. Its inherited velocity keeps
+            // the egg over solid ground while the second is released.
+            auto both = s;
+            for (unsigned i = t; i < 7960; ++i) {
+                both.step({i < 7800 ? 1 : i < 7830 ? -1 : 0, true});
+            }
+            auto &pair = both.thunder.spinies;
+            CHECK(!both.dying() && pair.size() == 2);
+            CHECK(pair[0].phase == Spiny::Walk && pair[0].body.vx == 0x800);
+            CHECK(pair[1].phase == Spiny::Egg && pair[1].body.vy > 0);
+        } else if (t == 7800 || t == 7912) {
+            CHECK(boss.phase == Thunder::Throw && boss.pose() == 55 && !boss.holding());
+            CHECK(boss.spinies.size() == 1 && boss.spinies[0].age == 0);
+            auto &egg = boss.spinies[0].body;
+            CHECK(egg.column() == (t == 7800 ? 586 : 724) && egg.row() == 59);
+            CHECK(egg.vx == (t == 7800 ? -5248 : 784) && egg.vy == 2 * Body::unit);
+        } else if (t == 7968) {
+            CHECK(boss.spinies.front().body.vy == -4 * Body::unit);
+        } else if (t == 8045) {
+            CHECK(boss.spinies.front().phase == Spiny::Uncurl);
+        } else if (t == 8058) {
+            // Without steering after the stomp, the player lands on
+            // the walking Spiny even while the boss is recovering.
+            auto fall = s;
+            for (unsigned i = t; i < 8095; ++i) {
+                fall.step({0, true});
+            }
+            CHECK(fall.dying() && fall.deaths == 1 && fall.thunder.phase == Thunder::Recover);
+        } else if (t == 8066) {
+            CHECK(boss.spinies.front().phase == Spiny::Walk && boss.spinies.front().body.vx == -0x800);
+        } else if (t == 8745) {
             CHECK(boss.phase == Thunder::Key);
         }
+        CHECK(boss.holding() == ((t >= 7745 && t < 7800) || (t >= 7857 && t < 7912)));
         bolt |= boss.phase == Thunder::Charge && boss.lightning();
-        egg |= boss.shell.x != 0;
-        CHECK(boss.damage == 50u * (unsigned(t >= 7617) + unsigned(t >= 7960) + unsigned(t >= 8462)));
+        CHECK(boss.damage == 50u * (unsigned(t >= 7617) + unsigned(t >= 8058) + unsigned(t >= 8569)));
         for (auto &actor : models.draw(s, s.camera())) {
             CHECK(gpu.coverage.valid(actor));
         }
         s.dirty.clear();
     }
-    CHECK(bolt && egg && s.thunder.phase == Thunder::Victory && s.doors == 1 && !s.transfers && !s.sideExits);
-    CHECK(s.player.column() == 1172 && s.player.row() == 224 && s.goal.timeBonus == 16400);
+    CHECK(bolt && s.thunder.phase == Thunder::Victory && s.doors == 1 && !s.transfers && !s.sideExits);
+    CHECK(s.player.column() == 1173 && s.player.row() == 224 && s.goal.timeBonus == 16250);
     CHECK(s.coins == 11 && !s.extraLives && s.stomps == 3);
     s.restart();
-    CHECK(s.thunder.phase == Thunder::Absent && !s.thunder.damage && !s.snake.running && !s.secondSnake.running);
+    CHECK(s.thunder.phase == Thunder::Absent && !s.thunder.damage && s.thunder.spinies.empty() && !s.snake.running &&
+          !s.secondSnake.running);
     // Jump ahead of the chain at the first Star Coin. Landing on
     // the spikes below must hurt even when the chain is moving.
     for (unsigned i = 0; i < 726; ++i) {

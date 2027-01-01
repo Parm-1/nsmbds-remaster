@@ -43,7 +43,7 @@ unsigned Thunder::clip() const {
         case Charge:
             return lightning() ? 5 : 4;
         case Throw:
-            return 3;
+            return frame < cycle * 2 && frame % cycle >= windup ? 3 : 8;
         case Hurt:
             return 2;
         case Defeat:
@@ -55,6 +55,9 @@ unsigned Thunder::clip() const {
 
 unsigned Thunder::pose() const {
     unsigned i = clip(), t = frame;
+    if (phase == Throw && i == 3) {
+        return frame % cycle - windup;
+    }
     if (phase == Intro && t >= grown) {
         t -= t >= introBolt ? introBolt : grown;
     }
@@ -82,7 +85,7 @@ void Thunder::nextAttack(int mid) {
 
 void Thunder::fly(int left, int right) {
     auto &b = body;
-    int limit = phase == Throw ? 0x3000 : 0x2800;
+    constexpr int limit = 0x2800;
     b.vx += std::clamp(facing * limit - b.vx, -0x100, 0x100);
     b.x += b.vx;
     if (b.x < left || b.x > right) {
@@ -90,6 +93,70 @@ void Thunder::fly(int left, int right) {
         b.vx = 0;
         facing = -facing;
     }
+}
+
+Body Thunder::egg(const Course::ThunderArena &room) const {
+    auto offset = room.hand[std::min(pose(), Course::ThunderArena::release)];
+    return {body.x + facing * offset.x, body.y + offset.y};
+}
+
+void Stage::advanceThunderSpinies(int floor) {
+    using Spiny = Thunder::Spiny;
+    auto &p = player;
+    std::erase_if(thunder.spinies, [&](Spiny &s) {
+        auto &b = s.body;
+        ++s.age;
+        // Togezo param 0x1001. Use the same six-pixel side probes
+        // and centre foot as the cloud rider's eggs.
+        bool egg = s.phase == Spiny::Egg;
+        b.vy = std::min(b.vy + 0x300, (egg ? 3 : 4) * unit);
+        int vx = b.vx, vy = b.vy;
+        move<Probes::CenterFoot>(b);
+        if (b.y > floor + 32 * unit) {
+            return true;
+        }
+        if (egg) {
+            if (vx != b.vx && !b.grounded) {
+                b.vx >>= 1;
+            }
+            if (b.grounded) {
+                // AdvanceRollAndReflect forces a four-pixel first rebound.
+                // Later bounces decay until the egg has settled for 12 ticks.
+                b.vx = (b.vx * 7 + 4) >> 3;
+                if (std::abs(b.vx) < 0x100) {
+                    b.vx = 0;
+                }
+                int rebound = (vy * 3 + 2) >> 2;
+                if (!s.savedFacing) {
+                    s.savedFacing = p.x < b.x ? -1 : 1;
+                    b.vy = -4 * unit;
+                } else {
+                    b.vy = rebound >= 0x1c00 ? -rebound : 0;
+                }
+                if (b.vy) {
+                    s.rest = 12;
+                } else if (--s.rest == 0) {
+                    s.phase = Spiny::Uncurl;
+                    s.age = 0;
+                    b.vy = -2 * unit;
+                }
+            }
+        } else if (s.phase == Spiny::Uncurl && s.age >= 11 && b.grounded) {
+            // AdvanceRotatePitchUp steps through half a turn at 0xc00 per tick.
+            s.phase = Spiny::Walk;
+            s.age = 0;
+            b.vx = s.savedFacing * 0x800;
+        }
+        if (std::abs(p.x - b.x) < 13 * unit && p.y > b.y - 12 * unit && p.y - height() < b.y) {
+            if (star) {
+                return true;
+            }
+            if (!deathTicks && !transform) {
+                hitHazard();
+            }
+        }
+        return false;
+    });
 }
 
 void Stage::thunderSequence() {
@@ -162,6 +229,9 @@ void Stage::advanceThunder(const Body &before, bool diving) {
     if (s.immune) {
         --s.immune;
     }
+    if (!s.spinies.empty()) {
+        advanceThunderSpinies(floor);
+    }
     int oldY = b.y;
     switch (s.phase) {
         case T::Circle: {
@@ -219,15 +289,35 @@ void Stage::advanceThunder(const Body &before, bool diving) {
             }
             break;
         }
-        case T::Throw:
-            s.fly(low, high);
-            if (t == 80) {
-                s.shell = {b.x, b.y - 16 * unit, std::clamp((p.x - b.x) / 48, -3 * unit, 3 * unit), -3 * unit};
+        case T::Throw: {
+            // AdvanceFlyThenThrow and AdvanceCreateAndThrow alternate
+            // twice. The throw clip runs at one frame per tick.
+            unsigned age = t % T::cycle;
+            if (t == 1 || t == T::cycle || t == 2 * T::cycle) {
+                s.target = b.x < mid ? 0x2800 : -0x2800;
             }
-            if (t == 2 * T::lengths[3]) {
-                s.nextAttack(mid);
+            b.vx += std::clamp(s.target - b.vx, -0x80, 0x80);
+            b.x += b.vx;
+            if (b.x < low || b.x > high) {
+                b.x = std::clamp(b.x, low, high);
+                b.vx = 0;
+            }
+            if (b.vx == s.target || b.x == low || b.x == high) {
+                s.target = b.x < mid ? 0x2800 : -0x2800;
+            }
+            s.facing = p.x < b.x ? -1 : 1;
+            if (t >= 2 * T::cycle) {
+                if (std::abs(b.vx) < 0x800) {
+                    s.nextAttack(mid);
+                }
+            } else if (age == T::windup + Course::ThunderArena::release && s.spinies.size() < T::capacity) {
+                auto ball = s.egg(room);
+                ball.vx = p.vx + b.vx + s.facing * unit;
+                ball.vy = 2 * unit;
+                s.spinies.push_back({ball});
             }
             break;
+        }
         case T::Hurt:
             b.y = std::min(b.y + 2 * unit, floor - 16 * unit);
             if (t == 32) {
@@ -274,17 +364,6 @@ void Stage::advanceThunder(const Body &before, bool diving) {
         default:
             return;
     }
-    if (s.shell.x) {
-        auto &ball = s.shell;
-        ball.vy = std::min(ball.vy + 0x300, 4 * unit);
-        ball.y += ball.vy;
-        ball.x += ball.vx;
-        if (ball.x <= left || ball.x >= right || ball.y > floor + 16 * unit) {
-            ball = {};
-        } else if (std::abs(p.x - ball.x) < 13 * unit && std::abs(p.y - height() / 2 - ball.y) < 14 * unit && !star) {
-            hitHazard();
-        }
-    }
     if (s.phase == T::Hurt || s.phase == T::Recover || s.immune || transform || deathTicks) {
         return;
     }
@@ -312,7 +391,7 @@ void Stage::advanceThunder(const Body &before, bool diving) {
             s.start(T::Defeat);
             s.target = 0;
             b.vy = 3 * unit;
-            s.shell = {};
+            s.spinies.clear();
         } else {
             s.start(T::Hurt);
         }

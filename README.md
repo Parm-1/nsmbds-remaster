@@ -246,7 +246,7 @@ python3 renderer/play/benchmark.py --rom "$rom" --world-1-1 \
 | [`cloud-rails`](renderer/course/README.md#world-7-1-cloud-rails) | World 7-1 upper pipe, checkpoint and Star Coins one and three | 6,037 |
 | [`cloud-rails-bonus`](renderer/course/README.md#world-7-1-cloud-rails) | World 7-1 lower pipe, swinging rods and Star Coins one and two | 5,676 |
 | [`sky-rails`](renderer/course/README.md#world-7-7-rail-climb) | World 7-7 rail climb, all three Star Coins and the normal flag | 8,499 |
-| [`thunder-castle`](renderer/course/README.md#world-7-castle) | World 7 Castle, all three Star Coins, boss and key | 9,350 |
+| [`thunder-castle`](renderer/course/README.md#world-7-castle) | World 7 Castle, all three Star Coins, boss and key | 9,514 |
 | [`stone-tower`](renderer/course/README.md#world-7-tower) | World 7 tower, both climbs, all three Star Coins and the boss | 6,410 |
 | [`cliff`](renderer/course/README.md#world-6-1-cliff-ledges) | World 6-1 through the rotating cannons to the flag | 2,302 |
 | [`cliff-run`](renderer/course/README.md#world-6-1-cliff-ledges) | World 1-1 through 29 native clears | 122,545 |

@@ -1328,6 +1328,23 @@ void Cartridge::sampleSwimmer(Course::SwampPath &path) const {
 
 // Kuribo::RefreshNodePositionsAfterDraw reads joint 6. Cache the two
 // contact tracks once so gameplay also works without rendering.
+void Cartridge::readThunder(Course::ThunderArena &room) const {
+    auto clip = Resource{file(FILE_ENEMY_THUNDER_JUGEM_NSBCA)}.at(20).item(3);
+    if (clip.u16(4) != Thunder::lengths[3] || clip.u16(6) != 12) {
+        throw std::runtime_error("Invalid Thunder Jugem throw track");
+    }
+    // RefreshNodePositionsAfterDraw samples node 5 and lowers it four pixels.
+    // Follow the same front-facing basis as the baked clip, without a draw.
+    for (unsigned i = 0; i < room.hand.size(); ++i) {
+        ContactTransform pose;
+        pose.basis = {{{4096, 0, 0}, {0, 4096, 0}, {0, 0, 4096}}};
+        for (unsigned joint : {0, 3, 4, 5}) {
+            pose.apply(sampleJoint(clip, i, joint));
+        }
+        room.hand[i] = {pose.origin[0], 4 * Body::unit - pose.origin[1]};
+    }
+}
+
 void Cartridge::readKuribo(Course::KuriboArena &room) const {
     auto clips = Resource{file(FILE_ENEMY_KURIBO_NSBCA)}.at(20);
     auto sample = [&](unsigned index, auto &out) {
@@ -1680,7 +1697,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             wormFight |= room->sandArena.has_value();
             bossDoor |= room->batteryHall() || room->skewerHall();
-            thunderFight |= room->thunderArena.has_value();
+            thunderFight |= bool(room->thunderArena);
             kuriboFight |= bool(room->kuriboArena);
             peteyFight |= bool(room->peteyArena);
             tankFight |= room->tankArena.has_value();
@@ -1796,7 +1813,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             }
             capacity = std::max(
                 capacity,
-                cloudPieces + 14 * room->thunderArena.has_value() + 4 * bool(room->kuriboArena) +
+                cloudPieces + (10 + Thunder::capacity) * bool(room->thunderArena) + 4 * bool(room->kuriboArena) +
                     4 * room->skipperArena.has_value() + 2 * bool(room->peteyArena) + room->rightSigns.size() +
                     room->surfaceJumpers.size() + room->spinyFishZones.size() + !room->chomps.empty() +
                     room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() + room->bloopers.size() +
@@ -3199,7 +3216,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         board.rotateZ = true;
     }
     if (thunderFight) {
-        Model model(gpu, cart.file(FILE_ENEMY_THUNDER_JUGEM_NSBMD), 0, 0x58000, 0x14400);
+        Model model(gpu, cart.file(FILE_ENEMY_THUNDER_JUGEM_NSBMD), 0, 0x58000, 0x15000);
         auto clips = Resource{cart.file(FILE_ENEMY_THUNDER_JUGEM_NSBCA)}.at(20);
         constexpr unsigned parents[] = {0, 0, 1, 0, 3, 4, 0, 0, 0, 0, 0, 0};
         for (unsigned i = 0; i < thunderClips.size(); ++i) {
@@ -3286,7 +3303,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         ring = cache.append(p, 2.f);
         ring.yaw = true;
     }
-    if (desertActors || cloudActors || liftWidths || platformWidths || stackHeights || hasThrower) {
+    if (desertActors || cloudActors || thunderFight || liftWidths || platformWidths || stackHeights || hasThrower) {
         desert = std::make_unique<Desert>();
     }
     std::optional<Model> winterBro;
@@ -3428,7 +3445,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             part.yaw = true;
         }
     }
-    if (desertActors || cloudActors) {
+    if (desertActors || cloudActors || thunderFight) {
         auto data = unpack(cart.file(0x5eb).subspan(4));
         auto motionData = unpack(cart.file(0x5ea).subspan(4));
         Model spiny(gpu, data, 0, 0x5ac00, 0x14500);
@@ -6083,8 +6100,16 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     }
                 }
             }
-            if (s.shell.x) {
-                add(sky->egg, s.shell, 1, 0.4f);
+            if (s.holding()) {
+                add(sky->egg, s.egg(*room), 1, 0.4f);
+            }
+            for (auto &enemy : s.spinies) {
+                if (enemy.phase == Thunder::Spiny::Egg) {
+                    add(sky->egg, enemy.body, 1, 0.4f);
+                } else {
+                    auto &poses = desert->spiny;
+                    add(poses[enemy.age / 5 % poses.size()], enemy.body, enemy.body.vx < 0 ? -1 : 1, 0.42f);
+                }
             }
         }
         if (const auto &room = stage.room().kuriboArena) {

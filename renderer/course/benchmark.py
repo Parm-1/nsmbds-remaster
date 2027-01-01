@@ -65,7 +65,7 @@ ROUTE_TICKS = {
     'turntable-house': 5488,
     'frame-tower': 3867,
     'swing-castle': 5189,
-    'thunder-castle': 9350,
+    'thunder-castle': 9514,
     'finger-house': 3339,
     'finger-house-secret': 2896,
     'sky-pipes': 4985,
@@ -578,7 +578,7 @@ def check_course_result(route, fields):
     if route == 'thunder-castle':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint',
                                           'star_mask', 'pipes', 'doors', 'side_exits', 'time_bonus'))
-        if state != ('1172,224', '11', '3', '0', 'small', '0', '7-11', '2', '0', '1', '1', '7', '0', '1', '0', '16400'):
+        if state != ('1173,224', '11', '3', '0', 'small', '0', '7-11', '2', '0', '1', '1', '7', '0', '1', '0', '16250'):
             raise SystemExit('Unexpected World 7 Castle result')
     if route in ('finger-house', 'finger-house-secret'):
         secret = route == 'finger-house-secret'

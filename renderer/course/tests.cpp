@@ -3647,7 +3647,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().thunderRoom() && stage.thunder.phase == Thunder::Victory && stage.thunder.damage == 150);
         CHECK(stage.doors == 1 && !stage.transfers && stage.stomps == 3 && stage.starCoinMask == 7 &&
               stage.coins == 11);
-        CHECK(stage.player.column() == 1172 && stage.player.row() == 224 && stage.goal.timeBonus == 16400);
+        CHECK(stage.player.column() == 1173 && stage.player.row() == 224 && stage.goal.timeBonus == 16250);
     } else if (swingCastle) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
         CHECK(stage.room().kuriboRoom() && stage.kuribo.phase == Kuribo::Victory && stage.kuribo.damage == 270);

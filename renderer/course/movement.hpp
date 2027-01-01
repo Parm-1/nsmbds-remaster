@@ -4172,7 +4172,7 @@ struct Controls {
     static Controls frameTower(unsigned tick);
     static constexpr unsigned swingCastleTicks = 5189;
     static Controls swingCastle(unsigned tick);
-    static constexpr unsigned thunderCastleTicks = 9350;
+    static constexpr unsigned thunderCastleTicks = 9514;
     static Controls thunderCastle(unsigned tick);
     static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
     static Controls fingerHouse(unsigned tick);
@@ -5424,12 +5424,27 @@ struct Thunder {
         Victory
     };
     Phase phase = Absent;
-    Body body{}, key{}, shell{};
+    Body body{}, key{};
+    struct Spiny {
+        Body body;
+        enum Phase : std::uint8_t { Egg, Uncurl, Walk } phase = Egg;
+        std::int8_t savedFacing = 0;
+        std::uint8_t rest = 0;
+        unsigned age = 0;
+    };
+    std::vector<Spiny> spinies;
+    static constexpr unsigned capacity = 4;
     unsigned frame = 0, damage = 0, attack = 0, immune = 0;
     int facing = -1, center = 0, target = 0, swoop = 0, strike = 0;
     bool pounded = false;
     static constexpr unsigned lengths[] = {15, 18, 30, 80, 11, 14, 40, 16, 80};
     static constexpr unsigned signal = 209;
+    static constexpr unsigned windup = 0x20, cycle = windup + lengths[3];
+    bool holding() const {
+        return phase == Throw && frame < cycle * 2 && frame % cycle >= windup &&
+               frame % cycle < windup + Course::ThunderArena::release;
+    }
+    Body egg(const Course::ThunderArena &room) const;
     void start(Phase next) {
         phase = next;
         frame = 0;
@@ -5739,6 +5754,7 @@ class Stage {
     void advanceTank(const Body &before, bool diving);
     void thunderSequence();
     void advanceThunder(const Body &before, bool diving);
+    void advanceThunderSpinies(int floor);
     void kuriboSequence();
     void advanceKuribo(const Body &before, bool diving);
     void peteySequence();
