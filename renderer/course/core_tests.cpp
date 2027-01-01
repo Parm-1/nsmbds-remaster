@@ -3256,6 +3256,40 @@ static void shells() {
     }
 }
 
+static void rememberedStarContacts() {
+    auto room = std::make_unique<Course>();
+    room->address = {7, 4, 1};
+    room->width = 512;
+    room->height = 192;
+    room->starCoins = {{40, 96, 0, false}, {200, 96, 2, false}};
+    Stage s(*room);
+    auto touch = [&](int x) {
+        s.player = {x * Body::unit, 96 * Body::unit};
+        s.step({});
+    };
+    touch(40);
+    CHECK(s.totalStars() == 1 && !s.completedStars && s.movingCoins == 1);
+    s.replay();
+    CHECK(!s.totalStars() && !s.rememberedStars());
+    touch(40);
+    s.goal.phase = Finish::Clear;
+    s.replay();
+    CHECK(s.rememberedStars() == 1 && s.completedStars == 1 && !s.starCoinMask);
+    CHECK(s.starCoins.size() == 2 && s.starCoins[0].remembered && !s.starCoins[1].remembered);
+    touch(40);
+    CHECK(s.totalStars() == 1 && s.starCoinMask == 1 && s.starCoins.size() == 1 && !s.movingCoins);
+    touch(200);
+    CHECK(s.totalStars() == 2 && s.starCoinMask == 5 && s.movingCoins == 1);
+    s.goal.phase = Finish::Clear;
+    s.replay();
+    CHECK(s.rememberedStars() == 5 && s.completedStars == 2 && s.totalStars() == 2);
+    // A shell queues the same contact before the player update.
+    s.starCoins[0].shellContact = true;
+    ++s.movingCoins;
+    touch(400);
+    CHECK(s.starCoinMask == 1 && s.starCoins.size() == 1 && !s.movingCoins && s.totalStars() == 2);
+}
+
 static void starContacts() {
     auto room = std::make_unique<Course>();
     room->width = 512;
@@ -13678,7 +13712,7 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     auto wall = cells[21][87], cap = cells[30][279];
     Stage s(level);
     Resources gpu;
-    Models models(cart, gpu, level);
+    Models models(cart, gpu, level, true);
     for (bool secret : {false, true}) {
         unsigned ticks = secret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         auto controls = secret ? Controls::bombBatterySecret : Controls::bombBattery;
@@ -13729,7 +13763,10 @@ static Address bombBatteryRoute(const Cartridge &cart) {
         CHECK(s.room().goal && s.room().goal->secret == secret && !s.extraLives);
         CHECK(s.transfers == (secret ? 2u : 0u) && !s.sideExits);
         CHECK(s.goal.points == (secret ? 800u : 200u) && s.coins == (secret ? 38u : 23u));
-        s.restart();
+        CHECK(s.totalStars() == 2 && s.rememberedStars() == (secret ? 5u : 0u));
+        s.replay();
+        CHECK(s.completedStars == 2 && s.rememberedStars() == 5 && s.totalStars() == 2);
+        CHECK(s.starCoins.size() == 2 && s.starCoins[0].remembered && s.starCoins[1].remembered);
         CHECK(&s.room() == &main && !s.starCoinMask && !s.atCheckpoint());
         CHECK(cells[21][87] == wall && cells[30][279] == cap);
     }
@@ -15516,6 +15553,45 @@ static Address worldCannon(const Cartridge &cart, Address start, unsigned target
     return start;
 }
 
+// The normal exits in 7-4, 7-5 and 7-6 form a loop. The second lap
+// collects the same eight Star Coins and another forty regular coins.
+static void revisitCourses(const Cartridge &cart) {
+    Resources gpu;
+    CourseSession live(cart, gpu, std::make_unique<Level>(cart, Address{7, 4, 1}));
+    auto &s = live.stage;
+    std::optional<FrameChanges> changes(std::in_place, s.room().terrain);
+    struct Visit {
+        Controls (*controls)(unsigned);
+        unsigned ticks, mask, total;
+    };
+    constexpr Visit loop[]{{Controls::skySpin, Controls::skySpinTicks, 7, 3},
+                           {Controls::bombBattery, Controls::bombBatteryTicks, 5, 5},
+                           {Controls::skyVine, Controls::skyVineTicks, 7, 8}};
+    for (unsigned lap = 0; lap < 2; ++lap) {
+        unsigned slot = 4;
+        for (auto v : loop) {
+            CHECK(s.room().address.world == 7 && s.room().address.course == slot++);
+            CHECK(s.rememberedStars() == (lap ? v.mask : 0u) && !s.starCoinMask);
+            for (unsigned t = 0; t < v.ticks; ++t) {
+                s.step(v.controls(t));
+                CHECK(!s.deaths && s.cleared() == (t + 1 == v.ticks));
+                if (lap) {
+                    CHECK(s.totalStars() == 8 && !s.movingCoins);
+                }
+                for (const auto &actor : live.models->draw(s, s.camera())) {
+                    CHECK(gpu.coverage.valid(actor));
+                }
+                s.dirty.clear();
+            }
+            CHECK(s.starCoinMask == v.mask && s.totalStars() == (lap ? 8u : v.total));
+            gpu = Resources{};
+            CHECK(live.advance(cart, gpu, changes, true));
+            CHECK(s.completedStars == (lap ? 8u : v.total));
+        }
+        CHECK(s.coins == 40 * (lap + 1) && s.rememberedStars() == 7);
+    }
+}
+
 // The linked model bank can hide a missing pose in a standalone course.
 // Replay the same inputs with only the current course resident, including
 // every handoff, and compare the simulation with the preloaded reference.
@@ -15561,7 +15637,7 @@ static void liveCampaign(const Cartridge &cart) {
         s.dirty.clear();
         reference.dirty.clear();
     }
-    CHECK(transitions == 48 && !s.deaths && s.cleared() && !s.nextAddress());
+    CHECK(transitions == 48 && !s.deaths && s.cleared() && !s.nextAddress() && s.totalStars() == 52);
     CHECK(s.completedStars + std::popcount(s.starCoinMask) == 52);
 }
 
@@ -17273,6 +17349,7 @@ int main(int argc, char **argv) {
     carryShell();
     shellChains();
     starContacts();
+    rememberedStarContacts();
     groundPound();
     counters();
     panelDamage();
@@ -17348,6 +17425,7 @@ int main(int argc, char **argv) {
         oasisRun(cart);
         wheelsRun(cart);
         blocksRun(cart);
+        revisitCourses(cart);
         liveCampaign(cart);
         courseCoverage(cart);
         // Exercise the benchmark replays once in the ROM suite. This

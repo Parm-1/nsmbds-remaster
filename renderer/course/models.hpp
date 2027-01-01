@@ -57,7 +57,7 @@ class Models {
     std::vector<g3::Actor> turntable, balloon;
     std::array<g3::Actor, 3> thwomp{};
     g3::Actor spikeBall{};
-    g3::Actor snakeBlock{}, brick{}, starCoin{}, board{};
+    g3::Actor snakeBlock{}, brick{}, starCoin{}, rememberedCoin{}, board{};
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::vector<g3::Actor> warpPoses;
     std::vector<g3::Actor> bentPipes;
@@ -308,7 +308,7 @@ class Models {
     void drawScuttlebugs(const Stage &, g3::Camera);
 
 public:
-    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level);
+    Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable = false);
     std::span<const g3::Actor> draw(const Stage &stage, g3::Camera camera);
 };
 } // namespace native

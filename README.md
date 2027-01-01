@@ -120,6 +120,8 @@ Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left S
 
 Interactive play loads one course and its connected rooms at a time. Try `--play --course 2-7` for World 2-A. The normal flag leads through a map pipe to World 2 Castle. The secret flag opens the cannon course. Launch and press Enter after the fade to continue into World 5-1. The player skips the map screen and does not save unlocks.
 
+[Revisiting a course](renderer/course/README.md#revisiting-a-course) shows a different model for Star Coins you already earned. They count once per session, even if you follow the World 7 loop or press Home after a clear. Closing the game resets this progress.
+
 On Linux with GCC 11 or newer, the optional [profile-guided build](renderer/course/README.md#profile-guided-linux-build) uses the course replays to optimize CPU work during gameplay. The guide includes a paired comparison against the standard Release build.
 
 To play World 3-2 in a 1080p window, run

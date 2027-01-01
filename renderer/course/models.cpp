@@ -1646,7 +1646,8 @@ void Cartridge::sampleMorays(Course::MorayRoom &room) const {
     }
 }
 
-Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) {
+Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, bool replayable) {
+    bool hasStarCoins = false;
     unsigned palettes = 0;
     bool hasBurners = false, crouch = false, icy = false;
     bool launches = false, bones = false, largeBones = false, checkpoints = false, cannons = false, doors = false,
@@ -1691,6 +1692,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     for (auto *at = &level; at; at = at->nextCourse()) {
         linkedCourses += at != &level;
         for (auto &room : at->areas()) {
+            hasStarCoins |= !room->starCoins.empty();
             launches |= !room->launchers.empty();
             if (room->warp) {
                 warpWorld = room->warp->world;
@@ -4142,15 +4144,21 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         launcher = cache.append(pad, 1.f, fixed);
         launcher.yaw = launcher.spring = true;
     }
-    // The Star Coin has a four-byte LZ77 wrapper. Both shapes use
-    // the same environment map and rotate about the model origin.
-    {
+    if (hasStarCoins) {
+        auto pose = [&](Bytes bytes, unsigned texture, unsigned palette) {
+            Model model(gpu, bytes, 0, texture, palette);
+            Pose p(Pose::View::Coin);
+            model.shape(p, 0, 1, 0);
+            model.shape(p, 0, 0, 0);
+            return cache.append(p, 1.f);
+        };
         auto data = unpack(cart.file(FILE_ENEMY_COIN_NSBMD).subspan(4));
-        Model model(gpu, data, 0, 0x1f000, 0x6c00);
-        Pose p(Pose::View::Coin);
-        model.shape(p, 0, 1, 0);
-        model.shape(p, 0, 0, 0);
-        starCoin = cache.append(p, 1.f);
+        starCoin = pose(data, 0x1f000, 0x6c00);
+        // Home can replay a clear immediately. Keep the alternate model
+        // alongside the original's 64 texture bytes and 48 palette bytes.
+        if (replayable) {
+            rememberedCoin = pose(cart.file(FILE_ENEMY_BLIE_COIN_NSBMD), 0x1f040, 0x6c30);
+        }
     }
     if (hasBoos) {
         // OBJ table 22 shares six 32x32 images and mirrors a seventh
@@ -6786,7 +6794,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             }
             float y = float(coin.y) / Body::unit - view.y;
             if (y >= -16 && y <= 240) {
-                auto &draw = visible.emplace_back(starCoin);
+                auto &draw = visible.emplace_back(coin.remembered ? rememberedCoin : starCoin);
                 draw.anchor = {float(x), y, 1, coin.spawn.behind ? 0.7f : 0.55f};
                 draw.turn = turns[coin.phase == StarCoin::Phase::Spin ? stage.spinningTurn : coin.turn];
             }

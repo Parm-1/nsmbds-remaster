@@ -5150,7 +5150,7 @@ struct StarCoin {
     Course::StarCoin spawn;
     int y, vy = 0; // fixed12, positive down
     Phase phase = Phase::Spin;
-    bool shellContact = false;
+    bool shellContact = false, remembered = false;
     unsigned turn = 0, hold = 0;
 };
 
@@ -5931,6 +5931,10 @@ class Stage {
     bool initialSide = false;
     Course *retryRoom = nullptr;
     unsigned savedStars = 0;
+    // CombineCourseLowBits keeps three bits per course, shared by all
+    // areas. The checkpoint snapshot above is only for this attempt.
+    std::uint8_t clearedStars[8][12]{};
+    void bankStars();
     void advanceCheckpoint();
     struct {
         Form form = Form::Small;
@@ -6775,6 +6779,9 @@ public:
     explicit Stage(Course &room);
     explicit Stage(const Level &rooms);
     unsigned completedStars = 0;
+    unsigned rememberedStars() const;
+    unsigned totalStars() const;
+    void replay();
     // Each bit represents 128 horizontal pixels, covering the 512-cell
     // room. Column indices wrap conservatively at either boundary.
     static constexpr std::uint64_t pickupBand(int pixel) {

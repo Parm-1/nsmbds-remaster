@@ -676,7 +676,7 @@ int main(int argc, char **argv) try {
     renderer.loadTerrain(course->terrain, opt.atlas);
     std::unique_ptr<native::CourseSession> session;
     if (opt.play) {
-        session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level));
+        session = std::make_unique<native::CourseSession>(*cart, renderer, std::move(level), live);
     }
     auto *stage = session ? &session->stage : nullptr;
     // Replays finish all cartridge reads before the timer starts. Live
@@ -786,7 +786,7 @@ int main(int argc, char **argv) try {
                     }
                     if (e.key.keysym.sym == SDLK_HOME) {
                         if (stage) {
-                            stage->restart();
+                            stage->replay();
                             SDL_SetWindowTitle(window->handle(), "Native course");
                         }
                         x = course->spawnX - 32;
@@ -999,7 +999,7 @@ int main(int argc, char **argv) try {
                       << " goal_points=" << stage->goal.points << " goal_one_up=" << stage->goal.oneUp
                       << " star_coins=" << std::popcount(stage->starCoinMask) << " star_mask=" << stage->starCoinMask
                       << " final_course=" << course->address.world << '-' << course->address.course
-                      << " total_star_coins=" << stage->completedStars + std::popcount(stage->starCoinMask);
+                      << " total_star_coins=" << stage->totalStars();
             if (course->warp) {
                 std::cout << " warp_world=" << course->warp->world;
             }

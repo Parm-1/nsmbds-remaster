@@ -4408,7 +4408,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
         Controls (*controls)(unsigned);
         unsigned begin, end, world, slot;
     };
-    unsigned transfers = 0;
+    unsigned transfers = 0, revisits = 0;
     auto play = [&](Address start, std::initializer_list<Exit> exits) {
         CourseSession session(cart, live, std::make_unique<Level>(cart, start));
         auto &s = session.stage;
@@ -4436,7 +4436,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
             live.wait();
             auto form = s.form;
             auto coins = s.coins, lives = s.extraLives;
-            auto stars = s.completedStars + std::popcount(s.starCoinMask);
+            auto stars = s.totalStars();
             auto reserve = s.storedPower();
             CHECK(!s.canAdvance() && session.advance(cart, live, changes, true));
             room = &s.room();
@@ -4446,7 +4446,7 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
             live.loadTerrain(room->terrain);
             g3::Vulkan fresh(scale);
             Level target(cart, room->address);
-            Models reference(cart, fresh, target);
+            Models reference(cart, fresh, target, true);
             fresh.loadTerrain(target.start().terrain, g3::AtlasUpdate::Full);
             camera = s.camera();
             frame = changes->prepare(*session.models, s, camera, false);
@@ -4455,6 +4455,22 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
                                changes->projection());
             fresh.submitTerrain(camera, true, reference.draw(s, camera));
             CHECK(std::ranges::equal(live.pixels(), fresh.pixels()));
+            if (s.rememberedStars()) {
+                // Re-entering 7-4 must show the alternate model. Compare
+                // the two renderers, then vary only this coin's model.
+                CHECK(s.rememberedStars() == 7 && s.totalStars() == 8 && s.starCoins.size() == 3);
+                auto &coin = s.starCoins.front();
+                CHECK(coin.remembered);
+                auto close = room->camera(coin.spawn.x - 128, coin.spawn.y - 96);
+                live.submitTerrain(close, true, session.models->draw(s, close));
+                fresh.submitTerrain(close, true, reference.draw(s, close));
+                CHECK(std::ranges::equal(live.pixels(), fresh.pixels()));
+                coin.remembered = false;
+                fresh.submitTerrain(close, true, reference.draw(s, close));
+                CHECK(!std::ranges::equal(live.pixels(), fresh.pixels()));
+                coin.remembered = true;
+                ++revisits;
+            }
             ++transfers;
         }
     };
@@ -4465,6 +4481,10 @@ static void verifyProgression(const char *path, unsigned scale, bool compact) {
                      {Controls::warp, 0, Controls::warpTicks, 5, 1}});
     play({7, 5, 1}, {{Controls::bombBattery, 0, Controls::bombBatteryTicks, 7, 6}});
     play({7, 5, 1}, {{Controls::bombBatterySecret, 0, Controls::bombBatterySecretTicks, 7, 8}});
+    play({7, 4, 1}, {{Controls::skySpin, 0, Controls::skySpinTicks, 7, 5},
+                     {Controls::bombBattery, 0, Controls::bombBatteryTicks, 7, 6},
+                     {Controls::skyVine, 0, Controls::skyVineTicks, 7, 4}});
+    CHECK(revisits == 1);
     std::cout << "verified_course_changes=" << transfers << '\n';
 }
 

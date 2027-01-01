@@ -12,6 +12,16 @@ The matching project rebuilds the original DS program. This standalone port comp
 
 Press **Enter** after a clear to follow the exit you reached. **Home** restarts the current course. The native player goes directly to the destination. It carries form, reserve item, coins, bonus lives and the running Star Coin count. The course clock, checkpoint and local Star Coin mask reset.
 
+### Revisiting a course
+
+Start with `--play --course 7-4` and follow the normal flags through **7-4 → 7-5 → 7-6 → 7-4**. The native player remembers which Star Coins you earned in each course for the rest of the session. **Home** before a clear discards this attempt's pickups. **Home** after a clear keeps the earned Star Coins for the replay. Closing the program ends the session.
+
+The [save code](../../src/main/save_blocks.cpp) combines three bits per course. The port keeps those bits separate from the checkpoint snapshot and the pickups on this visit. The [Star Coin actor](../../src/ov054/star_coin.cpp) uses the cartridge's alternate model for a previously earned coin. It disappears on contact without the normal rise and fall. Interactive play loads both models once for courses with Star Coins so replaying requires no extra upload.
+
+The exit report's `star_mask` and `star_coins` describe this attempt. `total_star_coins` counts distinct coins across courses, including new pickups in the current attempt. The [ROM test](core_tests.cpp) plays the World 7 loop twice. Both laps collect the same eight Star Coins. The regular coin count rises from 40 to 80.
+
+### Normal and secret exits
+
 | Start | Normal clear | Secret clear |
 |---|---|---|
 | World 2-A (`2-7`) | World 2 Castle via the map pipes | World 2 cannon to World 5 |
@@ -32,7 +42,7 @@ build/linux/course/g3_course_tests --verify-progression "$rom" --scale 1 --compa
 build/linux/course/g3_course_tests --verify-progression "$rom" --scale 4 --compact
 ```
 
-The Vulkan checks play through both exits in World 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They compare each of seven destination frames with an independent renderer initialized for that course.
+The Vulkan checks play through both exits in World 2-A and 7-5, launch from the World 2 cannon and continue through 1-1 and 1-2. They also follow the three normal exits in the World 7 loop. All ten destination frames must match an independent renderer initialized for that course. On returning to 7-4 the tests move the camera to a Star Coin and check that changing only its model changes the image.
 
 The full ROM test (`g3_course_core_tests "$rom"`) replays the 49-course rescue run twice in lockstep. It compares the live player and camera with the preloaded run at every update and checks every live actor draw against the current model bank. This catches missing poses such as crouching and sliding in World 5 Castle that earlier courses could supply in a preloaded run.
 

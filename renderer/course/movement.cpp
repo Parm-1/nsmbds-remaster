@@ -360,7 +360,7 @@ bool Stage::advance(const Level &next) {
     if (!matchesExit(*this, next)) {
         return false;
     }
-    completedStars += std::popcount(starCoinMask);
+    bankStars();
     entrance = {form, coins, extraLives, reserveBox.power};
     level = &next;
     home = &level->start();
@@ -368,6 +368,34 @@ bool Stage::advance(const Level &next) {
     // positioning the player and beginning a fresh course clock.
     restart();
     return true;
+}
+
+unsigned Stage::rememberedStars() const {
+    const auto &a = home->address;
+    if (a.world - 1 >= std::size(clearedStars) || a.course - 1 >= std::size(clearedStars[0])) {
+        return 0;
+    }
+    return clearedStars[a.world - 1][a.course - 1];
+}
+
+unsigned Stage::totalStars() const {
+    return completedStars + std::popcount(starCoinMask & ~rememberedStars());
+}
+
+void Stage::bankStars() {
+    const auto &a = home->address;
+    if (a.world - 1 < std::size(clearedStars) && a.course - 1 < std::size(clearedStars[0])) {
+        auto &earned = clearedStars[a.world - 1][a.course - 1];
+        completedStars += std::popcount(starCoinMask & ~unsigned(earned));
+        earned |= starCoinMask & 7;
+    }
+}
+
+void Stage::replay() {
+    if (cleared()) {
+        bankStars();
+    }
+    restart();
 }
 
 void Stage::restart() {
@@ -1034,9 +1062,11 @@ void Stage::place(const Course::Entrance *entry) {
     starCoinBands = 0;
     spinningTurn = movingCoins = 0;
     ring = {};
+    const unsigned remembered = rememberedStars();
     for (auto coin : course->starCoins) {
         if (!(starCoinMask & gStarCoinBitByIndex[coin.index])) {
-            starCoins.push_back({coin, coin.y * unit});
+            auto &spawn = starCoins.emplace_back(StarCoin{coin, coin.y * unit});
+            spawn.remembered = remembered & gStarCoinBitByIndex[coin.index];
             // Cover either player form and a kicked shell. This interval
             // spans at most two bands, even at a fractional player X.
             constexpr int reach = gStarCoinColliderParams.halfWidth +
@@ -14913,6 +14943,12 @@ void Stage::updateStarCoins() {
                 ++movingCoins;
             }
             starCoinMask |= gStarCoinBitByIndex[s.index];
+            // StarCoin::Collect ends a previously earned coin immediately.
+            // Both player and shell contacts have incremented movingCoins.
+            if (coin.remembered) {
+                --movingCoins;
+                return true;
+            }
             coin.turn = spinningTurn;
             coin.phase = Phase::Rise;
             coin.vy = -0x3800;
