@@ -741,7 +741,7 @@ for key in result:
 
 deep_swamp = route('deep-swamp')
 assert deep_swamp == route('deep-swamp', '--course', '4-6')
-result = dict(player='1560,240', coins='27', stomps='5', deaths='0', form='small', bonus_lives='0',
+result = dict(player='1560,240', coins='27', stomps='4', deaths='0', form='small', bonus_lives='0',
               final_course='4-6', final_area='2', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='3', side_exits='0')
 check_course_result('deep-swamp', result)
 for key in result:
@@ -1315,7 +1315,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
                        (bomb_bridges, 0x51f9a54f),
-                       (deep_swamp, 0x569d99e6),
+                       (deep_swamp, 0xe319c92d),
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),

@@ -5078,7 +5078,9 @@ struct Koopa {
     Phase phase = Phase::Walk;
     std::uint8_t flightHold = 0, flightFrame = 0;
     std::int8_t turnDirection = 0;
-    unsigned age = 0, grace = 0;
+    unsigned age = 0;
+    std::uint8_t grace = 0, chain = 0;
+    bool playerKick = false;
     std::int16_t flightStep = 0;
     std::int16_t capAngle = 0;
     std::uint8_t dance = 0;
@@ -5994,6 +5996,7 @@ class Stage {
     void collectCoins(int contactX, int contactY);
     void updateShots(bool fire);
     bool updateKoopas(int viewX, bool afterPlayer);
+    void resolveShellHits(bool afterPlayer);
     void updateStarCoins();
     void updateRing();
     void changeForm(Form target);

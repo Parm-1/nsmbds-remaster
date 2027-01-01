@@ -8222,33 +8222,32 @@ Controls Controls::cloudClimb(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
-// World 4-6. Boost Dorrie three times and dismount for the dive.
+// World 4-6. Kick the first shell into the next Koopa, then release
+// Jump for one tick to jump over the returning shell. Boost Dorrie
+// three times and dismount for the dive.
 // Jump onto the ledge above the two crossing Paratroopas, then
 // drop back onto Dorrie. Use the switches to reach the coins
 // in the second half, including the trip through the bonus room.
 Controls Controls::deepSwamp(unsigned tick) {
-    static constexpr Run inputs[] = {{60, 1},        {90, 1, true},     {41, 1},           {40, -1},
-                                     {129, 0},       {12, 0, true},     {34, 0, false, 1}, {484, 0},
-                                     {12, 0, true},  {33, 0, false, 1}, {205, 0},          {40, 1},
-                                     {40, 1, true},  {10, 0},           {10, 1, true},     {30, 1},
-                                     {20, -1, true}, {140, 0, true},    {20, 1},           {10, -1, true},
-                                     {100, 0},       {22, -1},          {78, 0, true},     {36, 1},
-                                     {54, -1},       {36, 1},           {6, -1},           {158, 0},
-                                     {12, 0, true},  {36, 0, false, 1}, {722, 0},          {80, 1, true},
-                                     {8, -1},        {64, 1, true},     {24, -1, true},    {56, 0, true},
-                                     {8, 1, true},   {505, 0},          {77, 1},           {21, 0},
-                                     {16, 0, true},  {16, -1},          {112, 0, true},    {8, 1, true},
-                                     {185, 0},       {10, 0, true},     {40, 0},           {54, 1},
-                                     {18, -1},       {6, -1, true},     {6, 1, true},      {12, 0, true},
-                                     {48, 1},        {54, -1, true},    {18, 1, true},     {102, 0, true},
-                                     {584, 0},       {40, 0, true},     {48, 0},           {24, 1},
-                                     {176, 0},       {12, 1},           {36, 1, true},     {18, -1},
-                                     {24, -1, true}, {66, 1},           {6, 1, true},      {12, 1},
-                                     {6, 1, true},   {285, 1},          {9, -1, true},     {18, 1, true},
-                                     {9, 1},         {90, 1, true},     {36, 1},           {27, 1, true},
-                                     {9, 1},         {15, 1, false, 1}, {40, 1, true, 1},  {5, 1, false, 1},
-                                     {268, 1},       {63, 1, true},     {272, 1},          {34, 1, true},
-                                     {18, 1},        {496, 1, true}};
+    static constexpr Run inputs[] = {
+        {60, 1},          {90, 1, true},     {41, 1},        {40, -1},      {129, 0},
+        {12, 0, true},    {34, 0, false, 1}, {484, 0},       {12, 0, true}, {33, 0, false, 1},
+        {205, 0},         {40, 1},           {40, 1, true},  {10, 0},       {10, 1, true},
+        {30, 1},          {20, -1, true},    {140, 0, true}, {20, 1},       {10, -1, true},
+        {100, 0},         {22, -1},          {57, 0, true},  {1, 0},        {20, 0, true},
+        {36, 1},          {54, -1},          {36, 1},        {6, -1},       {158, 0},
+        {12, 0, true},    {36, 0, false, 1}, {722, 0},       {80, 1, true}, {8, -1},
+        {64, 1, true},    {24, -1, true},    {56, 0, true},  {8, 1, true},  {505, 0},
+        {77, 1},          {21, 0},           {16, 0, true},  {16, -1},      {112, 0, true},
+        {8, 1, true},     {185, 0},          {10, 0, true},  {40, 0},       {54, 1},
+        {18, -1},         {6, -1, true},     {6, 1, true},   {12, 0, true}, {48, 1},
+        {54, -1, true},   {18, 1, true},     {102, 0, true}, {584, 0},      {40, 0, true},
+        {48, 0},          {24, 1},           {176, 0},       {12, 1},       {36, 1, true},
+        {18, -1},         {24, -1, true},    {66, 1},        {6, 1, true},  {12, 1},
+        {6, 1, true},     {285, 1},          {9, -1, true},  {18, 1, true}, {9, 1},
+        {90, 1, true},    {36, 1},           {27, 1, true},  {9, 1},        {15, 1, false, 1},
+        {40, 1, true, 1}, {5, 1, false, 1},  {268, 1},       {63, 1, true}, {272, 1},
+        {34, 1, true},    {18, 1},           {496, 1, true}};
     return sprint<inputs>(tick);
 }
 
@@ -13890,20 +13889,92 @@ void Koopa::advanceFlight() {
     }
 }
 
+static ContactBox koopaBox(const Koopa &k) {
+    auto box = gKoopaTroopaColliderParams;
+    if (k.buzzy) {
+        box.y = box.halfHeight = 0x7800;
+    } else if (k.phase == Koopa::Phase::Hop || k.phase == Koopa::Phase::Reverse) {
+        box.y = wingOffset;
+        box.halfWidth = wingWidth;
+    }
+    return box;
+}
+
+// ResolveSlideOrThrownContact disables the attacking collider until
+// contacts are cleared. A shell can score at most once per update.
+void Stage::resolveShellHits(bool afterPlayer) {
+    using Phase = Koopa::Phase;
+    auto hit = [&](Koopa &shell) {
+        if (shell.chain < shellLife) {
+            ++shell.chain;
+        }
+        if (shell.playerKick && shell.chain == shellLife) {
+            ++extraLives;
+        }
+    };
+    auto flip = [](Koopa &k, int direction) {
+        // ReactToEnemyContact enters defeated flight. Reuse the
+        // existing upside-down pose and collision-free fall.
+        k.phase = Phase::Flipped;
+        k.direction = direction;
+        k.age = 0;
+        k.afterPlayer = false;
+        k.flightStep = 0;
+        k.body.vx = gSideVelocityX[direction < 0];
+        k.body.vy = -0x3000;
+        k.body.grounded = false;
+    };
+    for (auto &shell : koopas) {
+        if (shell.phase != Phase::Slide || !shell.age || shell.afterPlayer != afterPlayer) {
+            continue;
+        }
+        const auto box = koopaBox(shell);
+        const auto &b = shell.body;
+        auto overlaps = [&](const Body &target, ContactBox other) {
+            return course->horizontalDistance(b.x + box.x - target.x - other.x) < box.halfWidth + other.halfWidth &&
+                   std::abs(b.y - box.y - target.y + other.y) < box.halfHeight + other.halfHeight;
+        };
+        auto walker = std::ranges::find_if(
+            enemies, [&](const Walker &e) { return !e.emerging && overlaps(e, gGoombaColliderParams); });
+        if (walker != enemies.end()) {
+            enemies.erase(walker);
+            hit(shell);
+            continue;
+        }
+        for (auto &other : koopas) {
+            if (&other == &shell || other.phase == Phase::Flipped || !overlaps(other.body, koopaBox(other))) {
+                continue;
+            }
+            int dx = other.body.x - b.x;
+            if (course->wrapMask != -1) {
+                int half = (course->wrapMask + 1) / 2;
+                dx = ((dx + half) & course->wrapMask) - half;
+            }
+            int direction = dx ? (dx < 0 ? -1 : 1) : shell.direction;
+            if (other.phase == Phase::Slide) {
+                // The longer chain wins the score. Both shells fall.
+                hit(other.chain > shell.chain ? other : shell);
+                flip(shell, -direction);
+            } else {
+                hit(shell);
+            }
+            flip(other, direction);
+            break;
+        }
+    }
+}
+
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
 // AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
 // shell keeps its position until kicked or its wake-up timer expires.
 bool Stage::updateKoopas(int viewX, bool afterPlayer) {
     using Phase = Koopa::Phase;
-    bool pending = false;
+    bool pending = false, sliding = false;
     auto &p = player;
     const bool descending = !p.grounded && p.vy > 0;
     advanceAndErase(koopas, [&](Koopa &k) {
         auto &b = k.body;
-        auto box = gKoopaTroopaColliderParams;
-        if (k.buzzy) {
-            box.y = box.halfHeight = 0x7800;
-        }
+        auto box = koopaBox(k);
         bool winged = k.winged();
         if (!afterPlayer) {
             // A falling foot can cross a walker's head by up to four
@@ -13918,10 +13989,6 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         }
         if (k.afterPlayer != afterPlayer) {
             return false;
-        }
-        if (winged && !k.flying()) {
-            box.y = wingOffset;
-            box.halfWidth = wingWidth;
         }
         if (k.grace) {
             --k.grace;
@@ -14099,9 +14166,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                     }
                 }
             }
-            std::erase_if(enemies, [&](const Body &enemy) {
-                return std::abs(b.x - enemy.x) < 15 * unit && std::abs(b.y - enemy.y) < 16 * unit;
-            });
+            sliding = true;
         }
 
         // Flying Koopas retain the original collider. A small player
@@ -14136,6 +14201,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 speed += p.vx >> 1;
             }
             set(Phase::Slide, speed);
+            k.playerKick = true;
             k.grace = 16;
         } else if (dive || (!p.grounded && (winged ? p.y - top < gStompReachLimits[p.vy >= 0][1]
                                                    : p.vy > 0 && p.y - p.vy <= top + unit))) {
@@ -14145,6 +14211,8 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 walk();
             } else {
                 set(Phase::Rest, 0);
+                k.playerKick = false;
+                k.chain = 0;
             }
             k.grace = 5;
             if (!dive) {
@@ -14166,6 +14234,11 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         }
         return false;
     });
+    // Only visit other Koopas after advanceAndErase has finished
+    // compacting the vector. The two player passes update disjoint sets.
+    if (sliding && (!enemies.empty() || koopas.size() > 1)) {
+        resolveShellHits(afterPlayer);
+    }
     return pending;
 }
 

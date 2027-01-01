@@ -3750,7 +3750,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (deepSwamp) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 3 && !stage.sideExits);
-        CHECK(stage.starCoinMask == 7 && stage.coins == 27 && stage.stomps == 5);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 27 && stage.stomps == 4);
         CHECK(stage.player.column() == 1560 && stage.player.row() == 240);
     } else if (bombBridges) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);

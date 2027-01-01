@@ -2777,6 +2777,80 @@ static void paratroopas() {
     CHECK(stage.koopas.at(0).phase == Phase::Walk && stage.koopas.at(0).body.vx == 0x800);
 }
 
+static void shellChains() {
+    using Phase = Koopa::Phase;
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    Stage s(*room);
+    auto slide = [](int x, int direction) {
+        return Koopa{{x * u, 160 * u, direction * 0x2800}, false, direction, Phase::Slide};
+    };
+
+    // Kick the shell normally. Two overlapping walkers can only be
+    // hit on successive ticks, even with a second player-contact pass.
+    s.koopas.push_back({{80 * u, 160 * u}, false, 1, Phase::Rest});
+    s.player = {68 * u, 160 * u, 0, 0, true};
+    s.step({});
+    CHECK(s.koopas[0].playerKick && s.koopas[0].phase == Phase::Slide);
+    s.koopas.push_back({{180 * u, 80 * u}, true, -1, Phase::Hop});
+    s.enemies.emplace_back(90 * u, 160 * u);
+    s.enemies.emplace_back(91 * u, 160 * u);
+    s.step({});
+    CHECK(s.koopas[0].chain == 1 && s.enemies.size() == 1);
+    s.step({});
+    CHECK(s.koopas[0].chain == 2 && s.enemies.empty());
+    for (unsigned hit = 3; hit <= 7; ++hit) {
+        s.enemies.emplace_back(s.koopas[0].body.x + 9 * u, 160 * u);
+        s.step({});
+        CHECK(s.koopas[0].chain == hit && !s.extraLives && s.enemies.empty());
+    }
+
+    // Compact a culled entry before resolving a hit. Reverse the
+    // storage order to check both directions through the active list.
+    for (int sign : {-1, 1}) {
+        s.restart();
+        Koopa shell = slide(120, sign);
+        shell.chain = 7;
+        shell.playerKick = true;
+        Koopa target{{(120 + 12 * sign) * u, 160 * u}, true, -sign};
+        s.koopas = {slide(-120, 1), shell, target};
+        if (sign < 0) {
+            std::swap(s.koopas[1], s.koopas[2]);
+        }
+        s.step({});
+        CHECK(s.koopas.size() == 2 && s.extraLives == 1);
+        auto &moving = s.koopas[sign < 0];
+        auto &flipped = s.koopas[sign > 0];
+        CHECK(moving.phase == Phase::Slide && moving.chain == 8);
+        CHECK(flipped.phase == Phase::Flipped && flipped.body.vx == sign * u && flipped.body.vy == -3 * u);
+        s.step({});
+        CHECK(s.extraLives == 1 && flipped.body.y < 160 * u);
+        s.enemies.emplace_back(moving.body.x + sign * 8 * u, 160 * u);
+        s.step({});
+        CHECK(s.extraLives == 2 && moving.chain == 8 && s.enemies.empty());
+    }
+
+    // The stronger shell gets credit even when visited second. A
+    // non-player slide can defeat enemies without awarding a life.
+    for (bool kicked : {false, true}) {
+        s.restart();
+        s.koopas = {slide(80, 1), slide(100, -1)};
+        s.koopas[1].playerKick = kicked;
+        s.koopas[1].chain = 7;
+        s.step({});
+        CHECK(s.extraLives == unsigned(kicked));
+        CHECK(s.koopas[0].phase == Phase::Flipped && s.koopas[0].body.vx == -u);
+        CHECK(s.koopas[1].phase == Phase::Flipped && s.koopas[1].body.vx == u);
+        CHECK(!s.koopas[0].chain && s.koopas[1].chain == 8);
+    }
+}
+
 static void shells() {
     using Phase = Koopa::Phase;
     constexpr int u = Body::unit;
@@ -2808,9 +2882,11 @@ static void shells() {
     stage.enemies.push_back({109 * u, 160 * u});
     step(25);
     CHECK(stage.enemies.empty() && shell.body.vx == -0x2800 && shell.direction == -1);
+    CHECK(shell.playerKick && shell.chain == 1); // A wall rebound keeps the chain.
     stage.player = {shell.body.x, 146 * u, 0, 3 * u};
     step(1);
     CHECK(shell.phase == Phase::Rest && !shell.body.vx && stage.stomps == 2);
+    CHECK(!shell.playerKick && !shell.chain);
     stage.player = {40 * u, 160 * u, 0, 0, true};
     step(510);
     CHECK(shell.phase == Phase::Rest);
@@ -9702,6 +9778,10 @@ static Address brigadeRoute(const Cartridge &cart, bool linked) {
     bool ledge = false, launch = false, hammer = false, fire = false, boomerang = false;
     for (unsigned t = 0; t < Controls::brigadeTicks; ++t) {
         s.step(linked ? Controls::brigadeRun(Controls::volcanoRunTicks + t) : Controls::brigade(t));
+        if (!linked && (t + 1 == 380 || t + 1 == 730)) {
+            CHECK(std::ranges::any_of(s.koopas,
+                                      [](const auto &k) { return k.phase == Koopa::Phase::Flipped && !k.age; }));
+        }
         CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::brigadeTicks));
         if (room != &s.room()) {
             room = &s.room();
@@ -9755,7 +9835,7 @@ static Address brigadeRoute(const Cartridge &cart, bool linked) {
     CHECK(s.form == Form::Super && s.stomps == 10 && s.atCheckpoint() && !s.remainingFixed() && !s.canAdvance());
     CHECK(s.goal.points == 800 && s.goal.timeBonus == 16450 && !s.goal.oneUp);
     CHECK(s.coins == (linked ? 79u : 9u) && s.extraLives == (linked ? 9u : 0u));
-    CHECK(skipped == (linked ? 23u : 53u) && hash == (linked ? 0x178dbcc2u : 0x7e82d821u));
+    CHECK(skipped == (linked ? 23u : 53u) && hash == (linked ? 0x178dbcc2u : 0x435306cau));
     return s.room().address;
 }
 static void brigadeRetry(const Cartridge &cart) {
@@ -14027,13 +14107,20 @@ static Address deepSwampRoute(const Cartridge &cart) {
         } else if (t == 3100) {
             CHECK(d.lowered && d.clip == 3 && !d.occupied && d.y > *room.poison * Body::unit);
             CHECK(s.player.grounded && s.player.row() == 672);
+        } else if (t == 1580) {
+            CHECK(s.stomps == 2 && std::ranges::any_of(s.koopas, [](const auto &k) {
+                      return k.phase == Koopa::Phase::Slide && k.playerKick && k.chain == 1;
+                  }));
+            CHECK(std::ranges::any_of(s.koopas, [](const auto &k) {
+                return k.phase == Koopa::Phase::Flipped && k.body.column() == 1573 && k.body.vx == -Body::unit;
+            }));
         } else if (t == 4634) {
             CHECK(std::ranges::any_of(s.koopas, [](const auto &k) {
                 return k.phase == Koopa::Phase::Horizontal && k.red && k.age == 80 && k.body.vx == -0x200 &&
                        k.turnDirection == 1 && !k.flightFrame;
             }));
         } else if (t == 5140) {
-            CHECK(d.occupied && s.stomps == 4);
+            CHECK(d.occupied && s.stomps == 3);
         } else if (t == 5319) {
             CHECK(s.redTicks == 454 && s.player.grounded && s.player.row() == 640);
             for (auto cell : room.redTiles) {
@@ -14046,7 +14133,7 @@ static Address deepSwampRoute(const Cartridge &cart) {
         }
         s.dirty.clear();
     }
-    CHECK(boosts == 3 && clips == 15 && s.stomps == 5 && s.coins == 27);
+    CHECK(boosts == 3 && clips == 15 && s.stomps == 4 && s.coins == 27);
     CHECK(s.room().goal && !s.room().goal->secret && !s.sideExits && s.room().viewId == 1);
     CHECK(s.player.column() == 1560 && s.player.row() == 240);
 
@@ -14063,7 +14150,7 @@ static Address deepSwampRoute(const Cartridge &cart) {
         s.dirty.clear();
         CHECK(!s.dying() && !s.deaths && s.cleared() == (t == 7129));
         if (t == 6249) {
-            CHECK(s.swimmer.stopped && s.swimmer.target == 45 && !s.redTicks && s.stomps == 5);
+            CHECK(s.swimmer.stopped && s.swimmer.target == 45 && !s.redTicks && s.stomps == 4);
         }
     }
     CHECK(s.transfers == 1 && s.starCoinMask == 3 && s.coins == 17 && s.atCheckpoint());
@@ -14414,6 +14501,11 @@ static Address iceFieldsRoute(const Cartridge &cart) {
     for (unsigned t = 0; t < Controls::iceFieldsTicks; ++t) {
         s.step(Controls::iceFields(t));
         s.dirty.clear();
+        if (t + 1 == 1540) {
+            CHECK(std::ranges::any_of(s.koopas, [](const auto &k) {
+                return k.phase == Koopa::Phase::Flipped && k.body.column() == 3104 && k.body.vx == Body::unit;
+            }));
+        }
         CHECK(!s.deaths && !s.dying() && s.cleared() == (t + 1 == Controls::iceFieldsTicks));
         for (auto &actor : models.draw(s, s.camera())) {
             CHECK(gpu.coverage.valid(actor));
@@ -16535,6 +16627,7 @@ int main(int argc, char **argv) {
     overhang();
     paratroopas();
     shells();
+    shellChains();
     starContacts();
     groundPound();
     counters();

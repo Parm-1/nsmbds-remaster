@@ -28,7 +28,11 @@ Press Enter after the time bonus to continue. The [World 5 Ghost House](#world-5
 
 Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA cartridge to reproduce the counts without a GPU. The test records the actual course at each successful exit before loading the next one. It separately loads all 176 areas using the cartridge tables and reports distinct cleared slots per world. A course with several areas counts once. The result measures route coverage. The map, menus, saves, audio and second display need separate checks.
 
-**Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
+**Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas and other Koopas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
+
+**Shell chains and 1-Ups** — Stomp a Koopa, then touch the resting shell to kick it. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
+
+The [build script](port.py) checks the chain limit against the 1-Up index in [ReactiveObject](../../src/ov000/reactive_object.cpp). The [native simulation](movement.cpp) checks enemy contacts after removing offscreen actors, only when a shell is sliding and a target exists. It accepts one hit per attacking shell per update and uses the existing flipped pose for defeated Koopas. World 8-5 still lets a kicked shell collect a Star Coin. The native player handles the extra lives. Intermediate score popups, carrying and throwing shells, and contacts with other enemy families remain incomplete.
 
 **Paratroopas** — The [course loader](course.cpp) reads the motion, initial direction and acceleration fields from each placement. [KoopaTroopa](../../src/ov010/koopa_troopa.cpp) uses the direction field for left or right on hopping and horizontal paths, and up or down on vertical paths. When the field is zero the starting direction depends on the player. A vertical patrol still faces the player horizontally when it spawns.
 
@@ -1569,7 +1573,7 @@ Start with `--play --course 8-7`. Grab the mushroom above the first raised platf
 | `brigade` | 3,618 | 9 | 3 | 16,450 |
 | `brigade-run` | 204,419 | 79 | 44 | 16,450 |
 
-Both routes collect all eight red coins. The linked run enters with Super Mario and carries 41 Star Coins from the previous courses. [Core tests](core_tests.cpp) check enemy and projectile positions, the cannon launch, the clear and a checkpoint retry. The retry keeps the first Star Coin and resets the Sledge Bro stun.
+Both routes collect all eight red coins. In the standalone `brigade` replay, shells knock out Koopas on updates 380 and 730. The linked run enters with Super Mario and carries 41 Star Coins from the previous courses. [Core tests](core_tests.cpp) check enemy and projectile positions, the cannon launch, the clear and a checkpoint retry. The retry keeps the first Star Coin and resets the Sledge Bro stun.
 
 The loader reuses the ledge, lift and block systems. [Sledge Bro](../../src/ov056/sledge_bros.cpp) timers and projectile velocities come from the decomp. The [pipe cannon](../../src/ov010/carrying_segment_chain.cpp) uses both parameter tables, including the [diagonal launch](../../src/ov010/slot_shakes.cpp). The two default variants apply the player's falling speed limit. The four earlier variants still use uncapped descent.
 
@@ -2191,7 +2195,7 @@ build/linux/course/g3_course_tests --verify-ice-fields "$rom" --scale 1 --compac
 build/linux/course/g3_course_tests --verify-ice-fields "$rom" --scale 4 --compact
 ```
 
-The [ice-fields replay](snail.cpp) clears in 3,678 updates with three Star Coins, 13 ordinary coins, seven stomps and no deaths. It exercises three Snailicorns and a single-use P Switch. The switch changes 38 tiles for 540 updates. Collected coins stay gone when the switch expires.
+The [ice-fields replay](snail.cpp) clears in 3,678 updates with three Star Coins, 13 ordinary coins, seven stomps and no deaths. A shell hits another Koopa on update 1,540. The route also exercises three Snailicorns and a single-use P Switch. The switch changes 38 tiles for 540 updates. Collected coins stay gone when the switch expires.
 
 The [pickup filter](course.hpp) records one bit per eight columns on each tile row. The simulation skips the detailed contact test when the player's feet are outside every possible pickup row. The filter costs 2 KiB per loaded room. Tile edits can add candidates immediately, and a removed coin can leave a harmless extra check.
 
@@ -2426,7 +2430,7 @@ The replay skips the bonus room and Star Coins. The blast uses an animated flame
 
 ### World 4-6 deep swamp
 
-Use `--play --course 4-6` to start at the swamp. Jump onto Dorrie to start moving. Ground-pound her back to double the target speed for five seconds. Jump onto the ledge for the first Star Coin and wait for Dorrie to catch up. Leave her back before the deep dive and cross the low passage on foot. After the checkpoint, use the P Switch near the second Star Coin. Jump onto the ledge above the two crossing Paratroopas, then drop back onto Dorrie. Hit the red ceiling switch and jump onto the two temporary blocks at the mouth of the bonus pipe. Hold Right to enter. Collect the third Star Coin and press Down on the return pipe.
+Use `--play --course 4-6` to start at the swamp. Jump onto Dorrie to start moving. Ground-pound her back to double the target speed for five seconds. Jump onto the ledge for the first Star Coin. Kick the shell left into the other Koopa, then jump over the shell as it comes back. Wait for Dorrie to catch up. Leave her back before the deep dive and cross the low passage on foot. After the checkpoint, use the P Switch near the second Star Coin. Jump onto the ledge above the two crossing Paratroopas, then drop back onto Dorrie. Hit the red ceiling switch and jump onto the two temporary blocks at the mouth of the bonus pipe. Hold Right to enter. Collect the third Star Coin and press Down on the return pipe.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route deep-swamp --frames 7014
@@ -2434,7 +2438,7 @@ build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 1 --compac
 build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 4 --compact
 ```
 
-The replay collects three Star Coins and 27 regular coins, stomps five enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
+The replay collects three Star Coins and 27 regular coins, stomps four enemies and reaches the normal flag without a death. The shell knocks out the other Koopa on update 1,580. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
 
 The CPU tests also ride past the bonus pipe, jump as the lower Paratroopa approaches and cross to the far bank. That route collects two Star Coins and uses just the exit pipe. Map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
 

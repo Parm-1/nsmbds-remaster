@@ -406,6 +406,12 @@ parts.append(f'constexpr s32 goombaHop = {hop};')
 view_checks = (root / 'src/main/view_bounds_checks.cpp').read_text()
 padding = select(view_checks, r'IsBoundsOutsideViewPadded\(.*?paddedHalfWidth = boundsRect->mHalfWidth \+ (0x[0-9a-f]+);')
 parts.append(f'constexpr s32 viewPaddingX = {padding};')
+# ResolveSlideOrThrownContact caps the running score at the 1-Up index.
+limit = select(reactive, r'leftOfOtherFlag = ownObject->mChainCount;\s+if \(leftOfOtherFlag < (\d+)\)')
+life = select(reactive, r'if \(scoreIndex != (\d+)\) \{\s+AddScore\(slot, gScoresAtPositionUnlessTwoSlots')
+if limit != life:
+    raise SystemExit('Shell chain and 1-Up score no longer coincide')
+parts.append(f'constexpr unsigned shellLife = {life};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')
@@ -473,7 +479,7 @@ for name in ['FAR_ENOUGH', 'LIMIT']:
 for name in ('gBattanPlayerDistanceByIndex', 'gBattanVelocityByFacing', 'gBattanFastVelocityByFacing',
              'gBattanTileOffsetXByFacing', 'gBattanCoinOffsetXByFacing'):
     parts.append('constexpr ' + select(battan, rf'^const (s32 {name}\[2\] = .*?;)'))
-for name in ('gFacingAngleY', 'gRotateYawPerCallByFacing'):
+for name in ('gFacingAngleY', 'gRotateYawPerCallByFacing', 'gSideVelocityX'):
     parts.append('constexpr ' + select(reactive, rf'^(s16 {name}\[2\] = .*?;)'))
 patrol = battan[battan.index('BOOL Battan::AdvancePatrolFlipOrMoveFast()'):battan.index('BOOL Battan::AdvanceFlipFacingAndRotateYaw()')]
 for name, pattern in [('Frames', r'mPatrolFrames >= (0x\w+)'), ('Range', r'IsPlayerWithinDistance\((0x\w+)\)')]:
