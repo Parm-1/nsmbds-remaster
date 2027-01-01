@@ -361,6 +361,7 @@ void Stage::advanceSurfaceFish(int left, const Body &before, bool diving) {
         if (!defeated && std::abs(player.x - b.x) < radius + 6 * unit && player.y >= b.y - radius &&
             player.y - height() < b.y + radius) {
             if (star) {
+                advanceChain(starChainCount);
                 defeated = true;
             } else if (!spiny && f.phase == F::Jump && (diving || (before.y <= b.y && player.vy >= 0))) {
                 bounceFromEnemy();

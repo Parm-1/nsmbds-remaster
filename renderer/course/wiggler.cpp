@@ -113,6 +113,7 @@ void Stage::advanceWigglers(Course::ViewOrigin view, int halfWidth, int halfHeig
                 continue;
             }
             if (star) {
+                advanceChain(starChainCount);
                 return true;
             }
             if (diving || (!player.grounded && player.vy >= 0 && overlap <= 8 * unit)) {

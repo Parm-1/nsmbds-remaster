@@ -128,6 +128,7 @@ void Stage::advanceStriders(int viewX, const Body &before) {
         }
         if (std::abs(p.x - b.x) < 16 * unit && p.y >= y - 6 * unit && p.y - height() < y + 6 * unit) {
             if (star) {
+                advanceChain(starChainCount);
                 s.phase = S::Gone;
             } else if (p.vy >= 0 && before.y <= y - 2 * unit) {
                 bounceFromEnemy();

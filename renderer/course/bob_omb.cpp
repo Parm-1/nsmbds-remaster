@@ -176,6 +176,7 @@ void Stage::advanceBobOmbs(Course::ViewOrigin view, int halfWidth, int halfHeigh
             return false;
         }
         if (star) {
+            advanceChain(starChainCount);
             return remove();
         }
         if (b.fuse) {
@@ -262,6 +263,7 @@ void Stage::advanceCeilingSpinies(int cameraX, int halfWidth, int halfHeight) {
         if (!deathTicks && !transform && std::abs(player.x - p.x) < halfWidth + 8 * unit &&
             std::abs(player.y - halfHeight - (p.y - 6 * unit)) < halfHeight + 6 * unit) {
             if (star) {
+                advanceChain(starChainCount);
                 s.phase = Spiny::Gone;
             } else {
                 hitHazard();

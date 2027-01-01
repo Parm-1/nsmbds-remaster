@@ -562,6 +562,7 @@ void Stage::advanceSpiked(Course::ViewOrigin view, int halfWidth, int halfHeight
                 continue;
             }
             if (star) {
+                advanceChain(starChainCount);
                 enemy.defeated = true;
                 enemy.active = false;
             } else if (hitHazard()) {

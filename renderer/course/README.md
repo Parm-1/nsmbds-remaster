@@ -34,6 +34,10 @@ Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA car
 
 Landing, wall jumping, starting to swim, grabbing a net, vine or overhead bar, and starting a room reset the player's chain. Boss hits and bouncing on a giant Dry Bones skip the ordinary reward. [The tests](core_tests.cpp) check nine consecutive Goomba rebounds, a mixed chain with a shell kick, and a return to the ground. The World 5 Castle and World 8-1 replays each reach five. Both exits in World 7-5 reach four. The linked World 8-7 route reaches four with a shell kick where the standalone replay peaks at two.
 
+**Star power and downhill slides** — Each has its own hit counter. The same fifth-hit and eighth-hit reward tables apply. While invincible, a player who slides into an enemy gets credit only on the Star counter. A new slide starts at zero, even after an earlier slide earned a life. The World 2-3 sewer route hits five Koopas in one slide. In World 5-3, hold Down on the ice to chain six hits. The controlled tests extend those chains to the 1-Up threshold.
+
+The [Star pickup](../../src/ov010/content_object.cpp) supplies a 600-update timer. Picking up another Star refreshes that timer and preserves the chain until the [player update](../../src/ov010/slot_player.cpp) clears it during the last ten updates. The [World 8-4 test](#world-8-4-scuttlebugs) follows a separate path to check the countdown and three enemy contacts. The [build script](port.py) checks all three player counters against the score tables.
+
 **Shell chains and 1-Ups** — Stomp a Koopa, then touch the resting shell to kick it. The eighth enemy hit with that shell earns a 1-Up. Each subsequent hit earns another until the shell stops. Bouncing off a wall preserves the count. Stomping the sliding shell resets it. Two sliding shells that collide both fall away and the longer chain gets credit.
 
 The [build script](port.py) checks the chain limit against the 1-Up index in [ReactiveObject](../../src/ov000/reactive_object.cpp). The [native simulation](movement.cpp) checks enemy contacts after removing offscreen actors, only when a shell is sliding and a target exists. It accepts one hit per attacking shell per update and uses the existing flipped pose for defeated Koopas. World 8-5 still lets a kicked shell collect a Star Coin. The native player handles the extra lives. Intermediate score popups, carrying and throwing shells, and contacts with other enemy families remain incomplete.
@@ -1625,6 +1629,8 @@ Press Enter after 8-4 or start with `--play --course 8-11`. Hit a toggle block t
 This replay takes the direct exit and collects none of the three castle Star Coins. The first two Star Coins, alternative attacks, projectile contacts, camera timing and breakup effects still need comparison with DS gameplay. The rail code covers the track shapes used here. Other track types and event combinations remain outside this test.
 
 ### World 8-4 Scuttlebugs
+
+To try Star power, take the lower ledge after the second Star Coin. Brake before the raised blocks, jump into the Star block from below and jump back to catch the bouncing Star. Wait against the wall for the Scuttlebugs. The [ROM test](core_tests.cpp) branches from the normal replay after update 1,423. It collects the Star on update 1,570, hits Scuttlebugs on updates 1,588, 1,713 and 2,012, then checks the chain reset at 2,160 and expiry at 2,170. The ordinary clear replay continues over the blocks.
 
 Press Enter after the 8-3 time bonus or start at slot `8-4`. Bounce off the Scuttlebugs to reach the Star Coin above the checkpoint. Wait for the narrow platform to rise before jumping for the second coin. On the last stretch, watch the longer platforms slide into place before leaving the smaller ones.
 

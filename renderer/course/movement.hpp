@@ -5924,11 +5924,17 @@ class Stage {
     void advanceCloud(CloudRider &, const Course::SpawnZone &, int viewFixed, int halfWidth, int halfHeight,
                       bool diving);
     void advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight);
-    enum class StompScore { Normal, High };
-    void advanceStompChain(StompScore score);
-    void scoreStomp(StompScore score = StompScore::Normal) {
+    enum class ChainScore { Normal, High };
+    void advanceChain(std::uint8_t &count, ChainScore score = ChainScore::Normal);
+    void setSlipping(bool active) {
+        if (slipping != active) {
+            slipChainCount = 0;
+            slipping = active;
+        }
+    }
+    void scoreStomp(ChainScore score = ChainScore::Normal) {
         ++stomps;
-        advanceStompChain(score);
+        advanceChain(stompChainCount, score);
     }
     void bounceFromEnemy();
     void walkPokey(Body &b);
@@ -5981,6 +5987,7 @@ class Stage {
     std::uint8_t stompChainCount = 0;
     int landing = -1;
     bool runHeld = false, jumping = false;
+    std::uint8_t starChainCount = 0, slipChainCount = 0;
     unsigned jumpStage = 0, jumpChain = 0;
     int fireDelay = 0, fireDirection = 1;
     Form previous = Form::Small, requested = Form::Small;
@@ -6462,6 +6469,12 @@ public:
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     unsigned stompChain() const {
         return stompChainCount;
+    }
+    unsigned starChain() const {
+        return starChainCount;
+    }
+    unsigned slideChain() const {
+        return slipChainCount;
     }
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0, sideExits = 0;

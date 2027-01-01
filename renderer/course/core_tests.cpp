@@ -2777,6 +2777,88 @@ static void paratroopas() {
     CHECK(stage.koopas.at(0).phase == Phase::Walk && stage.koopas.at(0).body.vx == 0x800);
 }
 
+static void attackChains() {
+    constexpr int u = Body::unit;
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 64;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    Stage s(*room);
+    auto collectStar = [&] {
+        s.items.push_back({s.player, Reward::Star, 0});
+        s.step({});
+        CHECK(s.star == 600 && s.items.empty());
+    };
+    auto hitWalker = [&] {
+        s.enemies.emplace_back(s.player.x, 160 * u);
+        s.step({});
+        CHECK(s.enemies.empty() && !s.dying());
+    };
+    s.player = {64 * u, 160 * u, 0, 0, true};
+    collectStar();
+    for (unsigned i = 1; i <= 7; ++i) {
+        hitWalker();
+        CHECK(s.starChain() == i && !s.extraLives && !s.stomps);
+    }
+    // Refresh without clearing the chain. The Koopa and Goomba are
+    // separate contacts in one tick, each worth a 1-Up.
+    collectStar();
+    CHECK(s.starChain() == 7);
+    s.koopas.push_back({s.player, false, 1});
+    hitWalker();
+    CHECK(s.koopas.empty() && s.starChain() == 8 && s.extraLives == 2);
+    for (unsigned i = s.star; i > 11; --i) {
+        s.step({});
+    }
+    CHECK(s.star == 11 && s.starChain() == 8);
+    s.step({});
+    CHECK(s.star == 10 && !s.starChain());
+    collectStar();
+    hitWalker();
+    CHECK(s.starChain() == 1 && s.extraLives == 2);
+    s.restart();
+    CHECK(!s.star && !s.starChain() && !s.extraLives);
+
+    // Keep coasting across level ground. A slide can mix walkers
+    // and Koopas, but the same contact must never pay both chains.
+    s.player = {64 * u, 160 * u, 3 * u, 0, true};
+    s.slipping = true;
+    for (unsigned i = 1; i <= 7; ++i) {
+        hitWalker();
+        CHECK(s.slipping && s.slideChain() == i && s.slideHits == i && !s.extraLives);
+    }
+    s.koopas.push_back({{s.player.x, 160 * u}, false, 1});
+    s.step({});
+    CHECK(s.slideChain() == 8 && s.slideHits == 8 && s.extraLives == 1);
+    CHECK(s.koopas.at(0).phase == Koopa::Phase::Flipped);
+    s.step({});
+    CHECK(s.extraLives == 1);
+    collectStar();
+    s.koopas.push_back({{s.player.x, 160 * u}, false, 1});
+    hitWalker();
+    CHECK(s.slipping && s.starChain() == 2 && s.slideChain() == 8);
+    CHECK(s.slideHits == 8 && s.extraLives == 1 && !s.stompChain());
+    s.step({0, false, true});
+    CHECK(!s.slipping && !s.slideChain() && s.starChain() == 2);
+
+    // High-value contacts use the same shorter table as stomps.
+    room->brothers.push_back({{200, 160}, Course::BrotherSpawn::Sledge});
+    s.restart();
+    s.player = {64 * u, 160 * u, 0, 0, true};
+    collectStar();
+    for (int i = 0; i < 4; ++i) {
+        hitWalker();
+    }
+    s.player.x = 200 * u;
+    s.step({});
+    CHECK(s.brothers.at(0).defeated && s.starChain() == 5 && s.extraLives == 1);
+    hitWalker();
+    CHECK(s.starChain() == 6 && s.extraLives == 1);
+}
+
 static void stompChains() {
     constexpr int u = Body::unit;
     auto room = std::make_unique<Course>();
@@ -10390,6 +10472,30 @@ static void scuttleRetry(const Cartridge &cart) {
     CHECK(s.scuttlebugs.size() == 6 && s.webState.spawned == 0x3f);
 }
 
+static void scuttleStar(const Cartridge &cart) {
+    Level level(cart, {8, 4, 1});
+    Stage s(level);
+    // Take the lower path after the second Star Coin. Hit the Star
+    // block from below and jump back to catch the bouncing item.
+    // These inputs run from the entrance without editing the stage.
+    for (unsigned t = 0; t < 2170; ++t) {
+        auto input = t < 1423   ? Controls::scuttle(t)
+                     : t < 1450 ? Controls{-1, true}
+                     : t < 1490 ? Controls{1, true, true}
+                     : t < 1530 ? Controls{}
+                     : t < 1561 ? Controls{-1, true, true}
+                     : t < 1589 ? Controls{1, true}
+                                : Controls{};
+        s.step(input);
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && !s.extraLives);
+        CHECK(s.star == (t < 1569 ? 0u : 2169 - t));
+        unsigned hits = (t >= 1587) + (t >= 1712) + (t >= 2011);
+        CHECK(s.starChain() == (t < 2159 ? hits : 0u));
+    }
+    CHECK(s.atCheckpoint() && s.starCoinMask == 3);
+}
+
 static Address morayRoute(const Cartridge &cart, bool linked) {
     Level level(cart, linked ? Address{1, 1, 1} : Address{8, 3, 1});
     if (linked) {
@@ -12353,6 +12459,8 @@ static Address glideRoute(const Cartridge &cart, bool linked) {
     for (unsigned t = 0; t < (linked ? Controls::glideRunTicks - Controls::tower5RunTicks : Controls::glideTicks);
          ++t) {
         s.step(Controls::iceHills(t, linked));
+        // The first slope carries one chain through all six hits.
+        CHECK(s.slideChain() == (t < 400 ? s.slideHits : 0u));
         auto view = s.camera();
         CHECK(!s.dying() && !s.deaths && !s.transform);
         mix(s.player.x);
@@ -15101,6 +15209,7 @@ static void courseCoverage(const Cartridge &cart) {
     scuttleRoute(cart, false);
     clears.push_back(scuttleRoute(cart, true));
     scuttleRetry(cart);
+    scuttleStar(cart);
     dryCastleRoute(cart, false);
     clears.push_back(dryCastleRoute(cart, true));
     dryCastleRetry(cart);
@@ -15393,6 +15502,7 @@ static void chuteRun(const Cartridge &cart) {
         scroll = ((scroll ^ view.x) * 16777619u ^ view.y) * 16777619u;
         CHECK(!s.deaths && !s.cleared() && !s.stomps);
         CHECK(s.slideHits == std::ranges::count_if(impacts, [t](auto hit) { return t >= hit; }));
+        CHECK(s.slideChain() == (t < 501 ? s.slideHits : 0u));
         CHECK(s.atCheckpoint() == (t >= 2090));
         CHECK(s.sideExits == unsigned(t >= 2027));
         if (t >= 1530 && t <= 1983) {
@@ -16718,6 +16828,7 @@ int main(int argc, char **argv) {
     overhang();
     paratroopas();
     shells();
+    attackChains();
     stompChains();
     shellChains();
     starContacts();

@@ -133,6 +133,7 @@ void Stage::advanceSharks(int left, int top) {
             }
             if (!remove && touch(player.x, center, box.halfWidth, box.halfHeight)) {
                 if (star) {
+                    advanceChain(starChainCount);
                     remove = true;
                 } else if (hitHazard()) {
                     return;

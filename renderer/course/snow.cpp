@@ -475,7 +475,9 @@ void Stage::advanceSpikes(const Course::Snowfield &field, int view, const Body &
         if (std::abs(p.x - b.x) < 18 * unit && p.y >= b.y - 24 * unit && p.y - height() < b.y) {
             if (star || diving || (before.y <= b.y - 20 * unit && p.vy >= 0)) {
                 e.state = Spike::Gone;
-                if (!star && !diving) {
+                if (star) {
+                    advanceChain(starChainCount);
+                } else if (!diving) {
                     bounceFromEnemy();
                     scoreStomp();
                 }
@@ -589,9 +591,11 @@ void Stage::advanceBrothers(int view, const Body &before, bool diving) {
         if (std::abs(p.x - b.x) < 14 * unit && p.y >= b.y - 28 * unit && p.y - height() < b.y) {
             if (star || diving || (before.y <= b.y - 24 * unit && p.vy >= 0)) {
                 e.gone = true;
-                if (!star && !diving) {
+                if (star) {
+                    advanceChain(starChainCount, ChainScore::High);
+                } else if (!diving) {
                     bounceFromEnemy();
-                    scoreStomp(StompScore::High);
+                    scoreStomp(ChainScore::High);
                 }
             } else if (hitHazard()) {
                 return;

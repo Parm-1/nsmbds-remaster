@@ -182,6 +182,7 @@ void Stage::advanceSnails(Course::ViewOrigin view, int halfWidth, int halfHeight
             continue;
         }
         if (star) {
+            advanceChain(starChainCount);
             a.phase = S::Gone;
         } else if (diving || (!player.grounded && player.vy >= 0 && overlap <= 8 * unit)) {
             ++stomps;

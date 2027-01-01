@@ -524,6 +524,7 @@ void Stage::place(const Course::Entrance *entry) {
     cannon = {};
     warp = {};
     downHeld = slipping = slideFall = crouched = false;
+    starChainCount = slipChainCount = 0;
     slipDelay = 0;
     slideDrop = 0;
     slideBoost = false;
@@ -2157,7 +2158,9 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
         int overlap = player.y - (k.y - 22 * unit);
         if (star || diving || (!net.active && !player.grounded && overlap > 1 && overlap < gStompReachLimits[0][4])) {
             k.defeated = true;
-            if (!star && !diving) {
+            if (star) {
+                advanceChain(starChainCount);
+            } else if (!diving) {
                 scoreStomp();
                 bounceFromEnemy();
             }
@@ -3425,6 +3428,7 @@ void Stage::advanceChomp(int left) {
         f.inMouth = false;
         if (f.touched) {
             if (star) {
+                advanceChain(starChainCount);
                 f = {};
             } else {
                 hitHazard();
@@ -3594,7 +3598,9 @@ void Stage::advanceCrows(Course::ViewOrigin view, bool contact, bool diving) {
         if (star || diving ||
             (!player.grounded && player.vy > 0 && player.y - b.y + 4 * unit < gStompReachLimits[1][0])) {
             flight(Crow::Gone);
-            if (!star && !diving) {
+            if (star) {
+                advanceChain(starChainCount);
+            } else if (!diving) {
                 scoreStomp();
                 bounceFromEnemy();
             }
@@ -3931,6 +3937,9 @@ void Stage::advanceBroozers(Course::ViewOrigin view, bool contact, bool diving) 
         }
         e.contactWait = 5;
         if (star || (diving && !exitProtection && !transform)) {
+            if (star) {
+                advanceChain(starChainCount);
+            }
             e.start(B::Falling, underwaterRandom);
         } else if (!exitProtection && !transform && !player.grounded && overlap > 1 &&
                    overlap < gStompReachLimits[player.vy >= 0 || afterStomp][0]) {
@@ -4079,6 +4088,7 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
         // even when the player is invulnerable on the first overlap.
         p.contactWait = 5;
         if (star) {
+            advanceChain(starChainCount);
             p.state = Pumpkin::Defeated;
         } else if (!exitProtection && !transform &&
                    (diving || (!player.grounded && overlap > 1 &&
@@ -4245,6 +4255,7 @@ void Stage::advanceBalloons() {
         if (std::abs(dx) <= radius && std::abs(dy) <= radius &&
             std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(radius) * radius) {
             if (star) {
+                advanceChain(starChainCount);
                 b.defeated = true;
             } else {
                 takeEnemyHit();
@@ -4288,6 +4299,7 @@ void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
             continue;
         }
         if (star) {
+            advanceChain(starChainCount);
             boo.state = Boo::Defeated;
         } else {
             takeEnemyHit();
@@ -4433,6 +4445,7 @@ void Stage::advanceBloopers(Course::ViewOrigin view) {
             return false;
         }
         if (star) {
+            advanceChain(starChainCount);
             return true;
         }
         hitHazard();
@@ -4660,6 +4673,7 @@ void Stage::advanceFish(int left, int top) {
             return false;
         }
         if (star) {
+            advanceChain(starChainCount);
             return true;
         }
         hitHazard();
@@ -5204,7 +5218,9 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
         }
         if (star || diving || (!p.grounded && p.vy > 0 && p.y - shot.y + radius < gStompReachLimits[1][0])) {
             shot.fall = 1;
-            if (!star) {
+            if (star) {
+                advanceChain(starChainCount);
+            } else {
                 scoreStomp();
                 if (!diving) {
                     bounceFromEnemy();
@@ -5735,7 +5751,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                     // even with no down input. Each contact renews it.
                     if ((shape & 0xf000) == 0x7000) {
                         slipDelay = SLOT_PLAYER_END_CHECK_DELAY_FRAMES;
-                        slipping = true;
+                        setSlipping(true);
                     }
                 }
                 b.grounded = true;
@@ -6777,6 +6793,9 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
             if (std::abs(dx) < width && p.y >= top && p.y - 2 * bounds.halfHeight < feet - (large ? 0 : whompScale)) {
                 bool above = before.y <= top && p.vy >= 0;
                 if (star || (above && diving)) {
+                    if (star) {
+                        advanceChain(starChainCount);
+                    }
                     w.phase = Whomp::Broken;
                     w.tick = 0;
                 } else if (above) {
@@ -6795,6 +6814,7 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
                    p.y - 2 * bounds.halfHeight < feet) {
             // AdvanceJumpThenTiltToLimit and the recovery clip suppress damage.
             if (star) {
+                advanceChain(starChainCount);
                 w.phase = Whomp::Broken;
                 w.tick = 0;
             } else {
@@ -6928,12 +6948,13 @@ void Stage::advanceBones(int viewY, bool diving) {
             continue;
         }
         if (star) {
+            advanceChain(starChainCount);
             k.removed = true;
         } else if (diving || (p.vy > 0 && !p.grounded && p.y - top < gStompReachLimits[1][0])) {
             ++stomps;
             // A regular bounce on a giant Dry Bones skips chain scoring.
             if (!spawn.large || diving) {
-                advanceStompChain(StompScore::Normal);
+                advanceChain(stompChainCount);
             }
             if (spawn.large && !diving) {
                 // A second stomp restarts the sequence at its current angle.
@@ -7134,6 +7155,7 @@ void Stage::advanceBeetles(int viewX, int halfWidth, int halfHeight) {
         if (std::abs(player.x - a.centerX) < halfWidth + 6 * unit && player.y > a.centerY - 6 * unit &&
             player.y - 2 * halfHeight < a.centerY + 6 * unit) {
             if (star) {
+                advanceChain(starChainCount);
                 return true;
             }
             if (!deathTicks && !transform) {
@@ -12491,14 +12513,14 @@ void Stage::advanceJumpBoard(Controls input) {
     }
 }
 
-// ResolvePlayerStomp shares the player's counter with shell kicks.
-// A high-value enemy changes this award only. The next ordinary hit
-// still needs the full chain, even after a 1-Up on the shorter table.
-void Stage::advanceStompChain(StompScore score) {
-    if (stompChainCount < stompLife) {
-        ++stompChainCount;
+// ResolvePlayerStomp, ReactToPlayerAttack and ReactToMovingPlayer
+// use separate counters and the same score tables. Only this hit's
+// enemy determines whether the shorter reward table applies.
+void Stage::advanceChain(std::uint8_t &count, ChainScore score) {
+    if (count < chainLife) {
+        ++count;
     }
-    if (stompChainCount >= (score == StompScore::High ? highStompLife : stompLife)) {
+    if (count >= (score == ChainScore::High ? highChainLife : chainLife)) {
         ++extraLives;
     }
 }
@@ -13096,7 +13118,9 @@ void Stage::advanceEruption(Course::ViewOrigin view, int halfWidth, int halfHeig
             continue;
         }
         if (!burst && (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - 10 * unit))) {
-            if (!star && !diving) {
+            if (star) {
+                advanceChain(starChainCount);
+            } else if (!diving) {
                 scoreStomp();
                 bounceFromEnemy();
             }
@@ -13278,8 +13302,10 @@ void Stage::advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int view
     int half = (heavy ? 20 : 14) * unit;
     if (overlaps(b.x, b.y - half, (heavy ? 14 : 8) * unit, half)) {
         if (star || diving || (!player.grounded && player.vy > 0 && player.y < b.y - (heavy ? 32 : 20) * unit)) {
-            if (!star && !diving) {
-                scoreStomp(StompScore::High);
+            if (star) {
+                advanceChain(starChainCount, ChainScore::High);
+            } else if (!diving) {
+                scoreStomp(ChainScore::High);
                 bounceFromEnemy();
             }
             r.defeated = true;
@@ -13346,6 +13372,7 @@ void Stage::advanceHoppers(int viewX, const Body &before) {
             continue;
         }
         if (star) {
+            advanceChain(starChainCount);
             h.removed = true;
             continue;
         }
@@ -14029,8 +14056,10 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         };
         auto old = b;
         ++k.age;
-        if (slipping && k.phase == Phase::Walk && std::abs(b.x - p.x) < 15 * unit && std::abs(b.y - p.y) < 16 * unit) {
+        if (slipping && !star && k.phase == Phase::Walk && std::abs(b.x - p.x) < 15 * unit &&
+            std::abs(b.y - p.y) < 16 * unit) {
             ++slideHits;
+            advanceChain(slipChainCount);
             k.direction = facing;
             auto surface = flags(b.x, b.y);
             auto shape = surface & 255;
@@ -14211,6 +14240,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             return false;
         }
         if (star) {
+            advanceChain(starChainCount);
             return true;
         }
         if (protection || exitProtection) {
@@ -14227,7 +14257,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             }
             set(Phase::Slide, speed);
             k.playerKick = true;
-            advanceStompChain(StompScore::Normal);
+            advanceChain(stompChainCount);
             k.grace = 16;
         } else if (dive || (!p.grounded && (winged ? p.y - top < gStompReachLimits[p.vy >= 0][1]
                                                    : p.vy > 0 && p.y - p.vy <= top + unit))) {
@@ -14542,7 +14572,7 @@ void Stage::updateRewards() {
                 }
                 break;
             case Reward::Star:
-                star = 600;
+                star = starDuration;
                 break;
             case Reward::Life:
                 ++extraLives;
@@ -15879,8 +15909,10 @@ void Stage::step(Controls input) {
     if (exitProtection) {
         --exitProtection;
     }
-    if (star) {
-        --star;
+    // SlotPlayer clears the attack chain during the last ten ticks.
+    // Picking up another Star before then only refreshes the timer.
+    if (star && --star <= starChainEnd) {
+        starChainCount = 0;
     }
     auto old = viewOrigin();
     if (!plantShots.empty()) {
@@ -15927,7 +15959,8 @@ void Stage::step(Controls input) {
             --slipDelay;
         }
         if (pressed || (!slipDelay && input.vertical <= 0 && (input.direction || input.vertical))) {
-            slipping = slideBoost = false;
+            setSlipping(false);
+            slideBoost = false;
             slipDelay = 0;
         }
     }
@@ -15971,7 +16004,7 @@ void Stage::step(Controls input) {
         if (input.vertical > 0 && p.grounded && floorShape != flat && !controlled &&
             pound.phase == GroundPound::Phase::None && !pressed && !slipping) {
             crouched = false;
-            slipping = true;
+            setSlipping(true);
             facing = slopeSteps[floorShape].sine < 0 ? 1 : -1;
             skidding = false;
         }
@@ -16382,13 +16415,13 @@ void Stage::step(Controls input) {
     }
     if (dropping && p.grounded) {
         slideDrop = 0;
-        slipping = floorShape != flat;
+        setSlipping(floorShape != flat);
     } else if (slipping && (!p.grounded || pressed || (!p.vx && !slipDelay))) {
         slideFall = !p.grounded && !pressed;
         if (p.grounded && !p.vx && !pressed) {
             p.vy = 0;
         }
-        slipping = false;
+        setSlipping(false);
         slipDelay = 0;
     }
     if ((slipping || slideFall) && p.grounded && floorShape == flat) {
@@ -16565,7 +16598,7 @@ void Stage::step(Controls input) {
                 // Coasting preserves the slide. Opposing input starts
                 // a grounded reversal on the moving surface.
                 slideFall = false;
-                slipping = !input.direction;
+                setSlipping(!input.direction);
                 skidding = input.direction * p.vx < 0;
                 p.vy = 0;
             }
@@ -16652,7 +16685,8 @@ void Stage::step(Controls input) {
     } else if (pound.phase == GroundPound::Phase::Break) {
         if (p.grounded && pound.cover && floorShape != flat) {
             facing = slopeSteps[floorShape].sine > 0 ? -1 : 1;
-            slipping = slideBoost = true;
+            setSlipping(true);
+            slideBoost = true;
             pound = {};
         } else if (p.grounded) {
             pound = {GroundPound::Phase::Land, 0, 0, pound.entrance};
@@ -17117,8 +17151,9 @@ void Stage::step(Controls input) {
             p.y - contactY >= height() - unit) {
             return false;
         }
-        if (star || (slipping && roomRules.icy)) {
-            if (slipping && !star) {
+        if (star || slipping) {
+            advanceChain(star ? starChainCount : slipChainCount);
+            if (!star) {
                 ++slideHits;
             }
             return true;

@@ -105,6 +105,7 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
             bat.phase = Swooper::Gone;
         } else if (overlap(b.x, b.y - 8 * unit, 8 * unit)) {
             if (star || slipping) {
+                advanceChain(star ? starChainCount : slipChainCount);
                 bat.phase = Swooper::Gone;
             } else if (diving || (!p.grounded && p.vy > 0 && p.y < b.y - 8 * unit)) {
                 bat.phase = Swooper::Gone;
@@ -196,6 +197,7 @@ void Stage::advanceSewerEnemies(Course::ViewOrigin view, int halfWidth, int half
         } else if (overlap(x, y, jaw * unit) || (std::abs(p.x - b.x) < halfWidth + stalk * unit &&
                                                  p.y > b.y - scale * 16 * unit && p.y - 2 * halfHeight < b.y)) {
             if (star || slipping) {
+                advanceChain(star ? starChainCount : slipChainCount);
                 plant.defeated = true;
             } else if (hitHazard()) {
                 return;

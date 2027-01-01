@@ -187,6 +187,7 @@ void Stage::advanceScuttlebugs(Course::ViewOrigin view, int halfWidth, int halfH
             return false;
         }
         if (star) {
+            advanceChain(starChainCount);
             return true;
         }
         if (diving || (!player.grounded && player.vy >= 0 && overlap <= 8 * unit)) {

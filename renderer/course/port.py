@@ -415,12 +415,18 @@ parts.append(f'constexpr unsigned shellLife = {life};')
 # ResolvePlayerStomp and StartSlideFromStriker use the player's chain.
 # Score kind 1 uses the shorter AddScoreAtPosition table.
 state = (root / 'include/ov011/slot_player_state.h').read_text()
-stomp_limit = select(state, r'^#define SLOT_PLAYER_STATE_STOMP_CHAIN_LIMIT (\d+)$')
-stomp_cap = select(state, r'^#define SLOT_PLAYER_STATE_STOMP_CHAIN_CLAMP (\d+)$')
+for kind in ('STOMP', 'ATTACK', 'SLIP'):
+    limit = select(state, rf'^#define SLOT_PLAYER_STATE_{kind}_CHAIN_LIMIT (\d+)$')
+    cap = select(state, rf'^#define SLOT_PLAYER_STATE_{kind}_CHAIN_CLAMP (\d+)$')
+    if not (int(cap) == int(life) <= int(limit) <= 255):
+        raise SystemExit(f'Recheck {kind} chain limits and 1-Up threshold')
 high_life = select(reactive, r'if \(scoreIndex < (\d+)\) \{\s+AddScore\(slot, gScoresAtPosition\[')
-if not (0 < int(high_life) <= int(stomp_cap) == int(life) <= int(stomp_limit) <= 255):
-    raise SystemExit('Recheck player stomp chain limits and 1-Up thresholds')
-parts.append(f'constexpr unsigned stompLife = {stomp_cap}, highStompLife = {high_life};')
+if not 0 < int(high_life) <= int(life):
+    raise SystemExit('Recheck high-value player chain threshold')
+parts.append(f'constexpr unsigned chainLife = {life}, highChainLife = {high_life};')
+star_ticks = select(content, r'collisionObject->StartInvincibleTimer\((\d+)\);')
+star_end = select(player, r'if \(gInvincibleTimers\[mOwnerSlot\] > (\d+)\) \{\s+mIsVisible = 1;')
+parts.append(f'constexpr unsigned starDuration = {star_ticks}, starChainEnd = {star_end};')
 rest = select(koopa, r'BOOL KoopaTroopa::AdvanceUntilCounterEnds\(\) \{.*?mStateCounter = (0x[0-9a-f]+);')
 parts.append(f'constexpr unsigned shellDuration = {rest};')
 hop = select(koopa, r'BOOL KoopaTroopa::AdvanceJumpOnLanding\(\) \{(.*?)^\}')

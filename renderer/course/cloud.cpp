@@ -349,6 +349,7 @@ void Stage::advancePlants(Course::ViewOrigin view, int halfWidth, int halfHeight
             continue;
         }
         if (star) {
+            advanceChain(starChainCount);
             plant.defeated = true;
         } else if (hitHazard()) {
             return;
@@ -394,6 +395,7 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
         if (!spin.tornado && std::abs(player.x - s.x) < halfWidth + 8 * unit && player.y > s.y - 14 * unit &&
             player.y - 2 * halfHeight < s.y - 2 * unit) {
             if (star) {
+                advanceChain(starChainCount);
                 egg.state = Shell::Inactive;
             } else if (hitHazard()) {
                 return;
@@ -497,8 +499,10 @@ void Stage::advanceCloud(CloudRider &r, const Course::SpawnZone &zone, int viewF
     if (!spin.tornado && r.scale() > unit / 2 && std::abs(b.x - player.x) < extent + halfWidth && player.y > top &&
         player.y - 2 * halfHeight < b.y) {
         if (star || diving || (!player.grounded && player.vy > 0 && player.y - top < 8 * unit)) {
-            if (!star && !diving) {
-                scoreStomp(StompScore::High);
+            if (star) {
+                advanceChain(starChainCount, ChainScore::High);
+            } else if (!diving) {
+                scoreStomp(ChainScore::High);
                 bounceFromEnemy();
             }
             r.phase = CloudRider::Falling;

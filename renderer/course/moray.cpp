@@ -267,6 +267,7 @@ void Stage::advanceMorays(int left, int top) {
         }
         if (std::abs(px - x) < w + box.halfWidth && std::abs(center - y) < h + box.halfHeight) {
             if (star) {
+                advanceChain(starChainCount);
                 return true;
             }
             hitHazard();
