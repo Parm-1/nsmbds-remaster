@@ -4101,7 +4101,11 @@ With `--actor-clears bounds`, automatic and instanced modes round the visible bo
 | 2× and 3× | 8,192 | 16 | 2 |
 | 4× and higher | 4,096 | 8 | 0 |
 
-The first match within half the budget wins. For a larger match the search normally continues for a tighter fit. On a cache miss, the renderer estimates how far the actors may move. An edge expanding by up to 16 native pixels gets one step. For groups up to 64 pixels wide, it gets one step per pixel moved up to 32 pixels of padding. An edge that jumps farther than one 16-pixel cell often comes from a newly visible actor. The renderer leaves that edge unpadded. Receding edges normally get no padding. The [1× motion rules](#predicting-actor-movement-at-native-scale) adjust these margins for small movements. If the padded rectangle exceeds the budget, the renderer clears just the required rectangle.
+The first match within half the budget wins. For a larger match the search normally continues for a tighter fit. Only a miss needs a motion estimate. An edge that jumps more than 16 native pixels often comes from a newly visible actor and gets no padding. Receding edges normally get no padding.
+
+For groups up to 64 native pixels wide, each outward pixel adds one expansion step, up to 32 pixels of padding. Wider groups at 1× get one step. The [1× motion rules](#predicting-actor-movement-at-native-scale) adjust these margins for small movements.
+
+For wider groups at 2× and above, each actor color target keeps an extra eight bytes of unpadded bounds. The host checks each edge independently. On the first outward movement it adds four native pixels at 2× or 3× and none at 4× or above. After two consecutive outward movements of 1–16 pixels, it adds one step per pixel of the latest horizontal movement or half a step per pixel of vertical movement, capped at 32. Extending a wide area vertically clears an entire row of tiles. If the padded area exceeds the budget, the host tries half these margins once. All modes fall back to the required rectangle if the result still exceeds the limit.
 
 After a complete search, the slot remembers the rectangle for which its most recent recording was the smallest fit. If the next request covers that rectangle and the same recording still qualifies, a smaller match would also have passed the earlier search. The host can stop after checking the first entry. It still checks the pass flags, pixel budget, bounds and scissors. Promoting a different entry on an early match discards that result.
 
@@ -4134,6 +4138,24 @@ The 16,553-tick headless `ridge` replay submits every tick. The table compares [
 | --- | ---: | ---: | ---: | ---: |
 | 1× | 3,938 | 2,613 | 343,467,008 | 342,379,520 |
 | 4× | 6,298 | 5,093 | 4,281,412,608 | 4,205,812,736 |
+
+#### Predicting wide actor movement at higher resolutions
+
+The World 1-1 `finish` replay uses 2,725 inputs and submits 2,471 frames with unchanged frames skipped. On Linux x86-64 with Mesa llvmpipe, these are the results against [f88b558](https://github.com/Parm-1/nsmbds-remaster/commit/f88b558eac6d0288f888ce770aecfd81ea32f174). The final gameplay state and RGB image matched the baseline at each scale.
+
+| Scale | Fresh recordings before → after | Actor pixels cleared before → after |
+| --- | ---: | ---: |
+| 1× | 293 → 293 | 25,899,008 → 25,899,008 |
+| 2× | 396 → 391 | 89,373,696 → 88,940,544 |
+| 4× | 623 → 576 | 304,446,464 → 305,655,808 |
+
+At 4× the host recorded 7.54% fewer scene commands for 0.40% more actor pixels cleared. The balance varies by course. Measure elapsed time and power separately on each device.
+
+To reproduce, run both executables with a fresh output path for each replay. Set `scale` to 1, 2 or 4. Subtract `reused_commands` from `rendered_frames` for fresh recordings and compare `actor_pixels` and the two output files.
+
+```sh
+"$player" --rom "$rom" --play --headless --route finish --scale "$scale" --skip-unchanged --dump "$output"
+```
 
 #### Predicting actor movement at native scale
 

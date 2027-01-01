@@ -297,7 +297,7 @@ unsigned pixelsIn(vk::Rect2D r) {
 struct ActorClear {
     vk::Rect2D required{}, fixed{};
     unsigned target = 0, limit = 0;
-    Actor::Clip region, previous;
+    Actor::Clip region, previous, older;
     unsigned scale;
 
     int step() const {
@@ -311,8 +311,8 @@ struct ActorClear {
     explicit ActorClear(vk::Rect2D exact)
         : required(exact), fixed(required), target(pixelsIn(required)), limit(target), scale(1) {}
 
-    ActorClear(Actor::Clip box, Actor::Clip last, unsigned factor, bool adaptive)
-        : region(box), previous(last), scale(factor) {
+    ActorClear(Actor::Clip box, Actor::Clip last, Actor::Clip prior, unsigned factor, bool adaptive)
+        : region(box), previous(last), older(prior), scale(factor) {
         if (box.left == box.right) {
             return;
         }
@@ -337,7 +337,7 @@ struct ActorClear {
             return fixed;
         }
         bool compact = region.right - region.left <= 64;
-        auto extra = [&](int delta, bool vertical) {
+        auto extra = [&](int delta, int prior, bool vertical) {
             // At 1x a small retreat can reverse before this slot is
             // reused. Keep the stationary margin for up to half a tile.
             if (delta <= 0) {
@@ -347,19 +347,39 @@ struct ActorClear {
             if (delta > 16) {
                 return 0;
             }
-            // A slow vertical step near a jump's apex needs less room
-            // than sustained horizontal motion across the course.
             if (scale == 1 && vertical && delta == 1) {
                 return 16;
             }
-            return compact ? std::min(delta * step(), 32) : step();
+            if (compact || scale == 1) {
+                return compact ? std::min(delta * step(), 32) : step();
+            }
+            // A wide strip costs more to extend vertically than horizontally.
+            // At higher scales wait for two outward steps on this edge
+            // before reserving space for sustained motion.
+            if (prior <= 0 || prior > 16) {
+                return scale < 4 ? 4 : 0;
+            }
+            int lead = step();
+            return std::min(delta * (vertical ? lead / 2 : lead), 32);
         };
-        auto box = region;
-        box.left -= extra(previous.left - region.left, false);
-        box.top -= extra(previous.top - region.top, true);
-        box.right += extra(region.right - previous.right, false);
-        box.bottom += extra(region.bottom - previous.bottom, true);
-        auto area = renderArea(box, scale, 8);
+        int left = extra(previous.left - region.left, older.left - previous.left, false);
+        int top = extra(previous.top - region.top, older.top - previous.top, true);
+        int right = extra(region.right - previous.right, previous.right - older.right, false);
+        int bottom = extra(region.bottom - previous.bottom, previous.bottom - older.bottom, true);
+        auto padded = [&](int divisor) {
+            auto box = region;
+            box.left -= left / divisor;
+            box.top -= top / divisor;
+            box.right += right / divisor;
+            box.bottom += bottom / divisor;
+            return renderArea(box, scale, 8);
+        };
+        auto area = padded(1);
+        if (scale > 1 && !compact && pixelsIn(area) > limit) {
+            // Keep some movement room even when the full prediction
+            // would exceed the same extra-pixel budget used on hits.
+            area = padded(2);
+        }
         return pixelsIn(area) <= limit ? area : required;
     }
 };
@@ -502,7 +522,7 @@ struct RenderTarget {
     Target color;
     vk::UniqueFramebuffer framebuffer;
     ActorHistory history;
-    Actor::Clip region{0, 0, 0, 0};
+    Actor::Clip region{0, 0, 0, 0}, priorRegion{0, 0, 0, 0};
     unsigned tileCount = 0;
 };
 
@@ -1958,9 +1978,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
         slot.counted = false;
         ActorClear clear = slot.keepActors ? ActorClear(vk::Rect2D{})
                            : rowPass       ? ActorClear(vk::Rect2D({}, extent))
-                           : slot.partial
-                               ? ActorClear(slot.area)
-                               : ActorClear(region, last.output3D->region, scale, batching != ActorBatching::Fixed);
+                           : slot.partial ? ActorClear(slot.area)
+                                          : ActorClear(region, last.output3D->region, last.output3D->priorRegion, scale,
+                                                       batching != ActorBatching::Fixed);
         unsigned draws = slot.keepActors ? 0u : unsigned(instanced ? actorRuns.size() : list.size());
         if (!endPage && !atlasDamage.pending() && (!swapchain || slot.lcdReady) && draws <= indirectLimit) {
             if (draws && !clipped && draws <= stats.actorBatchLimit) {
@@ -1989,6 +2009,9 @@ void Vulkan::Impl::submit(const Frame &f, bool capture, bool dual, const Terrain
             area = batching == ActorBatching::Fixed ? clear.fresh() : clear.required;
         }
         if (!keep) {
+            // The previous submission can use this same color target.
+            // Save its unpadded bounds before replacing them.
+            output.priorRegion = last.output3D->region;
             output.region = region;
             stats.actorHistoryWrites += output.history.replace(actors, view.coverage, nextProjection, diff);
         }

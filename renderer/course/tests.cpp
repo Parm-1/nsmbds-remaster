@@ -613,6 +613,33 @@ static void sharedActorPixels(g3::ActorBatching batching, g3::ActorClears clears
         // The right edge gains 32 native pixels. The two stationary
         // edges round out to two tile rows at this alignment.
         CHECK(gpu.terrainStats().actorPixels - jumped.actorPixels == 40 * 16 * 4);
+
+        // Start a wide pair in fresh slots. The first outward step
+        // adds four pixels on the right and bottom before tiling.
+        gpu.loadActors(vertices, indices);
+        pair(128, 96);
+        auto first = gpu.terrainStats();
+        pair(136, 104);
+        auto second = gpu.terrainStats();
+        CHECK(second.actorPixels - first.actorPixels == 128 * 96 * 4);
+        CHECK(!rgb(128, 96));
+
+        // Sustained motion would add 32 pixels on both axes. That
+        // exceeds the 2x budget, but a half-sized prediction fits.
+        pair(144, 112);
+        auto third = gpu.terrainStats();
+        CHECK(third.actorPixels - second.actorPixels == 144 * 112 * 4);
+        CHECK(!rgb(136, 104));
+
+        // The next two-pixel horizontal and one-pixel vertical steps
+        // have different margins. Revisiting the previous position can
+        // reuse the first outward step's recording in the next slot.
+        pair(146, 113);
+        auto slow = gpu.terrainStats();
+        CHECK(slow.actorPixels - third.actorPixels == 160 * 104 * 4);
+        pair(144, 112);
+        CHECK(gpu.terrainStats().reusedCommands == slow.reusedCommands + 1);
+        CHECK(!rgb(150, 113));
     } else {
         // Opposite corners need just two tiles on a shared row with split spans.
         draws[0].anchor = {0, 0, 1, .5f};
