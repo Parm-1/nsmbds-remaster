@@ -1936,6 +1936,30 @@ static void skyLiftMechanics() {
     rail.reverseAtEnd = true;
     CHECK(-deck.advance() == u && deck.offset == 1 && deck.returning);
 
+    // Steer across the room seam. A wall blocks the translation and tilt.
+    ShiftingLift tilt;
+    tilt.y = 200 * u;
+    CHECK(tilt.pose() == 0);
+    tilt.started = true;
+    tilt.advance(-48 * u, false, false, false, 0);
+    CHECK(tilt.x == 256 * u - 48 * 0x55 && tilt.y == 200 * u - u / 4);
+    CHECK(tilt.angle == 0x100 && tilt.pose() == 1);
+    tilt.advance(48 * u, false, true, false, 0);
+    CHECK(tilt.x == 256 * u - 48 * 0x55 && tilt.angle == 0x100);
+    // A ceiling reverses vertical travel and briefly locks out a ground pound.
+    tilt.advance(48 * u, true, false, false, 0);
+    CHECK(!tilt.x && tilt.downTicks == 119 && tilt.pose() == 6);
+    for (int i = 0; i < 29; ++i) {
+        tilt.advance(0, false, false, true, 0);
+    }
+    CHECK(tilt.downTicks == 90 && !tilt.diveCooldown && tilt.pose() == 5);
+    tilt.advance(0, false, false, true, 0);
+    CHECK(!tilt.downTicks && tilt.pose() == 2);
+    int limit = tilt.y - u / 8;
+    tilt.advance(0, false, false, false, limit);
+    tilt.advance(48 * u, false, false, false, limit);
+    CHECK(tilt.stopped && tilt.pose() == 0 && tilt.y == limit && !tilt.x);
+
     // A sustained landing generates only one pulse. A second
     // compression requires release and recovery of the bellows.
     Bellows pump;
@@ -12961,6 +12985,56 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address steerRoute(const Cartridge &cart) {
+    Level level(cart, {7, 2, 1});
+    CHECK(level.areas().size() == 3);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    constexpr int u = Body::unit;
+    for (unsigned t = 1; t <= Controls::steerTicks; ++t) {
+        s.step(Controls::steer(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::steerTicks));
+        CHECK(s.atCheckpoint() == (t >= 5325));
+        CHECK(s.starCoinMask == (t < 8802 ? 0u : 4u));
+        CHECK(s.room().shiftingShaft() == (t >= 411 && t < 9449));
+        if (t == 739 || t == 740) {
+            auto &lift = s.shiftingLift;
+            CHECK(lift.started == (t == 740) && lift.x == 56 * u && lift.y == 3048 * u);
+            CHECK(s.room().cameraFence && s.koopas.size() == 9);
+        } else if (t == 9290) {
+            auto &lift = s.shiftingLift;
+            CHECK(lift.stopped && !lift.angle && lift.y == 912 * u);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 2 && s.room().viewId == 1);
+    CHECK(s.stomps == 5 && s.coins == 9 && s.goal.timeBonus == 9600);
+    CHECK(s.player.column() == 1256 && s.player.row() == 496);
+
+    // Walk off after the checkpoint. The camera stops following the fall.
+    s.restart();
+    for (unsigned t = 0; t < 5400; ++t) {
+        s.step(Controls::steer(t));
+    }
+    for (int t = 5400; t < 5531; ++t) {
+        s.step(Controls{t < 5520 ? -1 : 0, true});
+        CHECK(s.deaths == unsigned(t == 5530));
+    }
+    CHECK(s.atCheckpoint() && !s.dying() && s.room().shiftingShaft());
+    CHECK(s.player.column() == 40 && s.player.row() == 1952);
+    auto &lift = s.shiftingLift;
+    CHECK(!lift.started && lift.x == 120 * u && lift.y == 1976 * u);
+    for (int t = 5531; t < 5600; ++t) {
+        s.step(Controls{t < 5570 ? 1 : 0, true});
+    }
+    CHECK(s.player.grounded && lift.started && lift.y < 1976 * u && s.deaths == 1);
+    return level.start().address;
+}
+
 static Address cloudRailsRoute(const Cartridge &cart) {
     Level level(cart, {7, 1, 1});
     auto &room = level.start();
@@ -14307,6 +14381,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(steerRoute(cart));
     clears.push_back(cloudRailsRoute(cart));
     clears.push_back(skyRailsRoute(cart));
     clears.push_back(stoneTowerRoute(cart));
@@ -14349,7 +14424,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=23 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=24 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

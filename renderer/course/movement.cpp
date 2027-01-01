@@ -117,6 +117,7 @@ enum PlatformMask : std::uint32_t {
     hasPulse = 1u << 15,
     hasCloudPlatform = 1u << 16,
     hasDrawbridge = 1u << 17,
+    hasShiftingLift = 1u << 18,
 };
 constexpr int riseSpeed = 0x500;
 constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
@@ -714,6 +715,15 @@ void Stage::place(const Course::Entrance *entry) {
         toggles.push_back({block});
     }
     squares.clear();
+    shiftingLift = {};
+    if (course->shiftingShaft()) {
+        auto pos = course->shiftingLifts[retryRoom == course];
+        shiftingLift.x = pos.x * unit;
+        shiftingLift.y = pos.y * unit;
+        shiftingLift.bottom = course->top + course->height;
+        upperFollow = course->walking.upper * unit;
+        lowerFollow = course->walking.lower * unit;
+    }
     shaftLift = {};
     if (course->shaftLift) {
         shaftLift.x = course->shaftLift->x * unit;
@@ -856,7 +866,7 @@ void Stage::place(const Course::Entrance *entry) {
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
         (!drawbridges.empty() ? hasDrawbridge : noPlatforms) | (!course->snake.cells.empty() ? hasSnake : noPlatforms) |
-        (course->shaftLift ? hasShaftLift : noPlatforms) |
+        (course->shaftLift ? hasShaftLift : noPlatforms) | (course->shiftingShaft() ? hasShiftingLift : noPlatforms) |
         (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
         (!cloudPlatforms.empty() ? hasCloudPlatform : noPlatforms) |
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
@@ -907,8 +917,10 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.mechanisms =
         (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
         (!firebars.empty() ? Firebars : 0u) | (!burners.empty() ? Burners : 0u) |
-        (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || roomRules.chains ? SnowAndLifts
-                                                                                                        : 0u) |
+        (course->snow || course->shaftLift || course->shiftingShaft() || course->jumpBoard || !squares.empty() ||
+                 roomRules.chains
+             ? SnowAndLifts
+             : 0u) |
         (!batteries.empty() ? CannonMounts : 0u) |
         (roomRules.skewers || !course->whomps.empty() || course->whompPatrol || !course->ironBalls.empty() ? Crushers
                                                                                                            : 0u) |
@@ -4349,9 +4361,9 @@ void Stage::spawn(Course::ViewOrigin view) {
     };
     // The opening course checks both edges of the previous view.
     // The fallback follow camera uses the player's approach from the left.
-    // The volcano spans one screen horizontally. Its spawn cursors
+    // Both shafts span one screen horizontally. Its spawn cursors
     // advance up the shaft as the top of the camera reaches each row.
-    bool climb = course->volcanoShaft();
+    bool climb = course->volcanoShaft() || course->shiftingShaft();
     if (climb) {
         nextClimbY = std::numeric_limits<int>::min();
     }
@@ -8065,6 +8077,107 @@ Controls Controls::bombBatterySecret(unsigned tick) {
     return sprint<inputs>(tick - fork);
 }
 
+// World 7-2. Steer the lift by standing off centre and jump
+// through the pipe at the top of the shaft.
+Controls Controls::steer(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {6, 1},
+        {72, 1, true},
+        {6, 1},
+        {54, -1, true},
+        {18, 1, true},
+        {138, 0, true},
+        {6, 0},
+        {4, 0, true, -1},
+        {4, 1, false, -1},
+        {382, 0},
+        {20, -1, true},
+        {40, -1},
+        {30, 1},
+        {200, 0},
+        {110, 0, true},
+        {10, 1},
+        {96, 0},
+        {16, -1},
+        {272, 0},
+        {32, -1},
+        {32, 1, true},
+        {112, 0, true},
+        {16, 1, true},
+        {176, 0, true},
+        {16, 0},
+        {432, 0, true},
+        {32, -1, true},
+        {16, 1},
+        {352, 0, true},
+        {16, 0},
+        {48, 0, true},
+        {16, 1},
+        {16, -1},
+        {576, 0},
+        {208, 0, true},
+        {16, -1, true},
+        {48, 0, true},
+        {32, 1, true},
+        {16, -1, true},
+        {352, 0, true},
+        {16, -1, true},
+        {16, 1, true},
+        {384, 0, true},
+        {16, 1, true},
+        {16, 1},
+        {36, -1},
+        {156, 0},
+        {12, 1},
+        {792, 0},
+        {12, 1},
+        {16, -1},
+        {80, 0},
+        {464, 0, true},
+        {16, 1},
+        {48, 0, true},
+        {32, -1, true},
+        {672, 0, true},
+        {16, 1, true},
+        {144, 0, true},
+        {16, -1, true},
+        {224, 0, true},
+        {16, 0},
+        {16, 1},
+        {16, -1},
+        {272, 0},
+        {16, 1},
+        {672, 0},
+        {304, 0, true},
+        {16, 0},
+        {16, 1},
+        {50, -1, true},
+        {30, 1, true},
+        {120, 0, true},
+        {10, -1},
+        {70, 0, true},
+        {30, 1},
+        {10, -1},
+        {10, -1, true},
+        {10, -1},
+        {70, 0, true},
+        {10, -1},
+        {250, 0, true},
+        {10, 1},
+        {35, 1, false, -1},
+        {35, 1, true, -1},
+        {7, 1, false, -1},
+        {14, 1, true, -1},
+        {7, 1, false, -1},
+        {260, 0},
+        {56, 1},
+        {48, 1, true},
+        {16, 1},
+        {440, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
 // World 7-1. Take the lower rail for Star Coin one. The upper pipe
 // leads to the checkpoint and Star Coin three.
 Controls Controls::cloudRails(unsigned tick) {
@@ -9449,6 +9562,76 @@ void Stage::advanceSnake(const Body &before) {
         auto head = path.cells[snake.head];
         snake.running = p.y == head.y * unit && p.x >= (head.x - 16 * int(last)) * unit && p.x < (head.x + 16) * unit;
     }
+}
+
+// ShiftingLift::AdvanceMoving, single rider. Positions increase down
+// the screen. The deck turns at most 1/256 of a revolution per tick.
+void ShiftingLift::advance(int offset, bool ceiling, bool blocked, bool dive, int limit) {
+    int target = 0;
+    if (!stopped) {
+        steering = (offset > 0) - (offset < 0);
+        int shift = blocked ? 0 : std::clamp(scaled(offset, 0x55), -4 * unit, 4 * unit);
+        x = (x + shift) & (256 * unit - 1);
+        if (ceiling && !downTicks) {
+            downTicks = 120;
+            diveCooldown = 30;
+        } else if (dive && !diveCooldown) {
+            downTicks = 0;
+            diveCooldown = 30;
+        }
+        if (diveCooldown) {
+            --diveCooldown;
+        }
+        if (downTicks) {
+            --downTicks;
+        }
+        y += downTicks ? unit / 4 : -unit / 4;
+        if (y <= limit) {
+            stopped = true;
+            y = limit;
+        }
+        if (blocked) {
+            return;
+        }
+        target = -shift >> 2;
+    }
+    angle += std::clamp(target - angle, -0x100, 0x100);
+    turn = turnAt(angle);
+}
+
+void Stage::advanceShiftingLift(const Body &before, bool diving) {
+    auto &lift = shiftingLift;
+    auto &p = player;
+    auto [c, sn] = lift.turn;
+    // Use the closest copy of the line, including on a seam crossing.
+    auto delta = [&](int dx) { return ((dx + 128 * unit) & course->wrapMask) - 128 * unit; };
+    int center = p.x - delta(p.x - lift.x);
+    Line line{center - 60 * c, lift.y - 8 * unit + 60 * sn, 120 * c, 120 * sn, lift.angle};
+    int d = p.vy < 0 ? -1 : snap(line, p, p.x + delta(before.x - p.x), before.y);
+    int offset = d < 0 ? 0 : d - 60 * unit;
+    if (!lift.started) {
+        if (d < 0) {
+            return;
+        }
+        lift.started = true;
+    } else {
+        int height = form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight;
+        int head = p.y - height - unit;
+        bool ceiling = d >= 0 && ((flags(p.x - 5 * unit, head) | flags(p.x + 5 * unit, head)) & solid);
+        int side = p.x + (offset < 0 ? -8 : 8) * unit;
+        bool blocked = d >= 0 && offset && ((flags(side, p.y - 4 * unit) | flags(side, p.y - height + unit)) & solid);
+        lift.advance(offset, ceiling, blocked, d >= 0 && diving, (course->top + 128) * unit);
+    }
+    if (d < 0) {
+        return;
+    }
+    p.x = (lift.x + scaled(offset, lift.turn[0])) & course->wrapMask;
+    p.y = lift.y - 8 * unit - scaled(offset, lift.turn[1]);
+    boardAngle = lift.angle;
+    floorShape = boardShape(boardAngle);
+    riding = p.grounded = true;
+    p.vy = GetSlopeClassForAngle(boardAngle) ? 0 : 2 * unit;
+    groundTimer = 0;
 }
 
 void Stage::advanceShaftLift(const Body &before) {
@@ -11951,6 +12134,9 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
             // Both speed cycles move before accelerating. The initial
             // hold starts halfway through a 48-tick leg.
             b.x += b.vx;
+            if (course->shiftingShaft()) {
+                b.x &= course->wrapMask;
+            }
             b.y += b.vy;
             bool horizontal = k.phase == Phase::Horizontal;
             int &velocity = horizontal ? b.vx : b.vy;
@@ -12015,7 +12201,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
         bool ledge = k.phase == Phase::Walk && k.red && old.grounded && !b.grounded;
         // A wide mushroom can carry a patrol out of view and back.
         // Release it with the platform once that surface goes inactive.
-        if (b.row() > course->top + course->height + 24 ||
+        if (b.row() > course->top + course->height + 24 || (course->shiftingShaft() && b.row() > cameraY + 256) ||
             ((b.column() < viewX - 64 || b.column() > viewX + 256 + 80) && !onCap && !k.dance &&
              !(roomRules.treetops && ledge))) {
             return true;
@@ -14339,6 +14525,9 @@ void Stage::step(Controls input) {
                 return;
             }
         }
+        if (platforms & hasShiftingLift) {
+            advanceShiftingLift(before, diving);
+        }
         if (platforms & hasShaftLift) {
             advanceShaftLift(before);
         }
@@ -14677,10 +14866,23 @@ void Stage::step(Controls input) {
             return;
         }
     }
-    if (cameraX >= nextActorX && !roomRules.deferredSpawn) {
+    int bottom = (course->top + course->height + 24) * unit;
+    if (roomRules.movingPlatforms & hasShiftingLift) {
+        // TileMapView scroll edge kind 4 retains 32 pixels of downward
+        // travel behind the highest view, even if the rider falls off.
+        auto &bound = shiftingLift.bottom;
+        cameraY = std::clamp(cameraY, course->top, bound - 192);
+        int edge = cameraY + 192 + 32;
+        if (edge < course->cameraFence->y) {
+            bound = std::min(bound, edge);
+        }
+        bottom = std::min(bottom, (cameraY + 264) * unit);
+        if (cameraY <= nextClimbY) {
+            spawn(viewOrigin());
+        }
+    } else if (cameraX >= nextActorX && !roomRules.deferredSpawn) {
         spawn(viewOrigin());
     }
-    int bottom = (course->top + course->height + 24) * unit;
     if (!course->scrollPath.empty()) {
         bottom = std::min(bottom, scroll.y.pos + 264 * unit);
     }

@@ -113,6 +113,7 @@ class Models {
     std::array<std::vector<g3::Actor>, 2> chomp;
     g3::Actor pulleyWheel{}, pulleyLift{}, cable{}, crossbar{};
     std::array<g3::Actor, 2> toggle{};
+    std::unique_ptr<std::array<g3::Actor, 7>> shiftingDecks;
     g3::Actor axle{}, wheelPlatform{}, squareLift{}, jumpBoard{}, shaftLift{};
     std::array<g3::Actor, 2> ironBalls{};
     struct BurnerSet {

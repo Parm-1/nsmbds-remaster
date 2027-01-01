@@ -579,6 +579,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.wheels.clear();
     c.squares.clear();
     c.shaftLift.reset();
+    c.shiftingLifts = {};
     c.toggles.clear();
     c.jumpBoard.reset();
     c.hoppers.clear();
@@ -796,6 +797,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     for (size_t i = 0; i < c.objects; ++i) {
         auto entry = actors.subspan(i * 12, 12);
         int x = 16 * word(entry, 2), y = 16 * word(entry, 4);
+        if (c.shiftingShaft() && word(entry, 0) == 0x114 && !word(entry, 6) && dword(entry, 8) == 0x20000000) {
+            // ScrollEdgeMarker records a bottom edge one tile below the sprite.
+            c.cameraFence = {x, y + 16};
+        }
         if ((c.wheelRoom() || c.ghostHouse() || rails) && word(entry, 0) == 0x114 && !word(entry, 6) &&
             !(dword(entry, 8) & 1)) {
             // ScrollEdgeMarker ends at y. In the single-height hall its
@@ -1029,6 +1034,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
             c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
+        }
+        if (c.shiftingShaft() && kind == 0xbb && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            require((param & ~0x100000u) == 2, "Unsupported shifting lift");
+            c.shiftingLifts[param >> 20] = {x + 56, y + 8};
         }
         if (c.winterHouse() && kind == 0x12c && !word(entry, 6)) {
             // Kind 300 has zero placement offsets. SavageLift applies
@@ -2028,10 +2038,11 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
         bool faceRight = (c.volcanoShaft() || c.railClouds()) && dword(entry, 8) == 0x1010;
         bool horizontal =
-            kind == 0x96 && (faceRight || accelerateLeft || (c.railClouds() && dword(entry, 8) == 0x2010) ||
-                             ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
-                               c.spinCliffs() || c.volcanoShaft() || c.brothersCourse() || c.vineSwamp()) &&
-                              (dword(entry, 8) & ~1u) == 0x10));
+            kind == 0x96 &&
+            (faceRight || accelerateLeft || (c.railClouds() && dword(entry, 8) == 0x2010) ||
+             ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() ||
+               c.volcanoShaft() || c.shiftingShaft() || c.brothersCourse() || c.vineSwamp()) &&
+              (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
         bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
@@ -2132,7 +2143,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
-    if (c.volcanoShaft()) {
+    if (c.shiftingShaft()) {
+        require(c.wrapMask == 0xfffff && c.shiftingLifts[0].y && c.shiftingLifts[1].y && c.checkpoint && c.cameraFence,
+                "Missing shifting lift shaft");
+        // Equal-height patrols retain object order on every host.
+        std::stable_sort(c.koopas.begin(), c.koopas.end(), [](const auto &a, const auto &b) { return a.y > b.y; });
+    } else if (c.volcanoShaft()) {
         std::ranges::sort(c.koopas, std::greater{}, &Course::KoopaSpawn::y);
     } else {
         std::ranges::sort(c.koopas, {}, c.slideChute ? &Course::KoopaSpawn::y : &Course::KoopaSpawn::x);

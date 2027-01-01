@@ -810,6 +810,19 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for stone-tower')
 
+steer = route('steer')
+assert steer == route('steer', '--course', '7-2')
+result = dict(player='1256,496', coins='9', stomps='5', deaths='0', form='small', bonus_lives='0',
+              final_course='7-2', final_area='1', final_view='1', cleared='1', checkpoint='1',
+              star_mask='4', pipes='2', doors='0', side_exits='0', time_bonus='9600')
+check_course_result('steer', result)
+for key in result:
+    try:
+        check_course_result('steer', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for steer')
+
 cloud_rails = route('cloud-rails')
 cloud_bonus = route('cloud-rails-bonus')
 for name, inputs, coins, checkpoint, mask, pipes, bonus in (
@@ -1214,6 +1227,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
+                       (steer, 0x233961cc),
                        (cloud_rails, 0x1ec389b6),
                        (cloud_bonus, 0xb6c70b0c),
                        (sky_rails, 0x11a60e70),

@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned steerTicks = 10170;
+    static Controls steer(unsigned tick);
     static constexpr unsigned cloudRailsTicks = 6037;
     static Controls cloudRails(unsigned tick);
     static constexpr unsigned cloudRailsBonusTicks = 5676;
@@ -4375,6 +4377,19 @@ struct SquareLift {
     unsigned wave = 0;
     std::uint16_t angle = 0;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
+};
+
+struct ShiftingLift {
+    int x = 0, y = 0, angle = 0;
+    int steering = 0;
+    unsigned downTicks = 0, diveCooldown = 0;
+    int bottom = 0;
+    bool started = false, stopped = false;
+    std::array<std::int16_t, 2> turn{Body::unit, 0};
+    void advance(int offset, bool ceiling, bool blocked, bool dive, int limit);
+    unsigned pose() const {
+        return !started || stopped ? 0 : 2 + steering + (downTicks ? 3 : 0);
+    }
 };
 
 struct MovingLift {
@@ -5662,6 +5677,7 @@ class Stage {
     bool riding = false;
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
+    void advanceShiftingLift(const Body &before, bool diving);
     void advanceIslets(int viewX, const Body &before);
     bool landOnIslet(Body &body, int oldX, int oldY, std::int16_t &angle) const;
     void advanceTilt(const Body &before);
@@ -5966,6 +5982,7 @@ public:
         unsigned tick = 0;
         std::array<std::int16_t, 2> turn{Body::unit, 0};
     } shaftLift;
+    ShiftingLift shiftingLift;
     std::vector<ToggleBlock> toggles;
     unsigned liftFlags = 0;
     JumpBoard jumpBoard;

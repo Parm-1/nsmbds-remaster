@@ -1555,8 +1555,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasBellows = false, shootingPlants = false;
     bool riverLifts = false, hasStriders = false, rolling = false, foliage = false;
-    bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
-         bossDoor = false;
+    bool wheels = false, boardPresent = false, hasShaft = false, shifting = false, squares = false, balls = false,
+         pendulum = false, bossDoor = false;
     size_t capacity = 0;
     for (auto *at = &level; at; at = at->nextCourse()) {
         for (auto &room : at->areas()) {
@@ -1701,6 +1701,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasStriders |= !room->striders.empty();
             boardPresent |= room->jumpBoard.has_value();
             hasShaft |= room->shaftLift.has_value();
+            shifting |= room->shiftingShaft();
             squares |= !room->squares.empty();
             if (room->rails) {
                 railHall = true;
@@ -1758,18 +1759,18 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     bool(room->poison) + bool(room->swamp) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
                     room->ironBalls.size() + 2 * room->striders.size() + 5 * room->wheels.size() +
                     room->jumpBoard.has_value() + (room->rails ? room->rails->starts.size() : 0) +
-                    7 * room->dryBridge() + room->shaftLift.has_value() + room->squares.size() +
-                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
-                    room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
-                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
-                    2 * room->hoppers.size() + room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
-                    3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
-                    room->platforms.size() + room->pipePlants.size() + room->cloudZones.size() * 6 +
-                    room->tornadoes.size() + room->arrows.size() + room->manholes.size() + room->gates.size() +
-                    room->swoopers.size() + room->beetles.size() + room->snails.size() + room->groundPlants.size() +
-                    (room->hasPlantShots() ? Stage::maxPlantShots : 0) + 3 * room->bellows.has_value() +
-                    room->placedCoins.size() + 2 * room->movingCoinCapacity() + 3 * room->currents.size() +
-                    room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
+                    7 * room->dryBridge() + 2 * room->shiftingShaft() + room->shaftLift.has_value() +
+                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->toggles.size() + room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() +
+                    (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
+                    9 * room->spiked.size() + 2 * room->hoppers.size() + room->kabombs.size() +
+                    (room->kabombs.empty() ? 0 : 10) + 3 * (room->boomerangBro.has_value() + room->brothers.size()) +
+                    3 * room->lifts.size() + room->platforms.size() + room->pipePlants.size() +
+                    room->cloudZones.size() * 6 + room->tornadoes.size() + room->arrows.size() + room->manholes.size() +
+                    room->gates.size() + room->swoopers.size() + room->beetles.size() + room->snails.size() +
+                    room->groundPlants.size() + (room->hasPlantShots() ? Stage::maxPlantShots : 0) +
+                    3 * room->bellows.has_value() + room->placedCoins.size() + 2 * room->movingCoinCapacity() +
+                    3 * room->currents.size() + room->dunes.size() + room->sandSwitches.size() + bool(room->water) +
                     bool(room->waterSwitch || room->redSwitch));
         }
     }
@@ -3646,6 +3647,33 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             ironBalls[large].rotateZ = true;
         }
     }
+    if (shifting) {
+        // LiftDrawer varies only the arrow and two end segments. Bake
+        // one mesh for each combination, sharing a single texture bank.
+        Resource root{cart.file(FILE_ENEMY_B_LIFT_NSBTX)};
+        TextureBank bank(gpu, root.at(root.word(16)), 0x74000, 0x15e00);
+        shiftingDecks = std::make_unique<std::array<g3::Actor, 7>>();
+        for (unsigned i = 0; i < shiftingDecks->size(); ++i) {
+            int side = i ? int((i - 1) % 3) - 1 : 0;
+            unsigned tiles[] = {side < 0 ? 3u : 4u, 0, 0, !i ? 8u : i > 3 ? 1u : 7u, 0, 0, side > 0 ? 5u : 6u};
+            unsigned base = cache.vertices.size();
+            g3::Actor a{unsigned(cache.indices.size()), 0, {}};
+            for (int j = 0; j < 7; ++j) {
+                auto mat = bank.material(tiles[j], 0);
+                for (int k : {0, 1, 2, 2, 1, 3}) {
+                    cache.indices.push_back(g3::Index(j * 4 + k));
+                }
+                for (float v : {0.f, 16.f}) {
+                    for (float u : {0.f, 16.f}) {
+                        cache.vertices.push_back(
+                            {{16 * j - 56 + u, 8 - v, 0, 1}, u, v, 0xffffffffu, mat.texture, mat.palette});
+                    }
+                }
+            }
+            a.rotateZ = true;
+            (*shiftingDecks)[i] = cache.finish(a, base);
+        }
+    }
     if (hasShaft) {
         // The 0x130-byte palette fits in the free 0x14d00..0x14fff span.
         // The underwater chase already occupies 0x16100..0x1632f.
@@ -4868,6 +4896,21 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 auto &draw = visible.emplace_back(jumpBoard);
                 draw.anchor = {float(x), float(y), 1, 0.6f};
                 draw.scaleY = 12.f * (stage.jumpBoard.scale() - Body::unit) / Body::unit;
+            }
+        }
+        if (stage.room().shiftingShaft()) {
+            auto &lift = stage.shiftingLift;
+            int x = lift.x >> 12, y = (lift.y >> 12) - int(view.y);
+            auto place = [&](int center) {
+                auto &draw = visible.emplace_back((*shiftingDecks)[lift.pose()]);
+                draw.anchor = {float(center), float(y), 1, 0.65f};
+                draw.turn = lift.turn;
+            };
+            if (y > -32 && y < 224) {
+                place(x);
+                if (x < 57 || x > 199) {
+                    place(x < 128 ? x + 256 : x - 256);
+                }
             }
         }
         if (stage.room().shaftLift) {
@@ -6906,6 +6949,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (flipped) {
             draw.rotateZ = true;
             draw.turn = fixedTurn(0x8000);
+        }
+        if (stage.room().shiftingShaft() && (x < 20 || x > 236)) {
+            auto copy = draw;
+            copy.anchor[0] += x < 20 ? 256 : -256;
+            visible.push_back(copy);
         }
     }
     if (stage.hasFunnelModels()) {

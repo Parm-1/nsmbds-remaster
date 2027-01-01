@@ -128,6 +128,9 @@ struct Course {
     bool skySpin() const {
         return address.world == 7 && address.course == 4;
     }
+    bool shiftingShaft() const {
+        return address.world == 7 && address.course == 2 && address.area == 2;
+    }
     bool railClouds() const {
         return address.world == 7 && address.course == 1 && address.area == 1;
     }
@@ -582,7 +585,7 @@ struct Course {
     };
     Follow walking{96, 136}, launching{64, 128};
     bool towerShaft() const {
-        return width == 256 && height > 192 && (!stones.empty() || volcanoShaft());
+        return width == 256 && height > 192 && (!stones.empty() || volcanoShaft() || shiftingShaft());
     }
     struct Mushroom {
         int x, y; // centre and top of the level cap in course pixels
@@ -1027,6 +1030,8 @@ struct Course {
     };
     std::vector<Toggle> toggles;
     std::optional<Spawn> jumpBoard, shaftLift;
+    // ShiftingLift has a separate placement for a checkpoint restart.
+    std::array<Spawn, 2> shiftingLifts{};
     struct Hopper {
         int x, y, heads;
     };
