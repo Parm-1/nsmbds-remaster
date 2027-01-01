@@ -73,7 +73,9 @@ void Stage::Shark::advance() {
 }
 
 void Stage::advanceSharks(int left, int top) {
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = form == Form::Mini    ? gPowerBoundsRectRow4
+                      : form == Form::Small ? gPowerBoundsRectRow0
+                                            : gPowerBoundsRectRows1256;
     int center = player.y - box.y;
     auto spawn = [&](int x, int y, Shark::Motion motion, int sign) {
         if (sharks.size() < course->sharkCapacity()) {

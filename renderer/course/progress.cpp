@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 using Record = CourseProgress::Record;
 constexpr std::uint8_t header[]{'G', '3', 'C', 'P', 'A', '2', 'D', 'E'};
 constexpr size_t checksum = 120;
-constexpr Form forms[]{Form::Small, Form::Super, Form::Fire};
-constexpr Reward reserves[]{Reward::None, Reward::Mushroom, Reward::Flower};
+constexpr Form forms[]{Form::Small, Form::Super, Form::Fire, Form::Mini};
+constexpr Reward reserves[]{Reward::None, Reward::Mushroom, Reward::Flower, Reward::Mini};
 
 template <class T, size_t N> std::uint8_t code(const T (&supported)[N], T value) {
     auto it = std::find(std::begin(supported), std::end(supported), value);
@@ -135,7 +135,7 @@ void CourseProgress::clear(const Stage &s) {
     extraLives = s.extraLives;
     deaths = s.deaths;
     auto &flags = courses[(a.world - 1) * 12 + a.course - 1];
-    flags |= (s.starCoinMask & 7) | (s.course->goal && s.course->goal->secret ? secret : normal);
+    flags |= (s.starCoinMask & 7) | (s.alternateExit() ? secret : normal);
 }
 
 void CourseProgress::enter(Stage &s, const Level &nextLevel) const {

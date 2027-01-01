@@ -363,7 +363,13 @@ void Stage::advancePetey(const Body &before, bool diving) {
             p.vx = p.x < bounds.x ? -unit : unit;
             return;
         }
-        damage = diving ? 60 : 30;
+        // BossPackun returns a harmless jump for Mini without a dive.
+        if (form == Form::Mini && !diving) {
+            bounceFromEnemy();
+            p.vy = -0x4480;
+            return;
+        }
+        damage = diving && form != Form::Mini ? 60 : 30;
         if (!diving) {
             ++stomps;
         }

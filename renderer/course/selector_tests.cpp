@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "selector.hpp"
+#include "mini_castle.hpp"
 #include "../tests/check.hpp"
 #include <iostream>
 
@@ -310,6 +311,68 @@ void buyAfterRidge(const Cartridge &cart) {
               << " earned=" << state.earned() << " left=" << state.balance() << " next=1-8\n";
 }
 
+void miniBranches() {
+    // Move the resume point away and change form before reopening the
+    // selector. The destination must come from the saved exit bit.
+    for (Address castle : {Address{2, 9, 1}, Address{5, 10, 1}}) {
+        auto normal = mapDestination(castle, false);
+        auto mini = mapDestination(castle, true);
+        CHECK(normal && normal->world == castle.world + 1 && normal->course == 1);
+        CHECK(mini && mini->world == castle.world + 2 && mini->course == 1);
+        CourseProgress state;
+        auto &record = state.courses[(castle.world - 1) * 12 + castle.course - 1];
+        record = CourseProgress::secret;
+        CourseSelector branch(state, state.next, false);
+        CHECK(branch.open(*mini) && !branch.open(*normal));
+        record |= CourseProgress::normal;
+        CourseSelector both(state, state.next, false);
+        CHECK(both.open(*normal) && both.open(*mini));
+    }
+}
+
+void miniClears(const Cartridge &cart) {
+    for (bool stock : {false, true}) {
+        Address start = stock ? Address{5, 10, 1} : Address{2, 9, 1};
+        Level castle(cart, start);
+        CourseProgress state;
+        state.next = start;
+        if (stock) {
+            state.reserve = Reward::Mini;
+        }
+        state = CourseProgress::decode(state.encode());
+        Stage stage(castle);
+        state.restore(stage);
+        unsigned ticks = stock ? 5911 : miniCastleTicks;
+        for (unsigned t = 0; t < ticks; ++t) {
+            if (stock && t == 4800) {
+                CHECK(stage.useReserve());
+            }
+            CHECK(!stage.cleared() && !stage.dying());
+            stage.step(stock ? Controls::petey(t) : miniCastle(t));
+            stage.dirty.clear();
+            if (!stock && t == 2999) {
+                CHECK(stage.form == Form::Mini && stage.transform);
+            }
+        }
+        CHECK(stage.cleared() && stage.alternateExit() && !stage.deaths && stage.form == Form::Mini);
+        CHECK(stage.storedPower() == Reward::None);
+        state.clear(stage);
+        auto saved = CourseProgress::decode(state.encode());
+        CHECK(saved.next.world == start.world + 2 && saved.next.course == 1 && saved.form == Form::Mini);
+        CHECK((saved.courses[(start.world - 1) * 12 + start.course - 1] &
+               (CourseProgress::normal | CourseProgress::secret)) == CourseProgress::secret);
+        Level destination(cart, saved.next);
+        saved.enter(stage, destination);
+        CHECK(stage.room().address.world == saved.next.world && stage.form == Form::Mini);
+        for (unsigned i = 0; i < 30; ++i) {
+            stage.step({});
+            stage.dirty.clear();
+        }
+        CHECK(stage.form == Form::Mini && !stage.dying());
+        std::cout << "mini_castle=" << start.world << " ticks=" << ticks << " next=" << saved.next.world << "-1\n";
+    }
+}
+
 void cartridge(const Cartridge &cart) {
     constexpr unsigned cannons[]{9, 10, 10, 11, 11, 12};
     for (unsigned w = 1; w <= 6; ++w) {
@@ -347,9 +410,11 @@ int main(int argc, char **argv) try {
     mapBoards();
     singleExits();
     allRoutes();
+    miniBranches();
     if (argc == 2) {
         Cartridge cart(argv[1]);
         cartridge(cart);
+        miniClears(cart);
         buyAfterRidge(cart);
     }
     return 0;

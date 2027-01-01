@@ -349,6 +349,10 @@ void Stage::advanceWorm(const Body &before, bool diving) {
         bool poundHit = hit || diving;
         if (!poundHit) {
             bounceFromEnemy();
+            // ResolveStompContact returns 2 for Mini without a dive.
+            if (form == Form::Mini) {
+                return;
+            }
             ++stomps;
         }
         if ((w.phase == W::Rise || w.phase == W::Full) && w.frame < 41) {

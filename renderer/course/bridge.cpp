@@ -283,7 +283,7 @@ void Stage::advanceBridge(const Body &before) {
         }
     }
     if ((body || head || burn) && !protection && !star && !exitProtection) {
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};

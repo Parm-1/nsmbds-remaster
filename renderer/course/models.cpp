@@ -4198,6 +4198,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level, 
         }
     };
     rising(mushroom, cap, 0);
+    // ContentObject kind 13 uses frame 20 in OAM table 7.
+    rising(mini, cache.sprite(gpu, contents, 0x1c * 128), 1);
     rising(life, cap, 1);
     rising(flower, cache.sprite(gpu, contents, 10 * 128), 1);
     rising(star, cache.sprite(gpu, contents, 8 * 128), 1);
@@ -5893,7 +5895,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         }
     };
     auto &p = stage.player;
-    const auto &character = stage.form == Form::Small ? small : large;
+    const auto &character = !largeBody(stage.form) ? small : large;
     auto pose = stage.dying() || stage.pipe() != Pipe::None ? character.idle
                 : p.grounded
                     ? (p.vx ? character.run[stage.stride / (3 * Body::unit) % character.run.size()] : character.idle)
@@ -6393,7 +6395,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                     } else if (t < fc::kiss) {
                         captive(9, t - fc::land - 47, true);
                     } else {
-                        captive(stage.form == Form::Small ? 11 : 10, t - fc::kiss);
+                        captive(!largeBody(stage.form) ? 11 : 10, t - fc::kiss);
                     }
                 }
                 if (scene >= fc::emerge && boss.phase != B::Victory && boss.body.row() < room.floor + 96) {
@@ -6462,7 +6464,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             pose = character.shoot;
         }
     }
-    pose.scaleY = stage.transform ? stage.verticalScale() : 1.f;
+    pose.scaleY = stage.verticalScale();
     bool fire = stage.transform ? stage.firePalette() : stage.form == Form::Fire;
     pose.paletteShift = (stage.star ? (stage.star / 4) % 2 : unsigned(fire)) * 32;
     int edge = stage.pipeEdge();
@@ -6505,7 +6507,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 int scale = depth >> 8;
                 sign = pose.scaleY = 1.f + (scale > 0 ? depth >> 7 : scale) / float(Body::unit);
             }
-            add(pose, p, sign, stage.net.behind ? 0.65f : 0.25f);
+            add(pose, p, stage.form == Form::Mini ? sign * (10.f / 18) : sign, stage.net.behind ? 0.65f : 0.25f);
         }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
@@ -7151,10 +7153,11 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
         if (!rows) {
             continue;
         }
-        const auto &sequence = item.kind == Reward::Mushroom ? mushroom
-                               : item.kind == Reward::Flower ? flower
-                               : item.kind == Reward::Star   ? star
-                                                             : life;
+        const auto &sequence = item.kind == Reward::Mini       ? mini
+                               : item.kind == Reward::Mushroom ? mushroom
+                               : item.kind == Reward::Flower   ? flower
+                               : item.kind == Reward::Star     ? star
+                                                               : life;
         if (item.motion == Item::Motion::Standard) {
             sprite(sequence[rows - 1], item.body, 1, 0.5f);
         } else {
@@ -7169,7 +7172,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     // The single gameplay view places stock between the counters.
     // Reuse the full sprite and room palette, with no new texture upload.
     if (stage.storedPower() != Reward::None && stage.goal.phase == Finish::Playing && !stage.dying()) {
-        auto &icon = visible.emplace_back(stage.storedPower() == Reward::Flower ? flower.back() : mushroom.back());
+        auto &icon = visible.emplace_back(stage.storedPower() == Reward::Mini     ? mini.back()
+                                          : stage.storedPower() == Reward::Flower ? flower.back()
+                                                                                  : mushroom.back());
         icon.anchor = {128, 16, 1, 0.01f};
         icon.paletteShift += shift;
     }

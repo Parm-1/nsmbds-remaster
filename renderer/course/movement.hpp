@@ -4374,8 +4374,11 @@ struct Body {
     }
 };
 
-enum class Form { Small, Super, Fire };
-enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo };
+enum class Form { Small, Super, Fire, Mini = 4 };
+constexpr bool largeBody(Form form) {
+    return form == Form::Super || form == Form::Fire;
+}
+enum class Reward { None, Mushroom, Flower, Star, Life, Coin, Boo, Mini };
 
 // A_jiku rotates about one pivot. The four platform centres are
 // quarter turns of a single radius vector, all in fixed12 pixels.
@@ -6790,6 +6793,7 @@ public:
     }
     std::uint64_t starCoinBands = 0;
     unsigned spinningTurn = 0, movingCoins = 0;
+    bool alternateExit() const;
     std::optional<Address> nextAddress() const;
     bool canAdvance() const;
     bool advance();

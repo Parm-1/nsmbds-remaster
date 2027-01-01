@@ -1,5 +1,6 @@
 #include "test_scene.hpp"
 #include "course_session.hpp"
+#include "mini_castle.hpp"
 #include "stone_textures.hpp"
 #include "wave_texture.hpp"
 #include "../tests/check.hpp"
@@ -3019,11 +3020,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  mode == "--verify-shore" || mode == "--verify-rectangles";
     bool shoreRun = mode == "--verify-coast-run" || mode == "--verify-jets-run" || mode == "--verify-shoal-run" ||
                     mode == "--verify-shore-run" || mode == "--verify-rectangles-run";
+    bool mini = mode == "--verify-mini-castle";
     bool mummy = mode == "--verify-mummy" || mode == "--verify-mummy-run";
     bool tomb = mode == "--verify-tomb" || mode == "--verify-tomb-run";
     bool barrage = mode == "--verify-barrage" || mode == "--verify-barrage-run";
-    bool iron =
-        mode == "--verify-iron" || mode == "--verify-barrage" || mode == "--verify-tomb" || mode == "--verify-mummy";
+    bool iron = mini || mode == "--verify-iron" || mode == "--verify-barrage" || mode == "--verify-tomb" ||
+                mode == "--verify-mummy";
     bool ironRun = mode == "--verify-iron-run" || mode == "--verify-barrage-run" || mode == "--verify-tomb-run" ||
                    mode == "--verify-mummy-run";
     bool drift = mode == "--verify-drift";
@@ -3543,7 +3545,10 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         ticks = burner ? Controls::burnerTicks : Controls::mirrorTicks;
         controls = burner ? Controls::burner : Controls::mirror;
     }
-    if (reserve) {
+    if (mini) {
+        ticks = miniCastleTicks;
+        controls = miniCastle;
+    } else if (reserve) {
         ticks = ReserveRoute::ticks;
         controls = ReserveRoute::input;
     } else if (fire) {
@@ -4203,6 +4208,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.completedStars == (shoreRun ? 14u : 0u) &&
               stage.coins == (shoreRun ? 78u : 0u) + unsigned(shoal) + 2 * unsigned(jets));
         CHECK(stage.extraLives == (shoreRun ? 3u : 0u));
+    } else if (mini) {
+        CHECK(stage.cleared() && stage.room().mummyRoom() && stage.form == Form::Mini);
+        CHECK(stage.worm.damage == 150 && !stage.worm.stomped && stage.worm.pounded);
+        auto next = stage.nextAddress();
+        CHECK(next && next->world == 4 && next->course == 1 && !stage.deaths && stage.doors == 2);
     } else if (mummy) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.transfers && stage.doors == 2);
         CHECK(stage.room().mummyRoom() && stage.ticks == 4728 && !stage.seconds());
@@ -4534,6 +4544,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-barrage-run",
     "--verify-tomb",
     "--verify-tomb-run",
+    "--verify-mini-castle",
     "--verify-mummy",
     "--verify-mummy-run",
     "--verify-shore",

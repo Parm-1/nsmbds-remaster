@@ -164,12 +164,14 @@ def course_routes(last):
     reverse = flag('EXIT_BIT_CURSOR_REVERSED')
     end = flag('NODE_EXIT_LIST_END')
     transitions = select(scene, r'^s32 ComputeNextWorldIndex\(s32 worldIndex\) \{(.*?)^\}')
-    def next_world(world):
-        # ComputeNextWorldIndex uses zero-based worlds. The currently
-        # supported player forms all take the ordinary castle exit.
-        target = select(transitions, rf'case {world - 1}:\s*(?:if \(powerIndex != 4\) \{{\s*)?'
-                                     r'nextWorldIndex = (\d+);')
-        return int(target) + 1
+    def next_world(world, mini=False):
+        # ComputeNextWorldIndex uses zero-based worlds. Power 4 takes
+        # the second branch at the World 2 and World 5 castles.
+        case = select(transitions, rf'case {world - 1}:(.*?)break;')
+        targets = re.findall(r'nextWorldIndex = (\d+);', case)
+        if len(targets) != (2 if 'if (powerIndex != 4)' in case else 1):
+            raise SystemExit(f'Invalid castle branch for World {world}')
+        return int(targets[-1 if mini else 0]) + 1
 
     def pipe_destination(nodes, index):
         # An exit can reveal a map pipe instead of a course. Follow its
@@ -240,7 +242,7 @@ def course_routes(last):
             if origin == last:
                 continue
             if bits & travel:
-                exits[origin] = [(next_world(w), 1)] * 2
+                exits[origin] = [(next_world(w, mini), 1) for mini in (False, True)]
                 continue
             outcomes = []
             for index, row_paths in zip(map(int, focus[i]), reveals[i]):
@@ -525,7 +527,7 @@ for state in ['GrowToNormal', 'ResetScale', 'Fall']:
 intro = select(content, r'^#define CONTENT_DROP_IN_INTRO_FRAMES (\w+)')
 parts.append(f'constexpr unsigned reserveStore = {store}, reserveRelease = {release}, dropIntro = {intro};')
 items = (root / 'include/ov010/content_object.h').read_text()
-for name in ['CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
+for name in ['CONTENT_TINY', 'CONTENT_MUSHROOM', 'CONTENT_PROJECTILE', 'CONTENT_COIN', 'CONTENT_COIN_PER_HIT',
              'CONTENT_EMITTER_TIMER', 'CONTENT_NONE', 'CONTENT_INVINCIBLE',
              'CONTENT_GROW_TILE_TRAIL', 'CONTENT_TRIPLE_EMITTERS', 'CONTENT_TRIPLE_EMITTERS_WITH_SOUND']:
     parts.append(select(items, rf'^#define {name} \w+$'))
@@ -556,7 +558,7 @@ for source, names in [(reactive,
                        ['gHanabiMoveVelocityXByFacing', 'gHanabiIgnitedVelocityXByFacing']),
                       ((root / 'src/ov054/w_yougan.cpp').read_text().replace(' __attribute__((aligned(4)))', ''),
                        ['gSlotKinds', 'gSlotVelocityY', 'gSlotVelocityX', 'gSlotVelocityIndices', 'gSlotOffsetX']),
-                      (stats, ['gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
+                      (stats, ['gPowerRecordRow4', 'gPowerRecordRow0', 'gPowerRecordRows1256', 'gAccelerationTable', 'gJumpSpeedAddBySpeedRow']),
                       (player, ['gVerticalAccelerationTables', 'gVerticalTargetTables', 'gPowerChangeScaleRows']),
                       ((root / 'src/ov087/water_current.cpp').read_text(),
                        ['gPushByDistance', 'gParticleSwayOffsets', 'gParticleStartSpeedsVertical', 'gParticleStartOffsets']),
@@ -564,7 +566,7 @@ for source, names in [(reactive,
                       (goal, ['gGoalFlagScores']),
                       (star, ['gStarCoinBitByIndex']),
                       ((root / 'src/ov010/slot_player_value_tables.cpp').read_text(),
-                       ['gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
+                       ['gPowerBoundsRectRow4', 'gPowerBoundsRectRow0', 'gPowerBoundsRectRows1256',
                         'gUphillInputSpeedPerCallTable', 'gUphillNoInputSpeedPerCallTable',
                         'gNotUphillInputSpeedPerCallTable', 'gNotUphillNoInputSpeedPerCallTable']),
                       (contact, ['gTopSlopeProfiles', 'gUndersideProfiles', 'gSlopeClassByShape', 'gSlopeClassScales',
@@ -776,7 +778,7 @@ parts.append(select(contact, r'^static inline s32 ComputeTopSlopeDepth\(.*?^\}')
 # Compile the original entry sensors with native tile and entrance lookups.
 # Each stance has foot, head, side and net contact probes. The swim
 # crouch animation uses records 4..7 and swimming uses 12..15 in SlotPlayer's bounds selection.
-for name in ['gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
+for name in ['gPowerBoundsSetRow4', 'gPowerBoundsSetRow0', 'gPowerBoundsSetRows1256']:
     records = select(player, rf'^const PowerBoundsSet {name} = \{{\{{(.*?)^\}}\}};')
     rows = re.findall(r'\{([^{}]+)\}', records)
     if len(rows) < 16:

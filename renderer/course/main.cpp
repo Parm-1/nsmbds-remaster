@@ -1,5 +1,6 @@
 #include "course_session.hpp"
 #include "progress.hpp"
+#include "mini_castle.hpp"
 #include "frame_clock.hpp"
 #include "g3/vulkan.hpp"
 #include "sdl_window.hpp"
@@ -77,6 +78,7 @@ constexpr Route routes[] = {
     {"barrage", Controls::barrage, Controls::barrageTicks, "2-9"},
     {"barrage-run", Controls::barrageRun, Controls::barrageRunTicks, "1-1", 14},
     {"mummy", Controls::mummy, Controls::mummyTicks, "2-9"},
+    {"mini-castle", native::miniCastle, native::miniCastleTicks, "2-9"},
     {"mummy-run", Controls::mummyRun, Controls::mummyRunTicks, "1-1", 14},
     {"shore", Controls::shore, Controls::shoreTicks, "3-1"},
     {"shore-run", Controls::shoreRun, Controls::shoreRunTicks, "1-1", 15},
@@ -300,7 +302,7 @@ struct Options {
                         "castle-stars, desert, dunes, cloud, cloud-run, chute, chute-run, "
                         "sewer, sewer-run, flood, flood-run, drain, drain-run, oasis, "
                         "oasis-run, wheels, wheels-run, blocks, blocks-run, drift, drift-run, "
-                        "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mummy-run, "
+                        "iron, iron-run, barrage, barrage-run, tomb, tomb-run, mummy, mini-castle, mummy-run, "
                         "shore, shore-run, shoal, shoal-run, jets, jets-run, coast, coast-run, treetops, "
                         "treetops-run, skyway, skyway-run, fence, fence-run, dodge, dodge-run, doorway, doorway-run, "
                         "loft, loft-run, tower3, tower3-run, reef, reef-run, coral, coral-run, surge, surge-run, "
@@ -488,7 +490,8 @@ struct Options {
                 }
             } else if (key == "--help") {
                 std::cout
-                    << "g3_course --rom GAME.nds [--play] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] [--entrance ID] "
+                    << "g3_course --rom GAME.nds [--play] [--progress FILE] [--scale N] [--course WORLD-COURSE-AREA] "
+                       "[--entrance ID] "
                        "[--fullscreen | --window-height 720|1080|1440|2160] [--collision]\n"
                        "          [--gpu low-power|performance] [--window-tiles auto|on|joined|split|off] "
                        "[--actor-images 1|3]\n"
@@ -498,11 +501,13 @@ struct Options {
                        "          [--terrain-threads auto|32|64] [--near-mask auto|on|off] [--headless] [--realtime] "
                        "[--skip-unchanged]"
                        "\n          [--route "
-                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|vault|"
+                       "run|mushroom|idle|hill|damage|triple|pipe|finish|fire|stars|relay|canopy|summit|tower|ascent|"
+                       "vault|"
                        "spire|walls|duel|ridge|sky|castle|castle-clear|hall|bridge|castle-stars|desert|dunes|cloud|"
                        "cloud-run|chute|chute-run|sewer|sewer-run|flood|flood-run|drain|drain-run|oasis|oasis-run|"
                        "wheels|wheels-run|blocks|blocks-run|drift|drift-run|iron|iron-run|barrage|barrage-run|tomb|"
-                       "tomb-run|mummy|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-run|"
+                       "tomb-run|mummy|mini-castle|mummy-run|shore|shore-run|shoal|shoal-run|jets|jets-run|coast|coast-"
+                       "run|"
                        "treetops|treetops-run|skyway|skyway-run|fence|fence-run|dodge|dodge-run|doorway|doorway-run|"
                        "loft|loft-run|tower3|tower3-run|reef|reef-run|coral|coral-run|surge|surge-run|lagoon|lagoon-"
                        "run|foyer|foyer-run|stairs|stairs-run|parlor|parlor-run|pumpkin|pumpkin-run|gallery|gallery-"
@@ -512,7 +517,8 @@ struct Options {
                        "tower6-run|forest|forest-run|firebars|firebars-run|lava-tower|lava-tower-run|whirlpool|"
                        "whirlpool-run|spin-cliffs|spin-cliffs-run|tank-castle|tank-castle-run|graveyard|graveyard-run|"
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
-                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|volcano|volcano-"
+                       "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-toss|balance-run|"
+                       "volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
                        "thunder-castle|tower|frame-tower|swing-castle|turntable-house|finger-house|finger-house-secret|"
@@ -1144,7 +1150,8 @@ int main(int argc, char **argv) try {
                       << " pacing_dropped_us=" << us(timing.dropped);
         }
         if (stage) {
-            auto form = stage->form == native::Form::Fire    ? "fire"
+            auto form = stage->form == native::Form::Mini    ? "mini"
+                        : stage->form == native::Form::Fire  ? "fire"
                         : stage->form == native::Form::Super ? "super"
                                                              : "small";
             std::cout << " player=" << stage->player.column() << ',' << stage->player.row() << " coins=" << stage->coins

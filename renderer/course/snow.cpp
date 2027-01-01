@@ -303,7 +303,7 @@ void Stage::advanceSnow(const Body &before, int view, bool diving) {
             }
         }
         if (d.changed || segment >= 0) {
-            d.update(at.spans, segment, form == Form::Small, diving);
+            d.update(at.spans, segment, !largeBody(form), diving);
         }
         if (segment >= 0) {
             p.y = at.y * unit - d.height(segment, x & 0x7fff);

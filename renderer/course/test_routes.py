@@ -1157,6 +1157,10 @@ assert skyway[:len(treetops)] == treetops and skyway_run == coast_run + skyway a
 treetops_run = route('treetops-run')
 assert treetops_run == coast_run + treetops and len(treetops_run) == 62738
 mummy = route('mummy')
+mini_castle = route('mini-castle')
+assert len(mini_castle) == 6151 and mini_castle[:2648] == mummy[:2648]
+assert mini_castle[2650:2800] != mummy[2650:2800]
+assert mini_castle == route('mini-castle', '--course', '2-9')
 mummy_run = route('mummy-run')
 assert shore_run == mummy_run + shore and len(shore_run) == 57770
 assert shoal[:len(shore)] == shore and shoal_run == mummy_run + shoal and len(shoal_run) == 58970

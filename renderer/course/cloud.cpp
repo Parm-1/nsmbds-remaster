@@ -15,7 +15,7 @@ bool Stage::hitHazard() {
     if (exitProtection || transform || protection || deathTicks) {
         return false;
     }
-    if (form == Form::Small) {
+    if (!largeBody(form)) {
         die();
     } else {
         pound = {};

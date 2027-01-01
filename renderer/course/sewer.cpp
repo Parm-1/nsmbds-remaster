@@ -312,7 +312,7 @@ void Stage::advanceBarrels(const Body &before) {
             case Barrel::Recover:
             case Barrel::Rise:
                 b.velocity = std::max(-0x4000, b.velocity - (b.phase == Barrel::Recover ? 0x100
-                                                             : form == Form::Small      ? 0x800
+                                                             : !largeBody(form)         ? 0x800
                                                                                         : 0x1000));
                 if (b.y < surface) {
                     b.y = surface;

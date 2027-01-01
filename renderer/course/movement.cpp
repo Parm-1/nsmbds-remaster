@@ -33,7 +33,7 @@ struct TileContact {
     const TileBoundsRecord *mTopBounds, *mUndersideBounds, *mSideBounds;
     const Course::Entrance *source = nullptr;
     static constexpr int mOwnerSlot = 0;
-    static constexpr bool tiny = false;
+    bool tiny = false;
     bool door = false;
     u32 ProbeDoorEntrance(Vector *);
     u32 ProbePipeEntranceAbove(Vector *);
@@ -132,6 +132,29 @@ constexpr unsigned riseFrames = (tileSize + riseSpeed - 1) / riseSpeed;
 constexpr unsigned halfTile = 0x08000000;
 constexpr unsigned solid = 0x190000, block = 0x40000, brick = 0x100000;
 constexpr auto stats = gPowerRecordRow0;
+// The three player sizes have different contact sensors. The movement
+// speeds in the three PowerRecords are identical.
+constexpr const BoundsRect &playerRect(Form form) {
+    return form == Form::Mini    ? gPowerBoundsRectRow4
+           : form == Form::Small ? gPowerBoundsRectRow0
+                                 : gPowerBoundsRectRows1256;
+}
+constexpr const PowerRecord &powerRecord(Form form) {
+    return form == Form::Mini ? gPowerRecordRow4 : form == Form::Small ? gPowerRecordRow0 : gPowerRecordRows1256;
+}
+constexpr int crouchHalfHeight(Form form) {
+    return form == Form::Mini ? 0x3000 : form == Form::Small ? 0x5800 : 0x8000;
+}
+constexpr auto standingBounds(Form form) {
+    return form == Form::Mini    ? gPowerBoundsSetRow4
+           : form == Form::Small ? gPowerBoundsSetRow0
+                                 : gPowerBoundsSetRows1256;
+}
+constexpr auto squatBounds(Form form) {
+    return form == Form::Mini    ? gSquatBoundsSetRow4
+           : form == Form::Small ? gSquatBoundsSetRow0
+                                 : gSquatBoundsSetRows1256;
+}
 constexpr int swimSpawnAhead = 256 + 56;
 
 // Advance each active actor exactly once, in contact order. Entries
@@ -187,6 +210,8 @@ consteval auto coinContacts(const TileBoundsRecord (&bounds)[4]) {
     }
     return cells;
 }
+constexpr auto miniContacts = coinContacts(gPowerBoundsSetRow4);
+constexpr auto miniSquatContacts = coinContacts(gSquatBoundsSetRow4);
 constexpr auto squatContacts = coinContacts(gSquatBoundsSetRow0);
 constexpr auto bigSquatContacts = coinContacts(gSquatBoundsSetRows1256);
 constexpr auto smallContacts = coinContacts(gPowerBoundsSetRow0);
@@ -284,10 +309,10 @@ int accelerate(int speed, Controls key, bool ground, unsigned shape, int lineAng
 }
 
 // UpdateGravityByRiseBands / UpdateGravityBySlowFall use positive Y up.
-int gravity(int vy, bool held) {
+int gravity(Form form, int vy, bool held) {
     int rise = -vy;
     int band = held && rise > 0x2800 ? 1 : held && rise > 0x1800 ? 2 : rise < 0 && rise > -0x2000 ? 3 : 0;
-    return std::min(vy - gVerticalAccelerationTables[0][band], -gVerticalTargetTables[0][0]);
+    return std::min(vy - gVerticalAccelerationTables[form == Form::Mini][band], -gVerticalTargetTables[0][0]);
 }
 } // namespace
 // SSEQ uses 48 pulses per quarter note. A sound alarm accumulates the
@@ -332,6 +357,12 @@ Stage::Stage(Course &room) : home(&room), course(&room) {
     dirty.reserve(8);
     restart();
 }
+bool Stage::alternateExit() const {
+    // The same exit bit must drive the immediate handoff and later map
+    // reconstruction even after the player has changed form.
+    return (course->goal && course->goal->secret) || (form == Form::Mini && (course->sandArena || course->peteyArena));
+}
+
 std::optional<Address> Stage::nextAddress() const {
     if (!cleared()) {
         return {};
@@ -339,7 +370,7 @@ std::optional<Address> Stage::nextAddress() const {
     if (course->warp) {
         return Address{course->warp->world, 1, 1};
     }
-    return mapDestination(course->address, course->goal && course->goal->secret);
+    return mapDestination(course->address, alternateExit());
 }
 
 static bool matchesExit(const Stage &stage, const Level &next) {
@@ -1355,8 +1386,9 @@ bool Stage::enterPassage(Controls input) {
     }
 
     Vector pos{player.x, -player.y, 0}, target{};
-    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+    auto bounds = standingBounds(form);
     TileContact contact{*course, &pos, bounds, bounds + 1, bounds + 2};
+    contact.tiny = form == Form::Mini;
     // The tile determines the direction of travel into the opening.
     // The destination record selects the direction of the exit.
     Pipe mouth;
@@ -1397,7 +1429,7 @@ bool Stage::enterTimedDoor(const Body &before) {
         return false;
     }
     constexpr auto box = gFlagEntranceColliderParams;
-    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto body = playerRect(form);
     for (auto index : course->passages) {
         const auto &entry = course->entrances[index];
         if (!entry.timed) {
@@ -1918,7 +1950,7 @@ bool Stage::touchesNet(int x, int y) const {
 }
 
 static int netReach(Form form) {
-    return (form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256)[3].mFirst;
+    return standingBounds(form)[3].mFirst;
 }
 
 // RotatedStrip::ProjectRotatedPoint projects from 256 pixels away.
@@ -2006,7 +2038,7 @@ bool Stage::advanceNet(Controls input, bool pressed) {
     } else if (!net.vine && (net.punch || (input.run && !runHeld))) {
         p.vx = p.vy = 0;
         if (++net.punch == 14) {
-            auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+            auto box = playerRect(form);
             for (unsigned i = 0; i < course->netPanels.size(); ++i) {
                 auto pivot = course->netPanels[i];
                 int dx = p.x - pivot.x * unit, dy = p.y - pivot.y * unit;
@@ -2150,7 +2182,7 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
     // Apply the extra 28 pixels to activation only, keeping the native view.
     int top = view.y - (cannon.phase == Cannon::Launch ? 28 : 0);
     bool hit = false;
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     for (size_t i = 0; i < netKoopas.size(); ++i) {
         auto &k = netKoopas[i];
         const auto &at = course->netKoopas[i];
@@ -2225,7 +2257,7 @@ bool Stage::advanceNetKoopas(Course::ViewOrigin view, bool diving) {
         // shifts the player two pixels upward.
         followTower(view.y, false);
         net.active = false;
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -2240,7 +2272,7 @@ bool Stage::touchSparks() {
     if (net.turning || protection || exitProtection || star) {
         return false;
     }
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     if (player.y - box.y - box.halfHeight >= net.lowest) {
         return false;
     }
@@ -2252,7 +2284,7 @@ bool Stage::touchSparks() {
         if (std::abs(player.x - sparkPosition(spark).x) < box.halfWidth + 10 * unit) {
             net.active = false;
             player.vx = player.vy = 0;
-            net.shock = form == Form::Small ? 30 : 60;
+            net.shock = !largeBody(form) ? 30 : 60;
             return true;
         }
     }
@@ -2329,7 +2361,7 @@ void Stage::advanceDoor() {
             }
             if (door.arena) {
                 // The first drop step precedes the world clock.
-                player.vy = gravity(0, false);
+                player.vy = gravity(form, 0, false);
                 player.y += player.vy;
                 return;
             }
@@ -2437,7 +2469,7 @@ void Stage::startPipeExit(const Course::Entrance &entry) {
             player.y += 2 * unit; // SetupExitPipeUp offsets the starting position only.
             break;
         case Pipe::Down:
-            transit.targetY += form == Form::Small ? 20 * unit : gPowerRecordRows1256.mHeight;
+            transit.targetY += form == Form::Small ? 20 * unit : powerRecord(form).mHeight;
             player.y -= 2 * unit; // SetupExitPipeDown
             break;
         case Pipe::Left:
@@ -2609,7 +2641,7 @@ bool Stage::enterZone() {
     if (!level) {
         return false;
     }
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     const int y = player.y - box.y;
     for (auto &zone : course->entranceZones) {
         // EntranceCollider::TryStartOnPlayerContact rejects a plain
@@ -2911,7 +2943,7 @@ void Stage::advanceWhirlpools(Course::ViewOrigin view, const Body &before) {
         auto &w = whirlpools[--lastWhirlpool];
         w = {w.at};
     }
-    int half = form == Form::Small ? 0x5800 : 0x8000;
+    int half = crouchHalfHeight(form);
     for (size_t i = firstWhirlpool; i < lastWhirlpool; ++i) {
         auto &w = whirlpools[i];
         w.advance(view);
@@ -3078,9 +3110,9 @@ void Stage::advanceCurrentSwitch(const Body &before) {
 }
 
 void Stage::advanceCurrents(Course::ViewOrigin view, const Body &before, int centre) {
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     if (swimming) {
-        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+        box.y = box.halfHeight = crouchHalfHeight(form);
     }
     selectCurrents(view);
     // The switch takes effect on the next actor update.
@@ -3211,10 +3243,9 @@ static bool touchesCoin(const Body &player, const Body &b, const TileBoundsRecor
 
 void Stage::advanceAngledCoins(Course::ViewOrigin view) {
     int left = view.x;
-    auto bounds = crouched              ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)
-                  : form != Form::Small ? gPowerBoundsSetRows1256
-                  : swimming            ? gSwimBoundsSetRow0
-                                        : gPowerBoundsSetRow0;
+    auto bounds = crouched                          ? squatBounds(form)
+                  : swimming && form == Form::Small ? gSwimBoundsSetRow0
+                                                    : standingBounds(form);
     bool emit = false;
     advanceAndErase(angledCoins, [&](MovingCoin &coin) {
         auto &b = coin.body;
@@ -3460,9 +3491,9 @@ void Stage::advanceChomp(int left) {
     if (f.caught || transit.mouth != Pipe::None) {
         return;
     }
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     if (swimming) {
-        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+        box.y = box.halfHeight = crouchHalfHeight(form);
     }
     int dx = player.x - nodeX, dy = player.y - box.y - nodeY;
     int reach = 16 * unit + (box.halfWidth + box.halfHeight) / 2;
@@ -3573,7 +3604,7 @@ void Stage::wakeBoo(Boo &boo, int x, int y) {
 // Crow follows horizontal camera motion, then arcs for three quarters
 // of a turn before deciding whether it has room to dive at the player.
 void Stage::advanceCrows(Course::ViewOrigin view, bool contact, bool diving) {
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     for (size_t i = 0; i < crows.size(); ++i) {
         auto &c = crows[i];
         if (c.phase == Crow::Gone) {
@@ -3979,7 +4010,7 @@ void Stage::advanceBroozers(Course::ViewOrigin view, bool contact, bool diving) 
         if (e.contactWait) {
             continue;
         }
-        const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &bounds = playerRect(form);
         int overlap = player.y - (b.y - height);
         if (std::abs(player.x - b.x) >= bounds.halfWidth + width || overlap <= 0 ||
             player.y - bounds.y - bounds.halfHeight >= b.y) {
@@ -4060,7 +4091,7 @@ bool Stage::takeEnemyHit() {
     if (exitProtection || transform || protection || deathTicks) {
         return false;
     }
-    if (form == Form::Small) {
+    if (!largeBody(form)) {
         die();
     } else {
         pound = {};
@@ -4128,7 +4159,7 @@ void Stage::advancePumpkins(Course::ViewOrigin view, bool contact, bool diving) 
         if (!contact || p.contactWait) {
             continue;
         }
-        const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &bounds = playerRect(form);
         int overlap = player.y - (b.y - box.y - box.halfHeight);
         if (std::abs(player.x - b.x) >= bounds.halfWidth + box.halfWidth || overlap <= 0 ||
             player.y - bounds.y - bounds.halfHeight >= b.y) {
@@ -4264,7 +4295,7 @@ void Stage::landOnTurntable(const Body &before) {
 // are resolved once at load time. A ghost outside the player's zone
 // waits at its current size until the player returns.
 void Stage::advanceBalloons() {
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     for (size_t i = 0; i < balloons.size(); ++i) {
         auto &b = balloons[i];
         if (b.defeated) {
@@ -4291,7 +4322,7 @@ void Stage::advanceBalloons() {
             b.scale = std::max(0xc00, b.scale - 0x40);
             int limit = p.vy ? 0xc00 : 0x1000;
             p.vx = sign * (p.vx * sign <= limit ? p.vx * sign + 0xc0 : limit);
-            int dy = player.y - (form == Form::Small ? 0 : 8 * unit) - p.y;
+            int dy = player.y - (!largeBody(form) ? 0 : 8 * unit) - p.y;
             p.vy = std::abs(dy) < 4 * unit ? 0 : std::clamp(p.vy + (dy > 0 ? 0x40 : -0x40), -0x800, 0x800);
             p.x = std::clamp(p.x + p.vx, a.left * unit, a.right * unit);
             p.y = std::clamp(p.y + p.vy, a.top * unit, a.bottom * unit);
@@ -4326,7 +4357,7 @@ void Stage::spawnBoos(Course::ViewOrigin view) {
 }
 
 void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     int radius = 9 * unit + (box.halfWidth + box.halfHeight) / 2;
     for (auto &boo : boos) {
         if (boo.state == Boo::Emerging) {
@@ -4337,7 +4368,7 @@ void Stage::advanceBoos(Course::ViewOrigin view, bool contact) {
         if (boo.state != Boo::Active) {
             continue;
         }
-        boo.advance(player, facing, (form == Form::Small ? 8 : 16) * unit);
+        boo.advance(player, facing, (!largeBody(form) ? 8 : 16) * unit);
         int x = boo.body.x - view.x * unit, y = boo.body.y - view.y * unit;
         if (x < -88 * unit || x > 344 * unit || y < -264 * unit || y > 456 * unit) {
             boo.state = Boo::Dormant;
@@ -4440,7 +4471,7 @@ void Stage::moveBlooper(Blooper &b) {
             // Wading lowers the small player's joint from its idle
             // height. Swimming lowers it further.
             int head = 16 * unit;
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 head =
                     swimming ? 9 * unit + (player.vy > 0 ? 5 : 1) * unit / 8 : 10 * unit + (player.vx ? 0 : unit / 2);
             }
@@ -4464,9 +4495,9 @@ void Stage::moveBlooper(Blooper &b) {
 
 void Stage::advanceBloopers(Course::ViewOrigin view) {
     int left = view.x;
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     if (swimming) {
-        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+        box.y = box.halfHeight = crouchHalfHeight(form);
     }
     constexpr int radius = 8 * unit;
     advanceAndErase(bloopers, [&](Blooper &b) {
@@ -4665,9 +4696,9 @@ void SurfaceFish::aim(int step) {
 }
 
 void Stage::advanceFish(int left, int top) {
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     if (swimming) {
-        box.y = box.halfHeight = form == Form::Small ? 0x5800 : 0x8000;
+        box.y = box.halfHeight = crouchHalfHeight(form);
     }
     // Large fish have the widest reach. Reject on X before testing
     // either shape, unless a projectile can still hit this fish.
@@ -4879,9 +4910,9 @@ int Stage::beltSpeed(const Body &body) const {
 
 int Stage::height() const {
     if (crouched) {
-        return (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[1].mThirdValues[0];
+        return squatBounds(form)[1].mThirdValues[0];
     }
-    return (form == Form::Small ? 16 : 27) * Body::unit;
+    return standingBounds(form)[1].mThirdValues[0];
 }
 unsigned Stage::flags(int x, int y) const {
     x &= course->wrapMask;
@@ -5006,7 +5037,7 @@ void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
         } else if (line.cooldown) {
             --line.cooldown;
         } else if (!pendulum.grip && !player.grounded && pound.phase == GroundPound::Phase::None &&
-                   line.attach(player, (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2)) {
+                   line.attach(player, powerRecord(form).mHeight / 2)) {
             line.viewX = before.x;
             line.viewY = before.y;
             line.following = true;
@@ -5094,7 +5125,7 @@ void Stage::moveOnLedge(Controls input, bool pressed) {
     if (input.direction) {
         facing = input.direction;
     }
-    p.vy = phase == Ledge::Jump ? gravity(p.vy, input.jump) : 2 * unit;
+    p.vy = phase == Ledge::Jump ? gravity(form, p.vy, input.jump) : 2 * unit;
 }
 
 Course::HangTracks::Point Stage::hangOffset() const {
@@ -5106,7 +5137,7 @@ Course::HangTracks::Point Stage::hangOffset() const {
                                                 : (player.vx < 0   ? tracks.left
                                                    : player.vx > 0 ? tracks.right
                                                                    : tracks.wait)[t / 8];
-    int scale = form == Form::Small ? 0x1200 : 0x2000;
+    int scale = form == Form::Mini ? 0xa00 : form == Form::Small ? 0x1200 : 0x2000;
     return {scaled(offset.x, scale), scaled(offset.y, scale)};
 }
 
@@ -5248,7 +5279,7 @@ void Stage::selectBatteries(int viewX) {
 
 void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
     const auto &p = player;
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     for (auto &shot : bullets) {
         if (shot.fall) {
             shot.y += std::min(shot.fall++ * 0x300, 4 * unit);
@@ -5324,7 +5355,7 @@ void Stage::advanceBatteries(int viewX, int viewY, bool diving) {
         if (creator.aimAtPlayer) {
             // ComputeHalfHeightOffset uses the power record even while
             // crouching. Capture it once, without tracking the player.
-            y = p.y - (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2;
+            y = p.y - powerRecord(form).mHeight / 2;
         } else {
             barrageRandom.advance(); // Fixed-height spread sample.
         }
@@ -5384,7 +5415,7 @@ void Stage::advanceIronBalls(int viewX) {
         }
         return hit != 0;
     };
-    const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    const auto &box = playerRect(form);
     for (auto &ball : ironBalls) {
         auto &p = ball.body;
         if (ball.group) {
@@ -5461,7 +5492,7 @@ void Stage::advanceIronBalls(int viewX) {
         if (!door.entering && !star && !protection &&
             std::int64_t(dx) * dx + std::int64_t(dy) * dy <= std::int64_t(reach) * reach) {
             pendulum.grip = 0;
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 die();
             } else {
                 pound = {};
@@ -5522,13 +5553,16 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     constexpr bool controlled = kind == Probes::Player;
     constexpr bool flung = kind == Probes::Flung;
     constexpr bool centerFoot = kind == Probes::CenterFoot || flung;
-    const int side = (flung ? 8 : centerFoot ? 6 : 7) * unit, foot = 5 * unit;
+    const bool mini = controlled && form == Form::Mini;
+    const int side = (mini ? 3 : flung ? 8 : centerFoot ? 6 : 7) * unit, foot = (mini ? 2 : 5) * unit;
+    const int rightFoot = foot - unit;
+    const int leftSide = mini ? 4 * unit : 8 * unit;
     int height = controlled ? this->height() : 16 * unit;
-    int upper = controlled && crouched
-                    ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[2].mSecond
-                : controlled && form != Form::Small ? gPowerBoundsSetRows1256[2].mSecond
-                : controlled && swimming            ? gSwimBoundsSetRow0[2].mSecond
-                                                    : gPowerBoundsSetRow0[2].mSecond;
+    int upper = controlled && crouched          ? squatBounds(form)[2].mSecond
+                : controlled && largeBody(form) ? gPowerBoundsSetRows1256[2].mSecond
+                : mini                          ? gPowerBoundsSetRow4[2].mSecond
+                : controlled && swimming        ? gSwimBoundsSetRow0[2].mSecond
+                                                : gPowerBoundsSetRow0[2].mSecond;
     int dx = b.vx < 0 ? -1 : 1;
     // WorldObject::AdvancePosAlongAngle projects the step, preserving
     // the scalar speed for the next tick and for jump-speed selection.
@@ -5587,7 +5621,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
     }
     // The mirrored player probe ends on the first free pixel at
     // the left wall. The right edge is exclusive at subpixel precision.
-    int probe = controlled && dx < 0 ? -8 * unit : dx * side - (dx < 0);
+    int probe = controlled && dx < 0 ? -leftSide : dx * side - (dx < 0);
     // The raised pedestal has an eight-pixel clearance on both sides.
     bool pedestal = controlled && dx > 0 && course->goal && (x + 8 * unit) / tileSize * 16 == course->goal->x - 16 &&
                     (y - 4 * unit) / tileSize * 16 == course->goal->y + 16;
@@ -5629,7 +5663,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                            : roomRules.dune || course->blockCourse() ? 2
                                                                      : 1) *
                               unit &&
-                  (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid);
+                  (y & -tileSize) == (b.y & -tileSize) && (flags(x + (dx > 0 ? rightFoot : -foot), y) & solid);
     if (corner) {
         lowerWall = false;
     }
@@ -5649,7 +5683,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
         int trial = x;
         auto contact = lowerWall ? lowerFlags : upperFlags;
         int span = contact & halfTile ? tileSize / 2 : tileSize;
-        x = (edge & -span) + (dx < 0 ? span + (controlled ? 8 * unit : side) : -side - 1);
+        x = (edge & -span) + (dx < 0 ? span + (controlled ? leftSide : side) : -side - 1);
         if (pedestal) {
             x = (edge & -tileSize) - probe;
         }
@@ -5763,19 +5797,19 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                 // A sloping one-way cap has no flat top past its lip.
                 return bool(info & ((info & 0x200000) ? solid : mask));
             };
-            // The feet span nine pixels, so at least one always shares
+            // The feet span less than a tile, so one always shares
             // the centre tile. Probe only the neighbour across a seam.
             if (support(centre)) {
                 return true;
             }
             if (centre & halfTile) {
-                return support(flags(x - foot, y)) || support(flags(x + 4 * unit, y));
+                return support(flags(x - foot, y)) || support(flags(x + rightFoot, y));
             }
             int offset = x & (tileSize - 1);
             if (offset < foot) {
                 return support(flags(x - foot, y));
             }
-            return offset >= tileSize - 4 * unit && support(flags(x + 4 * unit, y));
+            return offset >= tileSize - rightFoot && support(flags(x + rightFoot, y));
         };
         if (controlled && (shape & 0x8000f000u) == 0x80003000u) {
             sinking = b.grounded = true;
@@ -5821,7 +5855,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                 int limit = std::max(2 * unit, approach - b.y + unit);
                 y = std::max(y, (approach & -unit) - limit);
             } else if (controlled && !grounded && groundTimer && !(flags(x, y) & solid) &&
-                       (flags(x + (dx > 0 ? 4 * unit : -foot), y) & solid)) {
+                       (flags(x + (dx > 0 ? rightFoot : -foot), y) & solid)) {
                 y += unit;
             }
             b.vy = controlled ? 0x2000 : 0;
@@ -5911,7 +5945,7 @@ template <Stage::Probes kind, typename Actor> bool Stage::move(Actor &b) {
                 strike(probe, top, info);
                 // A wide underside contact can break both plain bricks
                 // at a seam. A question block still gets only one strike.
-                if (form != Form::Small && (info & (brick | 63)) == brick) {
+                if (largeBody(form) && (info & (brick | 63)) == brick) {
                     for (int side : {x - 2 * unit, x + unit}) {
                         if ((side & -tileSize) != (probe & -tileSize)) {
                             auto adjacent = flags(side, top);
@@ -6260,7 +6294,7 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
         (floor && (flags(p.x, p.y - bodyHeight) & solid))) {
         die();
     } else if (hurt && !star && !protection) {
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -6341,7 +6375,7 @@ void Stage::advanceSkewers(Course::ViewOrigin view, bool contact) {
         group.age[i] += (running >> i) & 1;
     }
     bool hit = false;
-    auto &body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto &body = playerRect(form);
     for (size_t i = group.first; i < spawns.size() && group.count < group.tips.size(); ++i) {
         const auto &spawn = spawns[i];
         if (!mixed && spawn.axis > end + margin) {
@@ -6367,7 +6401,7 @@ void Stage::advanceSkewers(Course::ViewOrigin view, bool contact) {
         }
     }
     if (hit && !protection && !exitProtection && !transform && !star) {
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -6793,7 +6827,7 @@ void Stage::advanceChainChomps(Course::ViewOrigin view, const Body &before, bool
 
 void Stage::advanceScatterCoins() {
     if (!scatterCoins.empty()) {
-        auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+        auto bounds = standingBounds(form);
         advanceAndErase(scatterCoins, [&](ScatterCoin &coin) {
             auto &b = coin.body;
             if ((coin.landings || b.vy >= 0) && touchesCoin(player, b, bounds)) {
@@ -6821,7 +6855,7 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
     auto &p = player;
     auto hurt = [&] {
         if (!protection && !exitProtection && !transform && !deathTicks) {
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 die();
             } else {
                 pound = {};
@@ -6834,7 +6868,7 @@ void Stage::advanceWhomps(int viewX, const Body &before, bool diving) {
     auto contact = [&](Whomp &w, int x, int floor, bool large, bool left) {
         // Battan resolves the previous frame's contacts before moving.
         int feet = floor + w.offset;
-        auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        auto &bounds = playerRect(form);
         if (w.solid()) {
             int centre = x + (large ? (left ? -28 : 28) * unit : 0);
             int width = (large ? 48 * unit : 14 * whompScale) + bounds.halfWidth;
@@ -7026,7 +7060,7 @@ void Stage::advanceBones(int viewY, bool diving) {
             }
         } else if (!protection && !exitProtection) {
             pound = {};
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 die();
             } else {
                 changeForm(Form::Small);
@@ -7389,7 +7423,12 @@ void Stage::advanceLaunchers(int oldX, int oldY) {
         } else if (std::abs(dx) < 17 * unit && p.vy < 0 && oldY - height() >= bottom && p.y - height() <= bottom) {
             p.y = bottom + height();
             p.vy = 0;
-        } else if (p.y > top + 4 * unit && p.y - (form == Form::Small ? 11 : 19) * unit < bottom &&
+        } else if (p.y > top + 4 * unit &&
+                   p.y - (form == Form::Mini    ? 6
+                          : form == Form::Small ? 11
+                                                : 19) *
+                               unit <
+                       bottom &&
                    std::abs(oldX - center) >= 20 * unit) {
             p.x = center + (dx < 0 ? -20 : 20) * unit;
             p.vx = 0;
@@ -11144,7 +11183,7 @@ void Stage::advanceSnake(const Body &before, const Course::SnakePath &path, Snak
         }
     }
     auto &p = player;
-    auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto box = playerRect(form);
     int half = box.halfWidth;
     int h = height();
     // The mover bounds suppress horizontal attachment. A player
@@ -11322,7 +11361,7 @@ void Stage::advanceShiftingLift(const Body &before, bool diving) {
         }
         lift.started = true;
     } else {
-        int height = form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight;
+        int height = powerRecord(form).mHeight;
         int head = p.y - height - unit;
         bool ceiling = d >= 0 && ((flags(p.x - 5 * unit, head) | flags(p.x + 5 * unit, head)) & solid);
         int side = p.x + (offset < 0 ? -8 : 8) * unit;
@@ -12178,7 +12217,7 @@ void Stage::advanceSwings(const Body &before, Controls input) {
             // LineRider::TryAttachToStraightLine probes both ends of
             // the player every eight pixels along the rotated rod.
             int reach = at.length() + 8, length = (reach + 13) * unit;
-            int half = (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2;
+            int half = powerRecord(form).mHeight / 2;
             bool held = s.occupied && line.grip;
             if (!line.grip && !line.cooldown && !p.grounded && pound.phase == GroundPound::Phase::None &&
                 std::abs(p.x - s.x) <= (reach + 4) * unit) {
@@ -12387,10 +12426,10 @@ void Stage::advanceThwomps(int viewX) {
                 }
                 break;
         }
-        auto box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        auto box = playerRect(form);
         if (!star && !protection && std::abs(p.x - x) < box.halfWidth + (at.big ? 24 : 13) * unit &&
             std::abs(p.y - box.y - t.y + (at.big ? 35 : 18) * unit) < box.halfHeight + (at.big ? 29 : 15) * unit) {
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 die();
             } else {
                 pound = {};
@@ -12553,10 +12592,10 @@ static int thrownSpeed(int speed, int playerSpeed) {
 Body Stage::carriedBody(int direction, unsigned distance) const {
     if (!course->playerHands) {
         // Synthetic rooms can run without character animation data.
-        return {(player.x + direction * 14 * unit) & course->wrapMask, player.y - (form == Form::Small ? 4 : 12) * unit};
+        return {(player.x + direction * 14 * unit) & course->wrapMask, player.y - (!largeBody(form) ? 4 : 12) * unit};
     }
     const auto &offset = carry.key(course->playerHands->clips, distance, player.vx != 0);
-    const auto &power = form == Form::Small ? gPowerRecordRow0 : gPowerRecordRows1256;
+    const auto &power = powerRecord(form);
     int scale = scaled(power.mScale, playerModelScale);
     int dx = scaled(offset.x, scaled(scale, power.mDrawScaleXZFactor));
     int dy = scaled(offset.y, scaled(scale, power.mDrawScaleYFactor));
@@ -12609,7 +12648,7 @@ void Stage::advanceJumpBoard(Controls input) {
         p.grounded = false;
         pound = {};
     } else if (course->graveyard()) {
-        const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &box = playerRect(form);
         if (!carryingShell && !boardMotion.carried && !boardMotion.landingsLeft && input.run && pound.phase == GroundPound::Phase::None &&
             std::abs(p.x - board.x) < box.halfWidth + 8 * unit &&
             std::abs(p.y - box.y - board.y + 12 * unit) < box.halfHeight + 12 * unit) {
@@ -12656,7 +12695,8 @@ void Stage::bounceFromEnemy() {
     startFall = false;
     groundTimer = 0;
     jumping = false;
-    player.vy = -(stats.mJumpSpeed + stompJumpAdd);
+    int speed = stats.mJumpSpeed + stompJumpAdd;
+    player.vy = form == Form::Mini ? -scaled(speed, 0xd00) : -speed;
     player.grounded = false;
 }
 
@@ -12867,7 +12907,7 @@ void Stage::advanceLava(Course::ViewOrigin view) {
         bubble.advance(surface, bubbleRandom);
         if (!bubble.wait && !star && !protection && std::abs(p.x - bubble.origin.x * unit) < 14 * unit &&
             p.y > bubble.y - 16 * unit && p.y - height() < bubble.y) {
-            if (form == Form::Small) {
+            if (!largeBody(form)) {
                 die();
             } else {
                 pound = {};
@@ -13839,10 +13879,11 @@ void Stage::addCoin() {
 
 void Stage::collectCoins(int contactX, int contactY) {
     auto &p = player;
-    const auto &contacts = crouched              ? (form == Form::Small ? squatContacts : bigSquatContacts)
-                           : form != Form::Small ? largeContacts
-                           : swimming            ? swimContacts
-                                                 : smallContacts;
+    const auto &contacts = form == Form::Mini ? (crouched ? miniSquatContacts : miniContacts)
+                           : crouched         ? (form == Form::Small ? squatContacts : bigSquatContacts)
+                           : largeBody(form)  ? largeContacts
+                           : swimming         ? swimContacts
+                                              : smallContacts;
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
@@ -13861,8 +13902,11 @@ void Stage::collectCoins(int contactX, int contactY) {
         // A sprite's right boundary is inclusive. At a shared seam
         // the mirrored side probe can collect the coin on its left too.
         if (!touch && cx - 9 * unit == (at.column + 1) * tileSize) {
-            touch = hit(at.column, (cy - 4 * unit) >> 16) ||
-                    hit(at.column, (cy - (form == Form::Small ? 11 : 19) * unit) >> 16);
+            touch = hit(at.column, (cy - 4 * unit) >> 16) || hit(at.column, (cy - (form == Form::Mini    ? 6
+                                                                                   : form == Form::Small ? 11
+                                                                                                         : 19) *
+                                                                                      unit) >>
+                                                                                16);
         }
         for (auto cells = contacts[local]; !touch && cells; cells >>= 4) {
             touch = hit((cx >> 16) + int(cells & 3) - 2, (cy >> 16) - int((cells >> 2) & 3));
@@ -13921,7 +13965,7 @@ void Stage::strike(int x, int y, unsigned info) {
             if (!isBrick) {
                 return;
             }
-            if (form != Form::Small) {
+            if (largeBody(form)) {
                 replace(x, y, 0);
                 // The break creates a one-tick bump before the loose
                 // coin above it starts its ordinary rise animation.
@@ -13959,8 +14003,11 @@ void Stage::strike(int x, int y, unsigned info) {
             }
             reward = Reward::Boo;
             break;
+        case CONTENT_TINY:
+            reward = Reward::Mini;
+            break;
         case CONTENT_MUSHROOM:
-            reward = form == Form::Small ? Reward::Mushroom : Reward::Flower;
+            reward = !largeBody(form) ? Reward::Mushroom : Reward::Flower;
             break;
         case CONTENT_PROJECTILE:
             reward = Reward::Flower;
@@ -14405,7 +14452,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
 
         // Flying Koopas retain the original collider. A small player
         // can pass below it until the twelve-pixel body reaches the shell.
-        const auto &body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &body = playerRect(form);
         int width = k.flying() ? body.halfWidth : 6 * unit;
         int reach = k.flying() ? 2 * body.halfHeight : height() - unit;
         int top = b.y - box.y - box.halfHeight;
@@ -14468,7 +14515,7 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer, bool run) {
                 afterStomp = true;
                 p.vy = -(stats.mJumpSpeed + stompJumpAdd);
             }
-        } else if (form == Form::Small) {
+        } else if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -14499,13 +14546,13 @@ void Stage::updateRing() {
         return;
     }
     if (ring.rewardDelay && !--ring.rewardDelay) {
-        auto reward = form == Form::Small ? Reward::Mushroom : form == Form::Super ? Reward::Flower : Reward::Life;
+        auto reward = !largeBody(form) ? Reward::Mushroom : form == Form::Super ? Reward::Flower : Reward::Life;
         items.push_back({{p.x, (viewOrigin().y + 2) * unit}, reward, 0, riseFrames + 1});
     }
     if (!ring.active() || ++ring.age > Ring::duration || ring.collected == 0xff) {
         return;
     }
-    auto bounds = form == Form::Small ? gPowerBoundsSetRow0 : gPowerBoundsSetRows1256;
+    auto bounds = standingBounds(form);
     for (unsigned i = 0; i < group.coins.size(); ++i) {
         unsigned bit = 1u << i;
         auto coin = group.coins[i];
@@ -14551,9 +14598,17 @@ void Stage::changeForm(Form target) {
 
 float Stage::verticalScale() const {
     if (!transform) {
-        return 1;
+        return form == Form::Mini ? 10.f / 18 : 1.f;
     }
-    unsigned kind = form == Form::Small ? 1 : previous == Form::Small ? 0 : 6;
+    // SlotPlayer selects one of seven transformation curves.
+    unsigned kind = form == Form::Mini        ? (previous == Form::Small ? 3 : 5)
+                    : form == Form::Small     ? (previous == Form::Mini ? 2 : 1)
+                    : previous == Form::Mini  ? 4
+                    : previous == Form::Small ? 0
+                                              : 6;
+    if (form == Form::Mini) {
+        return float(gPowerChangeScaleRows[kind][6 - transform / 6]) / 0x1200;
+    }
     int step = 6 - transform / 6;
     return float(gPowerChangeScaleRows[kind][step]) / (form == Form::Small ? 0x1000 : 0x2000);
 }
@@ -14578,8 +14633,9 @@ Body Bump::pose() const {
 // SubScreenPanel counts each box state down through zero. Keep the reserve
 // independent of the presentation so keyboard and touch can use one action.
 void Stage::storePower(Reward power) {
-    // StorePowerIfStoredAllows for the two supported stock powers.
-    if (reserveBox.power == Reward::None || (reserveBox.power == Reward::Mushroom && power == Reward::Flower)) {
+    // StorePowerIfStoredAllows for the supported stock powers.
+    if (reserveBox.power == Reward::None || (reserveBox.power == Reward::Mushroom && power == Reward::Flower) ||
+        (power == Reward::Mini && reserveBox.power != Reward::Mini)) {
         reserveBox = {power, reserveStore};
     }
 }
@@ -14646,7 +14702,7 @@ void Stage::advanceDrop(Item &item) {
             item.motion = Motion::Active;
             item.age = 0;
             b.vy = 0;
-            if (item.kind == Reward::Mushroom) {
+            if (item.kind == Reward::Mushroom || item.kind == Reward::Mini) {
                 b.vx = gContentVelocityXBySide[0];
             }
         }
@@ -14677,7 +14733,7 @@ void Stage::updateRewards() {
         bool stock = item.motion != Item::Motion::Standard;
         bool contact = false;
         if (stock && item.motion != Item::Motion::Hover && item.rise <= 8 * unit) {
-            const auto &bounds = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+            const auto &bounds = playerRect(form);
             contact = course->horizontalDistance(b.x - p.x) < bounds.halfWidth + 7 * unit &&
                       std::abs((p.y - bounds.halfHeight) - (b.y - 8 * unit)) < bounds.halfHeight + 8 * unit;
         }
@@ -14744,8 +14800,15 @@ void Stage::updateRewards() {
             return false;
         }
         switch (item.kind) {
+            case Reward::Mini:
+                if (form == Form::Mini) {
+                    storePower(item.kind);
+                } else {
+                    requested = Form::Mini;
+                }
+                break;
             case Reward::Mushroom:
-                if (form == Form::Small) {
+                if (!largeBody(form)) {
                     requested = Form::Super;
                     if (item.flung) {
                         growthDelay = 3;
@@ -14914,7 +14977,7 @@ void Stage::updateStarCoins() {
     using Phase = StarCoin::Phase;
     // RefreshColliderFromPowerTable uses the object contact rectangle.
     // The taller head probe is for solid tiles. Hip attacks lower the box.
-    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto body = playerRect(form);
     if (pound.phase != GroundPound::Phase::None) {
         body.y = body.halfHeight = form == Form::Small ? 0x5800 : body.halfHeight / 2;
     }
@@ -15049,7 +15112,7 @@ void Stage::landPound() {
     // Hit the supporting tiles once, including a seam between two bricks.
     // Only plain, empty bricks may be removed by a powered dive.
     auto &p = player;
-    if (form != Form::Small) {
+    if (largeBody(form)) {
         bool broken = false;
         for (int x : {p.x - 5 * unit, p.x + 4 * unit}) {
             if (flags(x, p.y) == brick) {
@@ -15076,7 +15139,7 @@ void Stage::stopAtGoalBlocker() {
     const auto &pole = *course->goal;
     int x = player.x - pole.x * unit;
     int y = (pole.y + 16) * unit - player.y;
-    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto body = playerRect(form);
     if (std::abs(x - box.x) <= box.halfWidth + body.halfWidth && y + height() >= box.y - box.halfHeight &&
         y <= box.y + box.halfHeight) {
         player.x = (pole.x + 2) * unit;
@@ -15093,7 +15156,7 @@ bool Stage::tryGoal() {
     }
     // Convert the two DS colliders from positive Y up to course space.
     int y = (pole.y + 16) * unit - player.y;
-    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto body = playerRect(form);
     auto touches = [&](ContactBox c) {
         return std::abs(x - c.x) <= c.halfWidth + body.halfWidth && y + height() >= c.y - c.halfHeight &&
                y <= c.y + c.halfHeight;
@@ -15145,7 +15208,7 @@ void Stage::advanceGoal(Controls input) {
                 // last movement and clock update.
                 remaining = std::max(0, remaining - timerStep);
                 p.vx = accelerate(p.vx, input, false, flat, 0);
-                p.vy = gravity(p.vy, input.jump);
+                p.vy = gravity(form, p.vy, input.jump);
                 p.x += p.vx;
                 p.y += p.vy;
                 if (p.y >= (pole.y + 16) * unit) {
@@ -15272,7 +15335,7 @@ bool Stage::checkpointSide() const {
     auto mark = *course->checkpoint;
     // FindNearest compares the object centre, with Y increasing upwards
     // in the cartridge. Keep the equality on the non-negative side.
-    auto body = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto body = playerRect(form);
     return mark.vertical ? player.y - body.y > mark.line * unit : player.x + body.x < mark.line * unit;
 }
 
@@ -15293,7 +15356,7 @@ void Stage::advanceCheckpoint() {
     } else if (flag.frame <= FlagFlight::follow) {
         auto view = viewOrigin();
         flag.x = player.x - (view.x + 16) * unit;
-        flag.y = player.y - (view.y + (form == Form::Small ? 24 : 35)) * unit;
+        flag.y = player.y - (view.y + (!largeBody(form) ? 24 : 35)) * unit;
         if (flag.frame == FlagFlight::follow) {
             // Project the progress marker onto the lower edge of the
             // single gameplay view. The DS continues onto the other LCD.
@@ -15527,7 +15590,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             fall();
             if (b.frame == 1) {
                 p.x += p.vx;
-                p.y += gravity(p.vy, held);
+                p.y += gravity(form, p.vy, held);
                 p.vx = p.vy = 0;
             } else if (b.frame == KOOPA_JR_PLAYER_RELEASE_FRAMES - 1) {
                 // AdvanceHurtAfterStomp releases the player over the shell.
@@ -15609,7 +15672,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
         }
         return true;
     });
-    auto rect = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+    auto rect = playerRect(form);
     if (b.phase == B::Defeat || !hit(p.x, p.y - rect.y, rect.halfWidth, rect.halfHeight)) {
         return;
     }
@@ -15645,7 +15708,7 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
             b.start(B::Hurt);
         }
     } else if (b.phase != B::Stunned && !protection && !star) {
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -15982,11 +16045,11 @@ void Stage::step(Controls input) {
     // AdvanceEShockThenDamage pauses other actors one step after
     // contact. The course timer continues throughout the shock.
     if (net.shock) {
-        ticks += net.shock == (form == Form::Small ? 30u : 60u);
+        ticks += net.shock == (!largeBody(form) ? 30u : 60u);
         if (!--net.shock) {
             // Ground movement runs once as control returns, just before
             // the death pose or power-down takes over.
-            int vx = accelerate(0, input, false, flat, 0), vy = gravity(0, input.jump);
+            int vx = accelerate(0, input, false, flat, 0), vy = gravity(form, 0, input.jump);
             player.x += vx;
             player.y += vy;
             hitHazard();
@@ -16071,7 +16134,7 @@ void Stage::step(Controls input) {
             // Only the grounded part stops the level clock.
             auto before = p;
             if (!p.grounded || course->tiltPlatform || course->stoneArena()) {
-                p.vy = gravity(p.vy, false);
+                p.vy = gravity(form, p.vy, false);
                 move<Probes::Player>(p);
                 if (course->tiltPlatform) {
                     advanceTilt(before);
@@ -16106,7 +16169,7 @@ void Stage::step(Controls input) {
     }
     if (transit.rising) {
         // AdvanceRiseUntilFalling ignores steering and jump release.
-        p.vy = gravity(p.vy, true);
+        p.vy = gravity(form, p.vy, true);
         p.x += p.vx;
         p.y += p.vy;
         transit.rising = p.vy <= 0;
@@ -16149,7 +16212,7 @@ void Stage::step(Controls input) {
     auto old = viewOrigin();
     if (!plantShots.empty()) {
         // Diagonal projectiles test the player before this tick's movement.
-        const auto &box = form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &box = playerRect(form);
         if (advancePlantShots(old, box.halfWidth, box.halfHeight)) {
             return;
         }
@@ -16205,7 +16268,7 @@ void Stage::step(Controls input) {
     bool dropping = slideDrop != 0;
     // The swim and paddle poses halve the usual centre offset. Use
     // the preceding pose to test the surface before changing handlers.
-    int centre = (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) >> (swimming ? 2 : 1);
+    int centre = powerRecord(form).mHeight >> (swimming ? 2 : 1);
     bool submerged = course->underwater || (course->water && p.y - centre >= course->water->level * unit - waterRise);
     bool surfacing = swimming && !submerged && p.vy <= 0;
     if (!submerged) {
@@ -16250,7 +16313,7 @@ void Stage::step(Controls input) {
         // Probe pipe entrances first. Once inside a low passage the
         // standing side and head probes must clear before rising.
         if (crouched && input.vertical <= 0) {
-            int top = p.y - (form == Form::Small ? 16 : 27) * unit;
+            int top = p.y - standingBounds(form)[1].mThirdValues[0];
             if (!((flags(p.x - 7 * unit, top) | flags(p.x + 7 * unit, top)) & solid)) {
                 crouched = false;
             }
@@ -16293,7 +16356,7 @@ void Stage::step(Controls input) {
         } else if (jumpBoard.timer >= 14) {
             p.vy = 0;
         } else {
-            p.vy = gravity(jumpBoard.timer == 3 ? 0 : p.vy, false);
+            p.vy = gravity(form, jumpBoard.timer == 3 ? 0 : p.vy, false);
         }
     } else if (hanging) {
         // SlotPlayer::AdvanceMonkey starts with a stationary grip. A
@@ -16318,20 +16381,20 @@ void Stage::step(Controls input) {
         }
     } else if (surfacing) {
         alwaysRise = true;
-        p.vy = gravity(-stats.mJumpSpeedFlagClear, true);
+        p.vy = gravity(form, -stats.mJumpSpeedFlagClear, true);
         p.vx = accelerate(p.vx, input, false, flat);
         jumping = true;
     } else if (dropping) {
         if (slideDrop > 1) {
             --slideDrop;
         } else {
-            p.vy = gravity(p.vy, false);
+            p.vy = gravity(form, p.vy, false);
         }
     } else if (crouched && p.grounded && !pressed) {
         // AdvanceSquat coasts toward rest, including ice friction.
         bool ice = (flags(p.x, p.y) & 0xf000) == 0x1000;
         p.vx = accelerate(p.vx, {}, true, flat, 0, false, false, ice);
-        p.vy = gravity(p.vy, false);
+        p.vy = gravity(form, p.vy, false);
         skidding = false;
     } else if (slipping && p.grounded) {
         int target = floorShape == flat ? 0 : (slopeSteps[floorShape].sine < 0 ? 4 : -4) * unit;
@@ -16339,7 +16402,7 @@ void Stage::step(Controls input) {
                                        : gNotUphillInputSpeedPerCallTable[gSlopeClassByShape[floorShape]];
         p.vx = slideBoost ? target : p.vx + std::clamp(target - p.vx, -delta, delta);
         slideBoost = false;
-        p.vy = gravity(p.vy, false);
+        p.vy = gravity(form, p.vy, false);
     } else if (spinning) {
         advanceSpin(input);
     } else if (sinking && !pounding && !guided) {
@@ -16371,7 +16434,7 @@ void Stage::step(Controls input) {
             p.vx = facing * stats.mWallJumpMoveSpeed;
             p.vy = -0x3800;
         }
-        p.vy = gravity(p.vy, input.jump);
+        p.vy = gravity(form, p.vy, input.jump);
     } else if (!controlled && !pounding) {
         if (skidding && (!p.grounded || !input.direction || input.direction * p.vx >= 0)) {
             if (p.vx) {
@@ -16430,6 +16493,11 @@ void Stage::step(Controls input) {
             jumping = true;
             int launch =
                 stats.mJumpSpeed + (speed >= stats.mRunSpeed ? 0x480 : gJumpSpeedAddBySpeedRow[(speed >> 11) & 15]);
+            // SlotPlayer::ComputeContactJumpSpeed scales the entire
+            // launch, including the running bonus, before takeoff.
+            if (form == Form::Mini) {
+                launch = scaled(launch, 0xd00);
+            }
             p.vy = jumpStage == SLOT_PLAYER_JUMP_STAGE_THIRD ? -scaled(launch, tripleJumpScale) : -launch;
             p.vx += liftSpeed;
             if (ropeJump) {
@@ -16514,7 +16582,7 @@ void Stage::step(Controls input) {
             springRise &= p.vy < -0x1800;
             // A breach or jump board selects rise bands even after release.
             alwaysRise &= p.vy < 0;
-            p.vy = gravity(p.vy, alwaysRise || (input.jump && !springRise));
+            p.vy = gravity(form, p.vy, alwaysRise || (input.jump && !springRise));
         }
     }
     // The surface drift stops on takeoff, but the speed cap
@@ -16598,7 +16666,7 @@ void Stage::step(Controls input) {
     // follows floor resolution, including the two side foot sensors.
     if (p.grounded && roomRules.spikeFloor && !star && !protection && !exitProtection &&
         (flags(p.x - 5 * unit, p.y) == 0x10010002 || flags(p.x + 4 * unit, p.y) == 0x10010002)) {
-        if (form == Form::Small) {
+        if (!largeBody(form)) {
             die();
         } else {
             pound = {};
@@ -16707,8 +16775,11 @@ void Stage::step(Controls input) {
             bool shortDrop = flags(p.x, p.y + 2 * tileSize) & solid;
             bool contact =
                 before.vx * input.direction > 0 && (before.x + before.vx != p.x || (roomRules.battery && !p.vx));
-            int upperProbe = crouched ? (form == Form::Small ? gSquatBoundsSetRow0 : gSquatBoundsSetRows1256)[2].mSecond
-                             : roomRules.insetProbes ? (form == Form::Small ? 11 : 19) * unit
+            int upperProbe = crouched                ? squatBounds(form)[2].mSecond
+                             : roomRules.insetProbes ? (form == Form::Mini    ? 6
+                                                        : form == Form::Small ? 11
+                                                                              : 19) *
+                                                           unit
                                                      : height();
             if ((!shortDrop || contact) && (flags(probe, p.y - 4 * unit) & flags(probe, p.y - upperProbe) & solid)) {
                 p.vx = 0;
@@ -17271,7 +17342,7 @@ void Stage::step(Controls input) {
         }
     }
     if (const unsigned contacts = roomRules.contacts) {
-        const auto &box = crouched || form == Form::Small ? gPowerBoundsRectRow0 : gPowerBoundsRectRows1256;
+        const auto &box = crouched && largeBody(form) ? gPowerBoundsRectRow0 : playerRect(form);
         if (contacts & EruptionContact) {
             advanceEruption(old, box.halfWidth, box.halfHeight, diving);
             if (deathTicks || transform) {
@@ -17385,8 +17456,8 @@ void Stage::step(Controls input) {
         int contactX = idle ? previousX : e.x;
         int contactY = idle ? previousY : e.y;
         int top = contactY - box.y - box.halfHeight;
-        int width = roomRules.opening && form == Form::Small ? gPowerBoundsRectRow0.halfWidth
-                                                             : gPowerBoundsRectRows1256.halfWidth;
+        int width =
+            (roomRules.opening || form == Form::Mini) ? playerRect(form).halfWidth : gPowerBoundsRectRows1256.halfWidth;
         if (course->horizontalDistance(contactX + box.x - p.x) >= width + box.halfWidth || p.y <= top ||
             p.y - contactY >= height() - unit) {
             return false;
@@ -17409,8 +17480,11 @@ void Stage::step(Controls input) {
         // even while rising. The collider stores half the overlap.
         int overlap = p.y - top;
         if (!p.grounded && overlap / 2 > 0 && overlap < gStompReachLimits[p.vy >= 0 || afterStomp][e.hopping ? 3 : 0]) {
-            scoreStomp();
             bounceFromEnemy();
+            if (form == Form::Mini) {
+                return false;
+            }
+            scoreStomp();
             if (e.winged) {
                 e.winged = false;
                 e.turn = 0;
@@ -17423,7 +17497,7 @@ void Stage::step(Controls input) {
             return false;
         }
         pound = {};
-        if (form != Form::Small) {
+        if (largeBody(form)) {
             changeForm(Form::Small);
             if (roomRules.opening) {
                 protection = SLOT_PLAYER_POWER_LOSS_INVULNERABLE;

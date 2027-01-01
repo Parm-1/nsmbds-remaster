@@ -91,7 +91,7 @@ The exit report's `star_mask` and `star_coins` describe this attempt. `total_sta
 | 7-5 | 7-6 | World 7-A (`7-8`) |
 | 7-6 | Back to 7-4 | 7-7 |
 
-The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. The animated map, Toad House gates and Mini Mario branches remain incomplete. Some secret flags still need playable routes.
+The [map code](../../src/ov008/world_map.cpp) focuses on a node when a path opens. The [build script](port.py) reads both focus indices for every course in the [map tables](../../src/ov008/world_map_scene.cpp). The port uses that focus as the next destination. For a pipe it follows the connection to the course beside the other end. A cannon reads the world number from its actor. The 192-byte lookup table adds no per-frame map traversal. The build checks the destinations against the ungated paths revealed by the map tables. The [Mini Mario castle exits](#mini-mario-castle-exits) use the alternate destination. The animated map and Toad House gates remain incomplete. Some secret flags still need playable routes.
 
 [Live play](course_session.hpp) retains the validated cartridge in memory and prepares the next course on Enter. Its reachable rooms and actor poses stay resident for pipe and door transfers. During a course change, the simulation restores the old cells and the renderer replaces the model bank. The player resets the frame deadline after loading. Timed replays still prepare the specified course chain up front and release the cartridge before timing.
 
@@ -212,11 +212,29 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Some shell contacts, Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Some shell contacts, Piranha Plant variants, other enemies and objects, Mini pipes, Mega Mario, the other reserve powers, special and path-based pipes, fireworks, map animation, later progression, the full score and inventory displays, audio, DS save compatibility and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+
+### Mini Mario castle exits
+
+Finish World 2 Castle in Mini form to open **4-1**. Finish World 5 Castle in Mini form to open **7-1**. Other forms open **3-1** and **6-1** respectively. Press Enter after the clear to travel, or M to inspect the destination. The selector remembers both exits if you clear the same castle both ways.
+
+* **World 2 Castle** — Start with `--play --course 2-9`. In the second room, swing the chain back and forth to land above the low passage. Hit the right question block and collect the blue mushroom. A normal jump on the boss bounces you away. Ground pound the exposed head twice, then take the key.
+* **World 5 Castle** — If you have a Mini Mushroom in reserve, press R during the fight and catch it before the clear. The cartridge test starts with a stored mushroom and releases it on update 4,801. It checks the destination after serializing and reloading progress.
+
+The 6,151-update [World 2 replay](mini_castle.hpp) starts in Small form. It uses ordinary controls and collects the mushroom in the castle. Run the replay and check both exits with a matching USA cartridge.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route mini-castle
+build/linux/course/g3_course_selector_tests "$rom"
+build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-mini-castle "$rom" --scale 4 --compact
+```
+
+The build reads Mini movement and collision tables from the decompilation. [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp) supplies both castle destinations. The port uses its existing clear flags and 124-byte progress record. Older builds cannot load a record while Mini is active or stored. Mini pipes, water running and some enemy interactions remain incomplete.
 
 ### Reserve items
 
-Collect a mushroom while Super or Fire, or a Fire Flower while already Fire, to store the spare. A Fire Flower replaces a stored mushroom. A mushroom leaves the stored flower in place. The reserve survives damage and travels with you to the next course. Home restores the reserve you had when you entered this course.
+Collect a mushroom while Super or Fire, or a Fire Flower while already Fire, to store the spare. A Fire Flower replaces a stored regular mushroom. Collecting a second Mini Mushroom in Mini form stores it, replacing a regular mushroom or flower. A mushroom leaves the stored flower in place. The reserve survives damage and travels with you to the next course. Home restores the reserve you had when you entered this course.
 
 The Linux gameplay view shows the stored item between the counters. **Press R** after the 22-update storage animation to release it. After 35 updates the item appears above the player. It follows you during its opening animation, then falls straight down. Stay underneath to catch it or step aside to let it land. A released mushroom moves across the ground and a Fire Flower stays put. The slot can fill again if you catch a power you already have.
 
@@ -2329,7 +2347,7 @@ Super Mario ducks to clear the low passage and reaches the door 18 ticks later. 
 
 The [native encounter](petey.cpp) uses the [BossPackun](../../src/ov015/boss_packun.cpp) flight and dive tables, 90 damage threshold and three recovery windows. A stomp deals 30 damage, a ground pound 60 and a fireball 10. [KoopaJrDemo](../../src/ov040/koopa_jr_demo.cpp) supplies the trigger and wall sequence. The loader pairs the demo and boss events with the arena zone and key marker. [Models](models.cpp) reads the body and head tracks once from the ROM. Collision stays in fixed point even when the renderer skips a frame. Vulkan rotates the shared mesh for the current heading.
 
-The tested path uses normal stomps. The room-local random stream, sloping contact surfaces, clip transitions, damage flashes and cutscenes can differ from DS play. The native camera keeps the ice visible in the original 4:3 view. Petey can extend above the top during flight. The Mini Mario exit, other power-up paths and a frame-by-frame DS comparison remain open.
+The tested path uses normal stomps. The room-local random stream, sloping contact surfaces, clip transitions, damage flashes and cutscenes can differ from DS play. The native camera keeps the ice visible in the original 4:3 view. Petey can extend above the top during flight. A separate [Mini Mushroom test](#mini-mario-castle-exits) opens World 7. Further power-up paths and a frame-by-frame DS comparison remain open.
 
 ### World 5 Castle conveyors
 
@@ -2384,7 +2402,7 @@ The [ice-fields replay](snail.cpp) clears in 3,678 updates with three Star Coins
 
 The [pickup filter](course.hpp) records one bit per eight columns on each tile row. The simulation skips the detailed contact test when the player's feet are outside every possible pickup row. The filter costs 2 KiB per loaded room. Tile edits can add candidates immediately, and a removed coin can leave a harmless extra check.
 
-The secret flag remains unverified. The native player currently supports Small, Super and Fire forms. The Vulkan checks compare incremental and full redraws within the port. DS timing and pixel accuracy still need reference checks.
+The secret flag remains unverified. The native player supports Small, Super, Fire and Mini forms. The Vulkan checks compare incremental and full redraws within the port. DS timing and pixel accuracy still need reference checks.
 
 ### World 5-C brick bridge
 
@@ -2681,7 +2699,7 @@ The replay reaches the checkpoint, collects nine coins and clears without dying.
 
 ### World 5-1 snow
 
-Press Enter after the World 3 Castle key and time bonus or start at 5-1. The normal path follows [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp). Reaching World 4 via the Mini Mario exit is a separate path.
+Press Enter after the World 3 Castle key and time bonus or start at 5-1. The normal path follows [ComputeNextWorldIndex](../../src/ov008/world_map_scene.cpp). For World 4, finish [World 2 Castle in Mini form](#mini-mario-castle-exits).
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --course 5-1
