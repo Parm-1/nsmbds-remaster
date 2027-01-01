@@ -2227,20 +2227,21 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         }
     }
     if (hasRide) {
+        // The 45-degree facing is fixed. Bake it before fitting the
+        // entire Wiggler behind the riders in the actor depth buffer.
+        size_t firstVertex = cache.vertices.size();
         pathWiggler = std::make_unique<PathWigglerPoses>();
         Model head(gpu, cart.file(FILE_ENEMY_T_HEAD_NSBMD), 0, 0x52000, 0x17000);
         constexpr unsigned parents[]{0, 0};
         auto clip = Resource{cart.file(FILE_ENEMY_T_HANACHAN_HEAD_NSBCA)}.at(20).item(0);
         for (unsigned blink = 0; blink < 2; ++blink) {
-            bakeClip(pathWiggler->head[blink], clip, Pose::View::Front, parents, true, [&](Pose &p) {
+            bakeClip(pathWiggler->head[blink], clip, Pose::View::Walker, parents, true, [&](Pose &p) {
                 head.shape(p, 0, 0, 6);
                 head.shape(p, 0, 1, blink ? 4 : 1);
                 head.shape(p, 1, 3, 9);
                 head.shape(p, 1, 2, 5);
                 head.shape(p, 0, 4, 0);
-                auto a = cache.append(p, 1.25f);
-                a.yaw = true;
-                return a;
+                return cache.append(p, 1.25f);
             });
         }
         // The four body files share their TEX0 bank. Their billboards face
@@ -2264,6 +2265,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             model.shape(p, 0, 2, 3);
             model.shape(p, 0, 1, 2);
             pathWiggler->body[i] = cache.append(p, i % 2 ? 1.f : 1.1875f);
+        }
+        for (auto &v : std::span(cache.vertices).subspan(firstVertex)) {
+            v.position[2] *= 1.f / 16;
         }
     }
     if (hasWiggler) {
@@ -6345,10 +6349,7 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             auto &actor = visible.emplace_back(
                 i ? pathWiggler->body[PathWiggler::kind(i) - 1]
                   : pathWiggler->head[(blink >= 6 && blink < 16) || (blink >= 24 && blink < 34)][w.age / 2 % 25]);
-            actor.anchor = {x, floor - w.height(i) / float(Body::unit), 1, 0.65f + 0.002f * i};
-            if (!i) {
-                actor.turn = fixedTurn(0x2000);
-            }
+            actor.anchor = {x, floor - w.height(i) / float(Body::unit), 1, 0.85f + 0.003f * i};
         }
     }
     if (stage.hasMushroomPlatforms()) {
