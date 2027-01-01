@@ -12860,6 +12860,96 @@ static Address eelCrossingRoute(const Cartridge &cart) {
     return level.start().address;
 }
 
+static Address vineWheelsRoute(const Cartridge &cart) {
+    Level level(cart, {4, 7, 1});
+    auto &room = level.start();
+    CHECK(level.areas().size() == 4 && room.vineSwamp() && room.poison == 704);
+    CHECK(room.vines.size() == 10 && room.wheels.size() == 5 && room.koopas.size() == 18);
+    CHECK(room.pipePlants.size() == 7 && room.scrollLimits.size() == 2 && !room.pendulum);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    unsigned grabbed = 0, ridden = 0;
+    for (unsigned t = 1; t <= Controls::vineWheelsTicks; ++t) {
+        s.step(Controls::vineWheels(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::vineWheelsTicks));
+        CHECK(s.atCheckpoint() == (t >= 717));
+        CHECK(s.starCoinMask == (t < 932 ? 0u : t < 1834 ? 1u : t < 2945 ? 3u : 7u));
+        CHECK(s.transfers == (t < 1493 ? 0u : t < 2120 ? 1u : t < 2713 ? 2u : t < 3110 ? 3u : t < 3422 ? 4u : 5u));
+        if (s.pendulum.grip) {
+            grabbed |= 1u << s.riderVine;
+            CHECK(std::ranges::none_of(s.vines, [](const auto &v) { return v.grip != 0; }));
+        }
+        for (unsigned i = 0; i < s.wheels.size(); ++i) {
+            if (s.wheels[i].rider >= 0) {
+                ridden |= 1u << i;
+            }
+        }
+        if (t == 1344) {
+            CHECK(s.pendulum.points[0].x == 2864 * Body::unit && s.pendulum.amplitude > 0x2000);
+        } else if (t == 1834) {
+            CHECK(s.room().sandSwitches.size() == 1 && s.sandButtons.front().remaining);
+        } else if (t == 2945) {
+            CHECK(s.room().pipePlants.size() == 3 && s.room().viewId == 1);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(std::popcount(grabbed) == 7 && std::popcount(ridden) == 4);
+    CHECK(s.room().goal && !s.room().goal->secret && s.room().viewId == 2);
+    CHECK(s.player.column() == 4328 && s.player.row() == 1264 && s.coins == 34 && s.stomps == 5);
+
+    // Stay outside past both bonus rooms. Catch the shorter vines in
+    // the gap, then swing past the three staggered pipe mouths.
+    s.restart();
+    constexpr unsigned fork = 1017;
+    static constexpr Controls::Run direct[] = {
+        {48, 1},       {16, 1, true}, {8, -1},       {24, 1, true}, {56, 1},       {8, -1},       {8, 0},
+        {32, 1, true}, {8, 1},        {40, 1, true}, {24, 1},       {40, 1, true}, {52, 1},       {36, 0, true},
+        {12, -1},      {6, 0, true},  {21, 1},       {49, 1, true}, {7, 1},        {12, 1, true}, {30, 1},
+        {18, -1},      {12, 1, true}, {18, -1},      {60, 0, true}, {14, 1},       {49, 1, true}, {7, 1},
+        {49, 1, true}, {43, 1},       {48, 1, true}, {6, 1},        {60, 1, true}, {304, 1},      {44, 1, true},
+        {46, 1},       {70, 1, true}, {389, 1}};
+    for (unsigned t = 0; t < 2791; ++t) {
+        s.step(t < fork ? Controls::vineWheels(t) : Controls::sprint<direct>(t - fork));
+        s.dirty.clear();
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == 2790));
+    }
+    CHECK(s.transfers == 1 && s.starCoinMask == 1 && s.coins == 31 && s.stomps == 8);
+
+    // Drop into the poison after the first coin. The retry restores
+    // the checkpoint snapshot, including untouched wheel positions.
+    s.restart();
+    for (unsigned t = 0; t < 1240; ++t) {
+        s.step(t < fork ? Controls::vineWheels(t) : Controls{0, true});
+        s.dirty.clear();
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.atCheckpoint() && s.starCoinMask == 0);
+    CHECK(s.player.column() == 1976 && s.player.row() == 688);
+    CHECK(std::ranges::all_of(s.wheels, [](const auto &w) { return !w.travel && !w.velocity && w.rider < 0; }));
+
+    // Move the first wheel inside solid ground to exercise rollback.
+    s.restart();
+    auto &w = s.wheels.front();
+    w.hub.x = 144;
+    w.active = true;
+    w.angle = 0xf000;
+    w.turn = fixedTurn(w.angle);
+    w.rider = 0;
+    s.step({});
+    CHECK(!w.travel && !w.velocity && w.angle == 0xf000 && w.rider < 0);
+    w.rider = 0;
+    w.roll();
+    CHECK(w.velocity == -8 && w.travel == 64 && w.rider < 0);
+    w.roll();
+    CHECK(w.velocity == -4 && w.travel == 96);
+    w.roll();
+    CHECK(!w.velocity && w.travel == 96);
+    return room.address;
+}
+
 static Address deepSwampRoute(const Cartridge &cart) {
     Level level(cart, {4, 6, 1});
     auto &room = level.start();
@@ -13816,6 +13906,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(eelCrossingRoute(cart));
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
+    clears.push_back(vineWheelsRoute(cart));
     clears.push_back(deepSwampRoute(cart));
     clears.push_back(brickRoute(cart));
     clears.push_back(pulseCapsRoute(cart));
@@ -13852,7 +13943,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=16 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=17 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

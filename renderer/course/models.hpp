@@ -126,6 +126,7 @@ class Models {
     using WhompPoses = std::array<g3::Actor, Whomp::poseCount + WhompPatrol::walkFrames>;
     std::unique_ptr<WhompPoses> whomp;
     g3::Actor swingSpan{};
+    std::array<g3::Actor, 3> vineSpans{};
     struct BatterySet {
         // Each of the two castle heights has an idle and recoil pose.
         std::array<g3::Actor, 3> idle{}, stand{};

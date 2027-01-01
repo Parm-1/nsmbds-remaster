@@ -2864,6 +2864,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool swampRide = mode == "--verify-swamp-ride";
     bool cloudClimb = mode == "--verify-cloud-climb";
     bool eelCrossing = mode == "--verify-eel-crossing";
+    bool vineWheels = mode == "--verify-vine-wheels";
     bool deepSwamp = mode == "--verify-deep-swamp";
     bool bombBridges = mode == "--verify-bomb-bridges";
     bool wigglerTrail = mode == "--verify-wiggler-trail";
@@ -2999,11 +3000,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = swingPath || cloudClimb || eelCrossing || deepSwamp || bombBridges || wigglerTrail || swampRide ||
-                    sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders ||
-                    jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
-                    (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
-                    blocks || drift || iron || shore;
+    bool isolated = swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
+                    swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
+                    striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
+                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3019,76 +3020,78 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool summit = tower || mode == "--verify-summit";
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
-    Level level(cart, {(mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
-                        crusher || cistern || graveyard) &&
-                               !fenceRun
-                           ? 8u
-                       : (swingPath || sandSpin || tank || spinCliffs || whirlpool || lavaTower || firebars || forest ||
-                          tower6 || tide || cliff) &&
-                               !fenceRun
-                           ? 6u
-                       : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun) ? 5u
-                       : deepSwamp || bombBridges || wigglerTrail || eelCrossing || cloudClimb || swampRide        ? 4u
-                       : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                ? 3u
-                       : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron)     ? 2u
-                                                                                                                   : 1u,
-                       swingPath                                ? 8u
-                       : cloudClimb                             ? 2u
-                       : eelCrossing                            ? 3u
-                       : deepSwamp                              ? 6u
-                       : bombBridges                            ? 5u
-                       : wigglerTrail                           ? 4u
-                       : sandSpin || brickRun                   ? 7u
-                       : vineRoom                               ? 5u
-                       : pulseCaps                              ? 5u
-                       : iceFields                              ? 6u
-                       : spinRiver                              ? 7u
-                       : sharks                                 ? 6u
-                       : striders                               ? 4u
-                       : jumpingFish                            ? 6u
-                       : pipeMaze                               ? 5u
-                       : warp                                   ? 9u
-                       : mirror && !rescueRun                   ? 12u
-                       : snake && !fenceRun                     ? 10u
-                       : eruption && !fenceRun                  ? 8u
-                       : brigade && !fenceRun                   ? 7u
-                       : volcano && !fenceRun                   ? 6u
-                       : balance && !fenceRun                   ? 5u
-                       : dryCastle && !fenceRun                 ? 11u
-                       : scuttle && !fenceRun                   ? 4u
-                       : moray && !fenceRun                     ? 3u
-                       : crusher && !fenceRun                   ? 9u
-                       : cistern && !fenceRun                   ? 2u
-                       : graveyard && !fenceRun                 ? 1u
-                       : tank && !fenceRun                      ? 11u
-                       : spinCliffs && !fenceRun                ? 6u
-                       : whirlpool && !fenceRun                 ? 5u
-                       : lavaTower && !fenceRun                 ? 10u
-                       : firebars && !fenceRun                  ? 4u
-                       : forest && !fenceRun                    ? 3u
-                       : tower6 && !fenceRun                    ? 9u
-                       : tide && !fenceRun                      ? 2u
-                       : cliff && !fenceRun                     ? 1u
-                       : iceGate || (petey && !fenceRun)        ? 10u
-                       : shaft || (manor && !fenceRun)          ? 8u
-                       : caps && !fenceRun                      ? 4u
-                       : tower5 && !fenceRun                    ? 9u
-                       : glide && !fenceRun                     ? 3u
-                       : frost && !fenceRun                     ? 2u
-                       : snow && !fenceRun                      ? 1u
-                       : skewers && !fenceRun                   ? 9u
-                       : foyer && !fenceRun                     ? 7u
-                       : reef && !fenceRun                      ? 3u
-                       : iron                                   ? 9u
-                       : hall || wheels || (fence && !fenceRun) ? 8u
-                       : walls                                  ? 7u
-                       : drift                                  ? 6u
-                       : blocks                                 ? 5u
-                       : oasis                                  ? 4u
-                       : chute                                  ? 3u
-                       : cloud || (treetops && !treetopsRun)    ? 2u
-                                                                : 1u,
-                       shaft ? 2u : 1u});
+    Level level(cart,
+                {(mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
+                  crusher || cistern || graveyard) &&
+                         !fenceRun
+                     ? 8u
+                 : (swingPath || sandSpin || tank || spinCliffs || whirlpool || lavaTower || firebars || forest ||
+                    tower6 || tide || cliff) &&
+                         !fenceRun
+                     ? 6u
+                 : brickRun || vineRoom || pulseCaps || iceFields || iceGate || shaft || (snow && !fenceRun)        ? 5u
+                 : vineWheels || deepSwamp || bombBridges || wigglerTrail || eelCrossing || cloudClimb || swampRide ? 4u
+                 : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                       ? 3u
+                 : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
+                                                                                                         : 1u,
+                 swingPath                                ? 8u
+                 : cloudClimb                             ? 2u
+                 : eelCrossing                            ? 3u
+                 : vineWheels                             ? 7u
+                 : deepSwamp                              ? 6u
+                 : bombBridges                            ? 5u
+                 : wigglerTrail                           ? 4u
+                 : sandSpin || brickRun                   ? 7u
+                 : vineRoom                               ? 5u
+                 : pulseCaps                              ? 5u
+                 : iceFields                              ? 6u
+                 : spinRiver                              ? 7u
+                 : sharks                                 ? 6u
+                 : striders                               ? 4u
+                 : jumpingFish                            ? 6u
+                 : pipeMaze                               ? 5u
+                 : warp                                   ? 9u
+                 : mirror && !rescueRun                   ? 12u
+                 : snake && !fenceRun                     ? 10u
+                 : eruption && !fenceRun                  ? 8u
+                 : brigade && !fenceRun                   ? 7u
+                 : volcano && !fenceRun                   ? 6u
+                 : balance && !fenceRun                   ? 5u
+                 : dryCastle && !fenceRun                 ? 11u
+                 : scuttle && !fenceRun                   ? 4u
+                 : moray && !fenceRun                     ? 3u
+                 : crusher && !fenceRun                   ? 9u
+                 : cistern && !fenceRun                   ? 2u
+                 : graveyard && !fenceRun                 ? 1u
+                 : tank && !fenceRun                      ? 11u
+                 : spinCliffs && !fenceRun                ? 6u
+                 : whirlpool && !fenceRun                 ? 5u
+                 : lavaTower && !fenceRun                 ? 10u
+                 : firebars && !fenceRun                  ? 4u
+                 : forest && !fenceRun                    ? 3u
+                 : tower6 && !fenceRun                    ? 9u
+                 : tide && !fenceRun                      ? 2u
+                 : cliff && !fenceRun                     ? 1u
+                 : iceGate || (petey && !fenceRun)        ? 10u
+                 : shaft || (manor && !fenceRun)          ? 8u
+                 : caps && !fenceRun                      ? 4u
+                 : tower5 && !fenceRun                    ? 9u
+                 : glide && !fenceRun                     ? 3u
+                 : frost && !fenceRun                     ? 2u
+                 : snow && !fenceRun                      ? 1u
+                 : skewers && !fenceRun                   ? 9u
+                 : foyer && !fenceRun                     ? 7u
+                 : reef && !fenceRun                      ? 3u
+                 : iron                                   ? 9u
+                 : hall || wheels || (fence && !fenceRun) ? 8u
+                 : walls                                  ? 7u
+                 : drift                                  ? 6u
+                 : blocks                                 ? 5u
+                 : oasis                                  ? 4u
+                 : chute                                  ? 3u
+                 : cloud || (treetops && !treetopsRun)    ? 2u
+                                                          : 1u,
+                 shaft ? 2u : 1u});
     if (!isolated) {
         level.preloadNext(cart, rescueRun     ? 48
                                 : snake       ? 47
@@ -3371,6 +3374,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (eelCrossing) {
         ticks = Controls::eelCrossingTicks;
         controls = Controls::eelCrossing;
+    } else if (vineWheels) {
+        ticks = Controls::vineWheelsTicks;
+        controls = Controls::vineWheels;
     } else if (deepSwamp) {
         ticks = Controls::deepSwampTicks;
         controls = Controls::deepSwamp;
@@ -3543,6 +3549,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 4 && !stage.sideExits);
         CHECK(stage.starCoinMask == 7 && stage.coins == 26 && stage.stomps == 1);
         CHECK(stage.player.column() == 680 && stage.player.row() == 240);
+    } else if (vineWheels) {
+        CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
+        CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 5 && !stage.sideExits);
+        CHECK(stage.starCoinMask == 7 && stage.coins == 34 && stage.stomps == 5);
+        CHECK(stage.player.column() == 4328 && stage.player.row() == 1264);
     } else if (deepSwamp) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().goal && !stage.room().goal->secret && stage.transfers == 3 && !stage.sideExits);
@@ -4278,6 +4289,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-swamp-ride",
     "--verify-cloud-climb",
     "--verify-eel-crossing",
+    "--verify-vine-wheels",
     "--verify-deep-swamp",
     "--verify-bomb-bridges",
     "--verify-wiggler-trail",

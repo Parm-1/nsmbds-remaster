@@ -567,6 +567,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.burners.clear();
     c.firebars.clear();
     c.pendulum.reset();
+    c.vines.clear();
     auto rails = c.dryHall() ? std::make_shared<Course::RailHall>() : nullptr;
     if (rails) {
         rails->initialFlags = word(settings, 0x18) & 7;
@@ -1354,7 +1355,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 (c.sewerRoom() && (settings == 0x10001000u || settings == 0x1000)) ||
                 ((c.ironHall() || c.iceFields() || c.pulseCourse()) &&
                  (settings == 0x10000000 || settings == 0x10001000)) ||
-                (c.balanceHall() && settings == 0x10000000u) || (c.deepSwamp() && settings == 0x10000004u) ||
+                ((c.balanceHall() || c.vineSwamp()) && settings == 0x10000000u) ||
+                (c.deepSwamp() && settings == 0x10000004u) ||
                 ((c.squareRoom() || c.reefCourse() || c.whirlpoolCourse() || c.morayCourse()) &&
                  (settings == 0 || settings == 0x10000000u)) ||
                 (c.wheelRoom() && (settings == 0x10001000u || settings == 0x10000100u || settings == 0x10000008u))) {
@@ -1508,7 +1510,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 seq.steps.push_back({u16(x / 16), u16(y / 16), u8(w), u8(h), u8(handles)});
             }
         }
-        if ((c.swampCourse() || c.deepSwamp()) && !word(entry, 6)) {
+        if (c.vineSwamp() && !word(entry, 6)) {
+            unsigned param = dword(entry, 8);
+            // WTuta uses the rider-driven PendulumChain handler. The
+            // fixed amplitude and phase nibbles are ignored in this mode.
+            if (kind == 0x11a && (param & 0xf000000)) {
+                c.vines.push_back({x, y, 4 + std::min(4, int(param & 15))});
+            } else if (kind == 0x63 && !param) {
+                c.wheels.push_back({x + 8, y + 8, 0, false, true});
+            }
+        }
+        if ((c.swampCourse() || c.deepSwamp() || c.vineSwamp()) && !word(entry, 6)) {
             if (kind == 0x103 && dword(entry, 8) == 0x190000) {
                 c.poison = y;
             } else if (kind == 0x6c && dword(entry, 8) == 0x101) {
@@ -1562,7 +1574,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             }
         }
         if ((c.swingCourse() || c.duneCourse() || c.skyLiftCourse() || c.sewerRoom() || c.iceCave() ||
-             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp()) &&
+             c.iceCastleHall() || c.pipeForest() || c.pipeMaze() || c.deepSwamp() || c.vineSwamp()) &&
             !word(entry, 6) &&
             (!dword(entry, 8) || (dword(entry, 8) == 1 && ((c.pipeForest() && kind == 0x17) ||
                                                            (c.pipeMaze() && (kind == 0x17 || kind == 0x18)))))) {
@@ -1869,9 +1881,10 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0x5f && !word(entry, 6) && (!dword(entry, 8) || (c.spinRiver() && dword(entry, 8) == 0x1800))) {
             c.launchers.push_back({x + 8, y});
         }
-        // The upright P Switches in 4-6, 5-A and 5-B are single-use. Both the brick
+        // The upright P Switches in 4-6, 4-A, 5-A and 5-B are single-use. Both the brick
         // conversion and the switch timer use the shared blue event.
-        if ((c.iceFields() || c.vineRoom() || c.deepSwamp()) && kind == 0x42 && !word(entry, 6) && !dword(entry, 8)) {
+        if ((c.iceFields() || c.vineRoom() || c.deepSwamp() || c.vineSwamp()) && kind == 0x42 && !word(entry, 6) &&
+            !dword(entry, 8)) {
             c.sandSwitches.push_back({{x, y, 0}, false, false, true, true});
         }
         // The two underwater caps are inverted, single-use P Switches.
@@ -1975,7 +1988,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         bool horizontal =
             kind == 0x96 && (faceRight || accelerateLeft ||
                              ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() ||
-                               c.spinCliffs() || c.volcanoShaft() || c.brothersCourse()) &&
+                               c.spinCliffs() || c.volcanoShaft() || c.brothersCourse() || c.vineSwamp()) &&
                               (dword(entry, 8) & ~1u) == 0x10));
         // Bit 8 changes the initial acceleration of flying Koopas
         // only. It is also set on a walking red Koopa here.
@@ -2049,7 +2062,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
         c.hasVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() ||
         c.lavaTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
-        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs ||
+        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
         !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);

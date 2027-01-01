@@ -4161,6 +4161,8 @@ struct Controls {
     static Controls wigglerTrail(unsigned tick);
     static constexpr unsigned bombBridgesTicks = 3095;
     static Controls bombBridges(unsigned tick);
+    static constexpr unsigned vineWheelsTicks = 4159;
+    static Controls vineWheels(unsigned tick);
     static constexpr unsigned deepSwampTicks = 7014;
     static Controls deepSwamp(unsigned tick);
     static constexpr unsigned swampRideTicks = 3794;
@@ -4297,6 +4299,8 @@ struct WheelLift {
     bool active = false;
     std::uint16_t angle = 0;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
+    int travel = 0, velocity = 0, rider = -1;
+    void roll();
     unsigned arms() const {
         return hub.river ? 3 : 4;
     }
@@ -4305,7 +4309,8 @@ struct WheelLift {
         if (hub.river) {
             return riverOffset(arm);
         }
-        int dx = 96 * turn[0], dy = -96 * turn[1];
+        int radius = hub.rolling ? 32 : 96;
+        int dx = radius * turn[0], dy = -radius * turn[1];
         switch (arm) {
             case 0:
                 return {dx, dy};
@@ -5566,7 +5571,7 @@ class Stage {
         std::uint8_t mechanisms;
         bool desert, encounter, passages, treetops, nets, cloud, sewer, dune, battery, spikeFloor, holdSlide,
             lowLanding, launchCamera, mushroomPlatforms, funnelModels;
-        bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1;
+        bool sewerActors : 1, pipeModels : 1, courseSprites : 1, lavaOrSwitches : 1, chains : 1;
         bool pushRight, timedTerrain, rightStop, skewers, icy, canCrouch, housePatrols, bulletSources, conveyors,
             ledges, chute, zones, climbable;
         std::uint32_t movingPlatforms;
@@ -5921,6 +5926,10 @@ public:
         bool attach(const Body &p, int centre);
         void swing(int direction);
     } pendulum;
+    // The last ridden line lives in pendulum for the common player
+    // path. Other independently swinging lines keep their own history.
+    std::vector<Pendulum> vines;
+    unsigned riderVine = 0;
     std::vector<WheelLift> wheels;
     struct Rail {
         int x = 0, y = 0, vx = 0, vy = 0;

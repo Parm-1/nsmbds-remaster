@@ -722,6 +722,9 @@ void Stage::place(const Course::Entrance *entry) {
         squares.push_back({hub});
     }
     pendulum = {};
+    riderVine = 0;
+    vines.assign(course->vines.size(), {});
+    roomRules.chains = course->pendulum || !vines.empty();
     ironBalls.clear();
     batteries.assign(course->batteries.size(), {});
     bullets.clear();
@@ -898,7 +901,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.mechanisms =
         (!course->snake.cells.empty() ? SnakeBlocks : 0u) | (!chainChomps.empty() ? ChainPosts : 0u) |
         (!firebars.empty() ? Firebars : 0u) | (!burners.empty() ? Burners : 0u) |
-        (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || course->pendulum ? SnowAndLifts
+        (course->snow || course->shaftLift || course->jumpBoard || !squares.empty() || roomRules.chains ? SnowAndLifts
                                                                                                         : 0u) |
         (!batteries.empty() ? CannonMounts : 0u) |
         (roomRules.skewers || !course->whomps.empty() || course->whompPatrol || !course->ironBalls.empty() ? Crushers
@@ -4560,74 +4563,91 @@ void Stage::Pendulum::swing(int direction) {
 }
 
 void Stage::advancePendulum(int viewX, const Body &before, Controls input) {
-    auto &line = pendulum;
+    auto advance = [&](Pendulum &line, const Course::Pendulum &anchor) {
+        if (line.active && !line.grip && line.points[0].x != anchor.x * unit) {
+            line = {};
+        }
+        if (!line.grip && (viewX < anchor.x - 432 || viewX > anchor.x + 256)) {
+            if (line.active) {
+                line = {};
+            }
+            return;
+        }
+        if (!line.active) {
+            line.active = true;
+            // PendulumChain derives the period and fixed-point gains from
+            // the number of links. Negative gains round toward minus infinity.
+            int count = anchor.units;
+            line.total = count * tileSize;
+            line.step = 0x200 - (count - 4) * 32;
+            line.push = 1024 / count;
+            line.opposedPush = -(1024 + count - 1) / count;
+            line.decay = -(512 + count - 1) / count;
+            line.lengths[0] = 32 * unit;
+            line.lengths[1] = line.lengths[2] = (line.total - line.lengths[0]) / 2;
+            line.points[0] = {anchor.x * unit, anchor.y * unit};
+            for (unsigned i = 0; i < 3; ++i) {
+                line.points[i + 1] = {line.points[i].x, line.points[i].y + line.lengths[i]};
+            }
+            return;
+        } else if (line.cooldown) {
+            --line.cooldown;
+        } else if (!pendulum.grip && !player.grounded && pound.phase == GroundPound::Phase::None &&
+                   line.attach(player, (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2)) {
+            line.viewX = before.x;
+            line.viewY = before.y;
+            line.following = true;
+            player.vx = player.vy = 0;
+            jumping = false;
+            forcedRise = jumpChain = groundTimer = 0;
+        }
+        // Select the grip on the old split, then carry it on the new line.
+        int distance = line.grip;
+        unsigned segment = 0;
+        while (segment < 2 && distance > line.lengths[segment]) {
+            distance -= line.lengths[segment++];
+        }
+        line.swing(line.grip ? input.direction : 0);
+        if (line.grip) {
+            while (segment && !line.lengths[segment]) {
+                --segment;
+                distance = line.grip;
+            }
+            ++line.heldTicks;
+            line.riderAngle = line.angles[segment];
+            auto [c, s] = turnAt(line.riderAngle);
+            player.x = line.points[segment].x + scaled(distance, s);
+            player.y = line.points[segment].y + scaled(distance, c);
+            line.dx = player.x - before.x;
+        }
+        if (line.following) {
+            int x = ApproachTargetValueByFraction(&line.viewX, player.x, 0x800, 0x8000, 0x2000);
+            int y = ApproachTargetValueByFraction(&line.viewY, player.y, 0x800, 0x8000, 0x2000);
+            line.following = x || y;
+        }
+    };
+    if (!vines.empty()) {
+        for (unsigned i = 0; i < vines.size(); ++i) {
+            auto &line = i == riderVine ? pendulum : vines[i];
+            advance(line, course->vines[i]);
+            if (line.grip && i != riderVine) {
+                // Switch slots only on a new grab. Each line still
+                // advances exactly once in cartridge order.
+                vines[riderVine] = pendulum;
+                pendulum = line;
+                line = {};
+                riderVine = i;
+            }
+        }
+        return;
+    }
     auto anchor = *course->pendulum;
     // The two activation windows in 8-Castle are disjoint. Reuse the
     // same three segments even when the player doubles back.
     if (course->rails && course->rails->second.units && viewX >= course->rails->second.x - 432) {
         anchor = course->rails->second;
     }
-    if (line.active && !line.grip && line.points[0].x != anchor.x * unit) {
-        line = {};
-    }
-    if (!line.grip && (viewX < anchor.x - 432 || viewX > anchor.x + 256)) {
-        if (line.active) {
-            line = {};
-        }
-        return;
-    }
-    if (!line.active) {
-        line.active = true;
-        // PendulumChain derives the period and fixed-point gains from
-        // the number of links. Negative gains round toward minus infinity.
-        int count = anchor.units;
-        line.total = count * tileSize;
-        line.step = 0x200 - (count - 4) * 32;
-        line.push = 1024 / count;
-        line.opposedPush = -(1024 + count - 1) / count;
-        line.decay = -(512 + count - 1) / count;
-        line.lengths[0] = 32 * unit;
-        line.lengths[1] = line.lengths[2] = (line.total - line.lengths[0]) / 2;
-        line.points[0] = {anchor.x * unit, anchor.y * unit};
-        for (unsigned i = 0; i < 3; ++i) {
-            line.points[i + 1] = {line.points[i].x, line.points[i].y + line.lengths[i]};
-        }
-        return;
-    } else if (line.cooldown) {
-        --line.cooldown;
-    } else if (!line.grip && !player.grounded && pound.phase == GroundPound::Phase::None &&
-               line.attach(player, (form == Form::Small ? stats.mHeight : gPowerRecordRows1256.mHeight) / 2)) {
-        line.viewX = before.x;
-        line.viewY = before.y;
-        line.following = true;
-        player.vx = player.vy = 0;
-        jumping = false;
-        forcedRise = jumpChain = groundTimer = 0;
-    }
-    // Select the grip on the old split, then carry it on the new line.
-    int distance = line.grip;
-    unsigned segment = 0;
-    while (segment < 2 && distance > line.lengths[segment]) {
-        distance -= line.lengths[segment++];
-    }
-    line.swing(line.grip ? input.direction : 0);
-    if (line.grip) {
-        while (segment && !line.lengths[segment]) {
-            --segment;
-            distance = line.grip;
-        }
-        ++line.heldTicks;
-        line.riderAngle = line.angles[segment];
-        auto [c, s] = turnAt(line.riderAngle);
-        player.x = line.points[segment].x + scaled(distance, s);
-        player.y = line.points[segment].y + scaled(distance, c);
-        line.dx = player.x - before.x;
-    }
-    if (line.following) {
-        int x = ApproachTargetValueByFraction(&line.viewX, player.x, 0x800, 0x8000, 0x2000);
-        int y = ApproachTargetValueByFraction(&line.viewY, player.y, 0x800, 0x8000, 0x2000);
-        line.following = x || y;
-    }
+    advance(pendulum, anchor);
 }
 
 // AdvanceWallWalk and AdvanceHang share the scaled speed target. A jump
@@ -7831,6 +7851,128 @@ Controls Controls::deepSwamp(unsigned tick) {
                                      {9, 1},         {15, 1, false, 1}, {40, 1, true, 1},  {5, 1, false, 1},
                                      {268, 1},       {63, 1, true},     {272, 1},          {34, 1, true},
                                      {18, 1},        {496, 1, true}};
+    return sprint<inputs>(tick);
+}
+
+// World 4-A. Swing between the vines and ride the rolling wheels.
+// Enter the high pipe for the P Switch, then wall jump in the
+// second bonus room to collect the last Star Coin.
+Controls Controls::vineWheels(unsigned tick) {
+    static constexpr Run inputs[] = {{30, 1},
+                                     {20, 1, true},
+                                     {50, 1},
+                                     {10, 1, true},
+                                     {30, 1},
+                                     {40, 1, true},
+                                     {10, 1},
+                                     {10, 1, true},
+                                     {10, 1},
+                                     {30, 1, true},
+                                     {10, 1},
+                                     {70, 1, true},
+                                     {10, 1},
+                                     {20, 1, true},
+                                     {10, 1},
+                                     {50, 1, true},
+                                     {10, 1},
+                                     {10, 1, true},
+                                     {10, 1},
+                                     {70, 1, true},
+                                     {10, 1},
+                                     {60, 1, true},
+                                     {10, 1},
+                                     {20, 1, true},
+                                     {10, -1},
+                                     {10, 1},
+                                     {20, 1, true},
+                                     {50, 1},
+                                     {10, -1, true},
+                                     {30, 1, true},
+                                     {60, 1},
+                                     {16, -1, true},
+                                     {16, 1, true},
+                                     {8, 0},
+                                     {16, 1, true},
+                                     {45, 0, true},
+                                     {14, 1, true},
+                                     {2, 1},
+                                     {20, 1, true},
+                                     {56, 1},
+                                     {22, 1, true},
+                                     {27, 1},
+                                     {5, -1},
+                                     {5, 0, true},
+                                     {50, -1, true},
+                                     {5, 1},
+                                     {5, 1, true},
+                                     {10, -1, true},
+                                     {25, 1, true},
+                                     {42, 1},
+                                     {74, -1},
+                                     {81, 1},
+                                     {36, 1, true},
+                                     {260, 1},
+                                     {10, 1, true},
+                                     {10, 0, true},
+                                     {20, 1},
+                                     {45, 1, true},
+                                     {5, 1},
+                                     {10, 1, true},
+                                     {35, 1},
+                                     {10, -1},
+                                     {5, 1, true},
+                                     {15, 1},
+                                     {20, -1, true},
+                                     {5, 0, true},
+                                     {5, 1},
+                                     {6, -1},
+                                     {12, 1, true},
+                                     {54, 1},
+                                     {12, 1, true},
+                                     {30, 1},
+                                     {12, 1, true},
+                                     {18, 1},
+                                     {6, 1, true},
+                                     {6, 1},
+                                     {49, 0, false, 1},
+                                     {188, 0},
+                                     {24, 1},
+                                     {18, 1, true},
+                                     {36, 1},
+                                     {6, 1, true},
+                                     {18, 1},
+                                     {6, -1},
+                                     {6, 1, true},
+                                     {18, 1},
+                                     {42, 1, true},
+                                     {30, 1},
+                                     {4, 0},
+                                     {8, 1},
+                                     {44, 0, true},
+                                     {20, -1, true},
+                                     {24, 1, true},
+                                     {28, -1, true},
+                                     {24, 1, true},
+                                     {4, -1, true},
+                                     {42, 0, false, 1},
+                                     {190, 0},
+                                     {68, 1},
+                                     {32, 1, true},
+                                     {4, 1},
+                                     {16, 1, true},
+                                     {8, 1},
+                                     {8, 1, false, -1},
+                                     {32, 0, false, -1},
+                                     {4, 0, true, -1},
+                                     {4, -1, true, -1},
+                                     {4, 1, false, -1},
+                                     {230, 1},
+                                     {75, 1, true},
+                                     {305, 1},
+                                     {44, 1, true},
+                                     {46, 1},
+                                     {70, 1, true},
+                                     {389, 1}};
     return sprint<inputs>(tick);
 }
 
@@ -13314,7 +13456,7 @@ void Stage::step(Controls input) {
     if (course->pickups.possible(contactX >> 16, contactY >> 16)) {
         collectCoins(contactX, contactY);
     }
-    if (course->pendulum) {
+    if (roomRules.chains) {
         advancePendulum(old.x, before, input);
     }
     // Preserve fractional camera motion for actors on moving platforms.

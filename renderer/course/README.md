@@ -6,7 +6,7 @@
 
 The matching project rebuilds the original DS program. This standalone port compiles selected routines from that source for Linux. For example, it uses the [tile writers](../../src/ov000/tile_map_view_ov000.cpp), [pipe and door contact checks](../../src/ov000/tile_contact.cpp) and [movement helpers](../../src/ov010/slot_player.cpp). The [build script](port.py) connects them to native data structures. The [gameplay loop](movement.cpp) and [Vulkan renderer](../src/vulkan.cpp) are new implementations. The DS matching percentage measures the original build. Linux coverage depends on which systems have been brought over and tested.
 
-**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **70 of 86**. The other 16 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
+**Current coverage** — The [linked replay](#world-8-final-bridge-and-rescue) clears 49 main-world course slots, seven in World 1, eight in World 2, six in World 3, seven in World 5, nine in World 6 and twelve in World 8. [World 1-A](#world-1-a-shark-passage), [World 2-A](#world-2-a-spinning-pads), [World 3-A](#world-3-a-water-striders), [World 3-B](#world-3-b-pipe-maze), [World 3-C](#world-3-c-jumping-fish), [World 4-1](#world-4-1-dorrie), [World 4-2](#world-4-2-seesaw-mushrooms), [World 4-3](#world-4-3-morays), [World 4-4](#world-4-4-wigglers), [World 4-5](#world-4-5-bob-ombs-and-drawbridges), [World 4-6](#world-4-6-deep-swamp), [World 4-A](#world-4-a-vines-and-wheels), [World 5-A](#world-5-a-pulsing-mushrooms), [World 5-B](#world-5-b-ice-fields), [World 5-C](#world-5-c-brick-bridge), [World 6-A](#world-6-a-sand-tornadoes), [World 6-B](#world-6-b-swinging-rods) and five [Warp Cannon courses](#warp-cannons) bring the total to **71 of 86**. The other 15 slots remain unverified. Each slot counts once even if multiple exits work. A clear verifies a specific input sequence. Alternate paths, enemy behaviors, collectibles and presentation can still differ from the original. Use [g3_play](../play/README.md) for the full DS runtime.
 
 ### Normal course order
 
@@ -2257,6 +2257,20 @@ build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 4 --compac
 The replay collects three Star Coins and 27 regular coins, stomps four enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
 
 The CPU tests also ride past the bonus pipe and jump to the far bank. That route collects two Star Coins and uses just the exit pipe. Map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
+
+### World 4-A vines and wheels
+
+Use `--play --course 4-7` to play World 4-A. Jump into a vine to grab it. Press Left and Right in time with the swing to gain height, then press Jump again to release. The four decks on each wheel stay level as your weight turns the hub. Jump off before the deck rolls into the poison.
+
+For all three Star Coins, collect the first beyond the checkpoint. Swing high to enter the right-facing passage above the wheels. Jump on the P Switch to turn the bricks into coins and drop into the enclosure for the second Star Coin. After returning to the swamp, press Down on the lowest pipe in the last staircase of pipes. Wall jump for the third Star Coin and hold Up while jumping into the return pipe. Both bonus rooms are optional.
+
+```sh
+build/linux/course/g3_course --rom "$rom" --play --route vine-wheels --frames 4159
+build/linux/course/g3_course_tests --verify-vine-wheels "$rom" --scale 1 --compact
+build/linux/course/g3_course_tests --verify-vine-wheels "$rom" --scale 4 --compact
+```
+
+The replay clears the normal flag with 34 coins, three Star Coins, five stomps and no deaths. The [CPU tests](core_tests.cpp) cover the shorter outdoor route, wheel obstruction and a checkpoint retry. [WTuta](../../src/ov096/w_tuta.cpp) uses the same [pendulum physics](../../src/ov107/pendulum_chain.cpp) as the swinging rope. Each vine tracks its own angles. The renderer splits the visible curve at the two end textures and bends cached strips on the GPU. [Kuruma4](../../src/ov096/kuruma_4.cpp) shares the horizontal deck mesh with the river wheels. The port covers the ungated, freely rolling wheels in this course. Map-dependent enemies and flying blocks, splash effects, original DS timing and visual parity remain unverified.
 
 ### World 5-1 snow
 

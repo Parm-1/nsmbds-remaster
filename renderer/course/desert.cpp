@@ -207,10 +207,30 @@ std::array<int, 2> WheelLift::riverOffset(unsigned arm) const {
     return {40 * cosine, -40 * sine};
 }
 
+// Kuruma4 accelerates according to the occupied arm, then applies
+// friction. Arm indices in WheelLift::offset run clockwise in screen space.
+void WheelLift::roll() {
+    int a = std::int16_t(angle - rider * 0x4000 + 0x4000);
+    if (rider >= 0 && std::abs(a) <= 0x200) {
+        if (std::abs(velocity) <= 0x48) {
+            velocity = std::clamp(-a, -0x48, 0x48);
+        }
+    } else {
+        if (rider >= 0 && std::abs(a) < 0x7e00) {
+            velocity += a < 0 ? 12 : -12;
+        }
+        velocity -= std::clamp(velocity, -4, 4);
+    }
+    velocity = std::clamp(velocity, -0x100, 0x100);
+    angle += velocity;
+    travel -= velocity * 8;
+    rider = -1;
+}
+
 void Stage::advanceWheels(int viewX, int viewY, int oldY) {
     auto &p = player;
     for (auto &w : wheels) {
-        auto [x, y, step, river] = w.hub;
+        auto [x, y, step, river, rolling] = w.hub;
         if (river && (x <= viewX - 136 || x > viewX + 392)) {
             w.active = false;
             continue;
@@ -218,6 +238,10 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
         if (!w.active) {
             if (x > viewX - 192 && x <= viewX + 448 && y > viewY - 160 && y <= viewY + 352) {
                 w = {w.hub, true};
+                if (rolling) {
+                    w.angle = 0xf000;
+                    w.turn = fixedTurn(w.angle);
+                }
             }
             continue;
         }
@@ -230,23 +254,51 @@ void Stage::advanceWheels(int viewX, int viewY, int oldY) {
             continue;
         }
         auto previous = w;
-        w.angle += step;
-        w.turn = fixedTurn(w.angle);
-        if (riding || p.vy < 0 || std::abs(x * unit - p.x) > 148 * unit || std::abs(y * unit - p.y) > 112 * unit) {
+        if (rolling) {
+            if (x < viewX - 320 || x > viewX + 576) {
+                w.active = false;
+                continue;
+            }
+            if (w.rider >= 0 || w.velocity) {
+                w.roll();
+                w.turn = fixedTurn(w.angle);
+                // A solid tile at either end of any deck rolls the whole
+                // wheel back, including the horizontal hub displacement.
+                for (unsigned arm = 0; arm < 4; ++arm) {
+                    auto [dx, dy] = w.offset(arm);
+                    int cx = x * unit + w.travel + dx, cy = y * unit + dy;
+                    if ((flags(cx - 16 * unit, cy) | flags(cx + 16 * unit, cy)) & 0x10000) {
+                        w = previous;
+                        w.velocity = 0;
+                        w.rider = -1;
+                        break;
+                    }
+                }
+            }
+        } else {
+            w.angle += step;
+            w.turn = fixedTurn(w.angle);
+        }
+        if (riding || p.vy < 0 || std::abs(x * unit + previous.travel - p.x) > 148 * unit ||
+            std::abs(y * unit - p.y) > 112 * unit) {
             continue;
         }
         // Probe the previous position before carrying a landing through
         // the current step. Each platform has a 96px one-way surface.
         int line = (y - (river ? 0 : 8)) * unit;
-        int halfWidth = (river ? 24 : 52) * unit;
+        int halfWidth = (rolling || river ? 24 : 52) * unit;
         for (unsigned arm = 0; arm < w.arms(); ++arm) {
             auto [left, top] = previous.offset(arm);
             int surface = line + top;
-            if (std::abs(p.x - (x * unit + left)) > halfWidth || oldY > surface + unit || p.y < surface - unit) {
+            if (std::abs(p.x - (x * unit + previous.travel + left)) > halfWidth || oldY > surface + unit ||
+                p.y < surface - unit) {
                 continue;
             }
             auto [nx, ny] = w.offset(arm);
-            p.x += nx - left;
+            p.x += nx - left + w.travel - previous.travel;
+            if (rolling) {
+                w.rider = int(arm);
+            }
             // WheelLift::JumpRidersBelowLimit lets a rider swim free.
             if (river && surface > (waterLevel() + 28) * unit) {
                 p.grounded = false;

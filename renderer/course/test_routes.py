@@ -751,6 +751,18 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for deep-swamp')
 
+vine_wheels = route('vine-wheels')
+assert vine_wheels == route('vine-wheels', '--course', '4-7')
+result = dict(player='4328,1264', coins='34', stomps='5', deaths='0', form='small', bonus_lives='0',
+              final_course='4-7', final_area='1', final_view='2', cleared='1', checkpoint='1', star_mask='7', pipes='5', side_exits='0')
+check_course_result('vine-wheels', result)
+for key in result:
+    try:
+        check_course_result('vine-wheels', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for vine-wheels')
+
 pulse_caps = route('pulse-caps')
 assert pulse_caps == route('pulse-caps', '--course', '5-5')
 result = dict(player='3384,480', coins='10', stomps='1', deaths='0', form='small', bonus_lives='0',
@@ -1107,6 +1119,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (wiggler_trail, 0x81077888),
                        (bomb_bridges, 0x51f9a54f),
                        (deep_swamp, 0x62adcdfe),
+                       (vine_wheels, 0xf9f4e4aa),
                        (pulse_caps, 0xaceac354),
                        (ice_fields, 0xeebd4fcc),
                        (spin_river, 0x225814ec),

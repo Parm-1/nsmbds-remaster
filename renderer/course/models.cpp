@@ -964,7 +964,7 @@ struct Cache {
 
     // The curve shader expands a single resident strip. Each visible
     // span needs only its two endpoint offsets and texture interval.
-    g3::Actor swing(Material m) {
+    g3::Actor swing(Material m, bool foliage = false, float vOffset = 0) {
         unsigned base = vertices.size();
         g3::Actor a{unsigned(indices.size()), 0, {}};
         a.effect = g3::Actor::Effect::Rope;
@@ -976,7 +976,9 @@ struct Cache {
                 }
             }
             for (float v : {0.f, 8.f}) {
-                vertices.push_back({{i / 8.f, 4 - v, 0, 1}, 0, v, 0xffffffffu, m.texture, m.palette});
+                float y = (4 - v) * (foliage ? 4 : 1);
+                vertices.push_back(
+                    {{i / 8.f, y, 0, 1}, 0, vOffset + v * (foliage ? 8 : 1), 0xffffffffu, m.texture, m.palette});
             }
         }
         return finish(a, base);
@@ -1552,7 +1554,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasSnails = false, hasBeetles = false, hasBuzzy = false, hasBats = false, winterRoom = false,
          hasHammer = false, hasThrower = false, hasBrothers = false, hasVolcano = false, hasSnake = false,
          hasBellows = false, shootingPlants = false;
-    bool riverLifts = false, hasStriders = false;
+    bool riverLifts = false, hasStriders = false, rolling = false, foliage = false;
     bool wheels = false, boardPresent = false, hasShaft = false, squares = false, balls = false, pendulum = false,
          bossDoor = false;
     size_t capacity = 0;
@@ -1691,7 +1693,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             missiles |= room->bulletCapacity() != 0;
             rollingShots |= std::ranges::any_of(room->bulletZones, &Course::BulletZone::aimAtPlayer);
             pendulum |= room->pendulum.has_value();
-            wheels |= !room->wheels.empty() && !room->striderCourse();
+            foliage |= !room->vines.empty();
+            rolling |= !room->wheels.empty() && room->vineSwamp();
+            wheels |= !room->wheels.empty() && !room->striderCourse() && !room->vineSwamp();
             riverLifts |= !room->wheels.empty() && room->striderCourse();
             hasStriders |= !room->striders.empty();
             boardPresent |= room->jumpBoard.has_value();
@@ -1748,16 +1752,16 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     (room->webs ? 2 * (room->webs->nests.size() + 6) : 0) + room->stones.size() +
                     room->dryBones.size() + 4 * room->growingBlocks.size() + room->barrelCenters.size() +
                     room->crows.size() + batteryActors + room->bulletCapacity() + 3 * room->pendulum.has_value() +
-                    flames + 2 * room->burners.size() + room->skewers.size() + 2 * room->tiltPlatform.has_value() +
-                    2 * room->islets.size() + room->rollingLogs.size() + bool(room->poison) + bool(room->swamp) +
-                    5 * (room->whomps.size() + room->whompPatrol.has_value()) + room->ironBalls.size() +
-                    2 * room->striders.size() + 5 * room->wheels.size() + room->jumpBoard.has_value() +
-                    (room->rails ? room->rails->starts.size() : 0) + 7 * room->dryBridge() +
-                    room->shaftLift.has_value() + room->squares.size() + room->netKoopas.size() +
-                    room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() + room->cannons.size() +
-                    2 * room->swings.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) + 3 * room->ropes.size() +
-                    4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() + 2 * room->hoppers.size() +
-                    room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
+                    5 * room->vines.size() + flames + 2 * room->burners.size() + room->skewers.size() +
+                    2 * room->tiltPlatform.has_value() + 2 * room->islets.size() + room->rollingLogs.size() +
+                    bool(room->poison) + bool(room->swamp) + 5 * (room->whomps.size() + room->whompPatrol.has_value()) +
+                    room->ironBalls.size() + 2 * room->striders.size() + 5 * room->wheels.size() +
+                    room->jumpBoard.has_value() + (room->rails ? room->rails->starts.size() : 0) +
+                    7 * room->dryBridge() + room->shaftLift.has_value() + room->squares.size() +
+                    room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() + room->toggles.size() +
+                    room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() + (room->ring ? 9 : 0) +
+                    3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) + 9 * room->spiked.size() +
+                    2 * room->hoppers.size() + room->kabombs.size() + (room->kabombs.empty() ? 0 : 10) +
                     3 * (room->boomerangBro.has_value() + room->brothers.size()) + 3 * room->lifts.size() +
                     room->platforms.size() + room->pipePlants.size() + room->cloudZones.size() * 6 +
                     room->tornadoes.size() + room->arrows.size() + room->manholes.size() + room->gates.size() +
@@ -1804,7 +1808,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         character.jump = player(motion, big ? 11 : 36, 0);
         character.fall = player(motion, big ? 11 : 36, 8);
         character.wall = player(motion, 26, 0);
-        if (pendulum || level.start().swingCourse()) {
+        if (pendulum || foliage || level.start().swingCourse()) {
             // PLAYER_ANIMATION_ROPE_SWING spans one 128-frame cycle.
             for (unsigned i = 0; i < character.swing.size(); ++i) {
                 character.swing[i] = player(finishing, 26, 16 * i);
@@ -3486,6 +3490,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             draw.scaleY = -1;
         }
     }
+    if (foliage) {
+        Resource root{cart.file(FILE_ENEMY_W_TUTA_NSBTX)};
+        TextureBank leaves(gpu, root.at(root.word(16)), 0x58000, 0x16600);
+        for (unsigned i = 0; i < 3; ++i) {
+            vineSpans[i] = cache.swing(leaves.material(i, i == 1 ? 0x10000 : 0), true, i ? -16.f : 0.f);
+        }
+    }
     if (pendulum) {
         Resource cord{cart.file(FILE_ENEMY_ROPE_NSBTX)};
         TextureBank rope(gpu, cord.at(cord.word(16)), 0x12a00, 0x16600);
@@ -3667,11 +3678,13 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         squareLift = cache.append(pose, 1.f);
         squareLift.rotateZ = true;
     }
-    if (riverLifts || hasStriders) {
+    if (riverLifts || rolling || hasStriders) {
         river = std::make_unique<River>();
     }
-    if (riverLifts) {
-        Model hub(gpu, cart.file(FILE_ENEMY_KURUMA3_S_NSBMD), 0, 0x70000, 0x12000);
+    if (riverLifts || rolling) {
+        // Both Kuruma variants use the same three-part horizontal deck.
+        Model hub(gpu, cart.file(rolling ? FILE_ENEMY_KURUMA4_NSBMD : FILE_ENEMY_KURUMA3_S_NSBMD), 0,
+                  rolling ? 0x58400 : 0x70000, rolling ? 0x16900 : 0x12000);
         Pose pose(Pose::View::Front);
         pose.send(0x13, 0);
         hub.shape(pose, 0, 0, 0);
@@ -3679,7 +3692,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         river->axle = cache.append(pose, 1.f);
         river->axle.rotateZ = true;
         Resource root{cart.file(FILE_ENEMY_KURUMA_LIFT_NSBTX)};
-        TextureBank deck(gpu, root.at(root.word(16)), 0x70400, 0x12100);
+        TextureBank deck(gpu, root.at(root.word(16)), 0x70400, rolling ? 0x16a00 : 0x12100);
         unsigned base = cache.vertices.size();
         unsigned first = cache.indices.size();
         cache.rectangle(base, deck.material(0, 0), -16, -8, -8, 8);
@@ -4892,7 +4905,8 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 }
             }
         }
-        if (auto &line = stage.pendulum; line.active) {
+        auto drawLine = [&](const Stage::Pendulum &line, bool vine) {
+            int half = vine ? 16 : 4;
             // ExtendedCurveBand duplicates the anchor and extrapolates
             // the last point so the final span ends at the chain tip.
             int distance = 0;
@@ -4910,15 +4924,55 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 float ay = (centre.y - prev.y) / (2.f * Body::unit);
                 float bx = (next.x - centre.x) / float(divisor * Body::unit);
                 float by = (centre.y - next.y) / float(divisor * Body::unit);
-                if (x + std::max({ax, bx, 0.f}) < -4 || x + std::min({ax, bx, 0.f}) > 260 ||
-                    y - std::max({ay, by, 0.f}) > 196 || y - std::min({ay, by, 0.f}) < -4) {
+                if (x + std::max({ax, bx, 0.f}) < -half || x + std::min({ax, bx, 0.f}) > 256 + half ||
+                    y - std::max({ay, by, 0.f}) > 192 + half || y - std::min({ay, by, 0.f}) < -half) {
                     continue;
                 }
-                auto &draw = visible.emplace_back(swingSpan);
-                draw.anchor = {x, y, ax, .72f};
-                draw.scaleY = ay;
-                draw.turn = {std::int16_t(std::lround(bx * 128)), std::int16_t(std::lround(by * 128))};
-                draw.paletteShift = (start >> 8) | ((distance >> 8) << 12);
+                auto span = [&](const g3::Actor &mesh, float cx, float cy, float left, float top, float right,
+                                float bottom, int u0, int u1) {
+                    auto &draw = visible.emplace_back(mesh);
+                    draw.anchor = {cx, cy, left, .72f};
+                    draw.scaleY = top;
+                    draw.turn = {std::int16_t(std::lround(right * 128)), std::int16_t(std::lround(bottom * 128))};
+                    draw.paletteShift = u0 | (u1 << 12);
+                };
+                if (!vine) {
+                    span(swingSpan, x, y, ax, ay, bx, by, start >> 8, distance >> 8);
+                    continue;
+                }
+                // ThreePartCurveBand addresses twice the native distance.
+                // Split only at the two 16px caps. Restrict the quadratic
+                // to each interval and let the existing GPU strip bend it.
+                const int edges[]{0, 16 * Body::unit, line.total - 16 * Body::unit, line.total};
+                int first = i ? line.lengths[i - 1] / 2 : 0;
+                int last = distance - start - first;
+                float lo = 0;
+                for (int part = 0; part < 3; ++part) {
+                    int from = std::max(start, edges[part]), to = std::min(distance, edges[part + 1]);
+                    if (to <= from) {
+                        continue;
+                    }
+                    // Invert d(t) = 2*first*t + (last-first)*t*t.
+                    float d = float(to - start);
+                    float hi =
+                        to == distance ? 1.f : d / (first + std::sqrt(float(first) * first + (last - first) * d));
+                    float u = 1 - lo, v = 1 - hi, dt = hi - lo;
+                    if (to - from >= 128) {
+                        span(vineSpans[part], x + u * v * ax + lo * hi * bx, y - u * v * ay - lo * hi * by,
+                             dt * (u * ax - lo * bx), dt * (u * ay - lo * by), dt * (hi * bx - v * ax),
+                             dt * (hi * by - v * ay), (from - edges[part]) >> 7, (to - edges[part]) >> 7);
+                    }
+                    lo = hi;
+                }
+            }
+        };
+        if (stage.pendulum.active && stage.vines.empty()) {
+            drawLine(stage.pendulum, false);
+        }
+        for (unsigned i = 0; i < stage.vines.size(); ++i) {
+            const auto &line = i == stage.riderVine ? stage.pendulum : stage.vines[i];
+            if (line.active) {
+                drawLine(line, true);
             }
         }
     }
@@ -5070,16 +5124,17 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 continue;
             }
             int x = w.hub.x - int(view.x), y = w.hub.y - int(view.y);
-            if (w.hub.river) {
+            if (w.hub.river || w.hub.rolling) {
+                x += w.travel >> 12;
                 if (x < -56 || x > 312 || y < -48 || y > 240) {
                     continue;
                 }
                 auto &draw = visible.emplace_back(river->axle);
                 draw.anchor = {float(x), float(y), 1, 0.66f};
-                draw.turn = fixedTurn(w.angle - 0x4000);
+                draw.turn = w.hub.rolling ? w.turn : fixedTurn(w.angle - 0x4000);
                 for (unsigned arm = 0; arm < w.arms(); ++arm) {
                     auto [dx, dy] = w.offset(arm);
-                    int px = x + (dx >> 12), py = y - (-dy >> 12);
+                    int px = x + ((dx + (w.travel & 4095)) >> 12), py = y - (-dy >> 12);
                     if (px > -16 && px < 272 && py > -8 && py < 200) {
                         visible.emplace_back(river->deck).anchor = {float(px), float(py), 1, 0.65f};
                     }

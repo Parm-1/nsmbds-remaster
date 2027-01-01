@@ -197,6 +197,9 @@ struct Course {
     bool wigglerCourse() const {
         return address.world == 4 && address.course == 4 && address.area == 1;
     }
+    bool vineSwamp() const {
+        return address.world == 4 && address.course == 7;
+    }
     bool deepSwamp() const {
         return address.world == 4 && address.course == 6 && address.area == 1;
     }
@@ -318,8 +321,8 @@ struct Course {
                brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
                balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() || bombCave() ||
-               swampCourse() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() || lavaTower() ||
-               crusherTower() || snakeTower() || finalHall() || netArena() ||
+               vineSwamp() || swampCourse() || scuttleCourse() || peteyRoom() || liftTower() || spikeTower() ||
+               lavaTower() || crusherTower() || snakeTower() || finalHall() || netArena() ||
                (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
@@ -333,8 +336,8 @@ struct Course {
                iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() || pipeForest() ||
                firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() || dryHall() ||
                balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() || bombCave() ||
-               swampCourse() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
-               finalHall() || peteyRoom();
+               vineSwamp() || swampCourse() || scuttleCourse() || spikeTower() || lavaTower() || crusherTower() ||
+               snakeTower() || finalHall() || peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;
@@ -952,6 +955,7 @@ struct Course {
         int x, y, units;
     };
     std::optional<Pendulum> pendulum;
+    std::vector<Pendulum> vines;
     struct RailHall {
         struct Start {
             int x, y, speed;
@@ -970,7 +974,7 @@ struct Course {
     std::optional<LeadRamp> leadRamp;
     struct Wheel {
         int x, y, step;
-        bool river = false;
+        bool river = false, rolling = false;
     };
     std::vector<Wheel> wheels;
     struct Square {

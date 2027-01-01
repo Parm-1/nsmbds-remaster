@@ -133,6 +133,7 @@ constexpr Route routes[] = {
     {"wiggler-trail", Controls::wigglerTrail, Controls::wigglerTrailTicks, "4-4"},
     {"bomb-bridges", Controls::bombBridges, Controls::bombBridgesTicks, "4-5"},
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
+    {"vine-wheels", Controls::vineWheels, Controls::vineWheelsTicks, "4-7"},
     {"brick-run", Controls::brickRun, Controls::brickRunTicks, "5-7"},
     {"pulse-caps-stars", Controls::vineRoom, Controls::vineRoomTicks, "5-5"},
     {"pulse-caps", Controls::pulseCaps, Controls::pulseCapsTicks, "5-5"},
@@ -286,7 +287,7 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, brick-run, "
+                        "deep-swamp, vine-wheels, brick-run, "
                         "pulse-caps-stars, "
                         "pulse-caps, "
                         "ice-fields, "
@@ -478,7 +479,7 @@ struct Options {
                        "graveyard-stars|graveyard-stars-run|cistern|cistern-run|crusher-tower|crusher-tower-run|moray|"
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
-                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|brick-run|pulse-"
+                       "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|vine-wheels|brick-run|pulse-"
                        "caps-stars|"
                        "pulse-caps|"
                        "ice-fields|"

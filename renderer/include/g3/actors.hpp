@@ -343,8 +343,11 @@ public:
                 float mx = (ax + bx) * .25f, my = (ay + by) * .25f;
                 span.anchor[2] = span.scaleY = 1;
                 auto half = [&](float x, float y) {
-                    cover(span, std::min({x, x * .5f, mx}) - 4, std::max({x, x * .5f, mx}) + 4,
-                          std::min({y, y * .5f, my}) - 4, std::max({y, y * .5f, my}) + 4);
+                    // WTuta includes foliage 16 px either side of the
+                    // centreline. Ordinary rope strips extend only 4 px.
+                    float radius = std::max(-box.top, box.bottom);
+                    cover(span, std::min({x, x * .5f, mx}) - radius, std::max({x, x * .5f, mx}) + radius,
+                          std::min({y, y * .5f, my}) - radius, std::max({y, y * .5f, my}) + radius);
                 };
                 half(ax, ay);
                 half(bx, by);
