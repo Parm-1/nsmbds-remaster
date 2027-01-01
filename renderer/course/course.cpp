@@ -1806,8 +1806,8 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         if (kind == 0xdc && !word(entry, 6)) {
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
-            if ((settings == 0x31 && c.maskedArena()) || fast || (settings == 0x111 && tiltArena) ||
-                (settings == 1 && c.lavaArena()) ||
+            if ((c.maskedArena() && settings == (c.stoneArena() ? 0u : 0x31u)) || fast ||
+                (settings == 0x111 && tiltArena) || (settings == 1 && c.lavaArena()) ||
                 (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
                 c.towerBoss = Course::TowerSpawn{x + 8, y + 16, (settings >> 8) & 15};
@@ -2029,6 +2029,12 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     require(c.striderCourse() || c.barrelCenters.empty() ||
                 (c.water && c.waterSwitch && c.waterSwitch->event == c.water->event),
             "Missing barrel surface or switch");
+    if (c.stoneArena()) {
+        // The first horizontal mover is the arena floor. The three
+        // shorter blocks below it form the sliding support.
+        require(c.towerBoss && !c.stones.empty() && c.stones.front().dx && c.stones.front().y == c.towerBoss->y,
+                "Missing tower arena floor");
+    }
     require(!c.skipperArena || c.water.has_value(), "Missing water castle surface");
     require(!c.retrySegment || c.retrySegment + 1 < c.scrollPath.size(), "Missing retry camera segment");
     std::ranges::sort(c.islets, {}, &Course::Islet::x);
@@ -2070,9 +2076,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
         c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.ghostStairwell() || c.shaftLift || c.iceHills() ||
         c.hasVine() || c.bombBattery() || c.skySpin() || c.skyVine() || c.iceFields() || c.brickCourse() ||
-        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.pipeForest() || c.pipeMaze() ||
-        c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() ||
-        c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
+        c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() || c.stoneTower() || c.pipeForest() ||
+        c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() ||
+        c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2576,7 +2582,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                                                             (room.address.course == 8 && e.targetArea == 3))) ||
                                (room.secondTower() && e.targetArea == 3) ||
                                ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
-                                 room.crusherTower() || room.snakeTower() || room.dryHall()) &&
+                                 room.stoneTower() || room.crusherTower() || room.snakeTower() || room.dryHall()) &&
                                 e.targetArea == 2))));
             bool passage =
                 e.door() && (((room.ironHall() || room.skewerHall() || room.iceCastleHall() || room.tankHall()) &&

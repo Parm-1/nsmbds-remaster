@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned stoneTowerTicks = 6410;
+    static Controls stoneTower(unsigned tick);
     static constexpr unsigned skySpinTicks = 4595;
     static Controls skySpin(unsigned tick);
     static constexpr unsigned skyVineTicks = 4683;

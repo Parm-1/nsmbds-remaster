@@ -5179,12 +5179,12 @@ void Models::drawMechanisms(const Stage &stage, g3::Camera view) {
                 for (unsigned i : stage.activeStones) {
                     auto &m = stage.stones[i];
                     auto &s = set.room->stones[i];
-                    int x = ((m.x + 2048) >> 12) - int(view.x);
-                    if (x >= 256 || x + s.width <= 0) {
-                        continue;
-                    }
                     int y = ((m.y + 2047) >> 12) - int(view.y);
                     if (y >= 192 || y + s.height <= 0) {
+                        continue;
+                    }
+                    int x = ((m.x + 2048) >> 12) - int(view.x);
+                    if (x >= 256 || x + s.width <= 0) {
                         continue;
                     }
                     auto &draw = visible.emplace_back(set.poses[i]);

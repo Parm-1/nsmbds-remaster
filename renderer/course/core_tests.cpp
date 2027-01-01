@@ -12922,6 +12922,66 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address stoneTowerRoute(const Cartridge &cart) {
+    Level level(cart, {7, 10, 1});
+    CHECK(level.start().stoneTower() && level.areas().size() == 5);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    constexpr unsigned walls[] = {5, 33, 0, 37, 4};
+    for (unsigned t = 1; t <= Controls::stoneTowerTicks; ++t) {
+        s.step(Controls::stoneTower(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::stoneTowerTicks));
+        unsigned room = t < 445 ? 0 : t < 2879 ? 1 : t < 3133 ? 2 : t < 5370 ? 3 : 4;
+        CHECK(s.room().address.area == (room == 4 ? 2u : 1u));
+        CHECK(s.room().viewId == (room == 4 ? 0u : room) && s.stones.size() == walls[room]);
+        CHECK(s.atCheckpoint() == (t >= 2942));
+        CHECK(s.starCoinMask == (t < 1047 ? 0u : t < 3794 ? 1u : t < 5093 ? 3u : 7u));
+        if (t == 445) {
+            CHECK(s.pipe() == Pipe::Up && !s.player.grounded && s.player.row() == 2786);
+        } else if (t == 564) {
+            CHECK(s.pipe() == Pipe::None && s.player.grounded && s.player.row() == 2752);
+        } else if (t == 5370) {
+            CHECK(s.room().stoneArena() && s.boss.masked && s.boss.phase == TowerBoss::Intro);
+            CHECK(!s.player.grounded && s.player.row() == 320);
+        } else if (t == 5550) {
+            CHECK(s.player.grounded && s.player.y == s.stones.front().y && s.boss.body.y == s.player.y);
+        } else if (t == 5569) {
+            CHECK(s.boss.phase == TowerBoss::Ready);
+            // Kind 0 opens its final attack cycle with a leap. The
+            // masked World 8 variant instead starts with a high jump.
+            auto finalCycle = s;
+            finalCycle.boss.damage = 0x60;
+            finalCycle.step({});
+            CHECK(finalCycle.boss.phase == TowerBoss::Leap);
+        }
+        CHECK(s.boss.damage == (t < 5632 ? 0u : t < 5763 ? 0x30u : t < 5833 ? 0x60u : 0x90u));
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 1 && s.doors == 3 && !s.sideExits && s.stomps == 3);
+    CHECK(s.boss.phase == TowerBoss::Gone && s.coins == 5 && s.goal.timeBonus == 19450);
+    auto address = s.room().address;
+    // Leave the player idle in the arena. The thrown shell should
+    // cost a life, restoring only the first Star Coin on retry.
+    s.restart();
+    for (unsigned t = 0; t < 6010; ++t) {
+        s.step(t < 5569 ? Controls::stoneTower(t) : Controls{});
+        if (t == 5889) {
+            CHECK(s.boss.phase == TowerBoss::Throw && s.koopas.size() == 1);
+        } else if (t == 5900) {
+            CHECK(s.dying() && s.deaths == 1 && s.starCoinMask == 7);
+        }
+        s.dirty.clear();
+    }
+    CHECK(!s.dying() && s.deaths == 1 && s.atCheckpoint() && s.starCoinMask == 1);
+    CHECK(s.room().stoneTower() && s.room().viewId == 2 && s.koopas.empty() && s.stones.empty());
+    CHECK(s.player.column() == 1304 && s.player.row() == 1376 && s.boss.phase == TowerBoss::Absent);
+    return address;
+}
+
 static Address skySpinRoute(const Cartridge &cart) {
     Level level(cart, {7, 4, 1});
     auto &main = level.start();
@@ -14071,6 +14131,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(stoneTowerRoute(cart));
     clears.push_back(skySpinRoute(cart));
     clears.push_back(skyVineRoute(cart));
     clears.push_back(vineWheelsRoute(cart));
@@ -14110,7 +14171,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=20 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=21 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

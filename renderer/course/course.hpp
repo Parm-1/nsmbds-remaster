@@ -194,7 +194,13 @@ struct Course {
         return address.world == 8 && address.course == 10 && address.area == 2;
     }
     bool maskedArena() const {
-        return crusherArena() || snakeArena();
+        return stoneArena() || crusherArena() || snakeArena();
+    }
+    bool stoneTower() const {
+        return address.world == 7 && address.course == 10 && address.area == 1;
+    }
+    bool stoneArena() const {
+        return address.world == 7 && address.course == 10 && address.area == 2;
     }
     bool crusherTower() const {
         return address.world == 8 && address.course == 9 && address.area == 1;
@@ -334,7 +340,7 @@ struct Course {
                tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
                wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
                peteyRoom() || liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() ||
-               finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               stoneTower() || finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -348,7 +354,8 @@ struct Course {
                tideCourse() || pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() ||
                tankRoom() || dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() ||
                wigglerCourse() || bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() ||
-               spikeTower() || lavaTower() || crusherTower() || snakeTower() || finalHall() || peteyRoom();
+               spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() || finalHall() ||
+               peteyRoom();
     }
     int downPipeCameraOffset() const {
         return blockCourse() || (reefCourse() && underwater) ? walking.upper : 32;

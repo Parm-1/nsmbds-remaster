@@ -427,8 +427,9 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.dune = course->duneCourse();
     roomRules.battery = course->batteryHall();
     roomRules.pushRight = course->ironHall() || roomRules.battery || course->stairs.event;
-    roomRules.spikeFloor = course->crusherTower() || course->crusherArena() || course->snakeTower() ||
-                           course->secondTower() || course->burnerHall() || course->tiltPlatform.has_value();
+    roomRules.spikeFloor = course->stoneTower() || course->stoneArena() || course->crusherTower() ||
+                           course->crusherArena() || course->snakeTower() || course->secondTower() ||
+                           course->burnerHall() || course->tiltPlatform.has_value();
     roomRules.holdSlide = course->water || course->blockCourse() || roomRules.battery || course->stairs.event;
     roomRules.lowLanding = roomRules.sewer || course->squareRoom();
     roomRules.launchCamera = roomRules.cloud || roomRules.nets || course->swingCourse() || course->tornadoCourse() ||
@@ -1049,6 +1050,11 @@ void Stage::place(const Course::Entrance *entry) {
             cameraX = at.x - 96;
             leadLimited = cameraX <= course->left;
             cameraY = course->top + course->height - 192;
+        }
+        // A pipe exit starts inside the solid pipe. The lip becomes
+        // a floor only when advancePipe finishes moving the player.
+        if (entry && entry->pipe() != Pipe::None) {
+            player.grounded = false;
         }
         advanceStones(viewOrigin(), player, 0, true);
     }
@@ -5741,6 +5747,7 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
     bool hurt = false, floor = p.grounded, carried = false, ceiling = false, left = false, right = false;
     int approach = p.x;
     int slide = 0;
+    const int bodyHeight = height();
     // The entrance pass runs before scene tick zero. Actors created
     // by scrolling start at the current scene tick instead.
     const unsigned stoneTick = ticks && !entrancePass ? ticks - 1 : ticks;
@@ -5751,9 +5758,14 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
         int prevY = m.phase < 0 ? s.y * unit : m.y;
         m.advance(s, stoneTick);
         m.shift = m.x - prevX;
-        int x0 = m.x + unit, x1 = m.x + (s.width - 2) * unit;
+        // The active window extends well above and below the player.
+        // Reject other rows before calculating the side probes.
         int top = m.y, base = m.y + (s.height - 1) * unit;
-        if (p.x + 11 * unit < x0 || p.x - 11 * unit > x1 || p.y + 3 * unit < top || p.y - height() > base + 3 * unit) {
+        if (p.y + 3 * unit < top || p.y - bodyHeight > base + 3 * unit) {
+            continue;
+        }
+        int x0 = m.x + unit, x1 = m.x + (s.width - 2) * unit;
+        if (p.x + 11 * unit < x0 || p.x - 11 * unit > x1) {
             continue;
         }
         if (s.spikes & Course::Stone::Bottom) {
@@ -5761,7 +5773,7 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
             // strip pushes the player out at either end, with damage
             // only beyond eight pixels of horizontal overlap.
             const int leftEdge = m.x - 4 * unit, rightEdge = m.x + (s.width + 4) * unit;
-            if (p.y - height() + 4 * unit < base && p.y > base - 16 * unit && p.x > leftEdge && p.x < rightEdge) {
+            if (p.y - bodyHeight + 4 * unit < base && p.y > base - 16 * unit && p.x > leftEdge && p.x < rightEdge) {
                 if (p.x - leftEdge <= 8 * unit) {
                     // ResolveEdgeColliderContact doubles the truncated
                     // half-overlap, retaining the low fixed-point bit.
@@ -5796,14 +5808,14 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
             groundTimer = 0;
             floorShape = flat;
             hurt |= (s.spikes & Course::Stone::Top) != 0;
-        } else if (s.scan != 2 && oldY - height() >= base + prevY - m.y - unit && p.y - height() <= base &&
+        } else if (s.scan != 2 && oldY - bodyHeight >= base + prevY - m.y - unit && p.y - bodyHeight <= base &&
                    p.x + unit >= x0 && p.x - 2 * unit <= x1) {
-            p.y = base + height();
+            p.y = base + bodyHeight;
             p.vy = 0;
             ceiling = true;
             hurt |= (s.spikes & Course::Stone::Bottom) != 0;
         } else if (s.scan != 1 && p.y - 4 * unit >= top &&
-                   p.y - height() + 5 * unit <= base + ((s.spikes & Course::Stone::Bottom) ? prevY - m.y : 0)) {
+                   p.y - bodyHeight + 5 * unit <= base + ((s.spikes & Course::Stone::Bottom) ? prevY - m.y : 0)) {
             // The side probes use the previous bounds. When jumping
             // through a one-way stair, an inward push that starts inside
             // its side also carries the player through the pending shift.
@@ -5829,17 +5841,22 @@ bool Stage::advanceStones(Course::ViewOrigin view, const Body &before, int wallD
             }
             // A moving, solid side supports a wall kick while the player
             // leans into it. Exclude one-way stairs and the spike strip.
-            if (side && side == wallDirection && !s.scan && p.y - 4 * unit <= base && p.y - height() >= top) {
+            if (side && side == wallDirection && !s.scan && p.y - 4 * unit <= base && p.y - bodyHeight >= top) {
                 slide = side;
             }
         }
+    }
+    // Keep the grounded boss on the same sliding surface as the
+    // player. The first sample places the floor at its scene phase.
+    if (course->stoneArena() && !entrancePass && boss.body.y == boss.floor && !boss.body.vy) {
+        boss.body.x += stones.front().shift;
     }
     if (!ropes.empty() && !entrancePass) {
         followHall(left || right || carried ? p.x : approach, oldX, approachSpeed);
     }
     if ((floor && ceiling) || (left && right) || (left && (flags(p.x + 6 * unit, p.y - 4 * unit) & solid)) ||
         (right && (flags(p.x - 7 * unit, p.y - 4 * unit) & solid)) || (ceiling && (flags(p.x, p.y - 1) & solid)) ||
-        (floor && (flags(p.x, p.y - height()) & solid))) {
+        (floor && (flags(p.x, p.y - bodyHeight) & solid))) {
         die();
     } else if (hurt && !star && !protection) {
         if (form == Form::Small) {
@@ -8018,6 +8035,318 @@ Controls Controls::bombBatterySecret(unsigned tick) {
                                      {12, 1},
                                      {475, 1, true}};
     return sprint<inputs>(tick - fork);
+}
+
+// World 7 tower. Enter through the ceiling pipe, descend for the
+// first Star Coin, then climb the sliding stairs to the checkpoint.
+Controls Controls::stoneTower(unsigned tick) {
+    static constexpr Run lower[] = {
+        {8, 0},
+        {56, 1, true},
+        {8, 1},
+        {16, 1, true},
+        {8, -1},
+        {24, -1, true},
+        {8, 0, true},
+        {16, -1},
+        {32, 0, true},
+        {8, 1},
+        {16, 0, true},
+        {8, -1, true},
+        {8, -1},
+        {16, 1, true},
+        {8, 1},
+        {12, 1, true, -1},
+        {6, 1, false, -1},
+        {18, -1, false, -1},
+        {6, 0, false, -1},
+        {12, 0, true, -1},
+        {18, -1, false, -1},
+        {6, 0, false, -1},
+        {6, -1, false, -1},
+        {6, 0, true, -1},
+        {6, 1, true, -1},
+        {6, 1, false, -1},
+        {247, 1},
+        {42, 1, true},
+        {7, 1},
+        {21, 0, true},
+        {7, 0},
+        {14, -1, true},
+        {28, 0, true},
+        {7, -1},
+        {7, 1, true},
+        {42, -1},
+        {6, -1, true},
+        {12, -1},
+        {12, 1},
+        {13, 1, true},
+        {12, -1},
+        {24, 1, true},
+        {6, 1},
+        {18, 1, true},
+        {6, 1},
+        {6, -1},
+        {24, 1, true},
+        {6, 1},
+        {30, 1, true},
+        {12, 1},
+        {12, 0, true},
+        {12, 1, true},
+        {42, -1, true},
+        {24, 1, true},
+        {6, 1},
+        {18, -1},
+        {30, 0, true},
+        {12, -1},
+        {6, 1},
+        {24, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {12, 1},
+        {6, 1, true},
+        {18, 1},
+        {12, -1, true},
+        {12, 1},
+        {24, 1, true},
+        {6, -1},
+        {24, 1, true},
+        {12, -1},
+        {18, 1, true},
+        {2, -1},
+        {12, 1, true},
+        {28, -1, true},
+        {36, 1, true},
+        {16, -1, true},
+        {23, 1},
+        {48, -1},
+        {42, 1, true},
+        {72, -1, true},
+        {18, 1, true},
+        {18, -1},
+        {6, -1, true},
+        {21, 1},
+        {7, -1},
+        {14, 0, true},
+        {14, -1, true},
+        {7, -1},
+        {21, 1, true},
+        {7, 1},
+        {42, 1, true},
+        {7, 1},
+        {14, -1, true},
+        {19, 1, true},
+        {6, -1},
+        {18, -1, true},
+        {42, 1},
+        {42, -1, true},
+        {6, 1},
+        {18, 1, true},
+        {36, 1},
+        {48, 1, true},
+        {6, 1},
+        {6, -1, true},
+        {12, 1},
+        {18, 1, true},
+        {18, 1},
+        {12, 0},
+        {42, 1, true},
+        {12, -1, true},
+        {6, 1},
+        {24, 1, true},
+        {6, 0},
+        {6, -1},
+        {60, 1, true},
+        {6, 1},
+        {18, 0, true},
+        {18, 1},
+        {6, -1, true},
+        {6, 1, true},
+        {12, 1},
+        {30, 1, true},
+        {6, 1},
+        {18, 1, true},
+        {12, 1},
+        {24, 1, true},
+        {6, 1},
+        {6, 0, true},
+        {6, 1, true},
+        {6, 1},
+        {78, -1, true},
+        {6, -1},
+        {12, -1, true},
+        {36, 1, true},
+        {6, 1},
+        {48, 0, true},
+        {6, 1},
+        {12, 0, true},
+        {24, 1, true},
+        {6, 1},
+        {18, 1, true},
+        {6, -1, true},
+        {6, 1},
+        {6, 1, false, -1},
+        {6, 1, true, -1},
+        {6, 1, false, -1},
+        {6, 0, true, -1},
+        {42, -1, false, -1},
+        {6, 0, true, -1},
+        {24, 0, false, -1},
+        {139, 1},
+        {12, 1, false, -1},
+        {6, 1, true, -1},
+        {78, 1, false, -1},
+        {6, 0, false, -1},
+    };
+    // Cross the spike gates, double back for the second Star Coin
+    // and pass the shifting walls for the third. Stomp during guard.
+    static constexpr Run upper[] = {
+        {142, 0},
+        {18, 1},
+        {6, 1, true},
+        {24, -1, true},
+        {6, -1},
+        {18, 1, true},
+        {12, 1},
+        {6, 1, true},
+        {12, 1},
+        {18, 1, true},
+        {6, -1},
+        {24, 1, true},
+        {6, -1},
+        {24, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {12, 1},
+        {12, 0},
+        {24, 1, true},
+        {6, 0},
+        {30, 0, true},
+        {6, 0},
+        {24, 0, true},
+        {6, -1},
+        {30, -1, true},
+        {6, 1},
+        {12, -1, true},
+        {42, -1},
+        {18, 1, true},
+        {12, -1},
+        {10, 1},
+        {25, 1, true},
+        {5, 1},
+        {5, -1, true},
+        {20, 1, true},
+        {5, -1},
+        {5, 1, true},
+        {10, 1},
+        {25, -1},
+        {10, 1, true},
+        {5, -1},
+        {10, 1},
+        {25, 1, true},
+        {5, 1},
+        {30, 1, true},
+        {5, 0},
+        {5, 1, true},
+        {11, 1},
+        {6, 1, true},
+        {12, 0},
+        {6, -1},
+        {6, -1, true},
+        {30, 0},
+        {6, -1, true},
+        {12, 0, true},
+        {6, 1},
+        {36, 1, true},
+        {12, -1},
+        {12, -1, true},
+        {18, 1},
+        {10, -1},
+        {78, 1, true},
+        {18, 0},
+        {18, -1, true},
+        {6, 1},
+        {24, -1},
+        {6, -1, true},
+        {60, -1},
+        {18, 1, true},
+        {18, -1},
+        {90, 1, true},
+        {18, -1, true},
+        {6, -1},
+        {20, 1, true},
+        {20, -1, true},
+        {5, 1},
+        {50, 0, true},
+        {5, 0},
+        {15, 0, true},
+        {20, 1, true},
+        {15, -1, true},
+        {5, -1},
+        {5, 0, true},
+        {25, 1},
+        {15, -1},
+        {5, -1, true},
+        {5, 1},
+        {15, 1, true},
+        {5, 0},
+        {15, 0, true},
+        {5, -1, true},
+        {20, 1},
+        {5, 0, true},
+        {35, 1, true},
+        {5, 1},
+        {5, 1, true},
+        {25, 1},
+        {30, 1, true},
+        {5, 0},
+        {20, 1, true},
+        {5, 1},
+        {24, -1},
+        {42, -1, true},
+        {12, 0},
+        {18, 1, true},
+        {30, 0},
+        {144, 0, true},
+        {6, 0},
+        {18, 0, true},
+        {12, 1},
+        {6, -1},
+        {12, 0, true},
+        {12, -1, true},
+        {6, -1},
+        {6, -1, true},
+        {6, 1, true},
+        {35, 1, true, -1},
+        {5, -1, false, -1},
+        {5, 0, true, -1},
+        {20, 1, false, -1},
+        {5, -1, false, -1},
+        {10, 1, true, -1},
+        {5, 1, false, -1},
+        {10, 1, true, -1},
+        {10, 1, false, -1},
+        {5, 0, false, -1},
+        {366, 0},
+        {35, 1},
+        {5, 1, true},
+        {55, 1},
+        {36, -1, true},
+        {12, 1, true},
+        {6, 1},
+        {18, 1, true},
+        {12, -1},
+        {6, 1, true},
+        {18, 1},
+        {24, -1},
+        {12, 1, true},
+        {18, 0},
+        {6, -1, true},
+        {6, 1},
+        {572, 0},
+    };
+    constexpr unsigned checkpointDoor = 3012;
+    return tick < checkpointDoor ? sprint<lower>(tick) : sprint<upper>(tick - checkpointDoor);
 }
 
 // World 7-4. Chain the spinning platforms and spring mushrooms,
@@ -11306,6 +11635,16 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 }
             } else {
                 move<Probes::CenterFoot>(b);
+                if (boss.masked && course->stoneArena() && old.y <= boss.floor && b.y >= boss.floor) {
+                    const auto &deck = stones.front();
+                    int left = deck.x - deck.shift;
+                    if (b.x >= left && b.x < left + course->stones.front().width * unit) {
+                        b.x += deck.shift;
+                        b.y = boss.floor;
+                        b.vy = 0;
+                        b.grounded = true;
+                    }
+                }
             }
             if (course->slideChute && k.phase == Phase::Walk && b.vx && (b.vx < 0) == (old.vx < 0)) {
                 b.vx = old.vx;
@@ -12331,10 +12670,15 @@ void Stage::advanceBoss(int oldX, int oldY, bool diving) {
                     --b.runTimer;
                     break;
                 }
-                static constexpr const u16 *patterns[] = {gKoopaJrAttackKind3Level0, gKoopaJrAttackKind3Level1,
-                                                          gKoopaJrAttackKind3Level2};
-                unsigned attack = patterns[level][b.attackIndex++];
-                if (b.attackIndex >= gKoopaJrAttackCountKind3[level]) {
+                // KoopaJr::TryStartAttack shares guard behavior between
+                // kinds 0 and 3. Only kind 3 adds a high jump at level 2.
+                static constexpr const u16 *kind0[] = {gKoopaJrAttackKind0Level0, gKoopaJrAttackKind0Level1,
+                                                       gKoopaJrAttackKind0Level2};
+                static constexpr const u16 *kind3[] = {gKoopaJrAttackKind3Level0, gKoopaJrAttackKind3Level1,
+                                                       gKoopaJrAttackKind3Level2};
+                bool stone = course->stoneArena();
+                unsigned attack = (stone ? kind0 : kind3)[level][b.attackIndex++];
+                if (b.attackIndex >= (stone ? gKoopaJrAttackCountKind0 : gKoopaJrAttackCountKind3)[level]) {
                     b.attackIndex = 0;
                 }
                 if (attack == 2 && koopas.size() < 11) {
@@ -12972,11 +13316,13 @@ void Stage::step(Controls input) {
             // Input is locked for the 61-frame ready animation at half speed.
             // Only the grounded part stops the level clock.
             auto before = p;
-            if (!p.grounded || course->tiltPlatform) {
+            if (!p.grounded || course->tiltPlatform || course->stoneArena()) {
                 p.vy = gravity(p.vy, false);
                 move<Probes::Player>(p);
                 if (course->tiltPlatform) {
                     advanceTilt(before);
+                } else if (course->stoneArena()) {
+                    advanceStones(viewOrigin(), before);
                 }
             } else {
                 p.vy = 2 * unit - gVerticalAccelerationTables[0][0];
