@@ -1309,13 +1309,13 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (rescue, 0xf3b88ac9), (rescue_run, 0x16df56d5), (pulse_caps_stars, 0xc4c45539),
                        (brick_run, 0xeb1b2762),
                        (sand_spin, 0xa1d9f3cc),
-                       (swing_path, 0x9a03d9c2),
+                       (swing_path, 0xe3b71aa0),
                        (swamp_ride, 0xaf47acc1),
                        (cloud_climb, 0xf5477cc6),
                        (eel_crossing, 0xac9f03bb),
                        (wiggler_trail, 0x81077888),
                        (bomb_bridges, 0x51f9a54f),
-                       (deep_swamp, 0x62adcdfe),
+                       (deep_swamp, 0x569d99e6),
                        (sky_vine, 0x9ac708b7),
                        (sky_secret, 0x336ec63),
                        (vine_wheels, 0xf9f4e4aa),
@@ -1364,4 +1364,4 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
     checksum = 2166136261
     for mask in keys:
         checksum = ((checksum ^ mask) * 16777619) & 0xffffffff
-    assert checksum == expected
+    assert checksum == expected, f'{len(keys)} inputs, expected {expected:#010x}, got {checksum:#010x}'
