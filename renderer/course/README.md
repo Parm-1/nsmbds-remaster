@@ -169,6 +169,37 @@ The native port prefers an integrated GPU on multi-GPU systems. Use `--gpu perfo
 
 Omit `--play` to browse terrain with the arrow keys and hold left Shift to pan faster. `--course W-C-A` selects the world, course slot and area, all starting at one. Table slots include special stages and can differ from map labels. Omitting the area selects the first. Terrain loads cover the 176 main-world areas. Use `--entrance ID` to select a particular entrance and its view. For example, `--play --course 1-1-3 --entrance 0` starts in the underground room. Some themes, wrapping, water effects, random tile variants, palette changes and event-driven terrain are incomplete.
 
+## Profile-guided Linux build
+
+GCC can use branch counts from the [course coverage replay](#portable-core) to choose which functions to inline and how to lay out frequently executed code. This optional build trains `course.cpp`, `movement.cpp` and `models.cpp`. The replay driver, Vulkan backend, shaders and CPU instruction set stay the same. Uncalled functions keep normal release optimization.
+
+Use GCC 11 or newer, Ninja and a fresh build directory. Set `rom` as in [Build and run](#build-and-run). Run these commands from the repository root and stop if any step fails.
+
+```sh
+cmake -S renderer -B build/pgo -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DG3_COURSE=ON -DG3_COURSE_PGO=TRAIN
+cmake --build build/pgo --target g3_course_core_tests -j4
+build/pgo/course/g3_course_core_tests --coverage "$rom"
+
+cmake -S renderer -B build/pgo -DG3_COURSE_PGO=USE
+cmake --build build/pgo -j4
+ctest --test-dir build/pgo --output-on-failure
+build/pgo/course/g3_course_core_tests --coverage "$rom"
+build/pgo/course/g3_course --rom "$rom" --play --course 1-1
+```
+
+The training run writes GCC counters under `build/pgo/course/profiles`. Only the replay process reads the ROM. Use the same directory for both stages because GCC keys profiles by object path. Start in a new directory when retraining to avoid accumulating counts from previous runs. Missing profiles and incompatible control flow fail the optimized build. The finished player runs without the counter files. The default `G3_COURSE_PGO=OFF` skips both stages.
+
+To compare against the ordinary Release build on the same machine, run
+
+```sh
+python3 -B renderer/course/benchmark_cpu.py --rom "$rom" --route tower5-run --pairs 6 \
+  --previous build/linux/course/g3_course_core_tests \
+  --player build/pgo/course/g3_course_core_tests
+```
+
+This measures simulation and scene preparation. To include Vulkan, use `build/pgo/course/g3_course` as the native player in the [melonDS comparison](../../README.md#benchmark-the-port-against-melonds).
+
 ## Linux ARM64
 
 For a native ARM64 Linux machine, follow [Build and run](#build-and-run) with the target system’s SDL2, Vulkan and OpenSSL development packages. Leave `G3_NATIVE` off when sharing a build between different CPUs.

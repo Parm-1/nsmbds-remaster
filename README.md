@@ -118,6 +118,8 @@ build/linux/course/g3_course --rom "$rom" --play --course 1-1
 
 Use the **arrow keys** to move, **Z** or **Space** to jump and **X** or **Left Shift** to run. Hold Run when touching a resting shell to pick it up, then release to throw. An extra Super Mushroom or Fire Flower appears between the counters. Press **R** to [release the reserve item](renderer/course/README.md#reserve-items). **Enter** continues after a clear, **Home** restarts the course and **F11** toggles full-screen. See the [controls and build guide](renderer/course/README.md#build-and-run) for pipes, doors, ground pounds and [Linux ARM64](renderer/course/README.md#linux-arm64).
 
+On Linux with GCC 11 or newer, the optional [profile-guided build](renderer/course/README.md#profile-guided-linux-build) uses the course replays to optimize CPU work during gameplay. The guide includes a paired comparison against the standard Release build.
+
 To play World 3-2 in a 1080p window, run
 
 ```sh

@@ -57,6 +57,32 @@ if(NOT APPLE)
     target_link_libraries(g3_course_data PRIVATE OpenSSL::Crypto)
 endif()
 
+# Collect branch counts only in the simulation, level and scene code. Keep
+# the replay driver, graphics backend and other consumers identical.
+set(G3_COURSE_PGO "OFF" CACHE STRING "GCC profile-guided course build (OFF, TRAIN or USE)")
+set_property(CACHE G3_COURSE_PGO PROPERTY STRINGS OFF TRAIN USE)
+if(NOT G3_COURSE_PGO STREQUAL "OFF")
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 11
+       OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+        message(FATAL_ERROR "Course PGO requires a Linux Release build with GCC 11 or newer")
+    endif()
+    set(profile_dir "${CMAKE_CURRENT_BINARY_DIR}/profiles")
+    if(G3_COURSE_PGO STREQUAL "TRAIN")
+        set(profile_flags "-fprofile-generate=${profile_dir}")
+        target_link_options(g3_course_data INTERFACE -fprofile-generate)
+    elseif(G3_COURSE_PGO STREQUAL "USE")
+        if(NOT IS_DIRECTORY "${profile_dir}")
+            message(FATAL_ERROR "Run the TRAIN build's g3_course_core_tests --coverage first in this build tree")
+        endif()
+        # Keep normal optimization for functions that the routes never call.
+        set(profile_flags "-fprofile-use=${profile_dir}" -fprofile-partial-training
+            -Werror=missing-profile -Werror=coverage-mismatch)
+    else()
+        message(FATAL_ERROR "G3_COURSE_PGO must be OFF, TRAIN or USE")
+    endif()
+    set_property(SOURCE course.cpp movement.cpp models.cpp APPEND PROPERTY COMPILE_OPTIONS ${profile_flags})
+endif()
+
 if(BUILD_TESTING)
     add_executable(g3_course_core_tests core_tests.cpp)
     target_link_libraries(g3_course_core_tests PRIVATE g3_course_data)
