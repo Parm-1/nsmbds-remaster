@@ -488,6 +488,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     auto actors = block(6);
     c.objects = actors.size() / 12;
     c.walkers.clear();
+    c.ceilingPipes.clear();
     c.walkerPipe.reset();
     c.seesaws.clear();
     c.swings.clear();
@@ -579,6 +580,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     c.wheels.clear();
     c.squares.clear();
     c.shaftLift.reset();
+    c.wavePath.clear();
     c.shiftingLifts = {};
     c.toggles.clear();
     c.jumpBoard.reset();
@@ -1034,6 +1036,25 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             (dword(entry, 8) & ~0xff0u) == 1) {
             // ScrollEdgeMarker limits the left edge only across its own rows.
             c.leftStops.push_back({x - 1, std::max(c.top, y - int(dword(entry, 8) & 0xff0)), y});
+        }
+        if (c.wigglerRide() && kind == 0x11f && !word(entry, 6) && dword(entry, 8) == 1) {
+            c.ceilingPipes.push_back({x + 16, y + 32});
+        }
+        if (c.wigglerRide() && kind == 0x10d && !word(entry, 6) && !dword(entry, 8)) {
+            // PathWiggler follows path zero along the bottom edge of the view.
+            auto paths = block(10);
+            require(paths.size() == 8 && !word(paths, 0) && !word(paths, 6) && word(paths, 4) >= 2,
+                    "Unsupported Wiggler path");
+            auto points = slice(block(12), word(paths, 2) * 16, word(paths, 4) * 16);
+            for (size_t j = 0; j < points.size(); j += 16) {
+                int px = word(points, j), speed = int(dword(points, j + 4)), step = int(dword(points, j + 8));
+                auto bits = word(points, j + 14);
+                require((c.wavePath.empty() || px > c.wavePath.back().x / 4096) &&
+                            word(points, j + 2) == c.top + c.height && speed > 0 && step > 0 &&
+                            (j + 16 == points.size() ? bits == 1 : bits == 0 || bits == 0x400),
+                        "Unsupported Wiggler point");
+                c.wavePath.push_back({px * 4096, speed, step, word(points, j + 12), bits == 0x400});
+            }
         }
         if (c.shiftingShaft() && kind == 0xbb && !word(entry, 6)) {
             unsigned param = dword(entry, 8);
@@ -1735,7 +1756,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             c.kabombs.push_back({x + 8, y + 16});
             continue;
         }
-        if (c.brothersCourse() && !word(entry, 6)) {
+        if ((c.brothersCourse() || c.wigglerRide()) && !word(entry, 6)) {
             auto param = dword(entry, 8);
             if (!param && (kind == 0xd1 || kind == 0x9d || kind == 0x9e)) {
                 using B = Course::BrotherSpawn;
@@ -1822,9 +1843,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             for (size_t j = 0; j < c.objects; ++j) {
                 auto coin = actors.subspan(j * 12, 12);
                 // RedCoin's low nibble selects the shared counter. The one
-                // set in the rail room uses counter one for all eight coins.
+                // sets on the cloud rails and giant Wiggler use counter one.
                 if (word(coin, 0) == 0x6a && word(coin, 6) == word(entry, 6) &&
-                    dword(coin, 8) == unsigned(c.railClouds())) {
+                    dword(coin, 8) == unsigned(c.railClouds() || c.wigglerRide())) {
                     if (n < ring.coins.size()) {
                         ring.coins[n] = {16 * word(coin, 2) + 8, 16 * word(coin, 4) + 16};
                     }
@@ -2022,7 +2043,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.drawbridges.push_back({x, y});
             }
         }
-        if (kind == 0x5a && c.wigglerCourse() && !word(entry, 6)) {
+        if (kind == 0x5a && (c.wigglerCourse() || c.wigglerRide()) && !word(entry, 6)) {
             auto param = dword(entry, 8);
             require(!(param & ~0x10000000u), "Unsupported Wiggler variant");
             c.wigglers.push_back({{x + 8, y + 16}, bool(param)});
@@ -2143,6 +2164,9 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // A chute reveals a column of enemies from top to bottom. Keep
     // the same single-cursor activation cost as a horizontal course.
+    if (c.wigglerRide() && c.address.area == 2) {
+        require(!c.wavePath.empty() && c.ceilingPipes.size() == 2, "Missing Wiggler ride");
+    }
     if (c.shiftingShaft()) {
         require(c.wrapMask == 0xfffff && c.shiftingLifts[0].y && c.shiftingLifts[1].y && c.checkpoint && c.cameraFence,
                 "Missing shifting lift shaft");

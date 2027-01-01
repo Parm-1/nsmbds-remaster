@@ -4165,6 +4165,8 @@ struct Controls {
     static Controls bombBattery(unsigned tick);
     static constexpr unsigned bombBatterySecretTicks = 3941;
     static Controls bombBatterySecret(unsigned tick);
+    static constexpr unsigned waveRideTicks = 6614;
+    static Controls waveRide(unsigned tick);
     static constexpr unsigned steerTicks = 10170;
     static Controls steer(unsigned tick);
     static constexpr unsigned cloudRailsTicks = 6037;
@@ -4377,6 +4379,25 @@ struct SquareLift {
     unsigned wave = 0;
     std::uint16_t angle = 0;
     std::array<std::int16_t, 2> turn{Body::unit, 0};
+};
+
+// Only the wave is delayed along the body. All 29 segments translate together.
+struct PathWiggler {
+    static constexpr int count = 29;
+    static constexpr int kind(int i) {
+        return i == 0 ? 0 : i == count - 1 ? 4 : i % 4 ? i % 4 : 2;
+    }
+    static constexpr int offset(int i) {
+        // The head spans 50 pixels. The repeating spacings are 48, 46, 46, 46.
+        return i ? 50 + 46 * (i - 1) + 2 * ((i + 2) / 4) : 0;
+    }
+    int x = 0, speed = 0, delay = 0, angle = 0, wave = 0;
+    unsigned age = 0, point = 0;
+    std::array<std::uint8_t, count * 8> history{};
+    void advance(const std::vector<Course::WavePoint> &path);
+    int shift = 0;
+    int height(int i, unsigned previous = 0) const;
+    bool carry(Body &body, int floor) const;
 };
 
 struct ShiftingLift {
@@ -5677,6 +5698,7 @@ class Stage {
     bool riding = false;
     int boardAngle = 0;
     void advanceShaftLift(const Body &before);
+    void advancePathWiggler();
     void advanceShiftingLift(const Body &before, bool diving);
     void advanceIslets(int viewX, const Body &before);
     bool landOnIslet(Body &body, int oldX, int oldY, std::int16_t &angle) const;
@@ -5812,6 +5834,11 @@ class Stage {
     size_t firstWalker = 0, next = 0;
     std::uint32_t nextKoopa = 0;
     int nextActorX = 0, nextClimbY = 0;
+    struct CeilingPipe {
+        unsigned timer = 60, step = 0;
+    };
+    std::array<CeilingPipe, 2> ceilingPipes{};
+    void emitFallingWalkers(int viewX);
     unsigned pipeTimer = 60, pipeStep = 0;
     void emitWalker(int viewY);
     bool held = false, startFall = false, afterStomp = false;
@@ -5982,6 +6009,7 @@ public:
         unsigned tick = 0;
         std::array<std::int16_t, 2> turn{Body::unit, 0};
     } shaftLift;
+    PathWiggler pathWiggler;
     ShiftingLift shiftingLift;
     std::vector<ToggleBlock> toggles;
     unsigned liftFlags = 0;

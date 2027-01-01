@@ -1540,7 +1540,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     bool hasBloopers = false, hasKelp = false, hasBoos = false, hasWhirlpools = false, hasTornadoes = false,
          hasPosts = false, hasBlueSwitch = false;
     bool hasBombs = false, hasCeilingSpinies = false, hasDrawbridge = false;
-    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false;
+    bool hasMoray = false, hasBumper = false, hasShark = false, hasWeb = false, hasWiggler = false, hasRide = false;
     int swimmerScale = 0;
     bool hasSpinyFish = false;
     std::array<bool, 2> fishPresent{};
@@ -1608,6 +1608,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             hasBombs |= room->hasBombs();
             hasCeilingSpinies |= !room->ceilingSpinies.empty();
             hasDrawbridge |= !room->drawbridges.empty();
+            hasRide |= !room->wavePath.empty();
             hasWiggler |= !room->wigglers.empty();
             if (room->swamp) {
                 swimmerScale = room->swamp->scale;
@@ -1746,8 +1747,9 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
                     room->ceilingSpinies.size() + 2 * room->drawbridges.size() + 2 * room->bobOmbs.size() +
-                    (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() + 5 * room->wigglers.size() +
-                    room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
+                    (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() + 9 * !room->wavePath.empty() +
+                    5 * room->wigglers.size() + room->walkers.size() +
+                    (room->walkerPipe || !room->ceilingPipes.empty() ? 8 : 0) + room->koopas.size() +
                     (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
                     room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
                     room->launchers.size() + 12 * room->posts.size() + room->springs.size() + room->seesaws.size() +
@@ -2222,6 +2224,46 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 mesh.yaw = true;
                 return mesh;
             });
+        }
+    }
+    if (hasRide) {
+        pathWiggler = std::make_unique<PathWigglerPoses>();
+        Model head(gpu, cart.file(FILE_ENEMY_T_HEAD_NSBMD), 0, 0x52000, 0x17000);
+        constexpr unsigned parents[]{0, 0};
+        auto clip = Resource{cart.file(FILE_ENEMY_T_HANACHAN_HEAD_NSBCA)}.at(20).item(0);
+        for (unsigned blink = 0; blink < 2; ++blink) {
+            bakeClip(pathWiggler->head[blink], clip, Pose::View::Front, parents, true, [&](Pose &p) {
+                head.shape(p, 0, 0, 6);
+                head.shape(p, 0, 1, blink ? 4 : 1);
+                head.shape(p, 1, 3, 9);
+                head.shape(p, 1, 2, 5);
+                head.shape(p, 0, 4, 0);
+                auto a = cache.append(p, 1.25f);
+                a.yaw = true;
+                return a;
+            });
+        }
+        // The four body files share their TEX0 bank. Their billboards face
+        // the camera while the body and markings use the actor's 45° turn.
+        auto bank = Model::upload(gpu, cart.file(FILE_ENEMY_T_BODY01_NSBMD), 0x53000, 0x17400);
+        constexpr unsigned ids[]{FILE_ENEMY_T_BODY01_NSBMD, FILE_ENEMY_T_BODY02_NSBMD, FILE_ENEMY_T_BODY03_NSBMD,
+                                 FILE_ENEMY_T_BODY04_NSBMD};
+        for (unsigned i = 0; i < 4; ++i) {
+            Model model(cart.file(ids[i]), 0, bank);
+            Pose p(Pose::View::Walker);
+            p.send(0x13, 0);
+            auto billboard = model.mdl.at(64).item(1, 0);
+            p.send(0x1c, 0);
+            p.send(0x1c, billboard.word(8));
+            p.send(0x1c, billboard.word(12));
+            for (int v : {2896, 0, 2896, 0, 4096, 0, -2896, 0, 2896}) {
+                p.send(0x1a, v);
+            }
+            p.send(0x13, 1);
+            model.shape(p, 1, 0, 0, 0x30000, 1);
+            model.shape(p, 0, 2, 3);
+            model.shape(p, 0, 1, 2);
+            pathWiggler->body[i] = cache.append(p, i % 2 ? 1.f : 1.1875f);
         }
     }
     if (hasWiggler) {
@@ -6281,6 +6323,31 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 auto part = i ? desert->body : desert->head;
                 part.turn = fixedTurn(enemy.turn(i));
                 add(part, {enemy.segmentX(i), enemy.segmentY(i)}, 1, 0.42f);
+            }
+        }
+    }
+    if (!stage.room().wavePath.empty()) {
+        const auto &w = stage.pathWiggler;
+        float head = float(w.x) / Body::unit - view.x;
+        float floor = stage.room().top + stage.room().height - int(view.y);
+        // Segment centers are at least 46 pixels apart. Skip all the
+        // trailing segments as soon as one is beyond the left margin.
+        for (int i = std::max(0, (int(head) - 320) / 47); i < PathWiggler::count; ++i) {
+            float x = head - PathWiggler::offset(i);
+            if (x < -64) {
+                break;
+            }
+            if (x > 320) {
+                continue;
+            }
+            // The blink track plays at half speed, then waits 96 ticks.
+            unsigned blink = w.age % 146;
+            auto &actor = visible.emplace_back(
+                i ? pathWiggler->body[PathWiggler::kind(i) - 1]
+                  : pathWiggler->head[(blink >= 6 && blink < 16) || (blink >= 24 && blink < 34)][w.age / 2 % 25]);
+            actor.anchor = {x, floor - w.height(i) / float(Body::unit), 1, 0.65f + 0.002f * i};
+            if (!i) {
+                actor.turn = fixedTurn(0x2000);
             }
         }
     }

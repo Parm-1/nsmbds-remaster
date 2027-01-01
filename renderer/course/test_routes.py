@@ -810,6 +810,19 @@ for key in result:
         continue
     raise AssertionError(f'Accepted incorrect {key} for stone-tower')
 
+wave_ride = route('wave-ride')
+assert wave_ride == route('wave-ride', '--course', '7-3')
+result = dict(player='1256,240', coins='10', stomps='12', deaths='0', form='small', bonus_lives='0',
+              final_course='7-3', final_area='1', final_view='1', cleared='1', checkpoint='0',
+              star_mask='3', pipes='2', doors='0', side_exits='0', time_bonus='8600')
+check_course_result('wave-ride', result)
+for key in result:
+    try:
+        check_course_result('wave-ride', dict(result, **{key: 'wrong'}))
+    except SystemExit:
+        continue
+    raise AssertionError(f'Accepted incorrect {key} for wave-ride')
+
 steer = route('steer')
 assert steer == route('steer', '--course', '7-2')
 result = dict(player='1256,496', coins='9', stomps='5', deaths='0', form='small', bonus_lives='0',
@@ -1227,6 +1240,7 @@ for keys, expected in ((hill, 0x59484a37), (damage, 0xeb2361d5), (triple, 0x03ea
                        (bomb_battery, 0xd172bb1c),
                        (battery_secret, 0x88574a44),
                        (stone_tower, 0x372f3b52),
+                       (wave_ride, 0x25809b0c),
                        (steer, 0x233961cc),
                        (cloud_rails, 0x1ec389b6),
                        (cloud_bonus, 0xb6c70b0c),

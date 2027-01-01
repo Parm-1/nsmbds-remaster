@@ -117,6 +117,7 @@ enum PlatformMask : std::uint32_t {
     hasPulse = 1u << 15,
     hasCloudPlatform = 1u << 16,
     hasDrawbridge = 1u << 17,
+    hasPathWiggler = 1u << 19,
     hasShiftingLift = 1u << 18,
 };
 constexpr int riseSpeed = 0x500;
@@ -316,7 +317,7 @@ Stage::Stage(const Level &rooms) : Stage(rooms.start()) {
     level = &rooms;
 }
 Stage::Stage(Course &room) : home(&room), course(&room) {
-    enemies.reserve(course->walkers.size() + (course->walkerPipe ? 8 : 0));
+    enemies.reserve(course->walkers.size() + (course->walkerPipe || !course->ceilingPipes.empty() ? 8 : 0));
     shots.reserve(2);
     items.reserve(8);
     bumps.reserve(2);
@@ -679,6 +680,7 @@ void Stage::place(const Course::Entrance *entry) {
     stride = groundTimer = deathTicks = exitProtection = 0;
     submergedDeath = false;
     enemies.clear();
+    ceilingPipes = {};
     pipeTimer = 60;
     pipeStep = 0;
     koopas.clear();
@@ -715,6 +717,13 @@ void Stage::place(const Course::Entrance *entry) {
         toggles.push_back({block});
     }
     squares.clear();
+    pathWiggler = {};
+    if (!course->wavePath.empty()) {
+        const auto &start = course->wavePath.front();
+        pathWiggler.x = start.x;
+        pathWiggler.delay = start.delay;
+        pathWiggler.speed = std::min(start.acceleration, start.speed);
+    }
     shiftingLift = {};
     if (course->shiftingShaft()) {
         auto pos = course->shiftingLifts[retryRoom == course];
@@ -866,7 +875,8 @@ void Stage::place(const Course::Entrance *entry) {
     // even those still waiting to enter an autoscrolling view.
     roomRules.movingPlatforms =
         (!drawbridges.empty() ? hasDrawbridge : noPlatforms) | (!course->snake.cells.empty() ? hasSnake : noPlatforms) |
-        (course->shaftLift ? hasShaftLift : noPlatforms) | (course->shiftingShaft() ? hasShiftingLift : noPlatforms) |
+        (!course->wavePath.empty() ? hasPathWiggler : noPlatforms) | (course->shaftLift ? hasShaftLift : noPlatforms) |
+        (course->shiftingShaft() ? hasShiftingLift : noPlatforms) |
         (!seesaws.empty() || !swings.empty() ? hasSeesaw : noPlatforms) |
         (!cloudPlatforms.empty() ? hasCloudPlatform : noPlatforms) |
         (!mushrooms.empty() ? hasRockingMushroom : noPlatforms) | (!pulleys.empty() ? hasPulley : noPlatforms) |
@@ -1199,6 +1209,9 @@ void Stage::place(const Course::Entrance *entry) {
     }
     if (roomRules.opening || (course->beachCourse() && course->goal)) {
         cameraY = course->top + course->height - 192;
+    }
+    if (!course->wavePath.empty()) {
+        cameraX = course->left;
     }
     // Spawn records are sorted by X. At a mid-course entrance the
     // camera can uncover new records on either side of the player.
@@ -2554,6 +2567,9 @@ void Stage::advanceWalker(Walker &e) {
             }
         } else {
             move<Probes::BothFeet>(e);
+            if (!course->wavePath.empty()) {
+                pathWiggler.carry(e, (course->top + course->height) * unit);
+            }
             if (roomRules.opening && e.grounded) {
                 e.hopping = musicCue;
                 if (musicCue) {
@@ -8077,6 +8093,167 @@ Controls Controls::bombBatterySecret(unsigned tick) {
     return sprint<inputs>(tick - fork);
 }
 
+// World 7-3. Drop off the starting ledge onto the Wiggler,
+// then use the final platform to jump into the ceiling pipe.
+Controls Controls::waveRide(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {35, 1, false, 1},
+        {14, 1, true, 1},
+        {28, 1, false, 1},
+        {7, 1, true, 1},
+        {35, 1, false, 1},
+        {21, 1, true, 1},
+        {7, 1, false, 1},
+        {253, 0},
+        {61, -1},
+        {1835, 0},
+        {27, 1},
+        {18, 1, true},
+        {54, 1},
+        {9, 1, true},
+        {45, -1, true},
+        {18, 1},
+        {27, 1, true},
+        {45, -1, true},
+        {9, 1},
+        {36, 1, true},
+        {9, -1},
+        {9, 1},
+        {18, 1, true},
+        {36, -1, true},
+        {9, 1},
+        {36, 0, true},
+        {9, 0},
+        {18, 0, true},
+        {9, -1, true},
+        {35, 1},
+        {20, 1, true},
+        {5, -1, true},
+        {5, 0},
+        {5, -1, true},
+        {15, 1, true},
+        {10, 1},
+        {30, 0},
+        {30, 1, true},
+        {60, -1},
+        {30, 1},
+        {15, -1, true},
+        {30, 1, true},
+        {15, 0},
+        {15, 1, true},
+        {15, 0, true},
+        {30, -1, true},
+        {15, 1, true},
+        {15, 1},
+        {15, 1, true},
+        {15, 0, true},
+        {60, 1},
+        {45, 0, true},
+        {45, -1, true},
+        {15, 1},
+        {30, 1, true},
+        {30, -1},
+        {30, 0},
+        {30, 1, true},
+        {15, 0},
+        {30, 0, true},
+        {45, -1, true},
+        {30, 1},
+        {60, 1, true},
+        {15, 0},
+        {60, 1, true},
+        {45, -1},
+        {45, 0, true},
+        {15, 1},
+        {45, 0, true},
+        {15, 0},
+        {30, 1, true},
+        {45, -1, true},
+        {15, 1},
+        {15, 1, true},
+        {30, 0, true},
+        {15, 1},
+        {30, 1, true},
+        {15, -1, true},
+        {30, 1},
+        {75, 0, true},
+        {30, -1, true},
+        {15, 0},
+        {30, 1},
+        {45, 1, true},
+        {30, -1, true},
+        {60, 0},
+        {60, 1, true},
+        {30, 0},
+        {45, 1, true},
+        {15, -1},
+        {30, 1, true},
+        {15, 0},
+        {30, 0, true},
+        {15, -1, true},
+        {45, 0, true},
+        {15, 1},
+        {45, 0, true},
+        {15, 1},
+        {60, 0, true},
+        {15, 1, true},
+        {24, -1},
+        {12, 0},
+        {6, 1},
+        {6, -1},
+        {18, 1, true},
+        {12, 0, true},
+        {12, 1, true},
+        {6, 1},
+        {30, 1, true},
+        {6, 1},
+        {48, 1, true},
+        {48, 1},
+        {6, -1},
+        {18, 1, true},
+        {24, 0, true},
+        {6, -1, true},
+        {18, 1, true},
+        {12, 0, true},
+        {6, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {64, 1, false, -1},
+        {8, 0, false, -1},
+        {64, 1, true, -1},
+        {8, 1, false, -1},
+        {48, -1, true, -1},
+        {8, 1, false, -1},
+        {32, 1, true, -1},
+        {16, 0, false, -1},
+        {40, 0, true, -1},
+        {32, -1, false, -1},
+        {16, 0, false, -1},
+        {32, 1, true, -1},
+        {8, 0, false, -1},
+        {8, -1, false, -1},
+        {48, 1, true, -1},
+        {40, -1, false, -1},
+        {8, 0, false, -1},
+        {32, 1, true, -1},
+        {8, 0, true, -1},
+        {8, 0, false, -1},
+        {88, 1, true, -1},
+        {8, -1, false, -1},
+        {8, -1, true, -1},
+        {8, 1, true, -1},
+        {256, 0},
+        {8, 1, true},
+        {24, 1},
+        {8, 1, true},
+        {72, 1},
+        {16, 1, true},
+        {8, 1},
+        {440, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
 // World 7-2. Steer the lift by standing off centre and jump
 // through the pipe at the top of the shaft.
 Controls Controls::steer(unsigned tick) {
@@ -9564,6 +9741,93 @@ void Stage::advanceSnake(const Body &before) {
     }
 }
 
+// PathFollower::AdvanceAlongPath for the horizontal, forward-only route.
+// A waypoint changes speed within one step of the target, without snapping x.
+void PathWiggler::advance(const std::vector<Course::WavePoint> &path) {
+    shift = 0;
+    bool moving = point + 1 < path.size();
+    if (moving && age % 48 == 0) {
+        wave = age / 48 % 3 == 2 && !path[point].low ? 0x480 : 0x400;
+    }
+    if (moving && delay) {
+        --delay;
+    } else if (moving) {
+        shift = speed;
+        x += shift;
+        if (path[point + 1].x - x < speed) {
+            ++point;
+            delay = path[point].delay;
+        }
+        auto &at = path[point];
+        speed += std::clamp(at.speed - speed, -at.acceleration, at.acceleration);
+    }
+    angle += wave;
+    if (angle >= 0x8000) {
+        angle = wave = 0;
+    }
+    int amplitude = wave == 0x480 ? 38 : 14;
+    history[++age % history.size()] = angle ? (amplitude * turnAt(angle)[1] + 2048) >> 12 : 0;
+}
+
+int PathWiggler::height(int i, unsigned previous) const {
+    // Seed the half-pixel oscillation deterministically for replays.
+    int bob = (age - previous + (i * 7 % 15)) & 16 ? unit / 2 : -unit / 2;
+    return history[(age % history.size() + history.size() - i * 8 - previous) % history.size()] * unit + bob;
+}
+
+// CircleLine with flags 0x11 snaps to the highest upper semicircle
+// under the feet, keeping the rider upright. Only overlapping segments
+// need a square root. Their centers all move by the same horizontal shift.
+bool PathWiggler::carry(Body &p, int floor) const {
+    if (!age || p.vy < 0 || p.y < floor - 78 * unit) {
+        return false;
+    }
+    int best = p.y + 1, carried = 0;
+    auto test = [&](int i, int dx, int radius, int center) {
+        int dy = center - p.y;
+        if (dy < 0 || dy > radius || std::abs(dx) > radius) {
+            return;
+        }
+        auto square = std::int64_t(radius) * radius - std::int64_t(dx) * dx;
+        if (std::int64_t(dy) * dy <= square) {
+            int top = center - int(std::sqrt(double(square)));
+            if (top < best) {
+                best = top;
+                carried = top + height(i, 1) - height(i);
+            }
+        }
+    };
+    int behind = x - shift - p.x;
+    if (behind >= -64 * unit && behind <= -28 * unit) {
+        test(0, behind + 46 * unit, 18 * unit, floor - height(0, 1) + 2 * unit);
+    }
+    for (int i = std::max(0, behind / (47 * unit) - 1); i < count; ++i) {
+        int d = behind - offset(i) * unit;
+        if (d < -40 * unit) {
+            break;
+        }
+        constexpr int radius[]{40, 34, 38, 34, 38};
+        test(i, d, radius[kind(i)] * unit, floor - height(i, 1));
+    }
+    if (best > p.y) {
+        return false;
+    }
+    p.x += shift;
+    p.y = carried;
+    p.vy = 0;
+    p.grounded = true;
+    return true;
+}
+
+void Stage::advancePathWiggler() {
+    pathWiggler.advance(course->wavePath);
+    if (pathWiggler.carry(player, (course->top + course->height) * unit)) {
+        player.vy = 2 * unit;
+        riding = true;
+        groundTimer = SLOT_PLAYER_GROUND_CONTACT_FRAMES;
+    }
+}
+
 // ShiftingLift::AdvanceMoving, single rider. Positions increase down
 // the screen. The deck turns at most 1/256 of a revolution per tick.
 void ShiftingLift::advance(int offset, bool ceiling, bool blocked, bool dive, int limit) {
@@ -10852,6 +11116,26 @@ void LavaBubble::advance(int surface, unsigned &random) {
     }
 }
 
+// Facing 1 releases a Goomba downwards. Each pipe starts its own
+// countdown when it enters the actor margin.
+void Stage::emitFallingWalkers(int viewX) {
+    constexpr unsigned intervals[]{113, 113, 226};
+    for (size_t i = 0; i < course->ceilingPipes.size(); ++i) {
+        auto [x, y] = course->ceilingPipes[i];
+        auto &pipe = ceilingPipes[i];
+        if (x < viewX - 64 || x > viewX + 320) {
+            pipe = {};
+        } else if (!--pipe.timer) {
+            pipe.step = (pipe.step + 1) % 3;
+            pipe.timer = intervals[pipe.step];
+            if (enemies.size() < 8) {
+                auto &e = enemies.emplace_back(x * unit, y * unit, gVelocityXByDirection[player.column() < x]);
+                e.emerging = 32;
+            }
+        }
+    }
+}
+
 // GoombaOrBombheiCreator::AdvanceCreateOnTimerOrEnd, facing 2.
 // Start the countdown inside the spawn margin. A player standing in
 // the mouth holds the timer. The lava eventually closes the pipe.
@@ -11443,6 +11727,9 @@ void Stage::advanceThrower(BoomerangBro &r, Course::BrotherSpawn spawn, int view
             int oldY = b.y;
             b.vy = std::min(4 * unit, b.vy + 0x300);
             move<Probes::CenterFoot>(b);
+            if (!course->wavePath.empty()) {
+                pathWiggler.carry(b, (course->top + course->height) * unit);
+            }
             if (!b.grounded && !lifts.empty()) {
                 landOnLift(b, oldY, false);
             }
@@ -12181,6 +12468,9 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 }
             } else {
                 move<Probes::CenterFoot>(b);
+                if (!course->wavePath.empty()) {
+                    pathWiggler.carry(b, (course->top + course->height) * unit);
+                }
                 if (boss.masked && course->stoneArena() && old.y <= boss.floor && b.y >= boss.floor) {
                     const auto &deck = stones.front();
                     int left = deck.x - deck.shift;
@@ -14498,6 +14788,9 @@ void Stage::step(Controls input) {
         // View bounds apply to tile motion before the lift's carry.
         p.x = std::clamp(p.x, scroll.x.pos, scroll.x.pos + 256 * unit);
     }
+    if (roomRules.movingPlatforms & hasPathWiggler) {
+        p.x = std::min(p.x, std::max((course->left + 256) * unit, pathWiggler.x + 80 * unit));
+    }
     int tileX = p.x, tileY = p.y;
     bool lifted = false;
     if (!stones.empty()) {
@@ -14524,6 +14817,9 @@ void Stage::step(Controls input) {
             if (deathTicks) {
                 return;
             }
+        }
+        if (platforms & hasPathWiggler) {
+            advancePathWiggler();
         }
         if (platforms & hasShiftingLift) {
             advanceShiftingLift(before, diving);
@@ -14867,6 +15163,12 @@ void Stage::step(Controls input) {
         }
     }
     int bottom = (course->top + course->height + 24) * unit;
+    if (roomRules.movingPlatforms & hasPathWiggler) {
+        int right = std::max(course->left + 256, (pathWiggler.x >> 12) + 80);
+        if (right < course->left + course->width) {
+            cameraX = std::min(cameraX, right - 256);
+        }
+    }
     if (roomRules.movingPlatforms & hasShiftingLift) {
         // TileMapView scroll edge kind 4 retains 32 pixels of downward
         // travel behind the highest view, even if the rider falls off.
@@ -15080,7 +15382,11 @@ void Stage::step(Controls input) {
             return true;
         }
         if (e.emerging) {
-            e.x += e.vx;
+            if (course->ceilingPipes.empty()) {
+                e.x += e.vx;
+            } else {
+                e.y += unit / 2;
+            }
             --e.emerging;
             return false;
         }
@@ -15162,6 +15468,9 @@ void Stage::step(Controls input) {
     };
     if (!enemies.empty()) {
         advanceAndErase(enemies, updateWalker);
+    }
+    if (!course->ceilingPipes.empty()) {
+        emitFallingWalkers(old.x);
     }
     if (course->walkerPipe) {
         emitWalker(old.y);

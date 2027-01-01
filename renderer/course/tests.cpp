@@ -2866,6 +2866,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool eelCrossing = mode == "--verify-eel-crossing";
     bool batterySecret = mode == "--verify-bomb-battery-secret";
     bool bombBattery = batterySecret || mode == "--verify-bomb-battery";
+    bool waveRide = mode == "--verify-wave-ride";
     bool steer = mode == "--verify-steer";
     bool cloudBonus = mode == "--verify-cloud-rails-bonus";
     bool cloudRails = cloudBonus || mode == "--verify-cloud-rails";
@@ -3010,12 +3011,12 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool hall = mode == "--verify-hall" || stars || bridge;
     bool walls = mode == "--verify-walls";
     bool reserve = mode == "--verify-reserve";
-    bool isolated = steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine || swingPath ||
-                    cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail || swampRide ||
-                    sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks || striders ||
-                    jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft || reserve ||
-                    (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis || wheels ||
-                    blocks || drift || iron || shore;
+    bool isolated = waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ||
+                    swingPath || cloudClimb || eelCrossing || vineWheels || deepSwamp || bombBridges || wigglerTrail ||
+                    swampRide || sandSpin || brickRun || vineRoom || pulseCaps || iceFields || spinRiver || sharks ||
+                    striders || jumpingFish || pipeMaze || warp || (mirror && !rescueRun) || iceGate || shaft ||
+                    reserve || (treetops && !treetopsRun) || hall || walls || desert || cloud || chute || oasis ||
+                    wheels || blocks || drift || iron || shore;
     bool retained = (treetops && !bounds) || mode == "--verify-retained" || stars || bridge || clear || desert ||
                     dunes || cloud || cloudRun || chute || chuteRun || oasis || oasisRun || wheels || wheelsRun ||
                     blocks || blocksRun || drift || driftRun || iron || ironRun || ((shore || shoreRun) && !rectangles);
@@ -3032,7 +3033,7 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     bool third = !isolated && mode != "--verify-tiles";
     Cartridge cart(path);
     Level level(cart,
-                {steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ? 7u
+                {waveRide || steer || cloudRails || skyRails || stoneTower || bombBattery || skySpin || skyVine ? 7u
                  : (mirror || snake || eruption || brigade || volcano || balance || dryCastle || scuttle || moray ||
                     crusher || cistern || graveyard) &&
                          !fenceRun
@@ -3046,7 +3047,8 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
                  : striders || jumpingFish || pipeMaze || shore || (treetops && !treetopsRun)                       ? 3u
                  : (spinRiver || desert || cloud || chute || oasis || wheels || blocks || drift || iron) ? 2u
                                                                                                          : 1u,
-                 steer                                    ? 2u
+                 waveRide                                 ? 3u
+                 : steer                                  ? 2u
                  : cloudRails                             ? 1u
                  : skyRails                               ? 7u
                  : stoneTower                             ? 10u
@@ -3393,6 +3395,9 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
     } else if (bombBattery) {
         ticks = batterySecret ? Controls::bombBatterySecretTicks : Controls::bombBatteryTicks;
         controls = batterySecret ? Controls::bombBatterySecret : Controls::bombBattery;
+    } else if (waveRide) {
+        ticks = Controls::waveRideTicks;
+        controls = Controls::waveRide;
     } else if (steer) {
         ticks = Controls::steerTicks;
         controls = Controls::steer;
@@ -3595,6 +3600,11 @@ static void verifyTiles(const char *path, std::string_view mode, unsigned scale,
               stage.stomps == (batterySecret ? 14u : 10u));
         CHECK(stage.player.column() == (batterySecret ? 840 : 5128) &&
               stage.player.row() == (batterySecret ? 1008 : 496));
+    } else if (waveRide) {
+        CHECK(stage.cleared() && !stage.atCheckpoint() && !stage.deaths && !stage.extraLives);
+        CHECK(stage.room().viewId == 1 && stage.transfers == 2 && stage.starCoinMask == 3);
+        CHECK(stage.coins == 10 && stage.stomps == 12 && stage.goal.points == 400);
+        CHECK(stage.player.column() == 1256 && stage.player.row() == 240 && stage.goal.timeBonus == 8600);
     } else if (steer) {
         CHECK(stage.cleared() && stage.atCheckpoint() && !stage.deaths);
         CHECK(stage.room().viewId == 1 && stage.transfers == 2 && stage.starCoinMask == 4);
@@ -4372,6 +4382,7 @@ static constexpr std::string_view verificationModes[]{
     "--verify-eel-crossing",
     "--verify-bomb-battery",
     "--verify-bomb-battery-secret",
+    "--verify-wave-ride",
     "--verify-steer",
     "--verify-cloud-rails",
     "--verify-cloud-rails-bonus",

@@ -1936,6 +1936,40 @@ static void skyLiftMechanics() {
     rail.reverseAtEnd = true;
     CHECK(-deck.advance() == u && deck.offset == 1 && deck.returning);
 
+    // The Wiggler shares a delayed wave across 29 circular segments.
+    PathWiggler train;
+    std::vector<Course::WavePoint> path{
+        {0, u, u, 0, false}, {24 * u, 2 * u, u / 2, 3, false}, {256 * u, u, u, 0, false}};
+    train.speed = u;
+    CHECK(train.offset(0) == 0 && train.offset(1) == 50 && train.offset(5) == 236);
+    CHECK(train.kind(4) == 2 && train.kind(28) == 4);
+    for (int i = 0; i < 16; ++i) {
+        train.advance(path);
+    }
+    CHECK(train.height(0) == 14 * u + u / 2);
+    CHECK(train.height(1) == 10 * u + u / 2);
+    for (int i = 16; i < 24; ++i) {
+        train.advance(path);
+    }
+    CHECK(train.point == 1 && train.x == 24 * u && train.delay == 3);
+    CHECK(train.height(1) == 14 * u + u / 2);
+    for (int i = 0; i < 3; ++i) {
+        train.advance(path);
+        CHECK(!train.shift && train.x == 24 * u);
+    }
+    train.advance(path);
+    CHECK(train.x == 24 * u + 3 * u / 2 && train.speed == 2 * u);
+    for (int i = 0; i < 320; ++i) {
+        train.advance(path);
+    }
+    CHECK(train.point == 2 && !train.shift && !train.wave);
+    int floor = 192 * u;
+    Body feet{train.x + 46 * u, floor - 3 * u, 0, u};
+    CHECK(train.carry(feet, floor));
+    CHECK(feet.grounded && feet.y == floor - 16 * u - train.height(0));
+    feet.x = train.x + 65 * u;
+    CHECK(!train.carry(feet, floor));
+
     // Steer across the room seam. A wall blocks the translation and tilt.
     ShiftingLift tilt;
     tilt.y = 200 * u;
@@ -12985,6 +13019,59 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address waveRideRoute(const Cartridge &cart) {
+    Level level(cart, {7, 3, 1});
+    CHECK(level.areas().size() == 3 && level.start().wigglers.size() == 2);
+    Stage s(level);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    for (unsigned t = 1; t <= Controls::waveRideTicks; ++t) {
+        s.step(Controls::waveRide(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::waveRideTicks));
+        CHECK(!s.atCheckpoint() && s.starCoinMask == (t < 2831 ? 0u : t < 5138 ? 1u : 3u));
+        CHECK(!s.room().wavePath.empty() == (t >= 278 && t < 5895));
+        auto &w = s.pathWiggler;
+        if (t == 278) {
+            auto &room = s.room();
+            CHECK(room.wavePath.size() == 16 && room.ring && room.ceilingPipes.size() == 2);
+            CHECK(room.walkers.size() == 5 && room.koopas.size() == 9 && room.brothers.size() == 2);
+            CHECK(s.camera().x == 32 && !w.age);
+        } else if (t == 492 || t == 493) {
+            CHECK(s.player.grounded == (t == 493));
+        } else if (t >= 1436 && t <= 1445) {
+            // The eight-tick path pause stops translation while the wave continues.
+            CHECK(s.player.grounded && w.point == 4);
+            CHECK((w.shift == 0) == (t > 1436 && t < 1445));
+            CHECK(s.player.column() == (t == 1445 ? 1005 : 1004));
+        } else if (t == 2228) {
+            CHECK(s.enemies.size() == 1 && s.enemies.front().emerging == 32);
+            CHECK(s.enemies.front().column() == 1920 && s.enemies.front().row() == 304);
+        } else if (t == 2300) {
+            CHECK(!s.enemies.empty() && s.enemies.front().grounded && s.enemies.front().row() == 422);
+        } else if (t == 4100) {
+            CHECK(s.enemies.size() == 3 && s.stomps == 5 && s.camera().x == 3599);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.transfers == 2 && s.room().viewId == 1 && s.stomps == 12 && s.coins == 10);
+    CHECK(s.player.column() == 1256 && s.player.row() == 240 && s.goal.timeBonus == 8600);
+
+    // Staying still lets a Goomba catch the rider. There is no checkpoint.
+    s.restart();
+    for (unsigned t = 0; t < 2500; ++t) {
+        s.step(t < 2296 ? Controls::waveRide(t) : Controls{0, true});
+        if (t == 2363) {
+            CHECK(s.dying());
+        }
+    }
+    CHECK(s.deaths == 1 && !s.dying() && s.player.column() == 40 && s.player.row() == 224);
+    CHECK(&s.room() == &level.start() && !s.pathWiggler.age && s.enemies.empty());
+    return level.start().address;
+}
+
 static Address steerRoute(const Cartridge &cart) {
     Level level(cart, {7, 2, 1});
     CHECK(level.areas().size() == 3);
@@ -14381,6 +14468,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(waveRideRoute(cart));
     clears.push_back(steerRoute(cart));
     clears.push_back(cloudRailsRoute(cart));
     clears.push_back(skyRailsRoute(cart));
@@ -14424,7 +14512,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=24 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=25 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }

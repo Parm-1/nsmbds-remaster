@@ -283,6 +283,11 @@ class Models {
     g3::Actor ceilingShell{}, bridgeLeaf{};
     void drawCave(const Stage &, g3::Camera);
     void drawBobOmbs(const Stage &, g3::Camera);
+    struct PathWigglerPoses {
+        std::array<g3::Actor, 4> body;
+        std::array<std::array<g3::Actor, 25>, 2> head;
+    };
+    std::unique_ptr<PathWigglerPoses> pathWiggler;
     struct WigglerPoses {
         std::array<std::array<std::vector<g3::Actor>, 3>, 5> parts;
     };

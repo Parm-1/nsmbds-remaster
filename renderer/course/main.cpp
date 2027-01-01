@@ -135,6 +135,7 @@ constexpr Route routes[] = {
     {"deep-swamp", Controls::deepSwamp, Controls::deepSwampTicks, "4-6"},
     {"bomb-battery", Controls::bombBattery, Controls::bombBatteryTicks, "7-5"},
     {"bomb-battery-secret", Controls::bombBatterySecret, Controls::bombBatterySecretTicks, "7-5"},
+    {"wave-ride", Controls::waveRide, Controls::waveRideTicks, "7-3"},
     {"steer", Controls::steer, Controls::steerTicks, "7-2"},
     {"cloud-rails", Controls::cloudRails, Controls::cloudRailsTicks, "7-1"},
     {"cloud-rails-bonus", Controls::cloudRailsBonus, Controls::cloudRailsBonusTicks, "7-1"},
@@ -297,7 +298,8 @@ struct Options {
                         "spin-cliffs, spin-cliffs-run, tank-castle, tank-castle-run, graveyard, graveyard-run, "
                         "graveyard-stars, graveyard-stars-run, cistern, cistern-run, crusher-tower, crusher-tower-run, "
                         "sand-spin, swing-path, swamp-ride, cloud-climb, eel-crossing, wiggler-trail, bomb-bridges, "
-                        "deep-swamp, bomb-battery, bomb-battery-secret, steer, cloud-rails, cloud-rails-bonus, "
+                        "deep-swamp, bomb-battery, bomb-battery-secret, wave-ride, steer, cloud-rails, "
+                        "cloud-rails-bonus, "
                         "sky-rails, "
                         "stone-tower, sky-spin, "
                         "sky-vine, "
@@ -495,7 +497,7 @@ struct Options {
                        "moray-run|scuttle|scuttle-run|dry-castle|dry-castle-run|balance|balance-run|volcano|volcano-"
                        "run|brigade|brigade-run|eruption|eruption-run|sand-spin|swing-path|swamp-ride|cloud-climb|"
                        "eel-crossing|wiggler-trail|bomb-bridges|deep-swamp|bomb-battery|bomb-battery-secret|stone-"
-                       "tower|steer|cloud-rails|cloud-rails-bonus|sky-rails|sky-spin|"
+                       "tower|wave-ride|steer|cloud-rails|cloud-rails-bonus|sky-rails|sky-spin|"
                        "sky-vine|sky-vine-secret|vine-"
                        "wheels|brick-"
                        "run|pulse-"
