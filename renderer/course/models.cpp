@@ -1736,8 +1736,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     !room->chomps.empty() + room->sharkCapacity() + room->bumpers.size() + room->fishCapacity() +
                     room->bloopers.size() + (room->morays ? room->morays->eels.size() : 0) + room->pumpkins.size() +
                     room->broozers.size() + room->boos.size() + room->ghostSideRoom() + room->kelp.size() +
-                    room->ceilingSpinies.size() + 2 * room->drawbridges.size() + room->bobOmbs.size() +
-                    (room->bombPipes.empty() ? 0 : 8) + room->whirlpools.size() + 5 * room->wigglers.size() +
+                    room->ceilingSpinies.size() + 2 * room->drawbridges.size() + 2 * room->bobOmbs.size() +
+                    (room->bombPipes.empty() ? 0 : 16) + room->whirlpools.size() + 5 * room->wigglers.size() +
                     room->walkers.size() + (room->walkerPipe ? 8 : 0) + room->koopas.size() +
                     (room->maskedArena() ? 12 : 0) + (room->snake.cells.empty() ? 0 : Course::SnakePath::length) +
                     room->mushrooms.size() + room->heightMushrooms.size() + room->pulses.size() +
@@ -2164,7 +2164,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         constexpr unsigned parents[]{0, 0, 0, 0, 0};
         ceilingWalk.resize(29);
         bakeClip(ceilingWalk, clip, Pose::View::Front, parents, true, [&](Pose &p) {
-            spiny.shape(p, 0, 0, 0);
+            spiny.shape(p, 0, 0, 0, 0xf0000);
             auto actor = cache.append(p, 1.f);
             actor.yaw = true;
             return actor;
@@ -2173,7 +2173,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Model shell(gpu, shellData, 0, 0x5ae00, 0x14a00);
         Pose p(Pose::View::Front);
         p.send(0x13, 0);
-        shell.shape(p, 0, 0, 0);
+        shell.shape(p, 0, 0, 0, 0xf0000);
         ceilingShell = cache.append(p, 1.f);
         ceilingShell.yaw = true;
     }
@@ -2184,19 +2184,30 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         auto motion = unpack(cart.file(0x4d0).subspan(4));
         Model model(gpu, data, 0, 0x48000, 0x15000);
         constexpr unsigned parents[]{0, 0, 0, 0, 0, 0};
-        for (unsigned i = 0; i < bombPoses.size(); ++i) {
+        // The model marks joint 1 as a billboard (SBC_BB). Bake one
+        // camera-facing quad for the body. The eyes, fuse, key and
+        // feet rotate with yaw. All materials use mirrored UV repeat.
+        bombs = std::make_unique<BombPoses>();
+        Pose body(Pose::View::Front);
+        body.send(0x13, 0);
+        model.shape(body, 0, 2, 0, 0xf0000);
+        bombs->body = cache.append(body, 1.f);
+        for (unsigned i = 0; i < bombs->parts.size(); ++i) {
             auto clip = Resource{motion}.at(20).item(i);
-            auto &poses = bombPoses[i];
+            auto &poses = bombs->parts[i];
             poses.resize(clip.u16(4));
             bakeClip(poses, clip, Pose::View::Front, parents, true, [&](Pose &p) {
-                model.shape(p, 0, 1, 0);
-                model.shape(p, 1, 2, 0);
+                p.send(0x14, 1);
+                auto centre = p.geometry.modelMatrix()[3];
+                model.shape(p, 0, 1, 0, 0xf0000);
                 for (unsigned slot = 1; slot < 4; ++slot) {
                     p.send(0x14, slot + 2);
                     p.send(0x13, slot);
                 }
-                model.shape(p, 0, 0, 0);
+                model.shape(p, 0, 0, 0, 0xf0000);
                 auto mesh = cache.append(p, 1.f);
+                // Store the body offset with its corresponding pose.
+                mesh.anchor = centre;
                 mesh.yaw = true;
                 return mesh;
             });
@@ -4637,11 +4648,17 @@ void Models::drawBobOmbs(const Stage &stage, g3::Camera view) {
             flame.anchor = {x, y, scale, 0.42f};
             flame.scaleY = scale;
         } else {
-            auto &actor = visible.emplace_back(bombPoses[b.phase == Stage::BobOmb::Held ? 0
-                                                         : b.fuse                       ? 2
-                                                                                        : 1][b.frame / 2]);
+            unsigned clip = b.phase == Stage::BobOmb::Held ? 0 : b.fuse ? 2 : 1;
+            const auto &parts = bombs->parts[clip][b.frame / 2];
+            auto turn = fixedTurn(b.yaw);
+            float c = turn[0] / 4096.f, s = turn[1] / 4096.f;
+            auto centre = parts.anchor;
+            float dx = c * centre[0] + s * centre[2];
+            float dz = c * centre[2] - s * centre[0];
+            visible.emplace_back(bombs->body).anchor = {x + dx, y - centre[1], 1, 0.45f - dz / 128.f};
+            auto &actor = visible.emplace_back(parts);
             actor.anchor = {x, y, 1, 0.45f};
-            actor.turn = fixedTurn(b.yaw);
+            actor.turn = turn;
         }
     }
 }
