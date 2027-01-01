@@ -741,7 +741,7 @@ for key in result:
 
 deep_swamp = route('deep-swamp')
 assert deep_swamp == route('deep-swamp', '--course', '4-6')
-result = dict(player='1560,240', coins='27', stomps='4', deaths='0', form='small', bonus_lives='0',
+result = dict(player='1560,240', coins='27', stomps='5', deaths='0', form='small', bonus_lives='0',
               final_course='4-6', final_area='2', final_view='1', cleared='1', checkpoint='1', star_mask='7', pipes='3', side_exits='0')
 check_course_result('deep-swamp', result)
 for key in result:

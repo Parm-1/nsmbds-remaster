@@ -30,6 +30,10 @@ Run `build/linux/course/g3_course_core_tests --coverage "$rom"` with the USA car
 
 **Playtest scope** — Start with World 1-1. Walk, run, chain jumps, stomp Goombas and hit blocks. Green Koopas walk off edges and red Koopas turn back. Stomp one to leave a shell, then touch it to kick it. Sliding shells rebound at walls and can knock out Goombas. A power-up block gives a mushroom when small and a fire flower when powered up. Super and Fire can break plain bricks and survive a hit. The playtest also handles multi-coin blocks, stars and 1-Up pickups. Falling or taking an unprotected hit while small restarts the attempt.
 
+**Paratroopas** — The [course loader](course.cpp) reads the motion, initial direction and acceleration fields from each placement. [KoopaTroopa](../../src/ov010/koopa_troopa.cpp) uses the direction field for left or right on hopping and horizontal paths, and up or down on vertical paths. When the field is zero the starting direction depends on the player. A vertical patrol still faces the player horizontally when it spawns.
+
+Horizontal and vertical patrols move before changing velocity. They cruise at one native pixel per update and take 128 updates to reverse, with a 48-update hold at each end. The first hold lasts 24 updates unless the patrol accelerates from rest. The [build script](port.py) reads the wing animation lengths and initial turn frame from the decomp. A horizontal patrol starts its 17-update turn animation eight updates before it stops. A stomp during the turn uses its movement direction. The Vulkan renderer reuses the existing wing poses.
+
 **Multi-coin bricks** — The first hit starts a 200-update window. Keep hitting the brick to get one coin per hit, including the tenth. The first strike after the window closes spends the brick. With fewer than ten previous hits it gives one last coin. With ten or more it releases a mushroom, even when the player is already Super.
 
 The [build script](port.py) reads the duration from [CountdownTimer](../../src/ov010/countdown_timer.cpp) and the bonus threshold and slot count from [AddStrikeAtTile and ResolveTileStrike](../../src/ov000/reactive_object.cpp). [Stage::strike](movement.cpp) checks the elapsed actor updates only when a brick is hit. Changing display resolution or rendering the same frame twice has no effect on the countdown.
@@ -76,7 +80,7 @@ The [desert simulation](desert.cpp) reads the enemies and platform paths from th
 
 **Checkpoints** — When the flag appears, the game remembers which Star Coins you have collected. After a death you return to the checkpoint in Small form with a fresh clock. Regular coins and earned lives carry over. Star Coins collected after the flag reappear. Home clears the checkpoint and restores the current course's starting state. The port supports ordinary retry entrances in the same view as the flag. The single-screen flag animation follows the player for 48 ticks and arcs toward the bottom edge over 64 ticks.
 
-Horizontal Koopa flight paths, carrying shells, Piranha Plants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
+Carrying shells, some Piranha Plant variants, other enemies and objects, Mini and Mega forms, the other reserve powers, special and path-based pipes, fireworks, map navigation, later progression, the full score and inventory displays, audio, saving and the second screen still require the [ROM player](../play/README.md). The port counts bonus lives and deaths separately. It has no game-over screen. The camera, actor activation, animation, some contacts and item behavior are approximate. Backtracking can miss an enemy that should reappear.
 
 ### Reserve items
 
@@ -2089,7 +2093,7 @@ build/linux/course/g3_course_tests --verify-swing-path "$rom" --scale 1 --compac
 build/linux/course/g3_course_tests --verify-swing-path "$rom" --scale 4 --compact
 ```
 
-The `swing-path` replay reaches the normal flag with 59 coins, four stomps and no deaths. It uses five [rods](../../src/ov097/pendulum_platform.cpp) and five [tilting mushrooms](../../src/ov090/seesaw_mushroom.cpp). The [movement code](movement.cpp) converts the tile rails into half-pixel steps at load time and uses fixed-point [line contact](../../src/main/line_rider.cpp) during play. Rods with the same length share geometry. The caps and stalks use the existing [Vulkan vertex shader](../shaders/actor.vert).
+Two hopping Paratroopas after the checkpoint initially face right even when approached from the left. The `swing-path` replay reaches the normal flag with 59 coins, four stomps and no deaths. It uses five [rods](../../src/ov097/pendulum_platform.cpp) and five [tilting mushrooms](../../src/ov090/seesaw_mushroom.cpp). The [movement code](movement.cpp) converts the tile rails into half-pixel steps at load time and uses fixed-point [line contact](../../src/main/line_rider.cpp) during play. Rods with the same length share geometry. The caps and stalks use the existing [Vulkan vertex shader](../shaders/actor.vert).
 
 [Course tests](core_tests.cpp) check the rail joins, grip and release, checkpoint and restart. This route skips the Star Coins. Event-gated collectibles, flying blocks, enemy variants and the sloping edges of the caps still need work. Rail timing, climbing, contact and appearance need comparison with DS gameplay. The two rendering checks compare incremental and full redraws within the native build.
 
@@ -2422,7 +2426,7 @@ The replay skips the bonus room and Star Coins. The blast uses an animated flame
 
 ### World 4-6 deep swamp
 
-Use `--play --course 4-6` to start at the swamp. Jump onto Dorrie to start moving. Ground-pound her back to double the target speed for five seconds. Jump onto the ledge for the first Star Coin and wait for Dorrie to catch up. Leave her back before the deep dive and cross the low passage on foot. After the checkpoint, use the P Switch near the second Star Coin. Hit the red ceiling switch and jump onto the two temporary blocks at the mouth of the bonus pipe. Hold Right to enter. Collect the third Star Coin and press Down on the return pipe.
+Use `--play --course 4-6` to start at the swamp. Jump onto Dorrie to start moving. Ground-pound her back to double the target speed for five seconds. Jump onto the ledge for the first Star Coin and wait for Dorrie to catch up. Leave her back before the deep dive and cross the low passage on foot. After the checkpoint, use the P Switch near the second Star Coin. Jump onto the ledge above the two crossing Paratroopas, then drop back onto Dorrie. Hit the red ceiling switch and jump onto the two temporary blocks at the mouth of the bonus pipe. Hold Right to enter. Collect the third Star Coin and press Down on the return pipe.
 
 ```sh
 build/linux/course/g3_course --rom "$rom" --play --route deep-swamp --frames 7014
@@ -2430,9 +2434,9 @@ build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 1 --compac
 build/linux/course/g3_course_tests --verify-deep-swamp "$rom" --scale 4 --compact
 ```
 
-The replay collects three Star Coins and 27 regular coins, stomps four enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
+The replay collects three Star Coins and 27 regular coins, stomps five enemies and reaches the normal flag without a death. The [course tests](core_tests.cpp) also check a death during the dive and a checkpoint retry. [Dossy](../../src/ov047/dossy.cpp) uses a larger model here than in World 4-1. The native player reads its scale from the same table for drawing and collision. It shares the 46-point path between the initial ride and the checkpoint start at index 31. [Waypoint flags](../../src/ov010/path_progress_tracker.cpp) control head height independently of the speed boost.
 
-The CPU tests also ride past the bonus pipe and jump to the far bank. That route collects two Star Coins and uses just the exit pipe. Map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
+The CPU tests also ride past the bonus pipe, jump as the lower Paratroopa approaches and cross to the far bank. That route collects two Star Coins and uses just the exit pipe. Map-dependent flying blocks, particle effects, exact animation blending and timing against a DS remain unverified.
 
 ### World 4-A vines and wheels
 

@@ -1193,7 +1193,9 @@ struct Course {
         bool horizontal = false;
         enum Buzzy : std::uint8_t { None, Shell, Floor, Ceiling };
         Buzzy buzzy = None;
-        bool accelerateLeft = false, faceRight = false, flyUp = false;
+        enum Direction : std::uint8_t { Nearest, RightOrUp, LeftOrDown };
+        Direction direction = Nearest;
+        bool accelerate = false;
     };
     std::vector<KoopaSpawn> koopas;
     struct Goal {

@@ -7365,7 +7365,9 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                 throw std::logic_error("Missing winged Koopa poses for this course");
             }
             auto frame = k.phase == Phase::Reverse ? koopaReverse[k.age % std::size(koopaReverse)]
-                                                   : koopaHop[age % std::size(koopaHop)];
+                         : k.phase == Phase::Horizontal
+                             ? (k.turnDirection ? koopaReverse[k.flightFrame] : koopaHop[k.flightFrame])
+                             : koopaHop[age % std::size(koopaHop)];
             mesh = &(*wings)[frame];
         } else {
             auto frame = k.phase == Phase::Walk    ? koopaWalk[age % std::size(koopaWalk)]
@@ -7375,7 +7377,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
             mesh = &koopa[frame];
         }
         auto &draw = visible.emplace_back(*mesh);
-        draw.anchor = {x, y, float(k.direction), 0.75f};
+        int direction = k.phase == Phase::Horizontal && k.turnDirection ? k.turnDirection : k.direction;
+        draw.anchor = {x, y, float(direction), 0.75f};
         draw.paletteShift = shift + (k.red ? 64 : 0);
         if (flipped) {
             draw.rotateZ = true;

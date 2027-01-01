@@ -417,8 +417,14 @@ for field, pattern in [('hopGravity', r'mVerticalAcceleration = -(0x\w+);'),
     parts.append(f'constexpr int {field} = {select(source, pattern)};')
 oam = (root / 'src/ov011/file_table_slot_oam_entries.cpp').read_text()
 reverse = select(oam, r'^EntryTableRow gKoopaEntryTables5Rows\[4\] = \{(.*?)\};')
-turn_ticks = sum(int(t) for t in re.findall(r'Entry\d+, (\d+), 0', reverse))
-parts.append(f'constexpr unsigned wingTurnTicks = {turn_ticks};')
+turn_rows = [int(t) for t in re.findall(r'Entry\d+, (\d+), 0', reverse)]
+flap = select(oam, r'^EntryTableRow gKoopaEntryTables4Rows\[8\] = \{(.*?)\};')
+flap_ticks = sum(int(t) for t in re.findall(r'Entry\d+, (\d+), 0', flap))
+cycle = select(koopa, r'BOOL KoopaTroopa::AdvanceHorizontalSpeedCycle\(\) \{(.*?)^\}')
+start = int(select(cycle.split("} else {")[0], r'gKoopaEntryTables, 5, 2, 0x1000, (\d+)\);'))
+parts.append(f'constexpr unsigned wingTurnTicks = {sum(turn_rows)};')
+parts.append(f'constexpr unsigned wingTurnStart = {sum(turn_rows[:start])};')
+parts.append(f'constexpr unsigned wingFlapTicks = {flap_ticks};')
 for side in ('Left', 'Right'):
     drift = select(contact, rf'^void TileContact::Apply{side}Drift\(\) \{{(.*?)^\}}')
     fast, slow = re.findall(r'mSurfaceVelocity.x = (-?0x\w+);', drift)

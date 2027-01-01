@@ -4764,24 +4764,18 @@ void Stage::spawn(Course::ViewOrigin view) {
                 koopas.back().buzzy = true;
                 continue;
             }
-            if (p.horizontal) {
-                if (p.faceRight) {
-                    left = false;
-                }
-                int vx = left ? -unit : unit;
-                koopas.push_back({{p.x * unit, p.y * unit, vx}, p.red, left ? -1 : 1, Koopa::Phase::Horizontal});
-                if (p.accelerateLeft) {
-                    auto &k = koopas.back();
-                    k.accelerateLeft = true;
-                    k.body.vx = 0;
-                    k.direction = 1;
-                    k.flightStep = -0x40;
-                }
-                continue;
+            using Spawn = Course::KoopaSpawn;
+            if (!p.vertical && p.direction != Spawn::Nearest) {
+                left = p.direction == Spawn::LeftOrDown;
             }
-            if (p.vertical) {
-                int vy = !p.flyUp && player.y > p.y * unit ? unit : -unit;
-                koopas.push_back({{p.x * unit, p.y * unit, 0, vy}, p.red, left ? -1 : 1, Koopa::Phase::Vertical});
+            if (p.horizontal || p.vertical) {
+                int direction = left ? -1 : 1;
+                auto phase = p.horizontal ? Koopa::Phase::Horizontal : Koopa::Phase::Vertical;
+                koopas.push_back({{p.x * unit, p.y * unit}, p.red, direction, phase});
+                // Direction 1 means up on the vertical axis. Facing
+                // still follows the player horizontally in that mode.
+                bool down = p.direction == Spawn::Nearest ? player.y > p.y * unit : p.direction == Spawn::LeftOrDown;
+                koopas.back().startFlight(p.horizontal ? direction : (down ? 1 : -1), p.accelerate);
                 continue;
             }
             int vx = p.winged ? gJumpVelocityXByDirection[left] : gGroundVelocityXByDirection[left];
@@ -8229,7 +8223,8 @@ Controls Controls::cloudClimb(unsigned tick) {
 }
 
 // World 4-6. Boost Dorrie three times and dismount for the dive.
-// Use the P Switch and the inverted red switch to reach the coins
+// Jump onto the ledge above the two crossing Paratroopas, then
+// drop back onto Dorrie. Use the switches to reach the coins
 // in the second half, including the trip through the bonus room.
 Controls Controls::deepSwamp(unsigned tick) {
     static constexpr Run inputs[] = {{60, 1},        {90, 1, true},     {41, 1},           {40, -1},
@@ -8246,7 +8241,8 @@ Controls Controls::deepSwamp(unsigned tick) {
                                      {185, 0},       {10, 0, true},     {40, 0},           {54, 1},
                                      {18, -1},       {6, -1, true},     {6, 1, true},      {12, 0, true},
                                      {48, 1},        {54, -1, true},    {18, 1, true},     {102, 0, true},
-                                     {872, 0},       {12, 1},           {36, 1, true},     {18, -1},
+                                     {584, 0},       {40, 0, true},     {48, 0},           {24, 1},
+                                     {176, 0},       {12, 1},           {36, 1, true},     {18, -1},
                                      {24, -1, true}, {66, 1},           {6, 1, true},      {12, 1},
                                      {6, 1, true},   {285, 1},          {9, -1, true},     {18, 1, true},
                                      {9, 1},         {90, 1, true},     {36, 1},           {27, 1, true},
@@ -10584,8 +10580,8 @@ Controls Controls::swingPath(unsigned tick) {
                                      {5, 1},        {15, 1, true},     {55, 1},       {5, 0},        {35, 1, true},
                                      {15, -1},      {10, -1, true},    {10, 0, true}, {10, 0},       {5, -1},
                                      {5, -1, true}, {29, 1, false, 1}, {215, 1},      {60, 1, true}, {6, 1},
-                                     {84, 1, true}, {156, 1},          {18, -1},      {66, 1, true}, {6, 1},
-                                     {54, 1, true}, {48, 1},           {12, 1, true}, {42, 1},       {18, 1, true},
+                                     {84, 1, true}, {156, 1},          {18, -1},      {66, 1, true}, {8, 1},
+                                     {52, 1, true}, {48, 1},           {12, 1, true}, {42, 1},       {18, 1, true},
                                      {24, 1},       {12, 1, true},     {42, 1},       {12, 1, true}, {36, 1},
                                      {18, 1, true}, {18, 1},           {24, 1, true}, {30, 1},       {6, 1, true},
                                      {42, 1},       {6, 1, true},      {64, 1},       {60, 1, true}, {16, -1, true},
@@ -13850,6 +13846,50 @@ void Stage::strike(int x, int y, unsigned info) {
     }
 }
 
+// AdvanceHorizontalSpeedCycle and AdvanceVerticalSpeedCycle start
+// halfway through a hold or accelerate from rest in the chosen direction.
+void Koopa::startFlight(int sign, bool accelerate) {
+    bool horizontal = phase == Phase::Horizontal;
+    int &velocity = horizontal ? body.vx : body.vy;
+    velocity = accelerate ? 0 : sign * Body::unit;
+    flightHold = accelerate ? 0 : 24;
+    flightStep = (accelerate ? sign : -sign) * 0x40;
+    if (horizontal && accelerate) {
+        turnDirection = -sign;
+        flightFrame = wingTurnStart;
+    }
+}
+
+void Koopa::advanceFlight() {
+    body.x += body.vx;
+    body.y += body.vy;
+    bool horizontal = phase == Phase::Horizontal;
+    int &velocity = horizontal ? body.vx : body.vy;
+    if (flightHold) {
+        --flightHold;
+    } else {
+        velocity += flightStep;
+        if (std::abs(velocity) == Body::unit) {
+            flightHold = 48;
+            flightStep = -flightStep;
+        }
+    }
+    if (horizontal) {
+        direction = velocity < 0 ? -1 : 1;
+        body.vy = age & 32 ? -0x200 : 0x200;
+        // The sprite begins turning eight ticks before the zero
+        // crossing. Stomps still use the direction of travel.
+        if (++flightFrame == (turnDirection ? wingTurnTicks : wingFlapTicks)) {
+            turnDirection = 0;
+            flightFrame = 0;
+        }
+        if (!turnDirection && velocity == -8 * flightStep) {
+            turnDirection = -direction;
+            flightFrame = 0;
+        }
+    }
+}
+
 // Normal-gravity paths through KoopaTroopa::AdvanceGroundMove,
 // AdvanceFlipDirectionEntry and AdvanceUntilCounterEnds. A resting
 // shell keeps its position until kicked or its wake-up timer expires.
@@ -13936,29 +13976,9 @@ bool Stage::updateKoopas(int viewX, bool afterPlayer) {
                 }
             }
         } else if (k.flying()) {
-            // Both speed cycles move before accelerating. The initial
-            // hold starts halfway through a 48-tick leg.
-            b.x += b.vx;
+            k.advanceFlight();
             if (course->shiftingShaft()) {
                 b.x &= course->wrapMask;
-            }
-            b.y += b.vy;
-            bool horizontal = k.phase == Phase::Horizontal;
-            int &velocity = horizontal ? b.vx : b.vy;
-            // Shift only the speed cycle. Bobbing uses the spawn age.
-            unsigned flightAge = k.age + (k.accelerateLeft ? 88 : 0);
-            if (flightAge > 24) {
-                unsigned step = (flightAge - 25) % 176;
-                if (!step) {
-                    k.flightStep = velocity > 0 ? -0x40 : 0x40;
-                }
-                if (step < 128) {
-                    velocity += k.flightStep;
-                }
-            }
-            if (horizontal) {
-                k.direction = b.vx < 0 ? -1 : 1;
-                b.vy = k.age & 32 ? -0x200 : 0x200;
             }
         } else {
             if (k.phase != Phase::Reverse) {

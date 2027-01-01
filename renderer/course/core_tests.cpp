@@ -2708,6 +2708,75 @@ static void overhang() {
     CHECK(s.player.y == 127 * u + 2048 && s.player.vy == 2048);
 }
 
+static void paratroopas() {
+    using Phase = Koopa::Phase;
+    constexpr int u = Body::unit;
+    for (int sign : {-1, 1}) {
+        Koopa horizontal{{}, true, sign, Phase::Horizontal};
+        Koopa vertical{{}, false, -1, Phase::Vertical};
+        horizontal.startFlight(sign, false);
+        vertical.startFlight(sign, false);
+        int position = 0;
+        for (unsigned tick = 1; tick <= 728; ++tick) {
+            // Check the initial half hold followed by two complete
+            // back-and-forth cycles, independent of the sprite timer.
+            int velocity = sign * u;
+            if (tick > 24) {
+                unsigned t = tick - 25;
+                int initial = (t / 176) & 1 ? -sign : sign;
+                velocity = initial * (u - int(std::min(t % 176 + 1, 128u)) * 0x40);
+            }
+            position += horizontal.body.vx;
+            horizontal.age = vertical.age = tick;
+            horizontal.advanceFlight();
+            vertical.advanceFlight();
+            CHECK(horizontal.body.x == position && vertical.body.y == position);
+            CHECK(horizontal.body.vx == velocity && vertical.body.vy == velocity);
+            CHECK(vertical.direction == -1 && !vertical.turnDirection && !vertical.body.x);
+            CHECK(horizontal.body.vy == (tick & 32 ? -0x200 : 0x200));
+            CHECK(horizontal.flightFrame < (horizontal.turnDirection ? 17 : 24));
+            if (tick >= 80 && tick <= 96) {
+                CHECK(horizontal.turnDirection == -sign && horizontal.flightFrame == tick - 80);
+            } else if (tick == 79 || tick == 97) {
+                CHECK(!horizontal.turnDirection);
+            }
+        }
+        CHECK(position == sign * 24 * u);
+        horizontal = {{}, true, sign, Phase::Horizontal};
+        horizontal.startFlight(sign, true);
+        CHECK(!horizontal.body.vx && horizontal.turnDirection == -sign && horizontal.flightFrame == 9);
+        for (unsigned tick = 1; tick <= 64; ++tick) {
+            horizontal.age = tick;
+            horizontal.advanceFlight();
+            CHECK(horizontal.body.vx == sign * int(tick) * 0x40);
+            CHECK(horizontal.turnDirection == (tick < 8 ? -sign : 0));
+        }
+        CHECK(horizontal.flightHold == 48);
+    }
+
+    // A forced rightward start overrides a player on the left. Stomp
+    // during the visual turn, before the velocity changes sign.
+    auto room = std::make_unique<Course>();
+    room->width = 512;
+    room->height = 192;
+    room->spawnX = 32;
+    room->spawnY = 144;
+    room->terrain.flags[1] = 0x10000;
+    std::fill_n(room->terrain.cells[10], 32, 1);
+    using Spawn = Course::KoopaSpawn;
+    room->koopas.push_back({80, 96, true, true, false, true, Spawn::None, Spawn::RightOrUp});
+    Stage stage(*room);
+    for (int i = 0; i < 80; ++i) {
+        stage.step({});
+    }
+    auto &k = stage.koopas.at(0);
+    CHECK(k.turnDirection == -1 && k.body.vx == 0x200 && k.direction == 1);
+    stage.player = {k.body.x, k.body.y - 17 * u, 0, 3 * u};
+    stage.step({});
+    CHECK(stage.stomps == 1 && stage.player.vy < 0);
+    CHECK(stage.koopas.at(0).phase == Phase::Walk && stage.koopas.at(0).body.vx == 0x800);
+}
+
 static void shells() {
     using Phase = Koopa::Phase;
     constexpr int u = Body::unit;
@@ -12657,6 +12726,9 @@ static Address swingRoute(const Cartridge &cart) {
     Level level(cart, {6, 8, 1});
     auto &room = level.start();
     CHECK(room.swingCourse() && room.swings.size() == 12 && room.koopas.size() == 14);
+    CHECK(std::ranges::count_if(room.koopas, [](const auto &k) {
+              return k.winged && !k.horizontal && !k.vertical && k.direction == Course::KoopaSpawn::RightOrUp;
+          }) == 2);
     unsigned caps = 0, fixed = 0, loops = 0;
     for (auto &at : room.swings) {
         caps += at.mushroom;
@@ -13917,6 +13989,9 @@ static Address deepSwampRoute(const Cartridge &cart) {
     auto &room = level.start();
     CHECK(room.deepSwamp() && room.swamp && room.swamp->points.size() == 46 && room.poison == 736);
     CHECK(room.swamp->scale == Body::unit && room.swamp->retryIndex == 31 && !room.webs);
+    CHECK(std::ranges::count_if(room.koopas, [](const auto &k) {
+              return k.horizontal && k.red && k.direction == Course::KoopaSpawn::Nearest;
+          }) == 3);
     CHECK(room.pipePlants.size() == 10 && room.starCoins.size() == 2 && room.ring);
     CHECK(room.sandSwitches.size() == 1 && room.blueTiles.size() == 33);
     CHECK(room.redSwitch && room.redSwitch->inverted && room.redTiles.size() == 2);
@@ -13952,8 +14027,15 @@ static Address deepSwampRoute(const Cartridge &cart) {
         } else if (t == 3100) {
             CHECK(d.lowered && d.clip == 3 && !d.occupied && d.y > *room.poison * Body::unit);
             CHECK(s.player.grounded && s.player.row() == 672);
+        } else if (t == 4634) {
+            CHECK(std::ranges::any_of(s.koopas, [](const auto &k) {
+                return k.phase == Koopa::Phase::Horizontal && k.red && k.age == 80 && k.body.vx == -0x200 &&
+                       k.turnDirection == 1 && !k.flightFrame;
+            }));
+        } else if (t == 5140) {
+            CHECK(d.occupied && s.stomps == 4);
         } else if (t == 5319) {
-            CHECK(s.redTicks == 453 && s.player.grounded && s.player.row() == 640);
+            CHECK(s.redTicks == 454 && s.player.grounded && s.player.row() == 640);
             for (auto cell : room.redTiles) {
                 CHECK(room.terrain.cells[cell.row][cell.column] == Course::redPanel);
             }
@@ -13964,22 +14046,24 @@ static Address deepSwampRoute(const Cartridge &cart) {
         }
         s.dirty.clear();
     }
-    CHECK(boosts == 3 && clips == 15 && s.stomps == 4 && s.coins == 27);
+    CHECK(boosts == 3 && clips == 15 && s.stomps == 5 && s.coins == 27);
     CHECK(s.room().goal && !s.room().goal->secret && !s.sideExits && s.room().viewId == 1);
     CHECK(s.player.column() == 1560 && s.player.row() == 240);
 
     // Stay aboard past the bonus pipe. Move forward as the last
-    // ceiling plant extends, then jump from the far bank to the exit.
+    // ceiling plant extends and jump over the lower patrol before
+    // crossing the far bank to the exit.
     s.restart();
     constexpr unsigned fork = 5140;
-    static constexpr Controls::Run direct[] = {{622, 0}, {18, 1},       {380, 0}, {90, 1},       {60, 1, true},
-                                               {272, 1}, {34, 1, true}, {18, 1},  {496, 1, true}};
+    static constexpr Controls::Run direct[] = {{622, 0},      {18, 1},  {224, 0},      {7, 0, true},
+                                               {139, 0},      {100, 1}, {60, 1, true}, {272, 1},
+                                               {34, 1, true}, {18, 1},  {496, 1, true}};
     for (unsigned t = 0; t < 7130; ++t) {
         s.step(t < fork ? Controls::deepSwamp(t) : Controls::sprint<direct>(t - fork));
         s.dirty.clear();
         CHECK(!s.dying() && !s.deaths && s.cleared() == (t == 7129));
         if (t == 6249) {
-            CHECK(s.swimmer.stopped && s.swimmer.target == 45 && !s.redTicks);
+            CHECK(s.swimmer.stopped && s.swimmer.target == 45 && !s.redTicks && s.stomps == 5);
         }
     }
     CHECK(s.transfers == 1 && s.starCoinMask == 3 && s.coins == 17 && s.atCheckpoint());
@@ -14103,7 +14187,9 @@ static Address wigglerTrailRoute(const Cartridge &cart) {
     CHECK(room.wigglers.size() == 9 && level.areas().back()->wigglers.size() == 1);
     CHECK(std::ranges::count_if(room.wigglers, &Course::WigglerSpawn::wide) == 1);
     CHECK(room.koopas.size() == 16);
-    CHECK(std::ranges::count_if(room.koopas, &Course::KoopaSpawn::flyUp) == 8);
+    CHECK(std::ranges::count_if(room.koopas, [](const auto &k) {
+              return k.vertical && k.direction == Course::KoopaSpawn::RightOrUp;
+          }) == 8);
     auto &cells = room.terrain.cells;
     CHECK(cells[42][138] == 0x56 && cells[36][128] == 0xb4);
     Resources gpu;
@@ -16447,6 +16533,7 @@ int main(int argc, char **argv) {
     stoneColors();
     boards();
     overhang();
+    paratroopas();
     shells();
     starContacts();
     groundPound();

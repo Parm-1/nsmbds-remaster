@@ -535,7 +535,7 @@ def check_course_result(route, fields):
             raise SystemExit('Unexpected World 4-5 Bob-omb result')
     if route == 'deep-swamp':
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint', 'star_mask', 'pipes', 'side_exits'))
-        if state != ('1560,240', '27', '4', '0', 'small', '0', '4-6', '2', '1', '1', '1', '7', '3', '0'):
+        if state != ('1560,240', '27', '5', '0', 'small', '0', '4-6', '2', '1', '1', '1', '7', '3', '0'):
             raise SystemExit('Unexpected World 4-6 Dorrie result')
     if route in ('sky-vine', 'sky-vine-secret'):
         state += tuple(fields[k] for k in ('final_course', 'final_area', 'final_view', 'cleared', 'checkpoint', 'star_mask', 'pipes', 'side_exits'))

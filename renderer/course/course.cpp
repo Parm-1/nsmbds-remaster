@@ -2257,30 +2257,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             require(!(param & ~0x10000000u), "Unsupported Wiggler variant");
             c.wigglers.push_back({{x + 8, y + 16}, bool(param)});
         }
-        // The low bit selects the shell colour. Other settings can start
-        // a shell at rest or select a horizontal or vertical flight path.
-        // Direction code 1 starts a vertical Paratroopa upward,
-        // independent of player height when the actor enters view.
-        bool flyUp = c.wigglerCourse() && kind == 0x96 && dword(entry, 8) == 0x1020;
-        bool vertical = flyUp || (kind == 0x96 && (dword(entry, 8) & ~1u) == 0x20);
-        // In 6-6 the last horizontal Paratroopa has direction 2 (left)
-        // and bit 8 set. It starts at rest halfway through the turn.
-        bool accelerateLeft = c.spinCliffs() && dword(entry, 8) == 0x2111;
-        bool faceRight = (c.volcanoShaft() || c.railClouds()) && dword(entry, 8) == 0x1010;
-        bool horizontal =
-            kind == 0x96 &&
-            (faceRight || accelerateLeft || (c.railClouds() && dword(entry, 8) == 0x2010) ||
-             ((c.spinRiver() || c.jumpingFishCourse() || c.treetopsCourse() || c.cliffCourse() || c.spinCliffs() ||
-               c.volcanoShaft() || c.shiftingShaft() || c.brothersCourse() || c.vineSwamp()) &&
-              (dword(entry, 8) & ~1u) == 0x10));
-        // Bit 8 changes the initial acceleration of flying Koopas
-        // only. It is also set on a walking red Koopa here.
-        bool walker = c.mushroomRun() && kind == 0x95 && dword(entry, 8) == 0x101;
-        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6) &&
-            (dword(entry, 8) <= 1 || walker || vertical || horizontal ||
-             (c.swingCourse() && kind == 0x96 && dword(entry, 8) == 0x1000))) {
-            c.koopas.push_back({x + 8, y + 16, bool(entry[8] & 1), kind == 0x96, vertical, horizontal,
-                                Course::KoopaSpawn::None, accelerateLeft, faceRight, flyUp});
+        // KoopaTroopa::TryInitOnCreate selects motion and direction
+        // from separate fields. Bit 8 affects only speed-cycle starts.
+        if ((kind == 0x95 || kind == 0x96) && !word(entry, 6)) {
+            using Spawn = Course::KoopaSpawn;
+            unsigned param = dword(entry, 8);
+            unsigned flight = (param >> 4) & 3, direction = (param >> 12) & 3;
+            bool wings = kind == 0x96;
+            if (wings ? !(param & ~0x3131u) && flight < 3 && direction < 3 : !(param & ~0x101u)) {
+                c.koopas.push_back({x + 8, y + 16, bool(param & 1), wings, flight == 2, flight == 1, Spawn::None,
+                                    Spawn::Direction(direction), bool(param & 0x100)});
+            }
         }
         // StarCoin::TryInitOnCreate adds one tile and optional half-tile
         // offsets. The three low bits of the course state span all rooms.

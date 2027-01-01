@@ -5059,16 +5059,32 @@ struct Item {
 };
 
 struct Koopa {
-    enum class Phase { Walk, Turn, Rest, Slide, Hop, Reverse, Vertical, Horizontal, Flipped, Ceiling, Drop };
+    enum class Phase : std::uint8_t {
+        Walk,
+        Turn,
+        Rest,
+        Slide,
+        Hop,
+        Reverse,
+        Vertical,
+        Horizontal,
+        Flipped,
+        Ceiling,
+        Drop
+    };
     Body body;
     bool red;
     int direction;
     Phase phase = Phase::Walk;
+    std::uint8_t flightHold = 0, flightFrame = 0;
+    std::int8_t turnDirection = 0;
     unsigned age = 0, grace = 0;
     std::int16_t flightStep = 0;
     std::int16_t capAngle = 0;
     std::uint8_t dance = 0;
-    bool afterPlayer = false, buzzy = false, accelerateLeft = false;
+    bool afterPlayer = false, buzzy = false;
+    void startFlight(int sign, bool accelerate);
+    void advanceFlight();
     bool winged() const {
         return phase == Phase::Hop || phase == Phase::Reverse || flying();
     }
