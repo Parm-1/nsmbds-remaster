@@ -1549,7 +1549,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
     int maxBend = 0;
     unsigned batteryHeights = 0;
     bool magnum = false, hasCrows = false, hasBroozers = false, hasPumpkins = false, paragoombas = false,
-         columns = false, ledges = false, missiles = false, nets = false, vines = false;
+         columns = false, ledges = false, missiles = false, nets = false, frames = false, vines = false;
     bool wormFight = false, peteyFight = false, tankFight = false, waterFight = false, hasSkewers = false,
          hasTilt = false, hasIslets = false, hasFirebars = false, hasLogs = false, hasPoison = false, hasWhomps = false;
     bool winged = false, pulleys = false, rings = false, bridgeFight = false, dryFight = false, firstBridge = false,
@@ -1588,7 +1588,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             for (const auto &pipe : room->cannons) {
                 maxBend = std::max(maxBend, std::abs(pipe.bend()));
             }
-            nets |= room->netTower();
+            nets |= room->climbingTower();
+            frames |= room->frameTower();
             vines |= room->hasVine();
             hasBellows |= room->bellows.has_value();
             chute |= room->sewerRoom();
@@ -1786,7 +1787,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                     room->ironBalls.size() + 2 * room->striders.size() + 5 * room->wheels.size() +
                     room->jumpBoard.has_value() + (room->rails ? room->rails->starts.size() : 0) +
                     7 * room->dryBridge() + 2 * room->shiftingShaft() + room->shaftLift.has_value() +
-                    room->squares.size() + room->netKoopas.size() + room->netPanels.size() + 2 * room->sparks.size() +
+                    room->squares.size() + room->netKoopas.size() +
+                    (room->frameTower() ? 2 : 1) * room->netPanels.size() + 2 * room->sparks.size() +
                     room->toggles.size() + room->cannons.size() + 2 * room->swings.size() + 7 * room->pulleys.size() +
                     (room->ring ? 9 : 0) + 3 * room->ropes.size() + 4 * room->bubbles.size() + bool(room->lava) +
                     9 * room->spiked.size() + 2 * room->hoppers.size() + room->kabombs.size() +
@@ -2506,7 +2508,20 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
             flag[kind][i] = cache.append(p, 0xb30 / 4096.f);
         }
     }
-    if (nets) {
+    if (frames) {
+        // KaitenWaku draws the stationary backing separately. The two
+        // faces share a texture and our projected quad is double sided.
+        auto plane = [&](unsigned file, unsigned texture, unsigned palette) {
+            Model model(gpu, cart.file(file), 0, texture, palette);
+            Pose p(Pose::View::Front);
+            p.send(0x13, 0);
+            model.shape(p, 0, 0, 0);
+            return cache.append(p, 1.f);
+        };
+        netFrame = plane(FILE_ENEMY_I_WAKU_S_NSBMD, 0x6b000, 0x17e00);
+        netFrame.yaw = true;
+        netBacking = plane(FILE_ENEMY_I_KUROWAKU_NSBMD, 0x6e000, 0x17f00);
+    } else if (nets) {
         // One resident strip, split at the pivot to match the two DS
         // quads. Vulkan projects its six vertices from the turn alone.
         Resource image{cart.file(FILE_ENEMY_I_KAITEN_AMI_NSBTX)};
@@ -2555,7 +2570,8 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
                 return draw;
             });
         }
-
+    }
+    if (nets) {
         Model ball(gpu, cart.file(FILE_ENEMY_BILIKYU_NSBMD), 0, 0x6d000, 0x17e20);
         Pose pose(Pose::View::Front);
         constexpr unsigned bones[] = {0, 0, 1, 1, 1};
@@ -2566,7 +2582,7 @@ Models::Models(const Cartridge &cart, g3::ActorUpload &gpu, const Level &level) 
         Resource discharge{cart.file(FILE_ENEMY_ELEC_NSBMD)};
         TextureBank arcs(gpu, discharge.at(discharge.word(20)), 0x6d200, 0x17ea0);
         for (unsigned i = 0; i < electricity.size(); ++i) {
-            base = cache.vertices.size();
+            unsigned base = cache.vertices.size();
             g3::Actor a{unsigned(cache.indices.size()), 0, {}};
             cache.rectangle(base, arcs.material(i, 0), -16, -16, 16, 16);
             electricity[i] = cache.finish(a, base);
@@ -5552,7 +5568,11 @@ void Models::drawNets(const Stage &stage, g3::Camera view) {
         if (x < -104 || x > 360 || y < -52 || y > 244) {
             continue;
         }
-        auto &strip = visible.emplace_back(panel);
+        bool small = stage.room().frameTower();
+        if (small) {
+            visible.emplace_back(netBacking).anchor = {float(x), float(y), 1.f, 0.49f};
+        }
+        auto &strip = visible.emplace_back(small ? netFrame : panel);
         // A stationary panel needs only the sign of its horizontal
         // scale. Leave turn at zero to skip vertex projection.
         unsigned bit = 1u << i;
@@ -6171,7 +6191,17 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
                                                      : deathPoseKeys + (tick - Stage::deathPause - 1) / swimDeathStep;
             add(swimDeath.at(key), p, 1, 0.25f);
         } else {
-            add(pose, p, pose.yaw ? 1 : stage.facing, stage.net.behind ? 0.65f : 0.25f);
+            float sign = pose.yaw ? 1 : stage.facing;
+            if (stage.net.turning && stage.room().frameTower()) {
+                // KaitenWaku::GetPerspectiveScale uses the panel's
+                // absolute angle, including any previous half turn.
+                const auto &net = stage.net;
+                int angle = net.angle + (net.flipped & net.turning ? 0x8000 : 0);
+                int depth = (net.dx * fixedTurn(-angle)[1] + 0x800) >> 12;
+                int scale = depth >> 8;
+                sign = pose.scaleY = 1.f + (scale > 0 ? depth >> 7 : scale) / float(Body::unit);
+            }
+            add(pose, p, sign, stage.net.behind ? 0.65f : 0.25f);
         }
     }
     if (auto &goal = stage.room().goal; goal && goal->x - int(view.x) < 288) {
@@ -6518,8 +6548,8 @@ std::span<const g3::Actor> Models::draw(const Stage &stage, g3::Camera view) {
     if (stage.hasCourseSprites()) {
         // Placed coins share the ordinary tile animation and atlas.
         // Put the near row in front of the mesh and the far row behind it.
-        for (auto at : stage.room().placedCoins) {
-            if (stage.placedCoinMask & at.bit) {
+        for (auto at : stage.room().coinsInRows((int(view.y) >> 4) - 1, (int(view.y) >> 4) + 12)) {
+            if (stage.placedCoinMask[at.index]) {
                 continue;
             }
             int y = at.row * 16 + 16 + at.halfY * 8;

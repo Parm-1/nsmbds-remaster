@@ -4548,15 +4548,15 @@ static void pickupAreas() {
     room->terrain.flags[2] = 0x10000;
     room->terrain.flags[0x22] = 0x20000;
     room->storeTile(2, 10, 2);
-    room->placeCoin(2, 9, 1);
-    room->placeCoin(2, 9, 2, true);
+    room->placeCoin(2, 9, 0);
+    room->placeCoin(2, 9, 64, true);
     Stage stage(*room);
     stage.step({});
     CHECK(stage.coins == 1 && stage.placedCoinMask == 1 && areas.possible(2, 10));
     Stage farSide(*room);
     farSide.net.behind = true;
     farSide.step({});
-    CHECK(farSide.coins == 1 && farSide.placedCoinMask == 2);
+    CHECK(farSide.coins == 1 && farSide.placedCoinMask.count() == 1 && farSide.placedCoinMask[64]);
     room->placedCoins.clear();
     areas.beginDecode();
     room->storeTile(2, 9, 0x20);
@@ -6138,7 +6138,7 @@ static void drainExit(Stage &s, Models &models, const Resources &gpu, std::uint3
                 CHECK(maze.terrain.cells[cell.row][cell.column] == (s.redTicks ? Course::redPanel : cell.outline));
             }
         } else if (t == 4213) {
-            CHECK(s.coins == 6 && s.extraLives == lives + 1 && std::popcount(s.placedCoinMask) == 5);
+            CHECK(s.coins == 6 && s.extraLives == lives + 1 && s.placedCoinMask.count() == 5);
         } else if (t == 4596 || t == 4685 || t == 4791) {
             CHECK(s.remainingFixed() == 1659852 && s.ticks == (t == 4596 ? 4222u : 4223u));
             CHECK(s.sideExits == (t == 4791 ? 3u : 2u));
@@ -8284,7 +8284,7 @@ static std::array<Address, 4> fenceClimb(Stage s, Models &models, const Resource
     }
     CHECK(hash == 0x93233f2du && patrolHash == 0x097b1b06u);
     CHECK(s.net.active && !s.net.turning && !s.net.flipped && s.player.x == 202640 && s.player.y == 1864 * Body::unit);
-    CHECK(s.ticks == 1361 && s.seconds() == 470 && !s.starCoinMask && !s.placedCoinMask && deaths == s.deaths);
+    CHECK(s.ticks == 1361 && s.seconds() == 470 && !s.starCoinMask && s.placedCoinMask.none() && deaths == s.deaths);
     std::cout << "doorway_run_frames=" << Controls::doorwayRunTicks << " coins=" << s.coins << '\n';
 
     // The second room has four vertical patrols. Climbing straight
@@ -11028,7 +11028,7 @@ static Address firebarsRoute(const Cartridge &cart, bool linked) {
             mix(k.active);
         }
         mix(s.redTicks);
-        mix(s.placedCoinMask);
+        mix(s.placedCoinMask.to_ulong());
         mix(s.ledge.phase);
         mix(s.coins);
         mix(s.starCoinMask);
@@ -13019,6 +13019,67 @@ static Address bombBatteryRoute(const Cartridge &cart) {
     return main.address;
 }
 
+static Address frameTowerRoute(const Cartridge &cart) {
+    Level level(cart, {4, 9, 1});
+    auto &hall = level.start();
+    CHECK(level.areas().size() == 3 && hall.stones.size() == 12 && hall.viewId == 1);
+    Resources gpu;
+    Models models(cart, gpu, level);
+    Stage s(level);
+    for (unsigned t = 1; t <= Controls::frameTowerTicks; ++t) {
+        s.step(Controls::frameTower(t - 1));
+        CHECK(!s.dying() && !s.deaths && s.cleared() == (t == Controls::frameTowerTicks));
+        CHECK(s.starCoinMask == unsigned(t >= 1236));
+        CHECK(s.atCheckpoint() == (t >= 1850));
+        CHECK(s.net.behind == (t >= 716 && t < 1638));
+        CHECK(s.net.turning == (t >= 694 && t < 716 ? 8u : t >= 1616 && t < 1638 ? 32u : 0u));
+        if (t == 566) {
+            auto &shaft = s.room();
+            CHECK(shaft.frameTower() && !shaft.viewId && shaft.stones.size() == 11);
+            CHECK(shaft.netPanels.size() == 11 && shaft.sparks.size() == 5 && shaft.ring);
+            CHECK(shaft.placedCoins.size() == 67 && shaft.starCoins.size() == 3 && shaft.checkpoint);
+            CHECK(std::count_if(shaft.placedCoins.begin(), shaft.placedCoins.end(), [](auto c) { return c.behind; }) ==
+                  27);
+            for (int row = 0; row < 256; ++row) {
+                auto coins = shaft.coinsInRows(row, row);
+                CHECK(std::all_of(coins.begin(), coins.end(), [row](auto c) { return c.row == row; }));
+                CHECK(std::count_if(shaft.placedCoins.begin(), shaft.placedCoins.end(),
+                                    [row](auto c) { return c.row == row; }) == int(coins.size()));
+            }
+        } else if (t == 694) {
+            CHECK(s.net.step == 0x600);
+            auto reverse = s;
+            reverse.net.step = -s.net.step;
+            for (unsigned step = 1; step <= 22; ++step) {
+                reverse.step({});
+                CHECK(reverse.player.y == s.player.y && reverse.net.behind == (step == 22));
+                CHECK(reverse.net.angle == (step == 22 ? 0u : 0x10000 - step * 0x600));
+            }
+            CHECK(reverse.net.flipped == 8 && reverse.player.column() == 603);
+        } else if (t == 716) {
+            CHECK(s.net.active && s.player.column() == 603 && s.net.flipped == 8);
+        } else if (t == 1638) {
+            CHECK(s.net.active && s.net.flipped == 40 && s.placedCoinMask.count() == 4);
+        } else if (t == 2603) {
+            CHECK(s.room().frameArena() && s.door.exitWait == 77 && !s.boss.masked);
+        }
+        if (t >= 2603) {
+            unsigned hits = unsigned(t >= 2861) + unsigned(t >= 3067) + unsigned(t >= 3259);
+            CHECK(s.boss.damage == 0x30 * hits && s.stomps == hits + 1);
+        }
+        for (const auto &actor : models.draw(s, s.camera())) {
+            CHECK(gpu.coverage.valid(actor));
+        }
+        s.dirty.clear();
+    }
+    CHECK(s.boss.phase == TowerBoss::Gone && s.doors == 2 && !s.transfers && !s.sideExits);
+    CHECK(s.player.column() == 445 && s.player.row() == 432 && s.goal.timeBonus == 21950);
+    CHECK(s.coins == 9 && s.placedCoinMask.count() == 9 && !s.extraLives);
+    s.restart();
+    CHECK(s.placedCoinMask.none() && !s.net.flipped && !s.net.behind);
+    return hall.address;
+}
+
 static Address turntableHouseRoute(const Cartridge &cart) {
     Level level(cart, {4, 8, 1});
     auto &hall = level.start();
@@ -14667,6 +14728,7 @@ static void courseCoverage(const Cartridge &cart) {
     clears.push_back(wigglerTrailRoute(cart));
     clears.push_back(bombBridgesRoute(cart));
     clears.push_back(bombBatteryRoute(cart));
+    clears.push_back(frameTowerRoute(cart));
     clears.push_back(turntableHouseRoute(cart));
     clears.push_back(fingerHouseRoute(cart));
     clears.push_back(skyPipesRoute(cart));
@@ -14714,7 +14776,7 @@ static void courseCoverage(const Cartridge &cart) {
         verified += exits;
     }
     CHECK(slots == 86 && loaded == 176 && verified == clears.size());
-    std::cout << "route=rescue-run warp_courses=5 optional_courses=28 loaded_areas=" << loaded
+    std::cout << "route=rescue-run warp_courses=5 optional_courses=29 loaded_areas=" << loaded
               << " course_slots=" << slots << " verified_clears=" << verified << " unverified=" << slots - verified
               << '\n';
 }
@@ -15043,11 +15105,11 @@ static void chuteRun(const Cartridge &cart) {
                 CHECK(gpu.coverage.valid(actor));
             }
             if (t == 2240) {
-                CHECK(s.room().placedCoins.size() == 2 && !s.placedCoinMask);
+                CHECK(s.room().placedCoins.size() == 2 && s.placedCoinMask.none());
                 CHECK(s.room().water && s.room().waterSwitch && s.room().water->event == s.room().waterSwitch->event);
                 CHECK(s.room().water->alpha == 20 && s.waterLevel() == 672);
             } else if (t == 2255) {
-                CHECK(s.coins == 89 && std::popcount(s.placedCoinMask) == 2);
+                CHECK(s.coins == 89 && s.placedCoinMask.count() == 2);
             } else if (t == 2737 || t == 2738) {
                 CHECK(s.switchContacts == t - 2736 && s.player.row() == 592 && s.player.grounded);
             } else if (t == 2742 || t == 2813 || t == 2965) {

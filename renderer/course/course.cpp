@@ -913,15 +913,15 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         // In 6-4 the aligned coins use the tile path below. Only offset
         // coins need their own pickup state across pipe transfers.
         if (word(entry, 0) == 0x39 && !word(entry, 6) &&
-            (((c.sewerRoom() || c.netTower() || c.iceCave() || c.deepSwamp()) &&
-              (!dword(entry, 8) || (c.netTower() && dword(entry, 8) == 0x100))) ||
+            (((c.sewerRoom() || c.climbingTower() || c.iceCave() || c.deepSwamp()) &&
+              (!dword(entry, 8) || (c.climbingTower() && dword(entry, 8) == 0x100))) ||
              ((c.firebarCourse() || c.spinCliffs() || c.swampCourse()) && dword(entry, 8) &&
               !(dword(entry, 8) & ~0x1100000u)))) {
-            require(placed < 32, "Too many placed coins in area");
+            require(placed < Course::placedCapacity, "Too many placed coins in area");
             require(x < 8192 && y < 4096, "Placed coin outside tile map");
             if (x >= c.left && y >= c.top && x < c.left + c.width && y < c.top + c.height) {
                 auto param = dword(entry, 8);
-                c.placeCoin(x / 16, y / 16, 1u << placed, param == 0x100, param & 0x1000000, param & 0x100000);
+                c.placeCoin(x / 16, y / 16, placed, param == 0x100, param & 0x1000000, param & 0x100000);
             }
             ++placed;
             continue;
@@ -2000,7 +2000,7 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
             auto settings = dword(entry, 8);
             bool fast = (settings == 0x211 && c.netArena()) || (settings == 0x210 && c.liftArena());
             if ((c.maskedArena() && settings == (c.stoneArena() ? 0u : 0x31u)) || fast ||
-                (settings == 0x111 && tiltArena) || (settings == 1 && c.lavaArena()) ||
+                (settings == 0x111 && tiltArena) || (settings == 1 && (c.lavaArena() || c.frameArena())) ||
                 (settings == 0x20 && address.world == 1 && address.course == 7 && address.area == 2) ||
                 (settings == 0x10 && c.secondTower() && address.area == 3)) {
                 c.towerBoss = Course::TowerSpawn{x + 8, y + 16, (settings >> 8) & 15};
@@ -2015,14 +2015,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
                 c.cannons.push_back({x + 16, y - 48, variant});
             }
         }
-        if (c.netTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
+        if (c.climbingTower() && x >= c.left && x < c.left + c.width && y >= c.top && y < c.top + c.height &&
             !word(entry, 6)) {
             auto param = dword(entry, 8);
             if (kind == 0xb4 && ((param & ~0x110u) == 0 || (param & ~0x110u) == 0x1001)) {
                 c.netKoopas.push_back({x + 8, y + 16, 0, 0, bool(param & 1), bool(param & 0x100), bool(param & 0x10)});
-            } else if (kind == 0xe0 && !param) {
+            } else if (kind == (c.frameTower() ? 0xdf : 0xe0) && !param) {
                 require(c.netPanels.size() < 32, "Too many rotating nets");
-                c.netPanels.push_back({x + 96, y + 32});
+                c.netPanels.push_back(c.frameTower() ? Course::Spawn{x + 16, y + 16} : Course::Spawn{x + 96, y + 32});
             } else if (kind == 0x6d && !(param & ~0x30u)) {
                 c.sparks.push_back({x + 8 + (param & 16 ? 8 : 0), y + (param & 32 ? 8 : 0)});
             }
@@ -2254,12 +2254,17 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
         readPlantHeads(c);
     }
 
+    if (c.placedCoins.size() > 32) {
+        std::sort(c.placedCoins.begin(), c.placedCoins.end(), [](auto a, auto b) { return a.row < b.row; });
+    }
     // KaitenAmi carries only fully enclosed Bilikyu colliders. Both
     // anchors are stationary, so resolve attachments once at load.
     for (auto &spark : c.sparks) {
         for (unsigned i = 0; i < c.netPanels.size(); ++i) {
             auto pivot = c.netPanels[i];
-            if (std::abs(spark.x - pivot.x) <= 96 - 10 && std::abs(spark.y - pivot.y) <= 32 - 10) {
+            auto box = c.panelBounds();
+            if (std::abs(spark.x - pivot.x) <= box.halfWidth - 10 &&
+                std::abs(spark.y - pivot.y - box.offsetY) <= box.halfHeight - 10) {
                 spark.panel = 1u << i;
                 break;
             }
@@ -2267,14 +2272,14 @@ void Cartridge::load(Address address, Course &c, std::optional<unsigned> entranc
     }
     // FindFollowRecordOrFirst uses the low byte of the record ID.
     // AdvanceVerticalFollowScroll adds offsets to two reference lines.
-    if (c.towerShaft() || c.netTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() || c.tornadoCourse() ||
-        c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() || c.sewerRoom() || c.ironHall() ||
-        c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() || c.ghostStairwell() ||
-        c.shaftLift || c.iceHills() || c.hasVine() || c.bombBattery() || c.skySpin() || c.railClouds() || c.skyVine() ||
-        c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() || c.spikeTower() || c.lavaTower() ||
-        c.stoneTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() || c.spinCliffs() || c.spinRiver() ||
-        c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() || c.snakeTower() || webs || c.vineSwamp() ||
-        !c.ropes.empty()) {
+    if (c.towerShaft() || c.climbingTower() || c.wheelRoom() || c.squareRoom() || c.cloudCourse() ||
+        c.tornadoCourse() || c.swingCourse() || c.duneCourse() || c.blockCourse() || c.skyLiftCourse() ||
+        c.sewerRoom() || c.ironHall() || c.batteryHall() || c.beachCourse() || c.ghostHouse() || c.turntableHouse() ||
+        c.ghostStairwell() || c.shaftLift || c.iceHills() || c.hasVine() || c.bombBattery() || c.skySpin() ||
+        c.railClouds() || c.skyVine() || c.iceFields() || c.brickCourse() || c.cliffCourse() || c.tideCourse() ||
+        c.spikeTower() || c.lavaTower() || c.stoneTower() || c.pipeForest() || c.pipeMaze() || c.firebarCourse() ||
+        c.spinCliffs() || c.spinRiver() || c.tankHall() || c.tankRoom() || c.graveyard() || c.crusherTower() ||
+        c.snakeTower() || webs || c.vineSwamp() || !c.ropes.empty()) {
         auto table = block(1);
         auto follow = slice(table, 0, 24);
         for (size_t i = 0; i + 24 <= table.size(); i += 24) {
@@ -2800,7 +2805,7 @@ Level::Level(const Cartridge &cart, Address address, std::optional<unsigned> ent
                               ((room.address.world == 1 && ((room.address.course == 7 && e.targetArea == 2) ||
                                                             (room.address.course == 8 && e.targetArea == 3))) ||
                                (room.secondTower() && e.targetArea == 3) ||
-                               ((room.netTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
+                               ((room.climbingTower() || room.liftTower() || room.spikeTower() || room.lavaTower() ||
                                  room.stoneTower() || room.crusherTower() || room.snakeTower() || room.dryHall()) &&
                                 e.targetArea == 2))));
             bool passage =

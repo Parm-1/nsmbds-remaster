@@ -318,6 +318,15 @@ struct Course {
     bool netTower() const {
         return address.world == 3 && address.course == 8 && address.area == 1;
     }
+    bool frameTower() const {
+        return address.world == 4 && address.course == 9 && address.area == 1;
+    }
+    bool frameArena() const {
+        return address.world == 4 && address.course == 9 && address.area == 2;
+    }
+    bool climbingTower() const {
+        return netTower() || frameTower();
+    }
     bool netArena() const {
         return address.world == 3 && address.course == 8 && address.area == 2;
     }
@@ -356,14 +365,14 @@ struct Course {
                duneCourse() || blockCourse() || skyLiftCourse() || wheelRoom() || squareRoom() || ironHall() ||
                batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || skySpin() || fingerHouse() ||
                turntableHouse() || skyPipes() || wigglerRide() || railClouds() || skyVine() || pipeMaze() ||
-               ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() || skewerHall() ||
+               ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || climbingTower() || skewerHall() ||
                skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() || vineRoom() ||
                iceFields() || brickCourse() || winterHouse() || iceCastleHall() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
                dryHall() || balanceHall() || brothersCourse() || eruptionCourse() || graveyard() || wigglerCourse() ||
                bombBattery() || bombCave() || vineSwamp() || swampCourse() || scuttleCourse() || peteyRoom() ||
                liftTower() || spikeTower() || lavaTower() || crusherTower() || snakeTower() || stoneTower() ||
-               finalHall() || netArena() || (sewerCourse() && address.area == 1 && goal);
+               finalHall() || frameArena() || netArena() || (sewerCourse() && address.area == 1 && goal);
     }
     bool sewerRoom() const {
         return slideChute || (sewerCourse() && address.area == 2);
@@ -372,7 +381,7 @@ struct Course {
         return swingCourse() || seesawCourse() || duneCourse() || blockCourse() || skyLiftCourse() || secondTower() ||
                ironHall() || batteryHall() || mummyRoom() || beachCourse() || treetopsCourse() || skySpin() ||
                wigglerRide() || fingerHouse() || turntableHouse() || skyPipes() || railClouds() || skyVine() ||
-               pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || netTower() ||
+               pipeMaze() || ghostHouse() || ghostSideRoom() || ghostStairwell() || ghostExit() || climbingTower() ||
                skewerHall() || skipperRoom() || snowCourse() || frostCourse() || iceHills() || pulseCourse() ||
                vineRoom() || iceFields() || brickCourse() || winterHouse() || cliffCourse() || tideCourse() ||
                pipeForest() || firebarCourse() || spinCliffs() || spinRiver() || tankHall() || tankRoom() ||
@@ -594,6 +603,13 @@ struct Course {
     };
     std::vector<Spark> sparks;
     std::vector<Spawn> netPanels;
+    struct PanelBounds {
+        int halfWidth, halfHeight, offsetY;
+    };
+    PanelBounds panelBounds() const {
+        // KaitenWaku and KaitenAmi use different contact rectangles.
+        return frameTower() ? PanelBounds{18, 18, 4} : PanelBounds{96, 32, 0};
+    }
     struct NetKoopa {
         int x, y; // centre and feet in native pixels
         int low, high; // horizontal side probes or vertical net edges, in pixels
@@ -672,18 +688,27 @@ struct Course {
         unsigned direction;
     };
     std::vector<Arrow> arrows;
-    // Placed coins can overlap a decorative panel. The bit follows
+    // Placed coins can overlap a decorative panel. The index follows
     // the actor's area-wide order, independently of the chosen view.
     struct PlacedCoin {
-        std::uint16_t column;
-        std::uint8_t row;
-        bool behind : 1, halfX : 1, halfY : 1;
-        unsigned bit;
+        std::uint16_t column : 9, behind : 1, halfX : 1, halfY : 1;
+        std::uint8_t row, index;
     };
     std::vector<PlacedCoin> placedCoins;
-    void placeCoin(unsigned column, unsigned row, unsigned bit, bool behind = false, bool halfX = false,
+    static constexpr unsigned placedCapacity = 128;
+    // Large groups are ordered by height at load time. Skip distant
+    // floors for both sensor probes and sprite submission.
+    std::span<const PlacedCoin> coinsInRows(int first, int last) const {
+        if (placedCoins.size() <= 32) {
+            return placedCoins;
+        }
+        auto before = [](PlacedCoin coin, int row) { return coin.row < row; };
+        auto begin = std::lower_bound(placedCoins.begin(), placedCoins.end(), first, before);
+        return {begin, std::lower_bound(begin, placedCoins.end(), last + 1, before)};
+    }
+    void placeCoin(unsigned column, unsigned row, unsigned index, bool behind = false, bool halfX = false,
                    bool halfY = false) {
-        placedCoins.push_back({std::uint16_t(column), std::uint8_t(row), behind, halfX, halfY, bit});
+        placedCoins.push_back({std::uint16_t(column), behind, halfX, halfY, std::uint8_t(row), std::uint8_t(index)});
         pickups.include(column, row);
         if (halfX || halfY) {
             pickups.include(column + halfX, (row + halfY) & 255);

@@ -402,7 +402,7 @@ void Stage::respawn(Form initial) {
         remaining -= 4 * timerStep;
     }
     slideHits = stomps = ticks = transfers = sideExits = doors = musicDelay = 0;
-    placedCoinMask = 0;
+    placedCoinMask.reset();
     afterStomp = false;
     starCoinMask = savedStars;
     growthDelay = recovery = transform = protection = star = 0;
@@ -426,7 +426,7 @@ void Stage::place(const Course::Entrance *entry) {
     roomRules.treetops = course->treetopsCourse();
     roomRules.capWalkers = course->seesawCourse() || !course->islets.empty() || roomRules.treetops ||
                            !course->heightMushrooms.empty() || !course->pulses.empty();
-    roomRules.nets = course->netTower();
+    roomRules.nets = course->climbingTower();
     roomRules.cloud = course->cloudCourse();
     roomRules.conveyors = course->iceCastleHall();
     roomRules.icy = course->iceCave() || course->iceHills() || course->iceFields() || course->iceCastleHall() ||
@@ -1895,9 +1895,18 @@ bool Stage::advanceNet(Controls input, bool pressed) {
         wallLaunch = wallRising = jumping = false;
         p.vx = p.vy = 0;
     } else if (net.turning) {
-        net.angle += net.step;
+        // AdvanceFlip counts angular travel. A small frame crosses
+        // the half turn on step 22, a strip hits it exactly on step 64.
+        int next = int(std::int16_t(net.angle)) + net.step;
+        net.angle = std::abs(next) >= 0x8000 ? 0x8000 : std::uint16_t(next);
         auto pivot = course->netPanels[std::countr_zero(net.turning)];
-        p = projectNet(pivot, net.dx, net.dy, 0, net.angle);
+        if (course->frameTower()) {
+            // PlaceRotatedAroundCenter keeps Y fixed. Only the draw
+            // scale changes with depth on the small frame.
+            p.x = pivot.x * unit + scaled(net.dx, fixedTurn(net.angle)[0]);
+        } else {
+            p = projectNet(pivot, net.dx, net.dy, 0, net.angle);
+        }
         if (net.angle == 0x8000) {
             net.behind = !net.behind;
             net.flipped ^= net.turning;
@@ -1912,11 +1921,14 @@ bool Stage::advanceNet(Controls input, bool pressed) {
             for (unsigned i = 0; i < course->netPanels.size(); ++i) {
                 auto pivot = course->netPanels[i];
                 int dx = p.x - pivot.x * unit, dy = p.y - pivot.y * unit;
-                if (std::abs(dx) + box.halfWidth <= 96 * unit && std::abs(dy - box.y) + box.halfHeight <= 32 * unit) {
+                auto panel = course->panelBounds();
+                if (std::abs(dx) + box.halfWidth <= panel.halfWidth * unit &&
+                    std::abs(dy - box.y - panel.offsetY * unit) + box.halfHeight <= panel.halfHeight * unit) {
                     net.turning = 1u << i;
                     net.dx = dx;
                     net.dy = dy;
-                    net.step = (dx < 0) == net.behind ? 0x200 : -0x200;
+                    int step = course->frameTower() ? 0x600 : 0x200;
+                    net.step = (dx < 0) == net.behind ? step : -step;
                     break;
                 }
             }
@@ -8535,6 +8547,169 @@ Controls Controls::turntableHouse(unsigned tick) {
     return sprint<inputs>(tick);
 }
 
+// World 4 Tower. Wall-jump between the stones, turn two frames
+// to collect the far Star Coin and return, then stomp the boss.
+Controls Controls::frameTower(unsigned tick) {
+    static constexpr Run inputs[] = {
+        {12, 1},
+        {18, 1, true},
+        {6, -1},
+        {24, 1},
+        {18, -1, true},
+        {12, 1},
+        {24, -1, true},
+        {24, 0, true},
+        {6, 1},
+        {30, 0, true},
+        {30, -1},
+        {18, 1, true},
+        {12, -1, true},
+        {24, 1},
+        {36, 1, true},
+        {6, -1},
+        {24, 1, true},
+        {6, 1},
+        {18, 1, true},
+        {10, 1, true, -1},
+        {5, -1, false, -1},
+        {45, 1, true, -1},
+        {5, 0, false, -1},
+        {153, 0},
+        {7, 1, false, -1},
+        {14, 1, true, -1},
+        {21, -1, true, -1},
+        {7, 1, true, -1},
+        {7, 0, false, -1},
+        {21, 0, true, -1},
+        {7, -1, false, -1},
+        {21, 1, true, -1},
+        {9, 0, false, -1, false},
+        {190, 0, false, -1},
+        {24, 1, true, -1},
+        {6, -1, false, -1},
+        {18, 1, true, -1},
+        {12, 1, false, -1},
+        {30, -1, true, -1},
+        {6, 1, false, -1},
+        {30, -1, true, -1},
+        {6, 0, false, -1},
+        {6, -1, true, -1},
+        {6, 1, true, -1},
+        {12, 1, false, -1},
+        {18, 1, true, -1},
+        {6, 1, false, -1},
+        {18, 1, true, -1},
+        {6, 1, false, -1},
+        {12, 1, true, -1},
+        {12, 1, false, -1},
+        {12, -1, true, -1},
+        {6, 1, true, -1},
+        {18, 1, true},
+        {6, 1},
+        {6, 1, true},
+        {12, 1},
+        {24, -1},
+        {18, -1, true},
+        {18, 0, true},
+        {12, -1},
+        {6, 0, true},
+        {12, 1, false, -1},
+        {18, 0, true, -1},
+        {12, -1, false, -1},
+        {18, 1, true, -1},
+        {12, 1, false, -1},
+        {18, -1, true, -1},
+        {12, -1, false, -1},
+        {84, 1, true, -1},
+        {6, 1, false, -1},
+        {6, 0, true, -1},
+        {12, 1, true, -1},
+        {6, 1, false, -1},
+        {36, -1, true, -1},
+        {6, -1, false, -1},
+        {24, 1, true, -1},
+        {12, -1, true, -1},
+        {6, -1, false, -1},
+        {36, -1, true, -1},
+        {6, -1, false, -1},
+        {12, -1, true, -1},
+        {6, 1, false, -1},
+        {6, 1, false, -1, false},
+        {36, 0, false, -1},
+        {12, 1, false, -1},
+        {42, 0, true, -1},
+        {6, 1, false, -1},
+        {6, 1, true, -1},
+        {18, 1, false, -1},
+        {12, 1, true, -1},
+        {6, 1, false, -1},
+        {6, 1, true, -1},
+        {24, 1, false, -1},
+        {18, -1, true, -1},
+        {12, -1, false, -1},
+        {12, 1, true, -1},
+        {6, 1, false, -1},
+        {18, -1, false, -1},
+        {48, -1, true, -1},
+        {6, 0, false, -1},
+        {6, -1, false, -1},
+        {12, 0, true, -1},
+        {6, -1, true, -1},
+        {30, 1, false, -1},
+        {6, -1, false, -1},
+        {6, -1, true, -1},
+        {18, 1, true, -1},
+        {6, -1, false, -1},
+        {12, 1, true, -1},
+        {6, -1, true, -1},
+        {6, 1, false, -1},
+        {30, -1, true, -1},
+        {6, 0, false, -1},
+        {24, 0, true, -1},
+        {6, 0, false, -1},
+        {24, 0, true, -1},
+        {6, 0, false, -1},
+        {12, 0, true, -1},
+        {6, 1, true, -1},
+        {12, 1, false, -1},
+        {48, 1, true, -1},
+        {6, 1, false, -1},
+        {18, 1, true, -1},
+        {6, 1, false, -1},
+        {12, -1, false, -1},
+        {30, -1, true, -1},
+        {6, -1, false, -1},
+        {30, 1, true, -1},
+        {6, -1, false, -1},
+        {18, 1, true, -1},
+        {12, 0, false, -1},
+        {24, 0, true, -1},
+        {6, 0, false, -1},
+        {12, 0, true, -1},
+        {12, 1, true, -1},
+        {5, 1, false, -1},
+        {5, 1, true, -1},
+        {25, 1, false, -1},
+        {5, 1, true, -1},
+        {5, 0, false, -1},
+        {259, 0},
+        {136, 1},
+        {32, 1, true},
+        {40, 1},
+        {24, -1, true},
+        {120, 0, true},
+        {8, 1},
+        {8, 1, true},
+        {64, -1},
+        {8, 1},
+        {112, 0},
+        {8, 0, true},
+        {24, 1},
+        {603, 0},
+    };
+    return sprint<inputs>(tick);
+}
+
 // World 7 Ghost House. Follow the hands to the moving switch block,
 // start the lifts and take the high door to the P Switch hall.
 Controls Controls::fingerHouse(unsigned tick) {
@@ -12941,8 +13116,8 @@ void Stage::collectCoins(int contactX, int contactY) {
     unsigned pixel = ((contactY >> 12) & 15) * 16 + ((contactX >> 12) & 15);
     // Sprite coins use the same sensor offsets as tile coins. The top
     // sensor also sees the last pixel of a coin just above the head.
-    for (auto at : course->placedCoins) {
-        if (placedCoinMask & at.bit || at.behind != net.behind ||
+    for (auto at : course->coinsInRows((contactY >> 16) - 4, contactY >> 16)) {
+        if (placedCoinMask[at.index] || at.behind != net.behind ||
             std::abs(at.column * 16 + 8 + at.halfX * 8 - p.column()) > 17) {
             continue;
         }
@@ -12963,7 +13138,7 @@ void Stage::collectCoins(int contactX, int contactY) {
             touch = hit((cx >> 16) + int(cells & 3) - 2, (cy >> 16) - int((cells >> 2) & 3));
         }
         if (touch) {
-            placedCoinMask |= at.bit;
+            placedCoinMask[at.index] = true;
             addCoin();
         }
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include "course.hpp"
 #include "world_cannon.hpp"
+#include <bitset>
 
 namespace native {
 struct Controls {
@@ -4167,6 +4168,8 @@ struct Controls {
     static Controls bombBatterySecret(unsigned tick);
     static constexpr unsigned turntableHouseTicks = 5488;
     static Controls turntableHouse(unsigned tick);
+    static constexpr unsigned frameTowerTicks = 3867;
+    static Controls frameTower(unsigned tick);
     static constexpr unsigned fingerHouseTicks = 3339, fingerSecretTicks = 2896;
     static Controls fingerHouse(unsigned tick);
     static Controls fingerSecret(unsigned tick);
@@ -6326,7 +6329,7 @@ public:
     unsigned coins = 0, stomps = 0, deaths = 0, stride = 0, ticks = 0;
     std::vector<Course::Spawn> dirty;
     unsigned transfers = 0, sideExits = 0;
-    unsigned placedCoinMask = 0;
+    std::bitset<Course::placedCapacity> placedCoinMask;
     struct Dune {
         struct Point {
             int x, rise;

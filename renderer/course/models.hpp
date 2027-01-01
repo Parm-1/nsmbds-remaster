@@ -56,7 +56,7 @@ class Models {
     g3::Actor launcher{}, cannon{}, manhole{}, gate{};
     std::vector<g3::Actor> warpPoses;
     std::vector<g3::Actor> bentPipes;
-    g3::Actor panel{}, spark{};
+    g3::Actor panel{}, netFrame{}, netBacking{}, spark{};
     std::array<std::vector<g3::Actor>, std::size(Stage::NetKoopa::frames)> netKoopa;
     std::array<g3::Actor, 2> electricity{};
     g3::Actor pump{}, cork{}, rightSign{};
